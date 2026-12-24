@@ -80,7 +80,16 @@ internal static class ServerRuntime
                         ServerPeer peer;
                         try
                         {
-                            peer = new ServerPeer(session, remote, upstream, (data, destination) => SendWire(wire, sendGate, data, destination, "data", obfs), fecRepairs, fecGeneration, harq, reorder);
+                            peer = new ServerPeer(
+                                session,
+                                remote,
+                                upstream,
+                                (data, destination) => SendWire(wire, sendGate, data, destination, "data", obfs),
+                                fecRepairs,
+                                fecGeneration,
+                                harq,
+                                reorder,
+                                obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null);
                         }
                         catch (Exception ex)
                         {
@@ -126,6 +135,18 @@ internal static class ServerRuntime
         catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
         {
             CliLog.Error("server", $"send {what} to {destination} failed: {ex.Message}");
+        }
+    }
+
+    private static void SendWireFast(Socket wire, object gate, ReadOnlySpan<byte> data, IPEndPoint destination)
+    {
+        try
+        {
+            lock (gate) wire.SendTo(data, SocketFlags.None, destination);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            CliLog.Error("server", $"send data to {destination} failed: {ex.Message}");
         }
     }
 }

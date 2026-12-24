@@ -4,6 +4,8 @@ using TsubasaSharp.Protocol;
 
 namespace TsubasaSharp.Cli;
 
+internal delegate void TunnelEndpointWireSender(ReadOnlySpan<byte> wire, IPEndPoint destination);
+
 internal sealed class ServerPeer
 {
     private readonly Session _session;
@@ -14,8 +16,19 @@ internal sealed class ServerPeer
     private readonly bool _harq;
     private readonly object _deliveryGate = new();
     private readonly TimeSpan _reorderTick;
+    private readonly TunnelMessageSink _forwardToUpstream;
+    private readonly bool _fastReceive;
 
-    public ServerPeer(Session session, IPEndPoint clientEndpoint, IPEndPoint upstreamEndpoint, Action<byte[], IPEndPoint> sendWire, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ReorderConfig? reorder = null)
+    public ServerPeer(
+        Session session,
+        IPEndPoint clientEndpoint,
+        IPEndPoint upstreamEndpoint,
+        Action<byte[], IPEndPoint> sendWire,
+        int fecRepairs = 0,
+        int fecGeneration = 16,
+        bool harq = false,
+        ReorderConfig? reorder = null,
+        TunnelEndpointWireSender? sendWireFast = null)
     {
         _session = session;
         _clientEndpoint = clientEndpoint;
@@ -23,10 +36,18 @@ internal sealed class ServerPeer
         _harq = harq;
         byte[] fields = harq ? FecFieldConfig.Build(fecRepairs, harq: true, keep: true) : Array.Empty<byte>();
         _receiver = new TunnelDatagramReceiver(harq, null, fields, reorder);
+        _forwardToUpstream = ForwardOneToUpstream;
+        _fastReceive = !harq && reorder is null;
         _reorderTick = reorder is null
             ? TimeSpan.FromMilliseconds(5)
             : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
-        _sender = new TunnelDatagramSender(session, wire => sendWire(wire, _clientEndpoint), fecRepairs, fecGeneration, harq);
+        _sender = new TunnelDatagramSender(
+            session,
+            wire => sendWire(wire, _clientEndpoint),
+            fecRepairs,
+            fecGeneration,
+            harq,
+            sendWireFast is null ? null : wire => sendWireFast(wire, _clientEndpoint));
     }
 
     public Task Completion { get; private set; } = Task.CompletedTask;
@@ -35,6 +56,17 @@ internal sealed class ServerPeer
 
     public void HandleWireDatagram(ReadOnlySpan<byte> datagram)
     {
+        if (_fastReceive)
+        {
+            try
+            {
+                _receiver.AcceptFast(_session, datagram, _forwardToUpstream);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            return;
+        }
         long recovered = _receiver.RecoveredSymbols;
         IReadOnlyList<NackEntry> nacks;
         lock (_deliveryGate)
@@ -64,19 +96,22 @@ internal sealed class ServerPeer
         }
     }
 
+    private void ForwardOneToUpstream(ReadOnlySpan<byte> message)
+    {
+        try
+        {
+            _upstream.Send(message, SocketFlags.None);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            CliLog.Error("server", $"session {_session.SessionId:x8}: upstream forward failed: {ex.Message}");
+        }
+    }
+
     private void ForwardToUpstream(IReadOnlyList<byte[]> messages)
     {
         foreach (byte[] message in messages)
-        {
-            try
-            {
-                _upstream.Send(message, SocketFlags.None);
-            }
-            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
-            {
-                CliLog.Error("server", $"session {_session.SessionId:x8}: upstream forward failed: {ex.Message}");
-            }
-        }
+            ForwardOneToUpstream(message);
     }
 
     private async Task RunAsync(CancellationToken ct)

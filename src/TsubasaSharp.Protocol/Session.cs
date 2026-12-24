@@ -145,8 +145,23 @@ public sealed class Session : IDisposable
     /// <summary>Seals one packet under the current send phase and that (phase, path) next packet number.</summary>
     public byte[] Send(ReadOnlySpan<byte> plaintext, byte path = 0)
     {
+        byte[] wire = new byte[ProtocolConstants.DataOverhead + plaintext.Length];
+        int written = SealInto(plaintext, wire, path);
+        if (written == wire.Length) return wire;
+        return wire.AsSpan(0, written).ToArray();
+    }
+
+    /// <summary>
+    /// Seals one packet directly into a caller-owned wire buffer. The header, ciphertext
+    /// and tag are written contiguously; no managed allocation is made. Returns the wire length.
+    /// </summary>
+    public int SealInto(ReadOnlySpan<byte> plaintext, Span<byte> wire, byte path = 0)
+    {
         if (path >= ProtocolConstants.MaxPaths)
             throw new ArgumentOutOfRangeException(nameof(path), $"path must be below {ProtocolConstants.MaxPaths}");
+        int needed = ProtocolConstants.DataOverhead + plaintext.Length;
+        if (wire.Length < needed)
+            throw new ArgumentException($"wire buffer must hold at least {needed} bytes", nameof(wire));
         lock (_gate)
         {
             ThrowIfDisposed();
@@ -156,9 +171,80 @@ public sealed class Session : IDisposable
             if (number > DataCounter.NumberMask)
                 throw new InvalidOperationException("packet numbers exhausted for this phase and path");
             ulong counter = DataCounter.Pack((byte)phase, path, number);
-            byte[] wire = SessionPacketCodec.SealPacket(keys.Send, _sessionId, counter, plaintext);
+            Span<byte> header = wire[..ProtocolConstants.DataHeaderSize];
+            BinaryPrimitives.WriteUInt32BigEndian(header, _sessionId);
+            BinaryPrimitives.WriteUInt64BigEndian(header[4..], counter);
+            Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
+            BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
+            keys.Send.Seal(
+                nonce,
+                plaintext,
+                wire.Slice(ProtocolConstants.DataHeaderSize, plaintext.Length),
+                wire.Slice(ProtocolConstants.DataHeaderSize + plaintext.Length, ProtocolConstants.TagSize),
+                header);
             _sendNumbers[phase, path] = number + 1;
-            return wire;
+            return needed;
+        }
+    }
+
+    /// <summary>
+    /// Opens one packet into caller-owned plaintext memory without allocating. The
+    /// status and replay semantics are the same as <see cref="Open"/>; the destination
+    /// must be at least wire.Length - 28 bytes. The span is only written on success.
+    /// </summary>
+    public SessionOpenStatus OpenInto(ReadOnlySpan<byte> wire, Span<byte> plaintext, out int plaintextLength, out DataPacketHeader header)
+    {
+        plaintextLength = 0;
+        header = default;
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if (wire.Length < ProtocolConstants.DataHeaderSize + ProtocolConstants.TagSize)
+                return SessionOpenStatus.TooShort;
+            uint sessionId = BinaryPrimitives.ReadUInt32BigEndian(wire);
+            ulong counter = BinaryPrimitives.ReadUInt64BigEndian(wire[4..12]);
+            header = DataCounter.Unpack(counter);
+            if (sessionId != _sessionId)
+                return SessionOpenStatus.WrongSession;
+            if (!header.IsValidPath)
+                return SessionOpenStatus.PathOutOfRange;
+            int phase = header.Phase;
+            var keys = _phaseKeys[phase];
+            if (keys == null)
+                return SessionOpenStatus.PhaseUnavailable;
+            int ciphertextLength = wire.Length - ProtocolConstants.DataHeaderSize - ProtocolConstants.TagSize;
+            if (plaintext.Length < ciphertextLength)
+                throw new ArgumentException("plaintext buffer is too small", nameof(plaintext));
+            if (ciphertextLength > 0 && plaintext.Overlaps(wire.Slice(ProtocolConstants.DataHeaderSize, ciphertextLength)))
+                throw new ArgumentException("plaintext buffer must not overlap the ciphertext", nameof(plaintext));
+            Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
+            BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
+            try
+            {
+                keys.Recv.Open(
+                    nonce,
+                    wire.Slice(ProtocolConstants.DataHeaderSize, ciphertextLength),
+                    wire.Slice(wire.Length - ProtocolConstants.TagSize, ProtocolConstants.TagSize),
+                    plaintext[..ciphertextLength],
+                    wire[..ProtocolConstants.DataHeaderSize]);
+            }
+            catch (CryptographicException)
+            {
+                return SessionOpenStatus.AuthFailed;
+            }
+            var window = _windows[phase, header.Path];
+            if (window == null)
+            {
+                window = new ReplayWindow();
+                _windows[phase, header.Path] = window;
+            }
+            var verdict = window.Admit(header.Number);
+            if (verdict == ReplayVerdict.Duplicate)
+                return SessionOpenStatus.ReplayDuplicate;
+            if (verdict == ReplayVerdict.TooOld)
+                return SessionOpenStatus.ReplayTooOld;
+            plaintextLength = ciphertextLength;
+            return SessionOpenStatus.Ok;
         }
     }
 

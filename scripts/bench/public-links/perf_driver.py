@@ -7,7 +7,7 @@ HOSTS=json.loads(os.environ['TSUBASA_PERF_HOSTS_JSON'])
 IPS=json.loads(os.environ['TSUBASA_PERF_PUBLIC_IPS_JSON'])
 assert set(HOSTS)>=set(IPS) and set(HOSTS)=={'NL','E1','E2','CN','HK'}
 LINKS=[('NL-E1','NL','E1'),('CN-HK','CN','HK'),('E1-E2','E1','E2'),('CN-E1','CN','E1'),('CN-NL','CN','NL'),('NL-HK','NL','HK')]
-SSH=['ssh']+(['-i',SSH_KEY] if SSH_KEY else [])+['-o','BatchMode=yes','-o','ConnectTimeout=10']+(['-o','IdentitiesOnly=yes'] if SSH_KEY else [])+['-o','LogLevel=ERROR']
+SSH=['ssh']+(['-i',SSH_KEY] if SSH_KEY else [])+['-o','BatchMode=yes','-o','ConnectTimeout=10']+(['-o','IdentitiesOnly=yes'] if SSH_KEY else [])+['-o','LogLevel=ERROR','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=3']
 def ssh(host,cmd,timeout=60,input_data=None):
     if host in HOSTS: host=HOSTS[host]
     r=subprocess.run(SSH+[SSH_USER+'@'+host,cmd],input=input_data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
@@ -30,17 +30,58 @@ def tail_log(label,name):
     r=ssh(label,'tail -c 1800 /tmp/tsubasa-perf/logs/'+name,timeout=10); return r.stdout.decode(errors='replace')
 def stop_serve(label,pid):
     cmd="kill -TERM %d 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 %d 2>/dev/null || exit 0; sleep .2; done; kill -KILL %d 2>/dev/null; exit 0"%(pid,pid,pid)
-    try: r=ssh(label,cmd,timeout=15); return r.returncode
-    except Exception: return -1
+    for attempt in range(3):
+        try:
+            r=ssh(label,cmd,timeout=15)
+            if r.returncode==0: return 0
+        except Exception:
+            pass
+        time.sleep(.5)
+    return -1
 def run_bench(client,server,impl,config,port,mode,extra,outdir,tag,log):
     args=['python3','perf_agent.py','bench','--impl',impl,'--config',config,'--server-ip',IPS[server],'--server-port',str(port),'--mode',mode]+extra
-    cmd='cd /tmp/tsubasa-perf && '+' '.join(args)
-    t0=time.time(); r=ssh(client,cmd,timeout=70); dur=round(time.time()-t0,2)
-    text=r.stdout.decode(errors='replace').strip(); data=None
+    # Run detached and retrieve a file: a management SSH session must not invalidate a measurement
+    # that is still running (or has already printed its JSON on the remote side).
+    import shlex
+    json_name='bench-'+tag+'.json'; err_name='bench-'+tag+'.err'
+    json_path='/tmp/tsubasa-perf/logs/'+json_name; err_path='/tmp/tsubasa-perf/logs/'+err_name
+    inner='cd /tmp/tsubasa-perf && exec '+' '.join(shlex.quote(x) for x in args)
+    cmd='rm -f '+shlex.quote(json_path)+' '+shlex.quote(err_path)+'; ( '+inner+' ) > '+shlex.quote(json_path)+' 2> '+shlex.quote(err_path)+' < /dev/null & echo $!'
+    t0=time.time(); data=None; text=''; errtext=''; rc=-999
+    try:
+        r=ssh(client,cmd,timeout=20)
+        start_err=r.stderr.decode(errors='replace')
+    except Exception as ex:
+        start_err=str(ex)
+    deadline=time.time()+80
+    transient=0
+    while time.time()<deadline:
+        time.sleep(.5)
+        try:
+            c=ssh(client,'test -s '+shlex.quote(json_path)+' && cat '+shlex.quote(json_path)+' || true',timeout=10)
+        except Exception:
+            transient+=1; continue
+        if c.returncode==0 and c.stdout.strip():
+            text=c.stdout.decode(errors='replace').strip()
+            try:
+                e=ssh(client,'cat '+shlex.quote(err_path)+' 2>/dev/null || true',timeout=10)
+                if e.returncode==0: errtext=e.stderr.decode(errors='replace')+e.stdout.decode(errors='replace')
+            except Exception: pass
+            rc=0; break
+        if c.returncode!=0:
+            transient+=1
+        if transient>=12 and time.time()-t0>15: break
+    dur=round(time.time()-t0,2)
     for line in reversed(text.splitlines()):
         try: data=json.loads(line); break
         except Exception: continue
-    rec={'link_client':client,'link_server':server,'ssh_seconds':dur,'stdout':text,'stderr':r.stderr.decode(errors='replace'),'rc':r.returncode}
+    if data is None:
+        try:
+            e=ssh(client,'cat '+shlex.quote(err_path)+' 2>/dev/null || true',timeout=10)
+            if e.returncode==0: errtext=e.stderr.decode(errors='replace')+e.stdout.decode(errors='replace')
+        except Exception: pass
+        rc=255
+    rec={'link_client':client,'link_server':server,'ssh_seconds':dur,'stdout':text,'stderr':(start_err+'\n'+errtext).strip(),'rc':rc}
     if data is not None: rec.update(data)
     fp=os.path.join(outdir,'raw',time.strftime('%Y%m%d-%H%M%S')+'-'+tag+'.json'); os.makedirs(os.path.dirname(fp),exist_ok=True); open(fp,'w',encoding='utf-8').write(json.dumps(rec,indent=2)+'\n')
     summary={k:rec.get(k) for k in ('impl','config','link_client','link_server','mode','payload','sent','received','loss_pct','goodput_mbps','actual_send_pps','actual_receive_pps','rtt_ms','client_cpu_seconds','ready_s','error')}

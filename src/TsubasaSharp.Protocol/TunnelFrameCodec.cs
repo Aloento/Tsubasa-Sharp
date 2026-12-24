@@ -27,11 +27,44 @@ public static class TunnelFrameCodec
         int need = DataHeaderSize + data.Length;
         int length = Math.Max(need, padTo);
         var body = new byte[length];
-        body[0] = (byte)TunnelFrameType.Data;
-        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(1), (ushort)data.Length);
-        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(3), seq);
-        data.CopyTo(body.AsSpan(DataHeaderSize));
+        WriteDataBody(body, data, seq);
         return JoinFields(body, fields, wantReport);
+    }
+
+    /// <summary>Writes one unpadded DATA frame into caller memory and returns its length.</summary>
+    public static int BuildDataInto(Span<byte> destination, ReadOnlySpan<byte> data, uint seq)
+    {
+        if (data.Length > ushort.MaxValue) throw new ArgumentException("DATA payload exceeds 65535 bytes", nameof(data));
+        int need = DataHeaderSize + data.Length;
+        if (destination.Length < need) throw new ArgumentException($"destination must hold at least {need} bytes", nameof(destination));
+        WriteDataBody(destination[..need], data, seq);
+        return need;
+    }
+
+    private static void WriteDataBody(Span<byte> body, ReadOnlySpan<byte> data, uint seq)
+    {
+        body[0] = (byte)TunnelFrameType.Data;
+        BinaryPrimitives.WriteUInt16BigEndian(body[1..], (ushort)data.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(body[3..], seq);
+        data.CopyTo(body[DataHeaderSize..]);
+    }
+
+    /// <summary>Writes one unpadded FRAG frame into caller memory and returns its length.</summary>
+    public static int BuildFragInto(Span<byte> destination, ushort messageId, uint seq, ushort offset, ushort total, ReadOnlySpan<byte> data)
+    {
+        if (data.Length > ushort.MaxValue) throw new ArgumentException("FRAG payload exceeds 65535 bytes", nameof(data));
+        if ((int)offset + data.Length > total) throw new ArgumentException("fragment extends past its total length", nameof(data));
+        int need = FragHeaderSize + data.Length;
+        if (destination.Length < need) throw new ArgumentException($"destination must hold at least {need} bytes", nameof(destination));
+        Span<byte> body = destination[..need];
+        body[0] = (byte)TunnelFrameType.Frag;
+        BinaryPrimitives.WriteUInt16BigEndian(body[1..], messageId);
+        BinaryPrimitives.WriteUInt32BigEndian(body[3..], seq);
+        BinaryPrimitives.WriteUInt16BigEndian(body[7..], offset);
+        BinaryPrimitives.WriteUInt16BigEndian(body[9..], total);
+        BinaryPrimitives.WriteUInt16BigEndian(body[11..], (ushort)data.Length);
+        data.CopyTo(body[FragHeaderSize..]);
+        return need;
     }
 
     public static byte[] BuildFrag(
@@ -188,6 +221,35 @@ public static class TunnelFrameCodec
             FieldsBytes = fields.ToArray(),
         };
         return FrameParseError.None;
+    }
+
+    /// <summary>
+    /// Zero-copy DATA view for the common unfragmented tunnel packet. Strips the
+    /// optional fields trailer and returns the unpadded payload span in place.
+    /// Returns false for any other type, invalid bounds, or malformed trailer.
+    /// </summary>
+    public static bool TryParseDataView(ReadOnlySpan<byte> plaintext, out uint sequence, out ReadOnlySpan<byte> payload)
+    {
+        sequence = 0;
+        payload = default;
+        if (plaintext.IsEmpty) return false;
+        byte first = plaintext[0];
+        int bodyLength = plaintext.Length;
+        if ((first & FlagFields) != 0)
+        {
+            if (plaintext.Length < 3) return false;
+            int fieldLength = BinaryPrimitives.ReadUInt16BigEndian(plaintext[^2..]);
+            if (fieldLength > plaintext.Length - 3) return false;
+            bodyLength = plaintext.Length - 2 - fieldLength;
+            if (bodyLength == 0) return false;
+        }
+        if ((first & TypeBits) != (byte)TunnelFrameType.Data || bodyLength < DataHeaderSize) return false;
+        ReadOnlySpan<byte> body = plaintext[..bodyLength];
+        int dataLength = BinaryPrimitives.ReadUInt16BigEndian(body[1..3]);
+        if (DataHeaderSize + dataLength > bodyLength) return false;
+        sequence = BinaryPrimitives.ReadUInt32BigEndian(body[3..7]);
+        payload = body.Slice(DataHeaderSize, dataLength);
+        return true;
     }
 
     public static FrameParseError TryParseFrame(ReadOnlySpan<byte> body, bool wantsReport, out TunnelFrame? frame)

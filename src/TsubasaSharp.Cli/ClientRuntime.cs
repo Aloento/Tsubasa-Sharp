@@ -57,6 +57,7 @@ internal static class ClientRuntime
                     tasks.Add(peer.Completion);
                 }
 
+                if (peer.TrySendFast(buffer.AsSpan(0, received.ReceivedBytes))) continue;
                 byte[] datagram = buffer.AsSpan(0, received.ReceivedBytes).ToArray();
                 bool accepted;
                 try
@@ -138,6 +139,9 @@ internal sealed class TunnelPeer
     private readonly TunnelDatagramReceiver _receiver;
     private readonly object _deliveryGate = new();
     private readonly TimeSpan _reorderTick;
+    private readonly TunnelMessageSink _deliverToApp;
+    private readonly bool _fastReceive;
+    private TunnelDatagramSender? _directSender;
 
     public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
     {
@@ -156,13 +160,42 @@ internal sealed class TunnelPeer
             : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
         _wire = UdpSupport.Connect(serverEndpoint);
         _outbound = new TunnelOutboundQueue(512);
+        _deliverToApp = DeliverToApp;
+        _fastReceive = obfs is null && !harq && reorder is null && fecRepairs == 0;
     }
+
+    private void DeliverToApp(ReadOnlySpan<byte> payload) => _appSocket.SendTo(payload, _appPeer);
+
+    private void SendWireFast(ReadOnlySpan<byte> wire) => _wire.Send(wire, SocketFlags.None);
 
     public Task Completion { get; private set; } = Task.CompletedTask;
 
     public void Start(CancellationToken ct) => Completion = RunAsync(ct);
 
     public ValueTask<bool> EnqueueAsync(byte[] datagram, CancellationToken ct) => _outbound.WriteAsync(datagram, ct);
+
+    /// <summary>
+    /// Basic mode (no FEC/HARQ/reorder/obfs) sends an application datagram straight
+    /// from the receive loop after the session is established. The view points into
+    /// the caller's reusable socket buffer, so neither a copy nor a channel wake-up is
+    /// needed. If anything is still queued from the handshake or the peer is not ready,
+    /// fall back to the bounded queue so ordering and errors retain their old path.
+    /// </summary>
+    public bool TrySendFast(ReadOnlySpan<byte> datagram)
+    {
+        TunnelDatagramSender? sender = Volatile.Read(ref _directSender);
+        if (sender is null || _outbound.Reader.Count != 0) return false;
+        try
+        {
+            sender.Send(datagram);
+            return true;
+        }
+        catch (SocketException)
+        {
+            // Let the queued send path own the failure and complete this peer.
+            return false;
+        }
+    }
 
     private async Task RunAsync(CancellationToken ct)
     {
@@ -172,7 +205,14 @@ internal sealed class TunnelPeer
             session = await EstablishAsync(ct).ConfigureAwait(false);
             CliLog.Info("client", $"established {_appPeer} -> {_serverEndpoint} sid={session.SessionId:x8} version={session.Version} caps=0x{session.NegotiatedCapabilities:x}");
             using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var datagramSender = new TunnelDatagramSender(session, wire => _wire.Send(_obfs is null ? wire : _obfs.Wrap(wire), SocketFlags.None), _fecRepairs, _fecGeneration, _harq);
+            var datagramSender = new TunnelDatagramSender(
+                session,
+                wire => _wire.Send(_obfs is null ? wire : _obfs.Wrap(wire), SocketFlags.None),
+                _fecRepairs,
+                _fecGeneration,
+                _harq,
+                _obfs is null ? SendWireFast : null);
+            if (_fastReceive) Volatile.Write(ref _directSender, datagramSender);
             Task sender = SendLoopAsync(datagramSender, pair.Token);
             Task flusher = datagramSender.FlushLoopAsync(pair.Token);
             Task receiver = ReceiveLoopAsync(session, datagramSender, pair.Token);
@@ -185,6 +225,7 @@ internal sealed class TunnelPeer
             }
             finally
             {
+                Volatile.Write(ref _directSender, null);
                 pair.Cancel();
                 try { await Task.WhenAll(sender, flusher, receiver, nacks, releases).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -297,6 +338,11 @@ internal sealed class TunnelPeer
             {
                 if (!_obfs.TryUnwrap(wirePayload, out byte[] unwrapped)) continue;
                 wirePayload = unwrapped;
+            }
+            if (_fastReceive)
+            {
+                _receiver.AcceptFast(session, wirePayload, _deliverToApp);
+                continue;
             }
             IReadOnlyList<NackEntry> nacks;
             lock (_deliveryGate)
