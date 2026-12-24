@@ -1,0 +1,199 @@
+{
+  "kind": "m4-obfs-upstream-interop",
+  "pass": true,
+  "checks": 34,
+  "passed": 34,
+  "results": [
+    {
+      "name": "A-ourclient-tls-upstreamserver-none-ready-log",
+      "pass": true,
+      "detail": "expected obfs=TlsRecord in our ready log"
+    },
+    {
+      "name": "A-ourclient-tls-upstreamserver-none-echo-1",
+      "pass": true,
+      "detail": "size=1 exact-once"
+    },
+    {
+      "name": "A-ourclient-tls-upstreamserver-none-echo-64",
+      "pass": true,
+      "detail": "size=64 exact-once"
+    },
+    {
+      "name": "A-ourclient-tls-upstreamserver-none-echo-1100",
+      "pass": true,
+      "detail": "size=1100 exact-once"
+    },
+    {
+      "name": "A-ourclient-tls-upstreamserver-none-echo-1300",
+      "pass": true,
+      "detail": "size=1300 exact-once"
+    },
+    {
+      "name": "A-ourclient-tls-upstreamserver-none-echo-3000",
+      "pass": true,
+      "detail": "size=3000 exact-once"
+    },
+    {
+      "name": "A-ourclient-tls-upstreamserver-none-echo-9000",
+      "pass": true,
+      "detail": "size=9000 exact-once"
+    },
+    {
+      "name": "B-ourclient-random-upstreamserver-tls-ready-log",
+      "pass": true,
+      "detail": "expected obfs=Random in our ready log"
+    },
+    {
+      "name": "B-ourclient-random-upstreamserver-tls-echo-1",
+      "pass": true,
+      "detail": "size=1 exact-once"
+    },
+    {
+      "name": "B-ourclient-random-upstreamserver-tls-echo-64",
+      "pass": true,
+      "detail": "size=64 exact-once"
+    },
+    {
+      "name": "B-ourclient-random-upstreamserver-tls-echo-1100",
+      "pass": true,
+      "detail": "size=1100 exact-once"
+    },
+    {
+      "name": "B-ourclient-random-upstreamserver-tls-echo-1300",
+      "pass": true,
+      "detail": "size=1300 exact-once"
+    },
+    {
+      "name": "B-ourclient-random-upstreamserver-tls-echo-3000",
+      "pass": true,
+      "detail": "size=3000 exact-once"
+    },
+    {
+      "name": "B-ourclient-random-upstreamserver-tls-echo-9000",
+      "pass": true,
+      "detail": "size=9000 exact-once"
+    },
+    {
+      "name": "C-upstreamclient-tls-ourserver-random-ready-log",
+      "pass": true,
+      "detail": "expected obfs=Random in our ready log"
+    },
+    {
+      "name": "C-upstreamclient-tls-ourserver-random-echo-1",
+      "pass": true,
+      "detail": "size=1 exact-once"
+    },
+    {
+      "name": "C-upstreamclient-tls-ourserver-random-echo-64",
+      "pass": true,
+      "detail": "size=64 exact-once"
+    },
+    {
+      "name": "C-upstreamclient-tls-ourserver-random-echo-1100",
+      "pass": true,
+      "detail": "size=1100 exact-once"
+    },
+    {
+      "name": "C-upstreamclient-tls-ourserver-random-echo-1300",
+      "pass": true,
+      "detail": "size=1300 exact-once"
+    },
+    {
+      "name": "C-upstreamclient-tls-ourserver-random-echo-3000",
+      "pass": true,
+      "detail": "size=3000 exact-once"
+    },
+    {
+      "name": "C-upstreamclient-tls-ourserver-random-echo-9000",
+      "pass": true,
+      "detail": "size=9000 exact-once"
+    },
+    {
+      "name": "D-upstreamclient-none-ourserver-tls-ready-log",
+      "pass": true,
+      "detail": "expected obfs=TlsRecord in our ready log"
+    },
+    {
+      "name": "D-upstreamclient-none-ourserver-tls-echo-1",
+      "pass": true,
+      "detail": "size=1 exact-once"
+    },
+    {
+      "name": "D-upstreamclient-none-ourserver-tls-echo-64",
+      "pass": true,
+      "detail": "size=64 exact-once"
+    },
+    {
+      "name": "D-upstreamclient-none-ourserver-tls-echo-1100",
+      "pass": true,
+      "detail": "size=1100 exact-once"
+    },
+    {
+      "name": "D-upstreamclient-none-ourserver-tls-echo-1300",
+      "pass": true,
+      "detail": "size=1300 exact-once"
+    },
+    {
+      "name": "D-upstreamclient-none-ourserver-tls-echo-3000",
+      "pass": true,
+      "detail": "size=3000 exact-once"
+    },
+    {
+      "name": "D-upstreamclient-none-ourserver-tls-echo-9000",
+      "pass": true,
+      "detail": "size=9000 exact-once"
+    },
+    {
+      "name": "N1-plain-ourclient-obfuscated-upstreamserver-ready-log",
+      "pass": true,
+      "detail": "expected obfs=off in our ready log"
+    },
+    {
+      "name": "N1-plain-ourclient-obfuscated-upstreamserver-no-echo",
+      "pass": true,
+      "detail": "size=64 timeout after 2.0s"
+    },
+    {
+      "name": "N1-plain-ourclient-obfuscated-upstreamserver-processes-alive",
+      "pass": true,
+      "detail": "both processes still alive after negative probe"
+    },
+    {
+      "name": "N2-plain-upstreamclient-obfuscated-ourserver-ready-log",
+      "pass": true,
+      "detail": "expected obfs=Random in our ready log"
+    },
+    {
+      "name": "N2-plain-upstreamclient-obfuscated-ourserver-no-echo",
+      "pass": true,
+      "detail": "size=64 timeout after 2.0s"
+    },
+    {
+      "name": "N2-plain-upstreamclient-obfuscated-ourserver-processes-alive",
+      "pass": true,
+      "detail": "both processes still alive after negative probe"
+    }
+  ],
+  "sizes": [
+    1,
+    64,
+    1100,
+    1300,
+    3000,
+    9000
+  ],
+  "edition": "M4 obfs first slice only; not look/QUIC, not padding, not full M4, not G6/G7/G11",
+  "environment": {
+    "os": "Windows-10-10.0.19045-SP0",
+    "python": "3.14.7",
+    "dotnet": "%USERPROFILE%/.dotnet/dotnet.exe",
+    "commit": "c47c1b5",
+    "cli_dll": "<repo>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+    "cli_sha256": "5d3d1d0377f77feab879ffdca5048c61385aadc462362adb4139c73ecd3a8a18",
+    "upstream_server_sha256": "9e619e58ab76f054074f8fcb6f16e4e092a0f7540a70b3cecabaa5844f8686ea",
+    "upstream_client_sha256": "4f81ed49599d500dcda11614038839517cfb4983bfa40332d3a9ae473980d529"
+  },
+  "log_dir": "<repo>\\docs\\dev\\evidence\\m4-obfs-interop-logs",
+  "note": "Loopback only. Positive scenarios mix random/none and TLS prefixes in both directions; negative scenarios assert plain peers get no echo through obfs-only peers."
+}

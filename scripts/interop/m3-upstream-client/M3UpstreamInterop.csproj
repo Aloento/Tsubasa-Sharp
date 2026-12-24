@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/TsubasaSharp.UpstreamStreams/TsubasaSharp.UpstreamStreams.csproj" />
+    <ProjectReference Include="../../../src/TsubasaSharp.Protocol/TsubasaSharp.Protocol.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>TsubasaSharp.Cli</AssemblyName>
+    <RootNamespace>TsubasaSharp.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TsubasaSharp.Protocol\TsubasaSharp.Protocol.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Crypto\TsubasaSharp.Crypto.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Streams\TsubasaSharp.Streams.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Socks5\TsubasaSharp.Socks5.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Obfs\TsubasaSharp.Obfs.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TsubasaSharp.Protocol.Tests" />
+  </ItemGroup>
+</Project>

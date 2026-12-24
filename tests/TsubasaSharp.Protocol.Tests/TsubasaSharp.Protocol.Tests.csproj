@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/TsubasaSharp.Protocol/TsubasaSharp.Protocol.csproj" />
+    <ProjectReference Include="../../src/TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj" />
+    <ProjectReference Include="../../src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" />
+    <Content Include="Vectors/**/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../TsubasaSharp.Crypto.Tests/Vectors/session-key-schedule.json" Link="Vectors/session-key-schedule.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

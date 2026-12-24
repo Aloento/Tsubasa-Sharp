@@ -1,0 +1,15 @@
+utc=2026-12-24T18:40:49Z
+TEMP_DIR_ABSENT
+== tsubasa-m5 tmp matches ==
+== tagged iptables ==
+== all iptables OUTPUT ==
+-P OUTPUT ACCEPT
+-A OUTPUT -d 169.254.0.0/16 -j InstanceServices
+== nft tables ==
+table ip6 filter
+table inet f2b-table
+table ip filter
+table inet cloudflare-warp
+== tagged nft ==
+== related processes ==
+== END ==

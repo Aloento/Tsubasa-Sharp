@@ -1,0 +1,327 @@
+using System.Buffers.Binary;
+
+namespace TsubasaSharp.Protocol;
+
+/// <summary>Builds and parses the encrypted tunnel plaintext: frame, zero padding, optional fields trailer.</summary>
+public static class TunnelFrameCodec
+{
+    public const byte FlagFields = 0x80;
+    public const byte FlagWant = 0x40;
+    public const byte TypeBits = 0x3F;
+    public const int DataHeaderSize = 7;
+    public const int FragHeaderSize = 13;
+    public const int FecDataHeaderSize = 7;
+    public const int FecRepairHeaderSize = 13;
+    public const int NackHeaderSize = 2;
+    public const int NackEntrySize = 7;
+    public const int MaxNackEntries = byte.MaxValue;
+
+    public static byte[] BuildData(
+        ReadOnlySpan<byte> data,
+        uint seq,
+        int padTo = 0,
+        ReadOnlySpan<byte> fields = default,
+        bool wantReport = false)
+    {
+        if (data.Length > ushort.MaxValue) throw new ArgumentException("DATA payload exceeds 65535 bytes", nameof(data));
+        int need = DataHeaderSize + data.Length;
+        int length = Math.Max(need, padTo);
+        var body = new byte[length];
+        body[0] = (byte)TunnelFrameType.Data;
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(1), (ushort)data.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(3), seq);
+        data.CopyTo(body.AsSpan(DataHeaderSize));
+        return JoinFields(body, fields, wantReport);
+    }
+
+    public static byte[] BuildFrag(
+        ushort messageId,
+        uint seq,
+        ushort offset,
+        ushort total,
+        ReadOnlySpan<byte> data,
+        int padTo = 0,
+        ReadOnlySpan<byte> fields = default,
+        bool wantReport = false)
+    {
+        if (data.Length > ushort.MaxValue) throw new ArgumentException("FRAG payload exceeds 65535 bytes", nameof(data));
+        if ((int)offset + data.Length > total) throw new ArgumentException("fragment extends past its total length", nameof(data));
+        int need = FragHeaderSize + data.Length;
+        int length = Math.Max(need, padTo);
+        var body = new byte[length];
+        body[0] = (byte)TunnelFrameType.Frag;
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(1), messageId);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(3), seq);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(7), offset);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(9), total);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(11), (ushort)data.Length);
+        data.CopyTo(body.AsSpan(FragHeaderSize));
+        return JoinFields(body, fields, wantReport);
+    }
+
+    /// <summary>Wraps an already-sized inner frame as a FECDATA source frame without adding padding.</summary>
+    public static byte[] BuildFecData(
+        uint gen,
+        ushort idx,
+        ReadOnlySpan<byte> inner,
+        ReadOnlySpan<byte> fields = default,
+        bool wantReport = false)
+    {
+        var body = new byte[FecDataHeaderSize + inner.Length];
+        body[0] = (byte)TunnelFrameType.FecData;
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(1), gen);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(5), idx);
+        inner.CopyTo(body.AsSpan(FecDataHeaderSize));
+        return JoinFields(body, fields, wantReport);
+    }
+
+    /// <summary>Builds a FECREPAIR frame, zero-padding to at least padTo bytes.</summary>
+    public static byte[] BuildFecRepair(
+        uint gen,
+        ushort k,
+        ushort e,
+        uint seed,
+        ReadOnlySpan<byte> coded,
+        int padTo = 0,
+        ReadOnlySpan<byte> fields = default,
+        bool wantReport = false)
+    {
+        int need = FecRepairHeaderSize + coded.Length;
+        int length = Math.Max(need, padTo);
+        var body = new byte[length];
+        body[0] = (byte)TunnelFrameType.FecRepair;
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(1), gen);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(5), k);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(7), e);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(9), seed);
+        coded.CopyTo(body.AsSpan(FecRepairHeaderSize));
+        return JoinFields(body, fields, wantReport);
+    }
+
+    /// <summary>Builds a NACK frame with at most 255 generations, zero-padding to at least padTo bytes.</summary>
+    public static byte[] BuildNack(
+        ReadOnlySpan<NackEntry> entries,
+        int padTo = 0,
+        ReadOnlySpan<byte> fields = default,
+        bool wantReport = false)
+    {
+        if (entries.Length > MaxNackEntries) throw new ArgumentException("NACK carries at most 255 entries", nameof(entries));
+        int need = NackHeaderSize + NackEntrySize * entries.Length;
+        int length = Math.Max(need, padTo);
+        var body = new byte[length];
+        body[0] = (byte)TunnelFrameType.Nack;
+        body[1] = (byte)entries.Length;
+        int offset = NackHeaderSize;
+        foreach (var entry in entries)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(offset), entry.Gen);
+            BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(offset + 4), entry.Have);
+            body[offset + 6] = entry.Try;
+            offset += NackEntrySize;
+        }
+        return JoinFields(body, fields, wantReport);
+    }
+
+    public static byte[] BuildKeepalive(int padTo = 0, ReadOnlySpan<byte> fields = default, bool wantReport = false)
+    {
+        var body = new byte[Math.Max(1, padTo)];
+        body[0] = (byte)TunnelFrameType.Keepalive;
+        return JoinFields(body, fields, wantReport);
+    }
+
+    public static byte[] BuildKeepMoved(uint sessionId, ReadOnlySpan<byte> fields = default, bool wantReport = false)
+    {
+        var body = new byte[6];
+        body[0] = (byte)TunnelFrameType.Keepalive;
+        body[1] = 1;
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(2), sessionId);
+        return JoinFields(body, fields, wantReport);
+    }
+
+    public static byte[] BuildNone(int padTo = 0, ReadOnlySpan<byte> fields = default, bool wantReport = false)
+    {
+        var body = new byte[Math.Max(1, padTo)];
+        body[0] = (byte)TunnelFrameType.None;
+        return JoinFields(body, fields, wantReport);
+    }
+
+    /// <summary>Appends fields behind a framed/padded body, setting bit7 for fields and optionally bit6 (want report).</summary>
+    public static byte[] JoinFields(ReadOnlySpan<byte> body, ReadOnlySpan<byte> fields, bool wantReport = false)
+    {
+        if (body.Length == 0) throw new ArgumentException("a tunnel body must contain at least the type byte", nameof(body));
+        if (fields.Length > ushort.MaxValue) throw new ArgumentException("fields trailer exceeds 65535 bytes", nameof(fields));
+        int extra = fields.Length == 0 ? 0 : fields.Length + 2;
+        var output = new byte[body.Length + extra];
+        body.CopyTo(output);
+        byte flags = (byte)(wantReport ? FlagWant : 0);
+        if (fields.Length != 0)
+        {
+            flags |= FlagFields;
+            fields.CopyTo(output.AsSpan(body.Length));
+            BinaryPrimitives.WriteUInt16BigEndian(output.AsSpan(body.Length + fields.Length), (ushort)fields.Length);
+        }
+        output[0] = (byte)((output[0] & TypeBits) | flags);
+        return output;
+    }
+
+    public static FrameParseError TrySplitPlaintext(ReadOnlySpan<byte> plaintext, out PlaintextSplit? split)
+    {
+        split = null;
+        if (plaintext.Length == 0) return FrameParseError.Empty;
+        byte first = plaintext[0];
+        ReadOnlySpan<byte> body = plaintext;
+        ReadOnlySpan<byte> fields = ReadOnlySpan<byte>.Empty;
+        if ((first & FlagFields) != 0)
+        {
+            if (plaintext.Length < 3) return FrameParseError.FieldsOutOfBounds;
+            int fieldLength = BinaryPrimitives.ReadUInt16BigEndian(plaintext[^2..]);
+            if (fieldLength > plaintext.Length - 3) return FrameParseError.FieldsOutOfBounds;
+            fields = plaintext.Slice(plaintext.Length - 2 - fieldLength, fieldLength);
+            body = plaintext[..(plaintext.Length - 2 - fieldLength)];
+        }
+        var frameBytes = body.ToArray();
+        frameBytes[0] = (byte)(first & TypeBits);
+        split = new PlaintextSplit
+        {
+            FirstByte = first,
+            FrameBytes = frameBytes,
+            FieldsBytes = fields.ToArray(),
+        };
+        return FrameParseError.None;
+    }
+
+    public static FrameParseError TryParseFrame(ReadOnlySpan<byte> body, bool wantsReport, out TunnelFrame? frame)
+    {
+        frame = null;
+        if (body.Length == 0) return FrameParseError.Empty;
+        byte type = (byte)(body[0] & TypeBits);
+        switch ((TunnelFrameType)type)
+        {
+            case TunnelFrameType.None:
+                frame = new TunnelFrame { Type = type, IsKnownType = true, WantsReport = wantsReport };
+                return FrameParseError.None;
+            case TunnelFrameType.Data:
+            {
+                if (body.Length < DataHeaderSize) return FrameParseError.TooShort;
+                int n = BinaryPrimitives.ReadUInt16BigEndian(body[1..3]);
+                if (DataHeaderSize + n > body.Length) return FrameParseError.Bounds;
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    Seq = BinaryPrimitives.ReadUInt32BigEndian(body[3..7]),
+                    Data = body.Slice(DataHeaderSize, n).ToArray(),
+                };
+                return FrameParseError.None;
+            }
+            case TunnelFrameType.Frag:
+            {
+                if (body.Length < FragHeaderSize) return FrameParseError.TooShort;
+                ushort msgId = BinaryPrimitives.ReadUInt16BigEndian(body[1..3]);
+                uint seq = BinaryPrimitives.ReadUInt32BigEndian(body[3..7]);
+                ushort offset = BinaryPrimitives.ReadUInt16BigEndian(body[7..9]);
+                ushort total = BinaryPrimitives.ReadUInt16BigEndian(body[9..11]);
+                int n = BinaryPrimitives.ReadUInt16BigEndian(body[11..13]);
+                if (FragHeaderSize + n > body.Length || (int)offset + n > total) return FrameParseError.Bounds;
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    MessageId = msgId,
+                    Seq = seq,
+                    Offset = offset,
+                    Total = total,
+                    Data = body.Slice(FragHeaderSize, n).ToArray(),
+                };
+                return FrameParseError.None;
+            }
+            case TunnelFrameType.FecData:
+            {
+                if (body.Length < FecDataHeaderSize) return FrameParseError.TooShort;
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    FecGen = BinaryPrimitives.ReadUInt32BigEndian(body[1..5]),
+                    FecIdx = BinaryPrimitives.ReadUInt16BigEndian(body[5..7]),
+                    // Upstream preserves the complete inner frame, including its own zero padding.
+                    Data = body[FecDataHeaderSize..].ToArray(),
+                };
+                return FrameParseError.None;
+            }
+            case TunnelFrameType.FecRepair:
+            {
+                if (body.Length < FecRepairHeaderSize) return FrameParseError.TooShort;
+                int e = BinaryPrimitives.ReadUInt16BigEndian(body[7..9]);
+                if (FecRepairHeaderSize + e > body.Length) return FrameParseError.Bounds;
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    FecGen = BinaryPrimitives.ReadUInt32BigEndian(body[1..5]),
+                    FecK = BinaryPrimitives.ReadUInt16BigEndian(body[5..7]),
+                    FecE = (ushort)e,
+                    FecSeed = BinaryPrimitives.ReadUInt32BigEndian(body[9..13]),
+                    Data = body.Slice(FecRepairHeaderSize, e).ToArray(),
+                };
+                return FrameParseError.None;
+            }
+            case TunnelFrameType.Nack:
+            {
+                if (body.Length < NackHeaderSize) return FrameParseError.TooShort;
+                int count = body[1];
+                if (NackHeaderSize + NackEntrySize * count > body.Length) return FrameParseError.Bounds;
+                var nacks = new NackEntry[count];
+                for (int i = 0; i < count; i++)
+                {
+                    int offset = NackHeaderSize + NackEntrySize * i;
+                    nacks[i] = new NackEntry(
+                        BinaryPrimitives.ReadUInt32BigEndian(body[offset..(offset + 4)]),
+                        BinaryPrimitives.ReadUInt16BigEndian(body[(offset + 4)..(offset + 6)]),
+                        body[offset + 6]);
+                }
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    Nacks = nacks,
+                };
+                return FrameParseError.None;
+            }
+            case TunnelFrameType.Keepalive:
+            {
+                bool moved = body.Length >= 6 && body[1] == 1;
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    IsKeepMoved = moved,
+                    KeepaliveSessionId = moved ? BinaryPrimitives.ReadUInt32BigEndian(body[2..6]) : 0,
+                };
+                return FrameParseError.None;
+            }
+            default:
+            {
+                var copy = body.ToArray();
+                copy[0] = (byte)(copy[0] & TypeBits);
+                frame = new TunnelFrame { Type = type, IsKnownType = false, WantsReport = wantsReport, Body = copy };
+                return FrameParseError.None;
+            }
+        }
+    }
+
+    /// <summary>Splits fields first (unknown frame types still preserve the fields) and then parses the frame. Never throws.</summary>
+    public static ParsedPlaintext ParsePlaintext(ReadOnlySpan<byte> plaintext)
+    {
+        var splitError = TrySplitPlaintext(plaintext, out var split);
+        if (splitError != FrameParseError.None) return new ParsedPlaintext { Error = splitError };
+        var frameError = TryParseFrame(split!.FrameBytes, split.WantsReport, out var frame);
+        return new ParsedPlaintext { Error = frameError, Split = split, Frame = frame };
+    }
+}

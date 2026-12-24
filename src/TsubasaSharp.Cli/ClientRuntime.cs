@@ -1,0 +1,380 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading.Channels;
+using TsubasaSharp.Obfs;
+using TsubasaSharp.Protocol;
+
+namespace TsubasaSharp.Cli;
+
+internal static class ClientRuntime
+{
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    {
+        using var app = UdpAppSocket.Bind(listen);
+        using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var peers = new Dictionary<string, TunnelPeer>(StringComparer.Ordinal);
+        var tasks = new List<Task>();
+        var buffer = new byte[65535];
+        string fec = fecRepairs > 0 ? $"gen={fecGeneration},repairs={fecRepairs}" : "off";
+        if (harq) fec += " harq=on";
+        string reorderText = reorder is null ? "off" : reorder.Describe();
+        CliLog.Info("client", $"ready listen={app.LocalEndPoint} server={server} capabilities=0x0 fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                SocketReceiveFromResult received;
+                try
+                {
+                    received = await app.ReceiveFromAsync(buffer, app.CreateAnyEndPoint(), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+                {
+                    // WSAECONNRESET can be a stale ICMP port-unreachable indication on
+                    // Windows UDP sockets; keep the listener and peers alive.
+                    CliLog.Info("client", "ignored UDP connection-reset indication");
+                    continue;
+                }
+
+                var remote = (IPEndPoint)received.RemoteEndPoint;
+                string key = remote.ToString();
+                if (!peers.TryGetValue(key, out var peer) || peer.Completion.IsCompleted)
+                {
+                    if (peer != null) peers.Remove(key);
+                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder);
+                    peers[key] = peer;
+                    peer.Start(link.Token);
+                    tasks.Add(peer.Completion);
+                }
+
+                byte[] datagram = buffer.AsSpan(0, received.ReceivedBytes).ToArray();
+                bool accepted;
+                try
+                {
+                    accepted = await peer.EnqueueAsync(datagram, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                if (!accepted) CliLog.Error("client", $"dropped datagram for {remote}: tunnel is closed");
+            }
+        }
+        finally
+        {
+            link.Cancel();
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { /* peers already log their own errors */ }
+            peers.Clear();
+            CliLog.Info("client", "stopped");
+        }
+        return 0;
+    }
+}
+
+/// <summary>
+/// Bounded per-peer queue that applies backpressure instead of silently evicting queued
+/// application datagrams. With DropOldest, a full queue returned true from TryWrite while
+/// discarding the oldest datagram, hiding loss inside the client.
+/// </summary>
+internal sealed class TunnelOutboundQueue
+{
+    private readonly Channel<byte[]> _channel;
+    private long _backpressureWaits;
+
+    public TunnelOutboundQueue(int capacity)
+    {
+        if (capacity <= 0) throw new ArgumentOutOfRangeException(nameof(capacity));
+        _channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
+    }
+
+    public ChannelReader<byte[]> Reader => _channel.Reader;
+    public long BackpressureWaits => Interlocked.Read(ref _backpressureWaits);
+    public void Complete() => _channel.Writer.TryComplete();
+
+    public async ValueTask<bool> WriteAsync(byte[] datagram, CancellationToken ct)
+    {
+        if (_channel.Writer.TryWrite(datagram)) return true;
+        Interlocked.Increment(ref _backpressureWaits);
+        try
+        {
+            await _channel.Writer.WriteAsync(datagram, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (ChannelClosedException)
+        {
+            return false;
+        }
+    }
+}
+
+internal sealed class TunnelPeer
+{
+    private readonly IPEndPoint _serverEndpoint;
+    private readonly IPEndPoint _appPeer;
+    private readonly UdpAppSocket _appSocket;
+    private readonly byte[] _psk;
+    private readonly int _fecRepairs;
+    private readonly int _fecGeneration;
+    private readonly bool _harq;
+    private readonly ObfsCodec? _obfs;
+    private readonly byte[] _fields;
+    private readonly Socket _wire;
+    private readonly TunnelOutboundQueue _outbound;
+    private readonly TunnelDatagramReceiver _receiver;
+    private readonly object _deliveryGate = new();
+    private readonly TimeSpan _reorderTick;
+
+    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    {
+        _serverEndpoint = serverEndpoint;
+        _appPeer = appPeer;
+        _appSocket = appSocket;
+        _psk = psk;
+        _fecRepairs = fecRepairs;
+        _fecGeneration = fecGeneration;
+        _harq = harq;
+        _obfs = obfs;
+        _fields = harq ? FecFieldConfig.Build(fecRepairs, harq: true, keep: true) : Array.Empty<byte>();
+        _receiver = new TunnelDatagramReceiver(harq, null, _fields, reorder);
+        _reorderTick = reorder is null
+            ? TimeSpan.FromMilliseconds(5)
+            : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
+        _wire = UdpSupport.Connect(serverEndpoint);
+        _outbound = new TunnelOutboundQueue(512);
+    }
+
+    public Task Completion { get; private set; } = Task.CompletedTask;
+
+    public void Start(CancellationToken ct) => Completion = RunAsync(ct);
+
+    public ValueTask<bool> EnqueueAsync(byte[] datagram, CancellationToken ct) => _outbound.WriteAsync(datagram, ct);
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        Session? session = null;
+        try
+        {
+            session = await EstablishAsync(ct).ConfigureAwait(false);
+            CliLog.Info("client", $"established {_appPeer} -> {_serverEndpoint} sid={session.SessionId:x8} version={session.Version} caps=0x{session.NegotiatedCapabilities:x}");
+            using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var datagramSender = new TunnelDatagramSender(session, wire => _wire.Send(_obfs is null ? wire : _obfs.Wrap(wire), SocketFlags.None), _fecRepairs, _fecGeneration, _harq);
+            Task sender = SendLoopAsync(datagramSender, pair.Token);
+            Task flusher = datagramSender.FlushLoopAsync(pair.Token);
+            Task receiver = ReceiveLoopAsync(session, datagramSender, pair.Token);
+            Task nacks = NackLoopAsync(datagramSender, pair.Token);
+            Task releases = ReleaseLoopAsync(pair.Token);
+            try
+            {
+                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases).ConfigureAwait(false);
+                await first.ConfigureAwait(false);
+            }
+            finally
+            {
+                pair.Cancel();
+                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                catch { /* the first completed task carried the real error */ }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            CliLog.Error("client", $"peer {_appPeer}: {ex.Message}");
+        }
+        finally
+        {
+            _outbound.Complete();
+            session?.Dispose();
+            _wire.Dispose();
+        }
+    }
+
+    private async Task<Session> EstablishAsync(CancellationToken ct)
+    {
+        var receiveBuffer = new byte[65535];
+        int intervalMs = 250;
+        int attempt = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            attempt++;
+            // Every retry uses a new initiator so ephC/nonce/timestamp and padding length are fresh.
+            var initiator = new HandshakeInitiator(_psk, capabilities: 0);
+            byte[] init = initiator.CreateInit();
+            try
+            {
+                _wire.Send(_obfs is null ? init : _obfs.Wrap(init), SocketFlags.None);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                // Connected UDP can surface an ICMP reset on send; treat it like a lost attempt.
+            }
+
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(intervalMs);
+            try
+            {
+                while (true)
+                {
+                    int n = await _wire.ReceiveAsync(receiveBuffer.AsMemory(), SocketFlags.None, attemptCts.Token).ConfigureAwait(false);
+                    ReadOnlySpan<byte> response = receiveBuffer.AsSpan(0, n);
+                    if (_obfs is not null)
+                    {
+                        if (!_obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
+                        response = unwrapped;
+                    }
+                    HandshakeInitiatorResult result = initiator.Finish(response);
+                    if (result.Succeeded && result.Session != null) return result.Session;
+                    if (result.IsRefusal)
+                    {
+                        throw new InvalidOperationException(
+                            $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, " +
+                            $"local {result.LocalMinVersion}..{result.LocalMaxVersion}");
+                    }
+                    // Wrong password, tamper, malformed, stale, or wrong-handshake replies are ignored until timeout.
+                }
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+            }
+            catch (SocketException ex) when (!ct.IsCancellationRequested && ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                try { await Task.Delay(intervalMs, attemptCts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            }
+            catch (SocketException) when (!ct.IsCancellationRequested && attemptCts.IsCancellationRequested)
+            {
+            }
+
+            CliLog.Info("client", $"handshake attempt {attempt} to {_serverEndpoint} for {_appPeer}: no usable response within {intervalMs} ms; retrying with a fresh init");
+            intervalMs = Math.Min(intervalMs * 2, 5000);
+        }
+    }
+
+    private async Task SendLoopAsync(TunnelDatagramSender sender, CancellationToken ct)
+    {
+        await foreach (byte[] datagram in _outbound.Reader.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            sender.Send(datagram);
+        }
+    }
+
+    private async Task ReceiveLoopAsync(Session session, TunnelDatagramSender sender, CancellationToken ct)
+    {
+        var buffer = new byte[65535];
+        long recovered = _receiver.RecoveredSymbols;
+        while (true)
+        {
+            int n;
+            try
+            {
+                n = await _wire.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct).ConfigureAwait(false);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                CliLog.Info("client", "ignored UDP connection-reset indication on tunnel socket");
+                continue;
+            }
+            ReadOnlySpan<byte> wirePayload = buffer.AsSpan(0, n);
+            if (_obfs is not null)
+            {
+                if (!_obfs.TryUnwrap(wirePayload, out byte[] unwrapped)) continue;
+                wirePayload = unwrapped;
+            }
+            IReadOnlyList<NackEntry> nacks;
+            lock (_deliveryGate)
+            {
+                // Serialize release-on-accept with the reorder timer for this peer so
+                // both paths hand application datagrams to the app socket in order.
+                IReadOnlyList<byte[]> messages = _receiver.Accept(session, wirePayload);
+                foreach (byte[] message in messages)
+                    _appSocket.SendTo(message, _appPeer);
+                nacks = _receiver.TakeReceivedNacks();
+            }
+            if (nacks.Count > 0)
+            {
+                NackEntry[] received = nacks as NackEntry[] ?? nacks.ToArray();
+                int answered = sender.AnswerNack(received);
+                if (answered > 0)
+                    CliLog.Info("client", $"fec harq answered repairs={answered} entries={received.Length}");
+            }
+            if (_receiver.RecoveredSymbols != recovered)
+            {
+                recovered = _receiver.RecoveredSymbols;
+                CliLog.Info("client", $"fec recovered symbols={recovered}");
+            }
+        }
+    }
+
+    private async Task NackLoopAsync(TunnelDatagramSender sender, CancellationToken ct)
+    {
+        if (!_harq)
+        {
+            // Like FlushLoopAsync, this task must not complete while HARQ is off:
+            // RunAsync uses WhenAny over these loops as the session lifetime.
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            return;
+        }
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                TimeSpan now = TimeSpan.FromMilliseconds(Environment.TickCount64);
+                IReadOnlyList<NackEntry> entries = _receiver.CollectDueNacks(now);
+                if (entries.Count == 0) continue;
+                IReadOnlyList<byte[]> frames = _receiver.BuildNackFrames(entries);
+                sender.SendPlaintextFrames(frames);
+                CliLog.Info("client", $"fec harq nack entries={entries.Count} {HarqDiagnostics.Describe(entries)}");
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task ReleaseLoopAsync(CancellationToken ct)
+    {
+        if (!_receiver.ReorderEnabled)
+        {
+            // Must stay pending while reorder is off: this task is part of RunAsync's WhenAny.
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            return;
+        }
+        using var timer = new PeriodicTimer(_reorderTick);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                lock (_deliveryGate)
+                {
+                    IReadOnlyList<byte[]> released = _receiver.ReleaseDue();
+                    foreach (byte[] message in released)
+                        _appSocket.SendTo(message, _appPeer);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+}

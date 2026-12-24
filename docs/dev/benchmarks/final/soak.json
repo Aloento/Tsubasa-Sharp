@@ -1,0 +1,1141 @@
+{
+  "kind": "csharp-benchtool",
+  "mode": "soak",
+  "runtimeKind": "coreclr",
+  "commit": "4dd9191",
+  "framework": ".NET 11.0.1",
+  "runtimeVersion": "11.0.1",
+  "os": "Microsoft Windows 10.0.19045",
+  "osArchitecture": "X64",
+  "processArchitecture": "X64",
+  "rid": "win-x64",
+  "dynamicCodeSupported": true,
+  "processorCount": 1,
+  "processAffinity": "0x8",
+  "gcMode": "workstation",
+  "concurrentGc": true,
+  "tieredCompilation": true,
+  "cpuFeatures": {
+    "aes": true,
+    "pclmulqdq": true,
+    "avx2": true,
+    "avx512f": true,
+    "avx512bw": true,
+    "avx512vl": true,
+    "gfni": true,
+    "gfni512": true
+  },
+  "fecPath": "gfni512",
+  "aead": "Intel IPsec MB 3.1.0-dev (9a691004278e) (VAES/VPCLMULQDQ/GFNI/AVX-512F/AVX2/AES-NI/PCLMULQDQ)",
+  "aeadStatus": "Intel IPsec MB 3.1.0-dev (9a691004278e) loaded from <repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\libIPSec_MB.dll (VAES/VPCLMULQDQ/GFNI/AVX-512F/AVX2/AES-NI/PCLMULQDQ)",
+  "configuredSeconds": 600,
+  "elapsedSeconds": 600.0000029,
+  "iterations": 173513776,
+  "logicalBytesProcessed": 3331464499200,
+  "workingSetStartBytes": 26845184,
+  "workingSetEndBytes": 33337344,
+  "workingSetMinBytes": 26845184,
+  "workingSetMaxBytes": 33337344,
+  "peakWorkingSetBytes": 33341440,
+  "privateStartBytes": 8994816,
+  "privateEndBytes": 13365248,
+  "privateMinBytes": 8994816,
+  "privateMaxBytes": 13721600,
+  "managedHeapStartBytes": 823640,
+  "managedHeapEndBytes": 1183320,
+  "gcGen0Collections": 0,
+  "gcGen1Collections": 0,
+  "gcGen2Collections": 0,
+  "digest": "52b916ca1b6fd50b",
+  "snapshots": [
+    {
+      "seconds": 0.0001326,
+      "workingSetBytes": 26845184,
+      "privateBytes": 8994816,
+      "managedHeapBytes": 823640,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 5.0000419,
+      "workingSetBytes": 31219712,
+      "privateBytes": 12431360,
+      "managedHeapBytes": 831864,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 10.0000119,
+      "workingSetBytes": 31227904,
+      "privateBytes": 12374016,
+      "managedHeapBytes": 831864,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 15.0000351,
+      "workingSetBytes": 31223808,
+      "privateBytes": 12369920,
+      "managedHeapBytes": 831864,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 20.0000489,
+      "workingSetBytes": 31248384,
+      "privateBytes": 12369920,
+      "managedHeapBytes": 840088,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 25.0000448,
+      "workingSetBytes": 31293440,
+      "privateBytes": 12374016,
+      "managedHeapBytes": 840088,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 30.0043524,
+      "workingSetBytes": 31412224,
+      "privateBytes": 12349440,
+      "managedHeapBytes": 848312,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 35.000044,
+      "workingSetBytes": 31453184,
+      "privateBytes": 12410880,
+      "managedHeapBytes": 848312,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 40.0000246,
+      "workingSetBytes": 31461376,
+      "privateBytes": 12410880,
+      "managedHeapBytes": 848312,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 45.0000444,
+      "workingSetBytes": 31453184,
+      "privateBytes": 12410880,
+      "managedHeapBytes": 856536,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 50.0000122,
+      "workingSetBytes": 31465472,
+      "privateBytes": 12406784,
+      "managedHeapBytes": 856536,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 55.0000331,
+      "workingSetBytes": 31621120,
+      "privateBytes": 12410880,
+      "managedHeapBytes": 856536,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 60.0000212,
+      "workingSetBytes": 31612928,
+      "privateBytes": 12382208,
+      "managedHeapBytes": 864184,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 65.0000459,
+      "workingSetBytes": 31617024,
+      "privateBytes": 12382208,
+      "managedHeapBytes": 864184,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 70.0000413,
+      "workingSetBytes": 31617024,
+      "privateBytes": 12382208,
+      "managedHeapBytes": 872408,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 75.0000453,
+      "workingSetBytes": 31625216,
+      "privateBytes": 12447744,
+      "managedHeapBytes": 872408,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 80.0000295,
+      "workingSetBytes": 31657984,
+      "privateBytes": 12447744,
+      "managedHeapBytes": 872408,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 85.0000345,
+      "workingSetBytes": 31690752,
+      "privateBytes": 12480512,
+      "managedHeapBytes": 880632,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 90.0000196,
+      "workingSetBytes": 31674368,
+      "privateBytes": 12447744,
+      "managedHeapBytes": 880632,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 95.0000517,
+      "workingSetBytes": 31674368,
+      "privateBytes": 12447744,
+      "managedHeapBytes": 888856,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 100.0000001,
+      "workingSetBytes": 31678464,
+      "privateBytes": 12447744,
+      "managedHeapBytes": 888856,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 105.0000381,
+      "workingSetBytes": 31768576,
+      "privateBytes": 12447744,
+      "managedHeapBytes": 888856,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 110.0000487,
+      "workingSetBytes": 32403456,
+      "privateBytes": 13082624,
+      "managedHeapBytes": 897080,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 115.0000248,
+      "workingSetBytes": 32411648,
+      "privateBytes": 13082624,
+      "managedHeapBytes": 897080,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 120.0000078,
+      "workingSetBytes": 32423936,
+      "privateBytes": 13721600,
+      "managedHeapBytes": 897080,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 125.0000242,
+      "workingSetBytes": 32411648,
+      "privateBytes": 13082624,
+      "managedHeapBytes": 905304,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 130.0000111,
+      "workingSetBytes": 32419840,
+      "privateBytes": 13082624,
+      "managedHeapBytes": 905304,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 135.0000294,
+      "workingSetBytes": 32387072,
+      "privateBytes": 13021184,
+      "managedHeapBytes": 905304,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 140.0000319,
+      "workingSetBytes": 32387072,
+      "privateBytes": 13021184,
+      "managedHeapBytes": 913528,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 145.0000639,
+      "workingSetBytes": 32395264,
+      "privateBytes": 13021184,
+      "managedHeapBytes": 913528,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 150.0000099,
+      "workingSetBytes": 32419840,
+      "privateBytes": 13688832,
+      "managedHeapBytes": 913528,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 155.0000312,
+      "workingSetBytes": 32428032,
+      "privateBytes": 13037568,
+      "managedHeapBytes": 929144,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 160.0000425,
+      "workingSetBytes": 32370688,
+      "privateBytes": 12443648,
+      "managedHeapBytes": 929144,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 165.0000342,
+      "workingSetBytes": 32366592,
+      "privateBytes": 12480512,
+      "managedHeapBytes": 937368,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 170.0000493,
+      "workingSetBytes": 32366592,
+      "privateBytes": 12480512,
+      "managedHeapBytes": 937368,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 175.0000324,
+      "workingSetBytes": 32366592,
+      "privateBytes": 12480512,
+      "managedHeapBytes": 945592,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 180.0000361,
+      "workingSetBytes": 32395264,
+      "privateBytes": 13127680,
+      "managedHeapBytes": 945592,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 185.0000036,
+      "workingSetBytes": 32387072,
+      "privateBytes": 12488704,
+      "managedHeapBytes": 945592,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 190.0000222,
+      "workingSetBytes": 32387072,
+      "privateBytes": 12488704,
+      "managedHeapBytes": 953816,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 195.0000098,
+      "workingSetBytes": 32395264,
+      "privateBytes": 12488704,
+      "managedHeapBytes": 953816,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 200.0000084,
+      "workingSetBytes": 32395264,
+      "privateBytes": 12488704,
+      "managedHeapBytes": 953816,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 205.0000435,
+      "workingSetBytes": 32395264,
+      "privateBytes": 12488704,
+      "managedHeapBytes": 962040,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 210.0000212,
+      "workingSetBytes": 32432128,
+      "privateBytes": 13160448,
+      "managedHeapBytes": 962040,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 215.0000044,
+      "workingSetBytes": 32423936,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 962040,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 220.0000448,
+      "workingSetBytes": 32407552,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 970264,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 225.00004,
+      "workingSetBytes": 32419840,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 970264,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 230.0000383,
+      "workingSetBytes": 32411648,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 970264,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 235.0000175,
+      "workingSetBytes": 32411648,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 978488,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 240.0000181,
+      "workingSetBytes": 32419840,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 978488,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 245.0000134,
+      "workingSetBytes": 32419840,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 978488,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 250.0000204,
+      "workingSetBytes": 32419840,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 986712,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 255.0000364,
+      "workingSetBytes": 32432128,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 986712,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 260.0000407,
+      "workingSetBytes": 32428032,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 986712,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 265.0000101,
+      "workingSetBytes": 32428032,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 994680,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 270.00005,
+      "workingSetBytes": 32432128,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 994680,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 275.0000463,
+      "workingSetBytes": 32428032,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 994680,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 280.0000102,
+      "workingSetBytes": 32428032,
+      "privateBytes": 12509184,
+      "managedHeapBytes": 1002904,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 285.0000245,
+      "workingSetBytes": 32436224,
+      "privateBytes": 12574720,
+      "managedHeapBytes": 1002904,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 290.0000313,
+      "workingSetBytes": 32436224,
+      "privateBytes": 12574720,
+      "managedHeapBytes": 1002904,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 295.0000585,
+      "workingSetBytes": 32436224,
+      "privateBytes": 12574720,
+      "managedHeapBytes": 1011128,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 300.0000106,
+      "workingSetBytes": 32493568,
+      "privateBytes": 12668928,
+      "managedHeapBytes": 1011128,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 305.0000303,
+      "workingSetBytes": 32583680,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1011128,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 310.0000371,
+      "workingSetBytes": 32583680,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1019352,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 315.0000103,
+      "workingSetBytes": 32591872,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1019352,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 320.0000151,
+      "workingSetBytes": 32591872,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1019352,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 325.000016,
+      "workingSetBytes": 32616448,
+      "privateBytes": 13299712,
+      "managedHeapBytes": 1027576,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 330.0000025,
+      "workingSetBytes": 32591872,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1035800,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 335.0000251,
+      "workingSetBytes": 32595968,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1035800,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 340.0000383,
+      "workingSetBytes": 32600064,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1044024,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 345.0000208,
+      "workingSetBytes": 32608256,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1044024,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 350.0000224,
+      "workingSetBytes": 32608256,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1044024,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 355.0000146,
+      "workingSetBytes": 32608256,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1052248,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 360.0000464,
+      "workingSetBytes": 32616448,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1052248,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 365.0000175,
+      "workingSetBytes": 32616448,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1052248,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 370.0000237,
+      "workingSetBytes": 32616448,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1060216,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 375.0000526,
+      "workingSetBytes": 32620544,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1060216,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 380.0000155,
+      "workingSetBytes": 32620544,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1060216,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 385.0000036,
+      "workingSetBytes": 32620544,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1068440,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 390.0000327,
+      "workingSetBytes": 32628736,
+      "privateBytes": 12722176,
+      "managedHeapBytes": 1068440,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 395.0000309,
+      "workingSetBytes": 32628736,
+      "privateBytes": 12722176,
+      "managedHeapBytes": 1068440,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 400.0000077,
+      "workingSetBytes": 32628736,
+      "privateBytes": 12722176,
+      "managedHeapBytes": 1076664,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 405.0000409,
+      "workingSetBytes": 32604160,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1076664,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 410.0000279,
+      "workingSetBytes": 32604160,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1076664,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 415.0000155,
+      "workingSetBytes": 32604160,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1084888,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 420.0000499,
+      "workingSetBytes": 32612352,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1084888,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 425.0000359,
+      "workingSetBytes": 32612352,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1084888,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 430.0000138,
+      "workingSetBytes": 32612352,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1093112,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 435.0000018,
+      "workingSetBytes": 32620544,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1093112,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 440.0000452,
+      "workingSetBytes": 32620544,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1093112,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 445.0000294,
+      "workingSetBytes": 32620544,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1101336,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 450.00003,
+      "workingSetBytes": 32628736,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1101336,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 455.0000033,
+      "workingSetBytes": 32628736,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1101336,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 460.0000428,
+      "workingSetBytes": 32628736,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1109560,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 465.0000115,
+      "workingSetBytes": 32636928,
+      "privateBytes": 12656640,
+      "managedHeapBytes": 1109560,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 470.000051,
+      "workingSetBytes": 33243136,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1109560,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 475.0000388,
+      "workingSetBytes": 33251328,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1117784,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 480.0000226,
+      "workingSetBytes": 33255424,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1117784,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 485.000045,
+      "workingSetBytes": 33255424,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1117784,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 490.0000363,
+      "workingSetBytes": 33259520,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1125752,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 495.0000296,
+      "workingSetBytes": 33259520,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1125752,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 500.0000557,
+      "workingSetBytes": 33259520,
+      "privateBytes": 13266944,
+      "managedHeapBytes": 1133976,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 505.0000467,
+      "workingSetBytes": 33267712,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1133976,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 510.0000351,
+      "workingSetBytes": 33267712,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1133976,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 515.0000294,
+      "workingSetBytes": 33267712,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1142200,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 520.0000026,
+      "workingSetBytes": 33280000,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1142200,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 525.0000024,
+      "workingSetBytes": 33280000,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1142200,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 530.0000277,
+      "workingSetBytes": 33280000,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1150424,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 535.0000135,
+      "workingSetBytes": 33288192,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1150424,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 540.0000123,
+      "workingSetBytes": 33288192,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1150424,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 545.0000034,
+      "workingSetBytes": 33288192,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1158648,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 550.0000121,
+      "workingSetBytes": 33296384,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1158648,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 555.0000422,
+      "workingSetBytes": 33296384,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1158648,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 560.0000328,
+      "workingSetBytes": 33296384,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1166872,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 565.0000307,
+      "workingSetBytes": 33304576,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1166872,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 570.0000036,
+      "workingSetBytes": 33304576,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1166872,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 575.0000238,
+      "workingSetBytes": 33304576,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1175096,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 580.0000505,
+      "workingSetBytes": 33312768,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1175096,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 585.0000342,
+      "workingSetBytes": 33312768,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1175096,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 590.000013,
+      "workingSetBytes": 33312768,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1183320,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 595.0000491,
+      "workingSetBytes": 33320960,
+      "privateBytes": 13332480,
+      "managedHeapBytes": 1183320,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    },
+    {
+      "seconds": 600.0000029,
+      "workingSetBytes": 33337344,
+      "privateBytes": 13365248,
+      "managedHeapBytes": 1183320,
+      "gen0": 0,
+      "gen1": 0,
+      "gen2": 0
+    }
+  ]
+}

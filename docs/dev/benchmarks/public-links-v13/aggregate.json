@@ -1,0 +1,1160 @@
+{
+  "NL-E1": {
+    "upstream": {
+      "ping_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        145.4769,
+        147.5075,
+        147.4335
+      ],
+      "ping_p95_ms": [
+        149.2956,
+        147.634,
+        147.4963
+      ],
+      "ping_p99_ms": [
+        149.9616,
+        152.1021,
+        147.5111
+      ],
+      "ping_p50_median_ms": 147.4335,
+      "ping_p95_median_ms": 147.634,
+      "ping_p99_median_ms": 149.9616,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        4.4,
+        4.3971,
+        4.4
+      ],
+      "bulk_goodput_median_mbps": 4.4,
+      "bulk_send_pps": [
+        500.0,
+        499.67,
+        500.0
+      ],
+      "bulk_receive_pps": [
+        500.0,
+        499.67,
+        500.0
+      ],
+      "bulk_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bulk_loss_median_pct": 0.0,
+      "bulk_p50_ms": [
+        142.7693,
+        145.2927,
+        145.1838
+      ],
+      "bulk_p95_ms": [
+        142.9308,
+        145.6984,
+        146.4371
+      ],
+      "bulk_p99_ms": [
+        145.5142,
+        148.505,
+        151.8621
+      ],
+      "bulk_p50_median_ms": 145.1838,
+      "bulk_p95_median_ms": 145.6984,
+      "bulk_p99_median_ms": 148.505,
+      "client_cpu_seconds": [
+        0.31,
+        0.32,
+        0.31
+      ],
+      "client_cpu_median_s": 0.31,
+      "ready_s": [
+        0.451,
+        0.451,
+        0.451
+      ],
+      "ready_median_s": 0.451,
+      "sent": [
+        3000,
+        2998,
+        3000
+      ],
+      "received": [
+        3000,
+        2998,
+        3000
+      ]
+    },
+    "sharp": {
+      "ping_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        143.0782,
+        199.8766,
+        145.247
+      ],
+      "ping_p95_ms": [
+        143.1695,
+        201.0842,
+        145.3578
+      ],
+      "ping_p99_ms": [
+        143.2236,
+        215.4306,
+        145.3805
+      ],
+      "ping_p50_median_ms": 145.247,
+      "ping_p95_median_ms": 145.3578,
+      "ping_p99_median_ms": 145.3805,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        4.3956,
+        4.4,
+        4.4
+      ],
+      "bulk_goodput_median_mbps": 4.4,
+      "bulk_send_pps": [
+        499.5,
+        500.0,
+        500.0
+      ],
+      "bulk_receive_pps": [
+        499.5,
+        500.0,
+        500.0
+      ],
+      "bulk_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bulk_loss_median_pct": 0.0,
+      "bulk_p50_ms": [
+        143.4965,
+        143.0064,
+        146.5307
+      ],
+      "bulk_p95_ms": [
+        144.3363,
+        143.9653,
+        148.0858
+      ],
+      "bulk_p99_ms": [
+        152.4037,
+        152.2062,
+        157.3813
+      ],
+      "bulk_p50_median_ms": 143.4965,
+      "bulk_p95_median_ms": 144.3363,
+      "bulk_p99_median_ms": 152.4037,
+      "client_cpu_seconds": [
+        0.4,
+        0.4,
+        0.41
+      ],
+      "client_cpu_median_s": 0.4,
+      "ready_s": [
+        0.65,
+        0.646,
+        0.658
+      ],
+      "ready_median_s": 0.65,
+      "sent": [
+        2997,
+        3000,
+        3000
+      ],
+      "received": [
+        2997,
+        3000,
+        3000
+      ]
+    },
+    "ratio": {
+      "bulk_goodput": 1.0,
+      "goodput_pct": 100.0,
+      "ping_p50_s_over_u": 0.9852,
+      "ping_p95_s_over_u": 0.9846,
+      "bulk_p50_s_over_u": 0.9884,
+      "bulk_p95_s_over_u": 0.9907,
+      "bulk_loss_delta_pp": 0.0,
+      "ping_loss_delta_pp": 0.0
+    },
+    "verdict": {
+      "goodput_ge_upstream": true,
+      "ping_p50_le_upstream": true,
+      "bulk_p50_le_upstream": true
+    }
+  },
+  "CN-HK": {
+    "upstream": {
+      "ping_loss_pct": [
+        52.0,
+        28.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        297.765,
+        307.7822,
+        370.001
+      ],
+      "ping_p95_ms": [
+        303.3048,
+        315.0667,
+        377.7282
+      ],
+      "ping_p99_ms": [
+        304.4235,
+        317.2861,
+        378.1871
+      ],
+      "ping_p50_median_ms": 307.7822,
+      "ping_p95_median_ms": 315.0667,
+      "ping_p99_median_ms": 317.2861,
+      "ping_loss_median_pct": 28.0,
+      "bulk_goodput_mbps": [
+        3.0345,
+        1.8055,
+        3.0155
+      ],
+      "bulk_goodput_median_mbps": 3.0155,
+      "bulk_send_pps": [
+        496.83,
+        500.0,
+        498.5
+      ],
+      "bulk_receive_pps": [
+        344.83,
+        205.17,
+        342.67
+      ],
+      "bulk_loss_pct": [
+        30.5938,
+        58.9667,
+        31.2604
+      ],
+      "bulk_loss_median_pct": 31.2604,
+      "bulk_p50_ms": [
+        371.4433,
+        282.7372,
+        400.1084
+      ],
+      "bulk_p95_ms": [
+        378.1128,
+        296.2945,
+        406.9946
+      ],
+      "bulk_p99_ms": [
+        393.3855,
+        299.31,
+        410.8806
+      ],
+      "bulk_p50_median_ms": 371.4433,
+      "bulk_p95_median_ms": 378.1128,
+      "bulk_p99_median_ms": 393.3855,
+      "client_cpu_seconds": [
+        0.75,
+        0.67,
+        0.77
+      ],
+      "client_cpu_median_s": 0.75,
+      "ready_s": [
+        1.056,
+        1.56,
+        1.056
+      ],
+      "ready_median_s": 1.056,
+      "sent": [
+        2981,
+        3000,
+        2991
+      ],
+      "received": [
+        2069,
+        1231,
+        2056
+      ]
+    },
+    "sharp": {
+      "ping_loss_pct": [
+        0.0,
+        4.0,
+        60.0
+      ],
+      "ping_p50_ms": [
+        377.0336,
+        367.2773,
+        298.3436
+      ],
+      "ping_p95_ms": [
+        382.1961,
+        371.6454,
+        300.4687
+      ],
+      "ping_p99_ms": [
+        383.6813,
+        371.9698,
+        301.2634
+      ],
+      "ping_p50_median_ms": 367.2773,
+      "ping_p95_median_ms": 371.6454,
+      "ping_p99_median_ms": 371.9698,
+      "ping_loss_median_pct": 4.0,
+      "bulk_goodput_mbps": [
+        1.8524,
+        3.1211,
+        3.0375
+      ],
+      "bulk_goodput_median_mbps": 3.0375,
+      "bulk_send_pps": [
+        498.67,
+        498.67,
+        498.83
+      ],
+      "bulk_receive_pps": [
+        210.5,
+        354.67,
+        345.17
+      ],
+      "bulk_loss_pct": [
+        57.7874,
+        28.877,
+        30.8052
+      ],
+      "bulk_loss_median_pct": 30.8052,
+      "bulk_p50_ms": [
+        274.4504,
+        372.3077,
+        357.1521
+      ],
+      "bulk_p95_ms": [
+        284.3223,
+        396.1437,
+        362.8616
+      ],
+      "bulk_p99_ms": [
+        290.8989,
+        441.4364,
+        381.1242
+      ],
+      "bulk_p50_median_ms": 357.1521,
+      "bulk_p95_median_ms": 362.8616,
+      "bulk_p99_median_ms": 381.1242,
+      "client_cpu_seconds": [
+        1.01,
+        1.14,
+        1.05
+      ],
+      "client_cpu_median_s": 1.05,
+      "ready_s": [
+        1.953,
+        1.66,
+        1.576
+      ],
+      "ready_median_s": 1.66,
+      "sent": [
+        2992,
+        2992,
+        2993
+      ],
+      "received": [
+        1263,
+        2128,
+        2071
+      ]
+    },
+    "ratio": {
+      "bulk_goodput": 1.007296,
+      "goodput_pct": 100.73,
+      "ping_p50_s_over_u": 1.1933,
+      "ping_p95_s_over_u": 1.1796,
+      "bulk_p50_s_over_u": 0.9615,
+      "bulk_p95_s_over_u": 0.9597,
+      "bulk_loss_delta_pp": -0.4552,
+      "ping_loss_delta_pp": -24.0
+    },
+    "verdict": {
+      "goodput_ge_upstream": true,
+      "ping_p50_le_upstream": false,
+      "bulk_p50_le_upstream": true
+    }
+  },
+  "E1-E2": {
+    "upstream": {
+      "ping_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        0.4907,
+        0.5208,
+        0.5047
+      ],
+      "ping_p95_ms": [
+        0.5769,
+        1.0479,
+        0.5615
+      ],
+      "ping_p99_ms": [
+        0.6358,
+        2.0451,
+        2.3278
+      ],
+      "ping_p50_median_ms": 0.5047,
+      "ping_p95_median_ms": 0.5769,
+      "ping_p99_median_ms": 2.0451,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        4.3105,
+        4.3883,
+        3.8324
+      ],
+      "bulk_goodput_median_mbps": 4.3105,
+      "bulk_send_pps": [
+        489.83,
+        498.67,
+        435.5
+      ],
+      "bulk_receive_pps": [
+        489.83,
+        498.67,
+        435.5
+      ],
+      "bulk_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bulk_loss_median_pct": 0.0,
+      "bulk_p50_ms": [
+        0.5878,
+        0.5396,
+        0.5763
+      ],
+      "bulk_p95_ms": [
+        2.7317,
+        0.773,
+        8.4002
+      ],
+      "bulk_p99_ms": [
+        11.7412,
+        5.3718,
+        32.4876
+      ],
+      "bulk_p50_median_ms": 0.5763,
+      "bulk_p95_median_ms": 2.7317,
+      "bulk_p99_median_ms": 11.7412,
+      "client_cpu_seconds": [
+        1.43,
+        1.3,
+        1.34
+      ],
+      "client_cpu_median_s": 1.34,
+      "ready_s": [
+        0.626,
+        0.627,
+        0.654
+      ],
+      "ready_median_s": 0.627,
+      "sent": [
+        2939,
+        2992,
+        2613
+      ],
+      "received": [
+        2939,
+        2992,
+        2613
+      ]
+    },
+    "sharp": {
+      "ping_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        0.664,
+        0.5711,
+        0.6137
+      ],
+      "ping_p95_ms": [
+        0.7682,
+        0.7605,
+        0.7491
+      ],
+      "ping_p99_ms": [
+        0.8588,
+        6.5857,
+        2.1364
+      ],
+      "ping_p50_median_ms": 0.6137,
+      "ping_p95_median_ms": 0.7605,
+      "ping_p99_median_ms": 2.1364,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        4.1287,
+        4.3883,
+        4.3193
+      ],
+      "bulk_goodput_median_mbps": 4.3193,
+      "bulk_send_pps": [
+        469.17,
+        498.67,
+        490.83
+      ],
+      "bulk_receive_pps": [
+        469.17,
+        498.67,
+        490.83
+      ],
+      "bulk_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bulk_loss_median_pct": 0.0,
+      "bulk_p50_ms": [
+        0.6382,
+        0.639,
+        0.6637
+      ],
+      "bulk_p95_ms": [
+        2.7873,
+        0.9414,
+        1.9815
+      ],
+      "bulk_p99_ms": [
+        15.9561,
+        4.0691,
+        10.256
+      ],
+      "bulk_p50_median_ms": 0.639,
+      "bulk_p95_median_ms": 1.9815,
+      "bulk_p99_median_ms": 10.256,
+      "client_cpu_seconds": [
+        2.28,
+        2.23,
+        2.69
+      ],
+      "client_cpu_median_s": 2.28,
+      "ready_s": [
+        1.545,
+        1.589,
+        2.128
+      ],
+      "ready_median_s": 1.589,
+      "sent": [
+        2815,
+        2992,
+        2945
+      ],
+      "received": [
+        2815,
+        2992,
+        2945
+      ]
+    },
+    "ratio": {
+      "bulk_goodput": 1.002042,
+      "goodput_pct": 100.2,
+      "ping_p50_s_over_u": 1.216,
+      "ping_p95_s_over_u": 1.3183,
+      "bulk_p50_s_over_u": 1.1088,
+      "bulk_p95_s_over_u": 0.7254,
+      "bulk_loss_delta_pp": 0.0,
+      "ping_loss_delta_pp": 0.0
+    },
+    "verdict": {
+      "goodput_ge_upstream": true,
+      "ping_p50_le_upstream": false,
+      "bulk_p50_le_upstream": false
+    }
+  },
+  "CN-E1": {
+    "upstream": {
+      "ping_loss_pct": [
+        8.0,
+        0.0,
+        4.0
+      ],
+      "ping_p50_ms": [
+        180.7843,
+        174.5478,
+        182.5756
+      ],
+      "ping_p95_ms": [
+        186.6195,
+        175.0811,
+        185.1981
+      ],
+      "ping_p99_ms": [
+        186.7112,
+        178.9611,
+        187.6613
+      ],
+      "ping_p50_median_ms": 180.7843,
+      "ping_p95_median_ms": 185.1981,
+      "ping_p99_median_ms": 186.7112,
+      "ping_loss_median_pct": 4.0,
+      "bulk_goodput_mbps": [
+        3.1137,
+        3.0389,
+        3.0023
+      ],
+      "bulk_goodput_median_mbps": 3.0389,
+      "bulk_send_pps": [
+        500.0,
+        498.5,
+        499.5
+      ],
+      "bulk_receive_pps": [
+        353.83,
+        345.33,
+        341.17
+      ],
+      "bulk_loss_pct": [
+        29.2333,
+        30.7255,
+        31.6984
+      ],
+      "bulk_loss_median_pct": 30.7255,
+      "bulk_p50_ms": [
+        175.5824,
+        183.3107,
+        171.5487
+      ],
+      "bulk_p95_ms": [
+        178.1434,
+        211.7687,
+        177.7583
+      ],
+      "bulk_p99_ms": [
+        184.5504,
+        231.361,
+        181.2344
+      ],
+      "bulk_p50_median_ms": 175.5824,
+      "bulk_p95_median_ms": 178.1434,
+      "bulk_p99_median_ms": 184.5504,
+      "client_cpu_seconds": [
+        0.76,
+        0.77,
+        0.76
+      ],
+      "client_cpu_median_s": 0.76,
+      "ready_s": [
+        0.654,
+        0.654,
+        0.653
+      ],
+      "ready_median_s": 0.654,
+      "sent": [
+        3000,
+        2991,
+        2997
+      ],
+      "received": [
+        2123,
+        2072,
+        2047
+      ]
+    },
+    "sharp": {
+      "ping_loss_pct": [
+        4.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        174.3588,
+        167.8103,
+        179.183
+      ],
+      "ping_p95_ms": [
+        182.2164,
+        200.6571,
+        185.7062
+      ],
+      "ping_p99_ms": [
+        182.2251,
+        202.4345,
+        189.4023
+      ],
+      "ping_p50_median_ms": 174.3588,
+      "ping_p95_median_ms": 185.7062,
+      "ping_p99_median_ms": 189.4023,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        3.0815,
+        2.9935,
+        3.0565
+      ],
+      "bulk_goodput_median_mbps": 3.0565,
+      "bulk_send_pps": [
+        500.0,
+        500.0,
+        499.67
+      ],
+      "bulk_receive_pps": [
+        350.17,
+        340.17,
+        347.33
+      ],
+      "bulk_loss_pct": [
+        29.9667,
+        31.9667,
+        30.487
+      ],
+      "bulk_loss_median_pct": 30.487,
+      "bulk_p50_ms": [
+        193.2187,
+        190.2121,
+        179.1979
+      ],
+      "bulk_p95_ms": [
+        200.5471,
+        196.8867,
+        186.3243
+      ],
+      "bulk_p99_ms": [
+        208.2512,
+        200.4681,
+        192.3047
+      ],
+      "bulk_p50_median_ms": 190.2121,
+      "bulk_p95_median_ms": 196.8867,
+      "bulk_p99_median_ms": 200.4681,
+      "client_cpu_seconds": [
+        1.04,
+        1.0,
+        1.11
+      ],
+      "client_cpu_median_s": 1.04,
+      "ready_s": [
+        1.039,
+        0.988,
+        1.027
+      ],
+      "ready_median_s": 1.027,
+      "sent": [
+        3000,
+        3000,
+        2998
+      ],
+      "received": [
+        2101,
+        2041,
+        2084
+      ]
+    },
+    "ratio": {
+      "bulk_goodput": 1.005792,
+      "goodput_pct": 100.58,
+      "ping_p50_s_over_u": 0.9645,
+      "ping_p95_s_over_u": 1.0027,
+      "bulk_p50_s_over_u": 1.0833,
+      "bulk_p95_s_over_u": 1.1052,
+      "bulk_loss_delta_pp": -0.2385,
+      "ping_loss_delta_pp": -4.0
+    },
+    "verdict": {
+      "goodput_ge_upstream": true,
+      "ping_p50_le_upstream": true,
+      "bulk_p50_le_upstream": false
+    }
+  },
+  "CN-NL": {
+    "upstream": {
+      "ping_loss_pct": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        161.4813,
+        236.298,
+        189.6757
+      ],
+      "ping_p95_ms": [
+        163.6476,
+        242.0715,
+        191.3375
+      ],
+      "ping_p99_ms": [
+        164.0939,
+        243.2308,
+        192.1018
+      ],
+      "ping_p50_median_ms": 189.6757,
+      "ping_p95_median_ms": 191.3375,
+      "ping_p99_median_ms": 192.1018,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        3.0712,
+        3.1035,
+        3.0155
+      ],
+      "bulk_goodput_median_mbps": 3.0712,
+      "bulk_send_pps": [
+        499.83,
+        499.0,
+        499.83
+      ],
+      "bulk_receive_pps": [
+        349.0,
+        352.67,
+        342.67
+      ],
+      "bulk_loss_pct": [
+        30.1767,
+        29.3253,
+        31.4438
+      ],
+      "bulk_loss_median_pct": 30.1767,
+      "bulk_p50_ms": [
+        230.1087,
+        150.6626,
+        189.6379
+      ],
+      "bulk_p95_ms": [
+        236.5738,
+        160.5857,
+        198.3218
+      ],
+      "bulk_p99_ms": [
+        236.9836,
+        161.329,
+        199.5996
+      ],
+      "bulk_p50_median_ms": 189.6379,
+      "bulk_p95_median_ms": 198.3218,
+      "bulk_p99_median_ms": 199.5996,
+      "client_cpu_seconds": [
+        0.74,
+        0.77,
+        0.79
+      ],
+      "client_cpu_median_s": 0.77,
+      "ready_s": [
+        0.756,
+        0.553,
+        0.704
+      ],
+      "ready_median_s": 0.704,
+      "sent": [
+        2999,
+        2994,
+        2999
+      ],
+      "received": [
+        2094,
+        2116,
+        2056
+      ]
+    },
+    "sharp": {
+      "ping_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        210.1909,
+        229.78,
+        222.4127
+      ],
+      "ping_p95_ms": [
+        217.4991,
+        230.0625,
+        222.8336
+      ],
+      "ping_p99_ms": [
+        218.2027,
+        230.1811,
+        222.9675
+      ],
+      "ping_p50_median_ms": 222.4127,
+      "ping_p95_median_ms": 222.8336,
+      "ping_p99_median_ms": 222.9675,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        3.0301,
+        3.036,
+        3.0243
+      ],
+      "bulk_goodput_median_mbps": 3.0301,
+      "bulk_send_pps": [
+        499.83,
+        499.83,
+        498.83
+      ],
+      "bulk_receive_pps": [
+        344.33,
+        345.0,
+        343.67
+      ],
+      "bulk_loss_pct": [
+        31.1104,
+        30.977,
+        31.1059
+      ],
+      "bulk_loss_median_pct": 31.1059,
+      "bulk_p50_ms": [
+        224.6671,
+        174.2975,
+        222.4372
+      ],
+      "bulk_p95_ms": [
+        233.5919,
+        182.8422,
+        230.9301
+      ],
+      "bulk_p99_ms": [
+        234.4396,
+        183.6187,
+        231.792
+      ],
+      "bulk_p50_median_ms": 222.4372,
+      "bulk_p95_median_ms": 230.9301,
+      "bulk_p99_median_ms": 231.792,
+      "client_cpu_seconds": [
+        1.17,
+        1.07,
+        1.09
+      ],
+      "client_cpu_median_s": 1.09,
+      "ready_s": [
+        1.175,
+        1.013,
+        1.055
+      ],
+      "ready_median_s": 1.055,
+      "sent": [
+        2999,
+        2999,
+        2993
+      ],
+      "received": [
+        2066,
+        2070,
+        2062
+      ]
+    },
+    "ratio": {
+      "bulk_goodput": 0.986618,
+      "goodput_pct": 98.66,
+      "ping_p50_s_over_u": 1.1726,
+      "ping_p95_s_over_u": 1.1646,
+      "bulk_p50_s_over_u": 1.173,
+      "bulk_p95_s_over_u": 1.1644,
+      "bulk_loss_delta_pp": 0.9292,
+      "ping_loss_delta_pp": 0.0
+    },
+    "verdict": {
+      "goodput_ge_upstream": false,
+      "ping_p50_le_upstream": false,
+      "bulk_p50_le_upstream": false
+    }
+  },
+  "NL-HK": {
+    "upstream": {
+      "ping_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        192.326,
+        240.9829,
+        189.8151
+      ],
+      "ping_p95_ms": [
+        205.5433,
+        241.5664,
+        190.0809
+      ],
+      "ping_p99_ms": [
+        210.151,
+        242.2183,
+        190.0894
+      ],
+      "ping_p50_median_ms": 192.326,
+      "ping_p95_median_ms": 205.5433,
+      "ping_p99_median_ms": 210.151,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        4.3956,
+        4.4,
+        4.3985
+      ],
+      "bulk_goodput_median_mbps": 4.3985,
+      "bulk_send_pps": [
+        499.83,
+        500.0,
+        499.83
+      ],
+      "bulk_receive_pps": [
+        499.5,
+        500.0,
+        499.83
+      ],
+      "bulk_loss_pct": [
+        0.0667,
+        0.0,
+        0.0
+      ],
+      "bulk_loss_median_pct": 0.0,
+      "bulk_p50_ms": [
+        196.0168,
+        189.9633,
+        188.2607
+      ],
+      "bulk_p95_ms": [
+        207.2879,
+        190.453,
+        188.7146
+      ],
+      "bulk_p99_ms": [
+        208.6064,
+        191.0953,
+        190.1383
+      ],
+      "bulk_p50_median_ms": 189.9633,
+      "bulk_p95_median_ms": 190.453,
+      "bulk_p99_median_ms": 191.0953,
+      "client_cpu_seconds": [
+        0.32,
+        0.31,
+        0.32
+      ],
+      "client_cpu_median_s": 0.32,
+      "ready_s": [
+        0.551,
+        0.551,
+        0.552
+      ],
+      "ready_median_s": 0.551,
+      "sent": [
+        2999,
+        3000,
+        2999
+      ],
+      "received": [
+        2997,
+        3000,
+        2999
+      ]
+    },
+    "sharp": {
+      "ping_loss_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ping_p50_ms": [
+        241.7985,
+        242.4214,
+        189.0497
+      ],
+      "ping_p95_ms": [
+        243.2206,
+        242.7269,
+        189.7603
+      ],
+      "ping_p99_ms": [
+        248.7085,
+        243.0401,
+        191.1377
+      ],
+      "ping_p50_median_ms": 241.7985,
+      "ping_p95_median_ms": 242.7269,
+      "ping_p99_median_ms": 243.0401,
+      "ping_loss_median_pct": 0.0,
+      "bulk_goodput_mbps": [
+        4.3677,
+        4.3956,
+        4.4
+      ],
+      "bulk_goodput_median_mbps": 4.3956,
+      "bulk_send_pps": [
+        500.0,
+        499.5,
+        500.0
+      ],
+      "bulk_receive_pps": [
+        496.33,
+        499.5,
+        500.0
+      ],
+      "bulk_loss_pct": [
+        0.7333,
+        0.0,
+        0.0
+      ],
+      "bulk_loss_median_pct": 0.0,
+      "bulk_p50_ms": [
+        201.7685,
+        189.9636,
+        189.7277
+      ],
+      "bulk_p95_ms": [
+        208.0804,
+        191.6404,
+        216.7038
+      ],
+      "bulk_p99_ms": [
+        221.0759,
+        220.6208,
+        250.9281
+      ],
+      "bulk_p50_median_ms": 189.9636,
+      "bulk_p95_median_ms": 208.0804,
+      "bulk_p99_median_ms": 221.0759,
+      "client_cpu_seconds": [
+        0.4,
+        0.4,
+        0.41
+      ],
+      "client_cpu_median_s": 0.4,
+      "ready_s": [
+        0.747,
+        0.758,
+        0.763
+      ],
+      "ready_median_s": 0.758,
+      "sent": [
+        3000,
+        2997,
+        3000
+      ],
+      "received": [
+        2978,
+        2997,
+        3000
+      ]
+    },
+    "ratio": {
+      "bulk_goodput": 0.999341,
+      "goodput_pct": 99.93,
+      "ping_p50_s_over_u": 1.2572,
+      "ping_p95_s_over_u": 1.1809,
+      "bulk_p50_s_over_u": 1.0,
+      "bulk_p95_s_over_u": 1.0926,
+      "bulk_loss_delta_pp": 0.0,
+      "ping_loss_delta_pp": 0.0
+    },
+    "verdict": {
+      "goodput_ge_upstream": false,
+      "ping_p50_le_upstream": false,
+      "bulk_p50_le_upstream": false
+    }
+  }
+}

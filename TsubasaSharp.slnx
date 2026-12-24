@@ -1,0 +1,27 @@
+<Solution>
+  <Project Path="src/TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj" />
+  <Project Path="src/TsubasaSharp.Benchmarks/TsubasaSharp.Benchmarks.csproj" />
+  <Project Path="tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj" />
+  <Project Path="src/TsubasaSharp.Protocol/TsubasaSharp.Protocol.csproj" />
+  <Project Path="src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" />
+  <Project Path="tests/TsubasaSharp.Protocol.Tests/TsubasaSharp.Protocol.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.UdpIoBench/TsubasaSharp.UdpIoBench.csproj" />
+  <Project Path="src/TsubasaSharp.Streams/TsubasaSharp.Streams.csproj" />
+  <Project Path="src/TsubasaSharp.Socks5/TsubasaSharp.Socks5.csproj" />
+  <Project Path="tests/TsubasaSharp.Streams.Tests/TsubasaSharp.Streams.Tests.csproj" />
+  <Project Path="tests/TsubasaSharp.Socks5.Tests/TsubasaSharp.Socks5.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Obfs/TsubasaSharp.Obfs.csproj" />
+  <Project Path="tests/TsubasaSharp.Obfs.Tests/TsubasaSharp.Obfs.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Config/TsubasaSharp.Config.csproj" />
+  <Project Path="tests/TsubasaSharp.Config.Tests/TsubasaSharp.Config.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.UpstreamStreams/TsubasaSharp.UpstreamStreams.csproj" />
+  <Project Path="tests/TsubasaSharp.UpstreamStreams.Tests/TsubasaSharp.UpstreamStreams.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Look/TsubasaSharp.Look.csproj" />
+  <Project Path="tests/TsubasaSharp.Look.Tests/TsubasaSharp.Look.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.NetemBench/TsubasaSharp.NetemBench.csproj" />
+  <Project Path="src/TsubasaSharp.Carrier/TsubasaSharp.Carrier.csproj" />
+  <Project Path="tests/TsubasaSharp.Carrier.Tests/TsubasaSharp.Carrier.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.FakeTcp/TsubasaSharp.FakeTcp.csproj" />
+  <Project Path="tests/TsubasaSharp.FakeTcp.Tests/TsubasaSharp.FakeTcp.Tests.csproj" />
+</Solution>

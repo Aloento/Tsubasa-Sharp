@@ -1,0 +1,168 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="TsubasaSharp.App.Avalonia.MainShellView" Classes="shell">
+    <Grid Name="RootGrid" ColumnDefinitions="236,*" RowDefinitions="*,Auto">
+        <Border Name="Sidebar" Grid.Column="0" Grid.RowSpan="2" Background="{DynamicResource SidebarBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,1,0">
+            <Grid Margin="18,24,18,20" RowDefinitions="Auto,*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource AccentBrush}">
+                        <TextBlock Text="T" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource OnAccentBrush}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="TSUBASA-SHARP" FontSize="12" FontWeight="Bold" LetterSpacing="1.2" Foreground="{DynamicResource TextBrush}" />
+                        <TextBlock Text="M0 · 客户端外壳" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Grid.Row="1" Margin="0,36,0,0" Spacing="5">
+                    <TextBlock Classes="eyebrow" Text="工作台" Margin="13,0,0,7" />
+                    <Button x:Name="Nav0" Classes="nav" Tag="0" Click="OnNavClick" Content="仪表盘" />
+                    <Button x:Name="Nav1" Classes="nav" Tag="1" Click="OnNavClick" Content="节点" />
+                    <Button x:Name="Nav2" Classes="nav" Tag="2" Click="OnNavClick" Content="连接" />
+                    <Button x:Name="Nav3" Classes="nav" Tag="3" Click="OnNavClick" Content="日志" />
+                    <Button x:Name="Nav4" Classes="nav" Tag="4" Click="OnNavClick" Content="设置" />
+                </StackPanel>
+                <Border Grid.Row="2" Background="{DynamicResource AccentSoftBrush}" CornerRadius="12" Padding="13">
+                    <StackPanel Spacing="5">
+                        <TextBlock Text="空壳阶段" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                        <TextBlock Text="内核、节点与配置管理将在 M1 之后接入。" Classes="body" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
+        <ScrollViewer Grid.Column="1" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <Grid Name="ContentRoot" Margin="32,26,32,30" RowDefinitions="Auto,*" RowSpacing="24" MaxWidth="1160" HorizontalAlignment="Stretch">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                    <StackPanel Spacing="5">
+                        <TextBlock Classes="eyebrow" Text="TSUBASA-SHARP / OPERATIONS" />
+                        <TextBlock x:Name="PageTitle" Classes="title" Text="仪表盘" />
+                        <TextBlock x:Name="PageSubtitle" Classes="subtitle" Text="状态、载体与下一步。" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+                        <Button x:Name="QuickThemeButton" Classes="ghost" Click="OnQuickThemeClick" Content="深色" />
+                        <Border Classes="pill">
+                            <TextBlock Text="未连接" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                    </StackPanel>
+                </Grid>
+                <StackPanel Grid.Row="1" Spacing="16">
+                    <StackPanel x:Name="DashboardPanel" Spacing="16">
+                        <Grid Name="MetricGrid" ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="14">
+                            <Border Name="Metric0" Grid.Row="0" Grid.Column="0" Classes="card">
+                                <StackPanel Spacing="7">
+                                    <TextBlock Classes="eyebrow" Text="隧道" />
+                                    <TextBlock Classes="metric" Text="未启动" />
+                                    <TextBlock Classes="body" Text="没有运行中的内核或守护进程。" />
+                                </StackPanel>
+                            </Border>
+                            <Border Name="Metric1" Grid.Row="0" Grid.Column="1" Classes="card">
+                                <StackPanel Spacing="7">
+                                    <TextBlock Classes="eyebrow" Text="载体" />
+                                    <TextBlock Classes="metric" Text="—" />
+                                    <TextBlock Classes="body" Text="UDP / streams / fake-TCP 尚未接入。" />
+                                </StackPanel>
+                            </Border>
+                            <Border Name="Metric2" Grid.Row="0" Grid.Column="2" Classes="card">
+                                <StackPanel Spacing="7">
+                                    <TextBlock Classes="eyebrow" Text="M0 状态" />
+                                    <TextBlock Classes="metric" Text="实验中" />
+                                    <TextBlock Classes="body" Text="合成基准与结论见 docs/dev/m0-report.md。" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                        <Border Classes="dashed">
+                            <StackPanel Spacing="12" HorizontalAlignment="Center" MaxWidth="480">
+                                <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource AccentSoftBrush}" HorizontalAlignment="Center">
+                                    <TextBlock Text="+" FontSize="22" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <TextBlock Text="还没有隧道配置" FontWeight="SemiBold" FontSize="18" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" />
+                                <TextBlock Classes="body" TextAlignment="Center" Text="导入节点分享 URI 或粘贴配置后，这里会显示连接状态、载体与延迟。M0 只验证外壳与数据面，不提供真实导入。" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                                    <Button Classes="primary" Content="导入配置 · M1" IsEnabled="False" />
+                                    <Button Classes="ghost" Content="查看计划" Click="OnOpenPlanClick" />
+                                </StackPanel>
+                                <TextBlock x:Name="PlanHint" Classes="body" TextAlignment="Center" IsVisible="False" Text="计划文档：docs/PLAN.md。当前外壳不读取磁盘上的文件。" />
+                            </StackPanel>
+                        </Border>
+                        <Grid Name="InfoGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="14">
+                            <Border Name="Info0" Grid.Row="0" Grid.Column="0" Classes="card">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Classes="eyebrow" Text="现在可以验证" />
+                                    <TextBlock Classes="section" Text="主题、导航、空状态" />
+                                    <TextBlock Classes="body" Text="切换浅色 / 深色 / 跟随系统；桌面侧栏在窄窗口折叠为底部导航；设置页显示当前主题选择。" />
+                                </StackPanel>
+                            </Border>
+                            <Border Name="Info1" Grid.Row="0" Grid.Column="1" Classes="card">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Classes="eyebrow" Text="明确的边界" />
+                                    <TextBlock Classes="section" Text="不伪造已连接状态" />
+                                    <TextBlock Classes="body" Text="没有内核、守护进程、系统代理或 TUN 实现时，界面固定显示“未启动”。" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                    <StackPanel x:Name="PlaceholderPanel" IsVisible="False" Spacing="16">
+                        <Border Classes="dashed">
+                            <StackPanel Spacing="10" HorizontalAlignment="Center" MaxWidth="480">
+                                <TextBlock x:Name="PlaceholderKicker" Classes="eyebrow" Text="空状态" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="PlaceholderTitle" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" Foreground="{DynamicResource TextBrush}" Text="尚无数据" />
+                                <TextBlock x:Name="PlaceholderDescription" Classes="body" TextAlignment="Center" Text="等待内核接入。" />
+                                <Border Classes="pill" HorizontalAlignment="Center" Margin="0,6,0,0">
+                                    <TextBlock x:Name="PlaceholderChip" Text="M1 接入" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                        <Border Classes="card">
+                            <StackPanel Spacing="8">
+                                <TextBlock Classes="eyebrow" Text="M0 交付范围" />
+                                <TextBlock Classes="section" Text="可导航外壳 + 状态占位" />
+                                <TextBlock Classes="body" Text="本页仅展示信息架构与空状态，不包含节点、连接或日志数据。接入真实数据后应保留清晰的空状态与错误态。" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel x:Name="SettingsPanel" IsVisible="False" Spacing="16">
+                        <Border Classes="card">
+                            <StackPanel Spacing="12">
+                                <TextBlock Classes="eyebrow" Text="外观" />
+                                <TextBlock Classes="section" Text="主题" />
+                                <TextBlock Classes="body" Text="选择立即应用，并写入当前用户的本地偏好文件。默认是浅色。" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="ThemeLightButton" Classes="chip" Tag="Light" Click="OnThemeClick" Content="浅色" />
+                                    <Button x:Name="ThemeDarkButton" Classes="chip" Tag="Dark" Click="OnThemeClick" Content="深色" />
+                                    <Button x:Name="ThemeSystemButton" Classes="chip" Tag="System" Click="OnThemeClick" Content="跟随系统" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Grid Name="SettingsGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="14">
+                            <Border Name="SettingsInfo0" Grid.Row="0" Grid.Column="0" Classes="card">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Classes="eyebrow" Text="语言" />
+                                    <TextBlock Classes="section" Text="简体中文" />
+                                    <TextBlock Classes="body" Text="中英切换在 M1 与本地化资源一起接入。" />
+                                </StackPanel>
+                            </Border>
+                            <Border Name="SettingsInfo1" Grid.Row="0" Grid.Column="1" Classes="card">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Classes="eyebrow" Text="外壳版本" />
+                                    <TextBlock Classes="section" Text="0.1.0-m0" />
+                                    <TextBlock Classes="body" Text="Avalonia 12.2.2 · C# 15 · .NET 11。界面不进入逐包路径。" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </StackPanel>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+        <Border x:Name="BottomNav" Grid.Row="1" Grid.ColumnSpan="2" IsVisible="False" Background="{DynamicResource BottomNavBrush}"
+                BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" Padding="6,7">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="2">
+                <Button x:Name="Tab0" Classes="tab" Tag="0" Click="OnNavClick" Content="概览" />
+                <Button x:Name="Tab1" Classes="tab" Tag="1" Click="OnNavClick" Content="节点" />
+                <Button x:Name="Tab2" Classes="tab" Tag="2" Click="OnNavClick" Content="连接" />
+                <Button x:Name="Tab3" Classes="tab" Tag="3" Click="OnNavClick" Content="日志" />
+                <Button x:Name="Tab4" Classes="tab" Tag="4" Click="OnNavClick" Content="设置" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

@@ -1,0 +1,163 @@
+name: M1 CLI NativeAOT smoke
+
+# Bounded M1 CLI NativeAOT gate: publish and smoke win-x64/linux-x64 native binaries.
+# Each job is one OS/arch pair; the smoke is --help plus a baseline non-FEC loopback
+# UDP echo, an outer-FEC loopback UDP echo (--fec-repairs 2 --fec-gen 4), and the
+# M3 relay+socks5 plus M4 --obfs --obfs-prefix tls loopback TCP echo over SOCKS5.
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/m1-cli-nativeaot.yml
+      - scripts/interop/run-m1-cli-aot-smoke.ps1
+      - scripts/interop/m3-cli-aot-smoke.py
+      - scripts/interop/udp-echo.ps1
+      - src/TsubasaSharp.Cli/**
+      - src/TsubasaSharp.Obfs/**
+      - src/TsubasaSharp.Protocol/**
+      - src/TsubasaSharp.Crypto/**
+      - src/TsubasaSharp.Socks5/**
+      - src/TsubasaSharp.Streams/**
+      - native/win-x64/**
+      - Directory.Build.props
+      - Directory.Packages.props
+      - global.json
+  pull_request:
+    paths:
+      - .github/workflows/m1-cli-nativeaot.yml
+      - scripts/interop/run-m1-cli-aot-smoke.ps1
+      - scripts/interop/m3-cli-aot-smoke.py
+      - scripts/interop/udp-echo.ps1
+      - src/TsubasaSharp.Cli/**
+      - src/TsubasaSharp.Obfs/**
+      - src/TsubasaSharp.Protocol/**
+      - src/TsubasaSharp.Crypto/**
+      - src/TsubasaSharp.Socks5/**
+      - src/TsubasaSharp.Streams/**
+      - native/win-x64/**
+      - Directory.Build.props
+      - Directory.Packages.props
+      - global.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m1-cli-nativeaot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_CLI_UI_LANGUAGE: "en"
+
+jobs:
+  cli-nativeaot-smoke:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows x64 (win-x64)
+            rid: win-x64
+            slug: windows-x64
+          - os: ubuntu-latest
+            name: Linux x64 (linux-x64)
+            rid: linux-x64
+            slug: linux-x64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Record runner and SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = 'artifacts/m1-cli-aot/${{ matrix.slug }}'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $info = @(
+            "runner_os=$env:RUNNER_OS"
+            "runner_arch=$env:RUNNER_ARCH"
+            "rid=${{ matrix.rid }}"
+            "dotnet_sdk=$(dotnet --version)"
+          )
+          $info | Set-Content -LiteralPath (Join-Path $out 'runner.txt') -Encoding utf8
+          dotnet --info | Out-File -LiteralPath (Join-Path $out 'dotnet-info.txt') -Encoding utf8
+          $info
+
+      - name: Ensure NativeAOT Linux prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          command -v clang >/dev/null 2>&1 || missing+=(clang)
+          dpkg -s zlib1g-dev >/dev/null 2>&1 || missing+=(zlib1g-dev)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends "${missing[@]}"
+          else
+            echo 'clang and zlib1g-dev already present'
+          fi
+
+      # Default baseline instruction set is intentional: this gate covers NativeAOT
+      # correctness and portability, not M0 SIMD benchmark parity.
+      - name: Publish NativeAOT (Release, ${{ matrix.rid }})
+        id: publish
+        run: >-
+          dotnet publish src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj
+          -c Release -r ${{ matrix.rid }} -p:PublishAot=true -p:SelfContained=true
+          -o "artifacts/m1-cli-aot/${{ matrix.slug }}/publish" --nologo
+
+      - name: Smoke published native CLI (--help, baseline/FEC UDP echo, M3/M4 relay+socks5/obfs)
+        id: smoke
+        shell: pwsh
+        timeout-minutes: 10
+        run: >-
+          ./scripts/interop/run-m1-cli-aot-smoke.ps1
+          -PublishDir "artifacts/m1-cli-aot/${{ matrix.slug }}/publish"
+          -OutputDir "artifacts/m1-cli-aot/${{ matrix.slug }}"
+          -Rid "${{ matrix.rid }}"
+          -Commit "${{ github.sha }}"
+          -FecRepairs 2
+          -FecGeneration 4
+          -FecPayloadBytes 5120
+          -ProxySmoke
+
+      - name: Upload native binaries, logs, and smoke summary
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: m1-cli-aot-${{ matrix.slug }}
+          path: artifacts/m1-cli-aot/${{ matrix.slug }}/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Publish job summary
+        if: always()
+        shell: pwsh
+        run: |
+          $md = 'artifacts/m1-cli-aot/${{ matrix.slug }}/summary.md'
+          if (Test-Path -LiteralPath $md) {
+            Get-Content -LiteralPath $md -Raw | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          } else {
+            @(
+              '## M1 CLI NativeAOT smoke'
+              ''
+              '- Result: **FAIL** before smoke summary (see the Publish step log).'
+              '- Commit: `${{ github.sha }}`'
+              '- Runner / RID: `${{ matrix.os }}` / `${{ matrix.rid }}`'
+            ) | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+          }

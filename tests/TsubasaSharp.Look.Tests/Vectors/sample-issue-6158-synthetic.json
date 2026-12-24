@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "site": "look.example.test:443",
+  "siteHost": "look.example.test",
+  "sitePort": 443,
+  "sni": "look.example.test",
+  "observedAt": "2026-12-24T00:00:00.0000000+00:00",
+  "source": "synthetic-template",
+  "samples": [
+    {
+      "datagrams": [
+        { "afterMs": 0, "bytes": 40, "packets": [ { "class": "initial", "size": 40, "acknowledges": true, "crypto": [] } ] },
+        { "afterMs": 1.25, "bytes": 1250, "packets": [ { "class": "initial", "size": 1250, "acknowledges": false, "crypto": [ { "offset": 0, "length": 1210 } ] } ] },
+        { "afterMs": 2.5, "bytes": 1250, "packets": [ { "class": "handshake", "size": 1250 } ] },
+        { "afterMs": 3.75, "bytes": 1250, "packets": [ { "class": "handshake", "size": 1250 } ] },
+        { "afterMs": 5, "bytes": 1250, "packets": [ { "class": "short-header", "size": 1250 } ] },
+        { "afterMs": 6.25, "bytes": 1118, "packets": [ { "class": "handshake", "size": 1118 } ] }
+      ]
+    }
+  ]
+}

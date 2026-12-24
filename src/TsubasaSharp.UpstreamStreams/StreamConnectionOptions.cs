@@ -1,0 +1,31 @@
+namespace TsubasaSharp.UpstreamStreams;
+
+/// <summary>
+/// Configuration for one upstream stream connection. Defaults mirror upstream conn defaults:
+/// 8 MiB stream window, 32 MiB connection window, 8 MiB send buffer, 1200-byte packets,
+/// 1024 streams. Receive windows are advertised through MAXDATA/WINDOWS as upstream does.
+/// </summary>
+public sealed class StreamConnectionOptions
+{
+    public bool IsClient { get; init; } = true;
+    public ulong StreamWindow { get; init; } = StreamProtocol.DefaultStreamWindow;
+    public ulong ConnectionWindow { get; init; } = StreamProtocol.DefaultConnectionWindow;
+    public int MaxPacketSize { get; init; } = StreamProtocol.DefaultMaxPacketSize;
+    public int MaxStreams { get; init; } = StreamProtocol.DefaultMaxStreams;
+    public int SendBuffer { get; init; } = StreamProtocol.DefaultSendBuffer;
+    public int RetransmitMilliseconds { get; init; } = 200;
+
+    /// <summary>Optional monotonic millisecond clock (defaults to Environment.TickCount64); used by Tick to age unacknowledged packets.</summary>
+    public Func<long>? NowMilliseconds { get; init; }
+
+    internal void Validate()
+    {
+        if (StreamWindow == 0) throw new ArgumentOutOfRangeException(nameof(StreamWindow), "the stream window must be positive");
+        if (ConnectionWindow == 0) throw new ArgumentOutOfRangeException(nameof(ConnectionWindow), "the connection window must be positive");
+        if (MaxPacketSize < 128 || MaxPacketSize > ushort.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(MaxPacketSize), "packet size must be in 128..65535");
+        if (MaxStreams < 1) throw new ArgumentOutOfRangeException(nameof(MaxStreams), "at least one stream must be allowed");
+        if (SendBuffer < 1) throw new ArgumentOutOfRangeException(nameof(SendBuffer), "the send buffer must be positive");
+        if (RetransmitMilliseconds < 1) throw new ArgumentOutOfRangeException(nameof(RetransmitMilliseconds), "the retransmit interval must be positive");
+    }
+}

@@ -1,0 +1,189 @@
+using System.Net;
+using System.Net.Sockets;
+using TsubasaSharp.Protocol;
+
+namespace TsubasaSharp.Cli;
+
+internal sealed class ServerPeer
+{
+    private readonly Session _session;
+    private readonly IPEndPoint _clientEndpoint;
+    private readonly Socket _upstream;
+    private readonly TunnelDatagramSender _sender;
+    private readonly TunnelDatagramReceiver _receiver;
+    private readonly bool _harq;
+    private readonly object _deliveryGate = new();
+    private readonly TimeSpan _reorderTick;
+
+    public ServerPeer(Session session, IPEndPoint clientEndpoint, IPEndPoint upstreamEndpoint, Action<byte[], IPEndPoint> sendWire, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ReorderConfig? reorder = null)
+    {
+        _session = session;
+        _clientEndpoint = clientEndpoint;
+        _upstream = UdpSupport.Connect(upstreamEndpoint);
+        _harq = harq;
+        byte[] fields = harq ? FecFieldConfig.Build(fecRepairs, harq: true, keep: true) : Array.Empty<byte>();
+        _receiver = new TunnelDatagramReceiver(harq, null, fields, reorder);
+        _reorderTick = reorder is null
+            ? TimeSpan.FromMilliseconds(5)
+            : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
+        _sender = new TunnelDatagramSender(session, wire => sendWire(wire, _clientEndpoint), fecRepairs, fecGeneration, harq);
+    }
+
+    public Task Completion { get; private set; } = Task.CompletedTask;
+
+    public void Start(CancellationToken ct) => Completion = RunAsync(ct);
+
+    public void HandleWireDatagram(ReadOnlySpan<byte> datagram)
+    {
+        long recovered = _receiver.RecoveredSymbols;
+        IReadOnlyList<NackEntry> nacks;
+        lock (_deliveryGate)
+        {
+            IReadOnlyList<byte[]> messages;
+            try
+            {
+                messages = _receiver.Accept(_session, datagram);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            ForwardToUpstream(messages);
+            nacks = _receiver.TakeReceivedNacks();
+        }
+        if (_receiver.RecoveredSymbols != recovered)
+        {
+            CliLog.Info("server", $"session {_session.SessionId:x8}: fec recovered symbols={_receiver.RecoveredSymbols}");
+        }
+        if (nacks.Count > 0)
+        {
+            NackEntry[] received = nacks as NackEntry[] ?? nacks.ToArray();
+            int answered = _sender.AnswerNack(received);
+            if (answered > 0)
+                CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq answered repairs={answered} entries={received.Length}");
+        }
+    }
+
+    private void ForwardToUpstream(IReadOnlyList<byte[]> messages)
+    {
+        foreach (byte[] message in messages)
+        {
+            try
+            {
+                _upstream.Send(message, SocketFlags.None);
+            }
+            catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+            {
+                CliLog.Error("server", $"session {_session.SessionId:x8}: upstream forward failed: {ex.Message}");
+            }
+        }
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task flusher = _sender.FlushLoopAsync(pair.Token);
+        Task nacks = NackLoopAsync(pair.Token);
+        Task releases = ReorderLoopAsync(pair.Token);
+        try
+        {
+            var buffer = new byte[65535];
+            while (true)
+            {
+                int n;
+                try
+                {
+                    n = await _upstream.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, pair.Token).ConfigureAwait(false);
+                }
+                catch (SocketException ex) when (!pair.IsCancellationRequested && ex.SocketErrorCode == SocketError.ConnectionReset)
+                {
+                    CliLog.Info("server", $"session {_session.SessionId:x8}: ignored UDP connection-reset indication on upstream socket");
+                    continue;
+                }
+                if (pair.IsCancellationRequested) break;
+                _sender.Send(buffer.AsSpan(0, n));
+            }
+        }
+        catch (OperationCanceledException) when (pair.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (pair.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            CliLog.Error("server", $"session {_session.SessionId:x8}: upstream receive loop: {ex.Message}");
+        }
+        finally
+        {
+            pair.Cancel();
+            try { await Task.WhenAll(flusher, nacks, releases).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (pair.IsCancellationRequested) { }
+            catch (Exception ex) { CliLog.Error("server", $"session {_session.SessionId:x8}: fec loop: {ex.Message}"); }
+        }
+    }
+
+    private async Task NackLoopAsync(CancellationToken ct)
+    {
+        if (!_harq)
+        {
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            return;
+        }
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                TimeSpan now = TimeSpan.FromMilliseconds(Environment.TickCount64);
+                IReadOnlyList<NackEntry> entries = _receiver.CollectDueNacks(now);
+                if (entries.Count == 0) continue;
+                IReadOnlyList<byte[]> frames = _receiver.BuildNackFrames(entries);
+                _sender.SendPlaintextFrames(frames);
+                CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq nack entries={entries.Count} {HarqDiagnostics.Describe(entries)}");
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            CliLog.Error("server", $"session {_session.SessionId:x8}: harq scan loop: {ex.Message}");
+        }
+    }
+
+    private async Task ReorderLoopAsync(CancellationToken ct)
+    {
+        if (!_receiver.ReorderEnabled)
+        {
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            return;
+        }
+        using var timer = new PeriodicTimer(_reorderTick);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                lock (_deliveryGate)
+                {
+                    ForwardToUpstream(_receiver.ReleaseDue());
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            CliLog.Error("server", $"session {_session.SessionId:x8}: reorder release loop: {ex.Message}");
+        }
+    }
+
+    public void Dispose()
+    {
+        _session.Dispose();
+        _upstream.Dispose();
+    }
+}

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test-only harness: raw fake-TCP self-echo and v2 handshake/session against an upstream tsubasa-server. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/TsubasaSharp.FakeTcp/TsubasaSharp.FakeTcp.csproj" />
+    <ProjectReference Include="../../../src/TsubasaSharp.Protocol/TsubasaSharp.Protocol.csproj" />
+    <ProjectReference Include="../../../src/TsubasaSharp.UpstreamStreams/TsubasaSharp.UpstreamStreams.csproj" />
+  </ItemGroup>
+</Project>
+

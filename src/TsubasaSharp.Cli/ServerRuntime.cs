@@ -1,0 +1,131 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using TsubasaSharp.Obfs;
+using TsubasaSharp.Protocol;
+
+namespace TsubasaSharp.Cli;
+
+internal static class ServerRuntime
+{
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    {
+        using var wire = UdpSupport.Bind(listen);
+        using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, 0);
+        var sessions = new Dictionary<uint, ServerPeer>();
+        var tasks = new List<Task>();
+        var sendGate = new object();
+        var buffer = new byte[65535];
+        string fec = fecRepairs > 0 ? $"gen={fecGeneration},repairs={fecRepairs}" : "off";
+        if (harq) fec += " harq=on";
+        string reorderText = reorder is null ? "off" : reorder.Describe();
+        CliLog.Info("server", $"ready listen={wire.LocalEndPoint} upstream={upstream} capabilities=0x0 fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                SocketReceiveFromResult received;
+                try
+                {
+                    received = await wire.ReceiveFromAsync(buffer, UdpSupport.AnyEndPoint(listen), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+                {
+                    // Windows reports ICMP port-unreachable as WSAECONNRESET on a UDP
+                    // socket (often from an earlier SendTo). It is transient, not a
+                    // reason to terminate the listener or its live sessions.
+                    CliLog.Info("server", "ignored UDP connection-reset indication");
+                    continue;
+                }
+
+                var remote = (IPEndPoint)received.RemoteEndPoint;
+                ReadOnlySpan<byte> datagram = buffer.AsSpan(0, received.ReceivedBytes);
+                if (obfs is not null)
+                {
+                    if (!obfs.TryUnwrap(datagram, out byte[] unwrapped)) continue;
+                    datagram = unwrapped;
+                }
+                if (datagram.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(datagram) == 0)
+                {
+                    HandshakeAcceptResult accepted;
+                    try
+                    {
+                        accepted = responder.Accept(datagram);
+                    }
+                    catch (Exception ex)
+                    {
+                        CliLog.Error("server", $"handshake processing failed for {remote}: {ex.Message}");
+                        continue;
+                    }
+
+                    if (accepted.Response is { } response) SendWire(wire, sendGate, response, remote, "handshake response", obfs);
+                    if (accepted.Succeeded && accepted.Session is { } session)
+                    {
+                        uint sid = session.SessionId;
+                        if (sessions.ContainsKey(sid))
+                        {
+                            session.Dispose();
+                            CliLog.Error("server", $"duplicate session id {sid:x8} from {remote} ignored");
+                            continue;
+                        }
+                        ServerPeer peer;
+                        try
+                        {
+                            peer = new ServerPeer(session, remote, upstream, (data, destination) => SendWire(wire, sendGate, data, destination, "data", obfs), fecRepairs, fecGeneration, harq, reorder);
+                        }
+                        catch (Exception ex)
+                        {
+                            session.Dispose();
+                            CliLog.Error("server", $"could not open upstream socket for {remote}: {ex.Message}");
+                            continue;
+                        }
+                        sessions.Add(sid, peer);
+                        peer.Start(link.Token);
+                        tasks.Add(peer.Completion);
+                        CliLog.Info("server", $"session {sid:x8} established peer={remote}");
+                    }
+                    else if (accepted.IsRefusal)
+                    {
+                        CliLog.Info("server", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
+                    }
+                }
+                else if (datagram.Length >= 4)
+                {
+                    uint sid = BinaryPrimitives.ReadUInt32BigEndian(datagram);
+                    if (sessions.TryGetValue(sid, out var peer)) peer.HandleWireDatagram(datagram);
+                }
+            }
+        }
+        finally
+        {
+            link.Cancel();
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { /* peer tasks log their own errors */ }
+            foreach (var peer in sessions.Values) peer.Dispose();
+            sessions.Clear();
+            CliLog.Info("server", "stopped");
+        }
+        return 0;
+    }
+
+    private static void SendWire(Socket wire, object gate, byte[] data, IPEndPoint destination, string what, ObfsCodec? obfs = null)
+    {
+        try
+        {
+            byte[] wireData = obfs is null ? data : obfs.Wrap(data);
+            lock (gate) wire.SendTo(wireData, SocketFlags.None, destination);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
+        {
+            CliLog.Error("server", $"send {what} to {destination} failed: {ex.Message}");
+        }
+    }
+}

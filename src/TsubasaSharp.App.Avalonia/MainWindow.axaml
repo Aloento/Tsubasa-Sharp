@@ -1,0 +1,8 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="using:TsubasaSharp.App.Avalonia"
+        x:Class="TsubasaSharp.App.Avalonia.MainWindow"
+        Title="Tsubasa-Sharp" Width="1200" Height="800" MinWidth="380" MinHeight="620"
+        WindowStartupLocation="CenterScreen" Classes="shell">
+    <local:MainShellView />
+</Window>

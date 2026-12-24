@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "site": "localhost:50769",
+  "siteHost": "localhost",
+  "sitePort": 50769,
+  "sni": "localhost",
+  "observedAt": "2026-12-24T15:21:11.4580986\u002B00:00",
+  "source": "udp-probe",
+  "samples": [
+    {
+      "datagrams": [
+        {
+          "afterMs": 12.934,
+          "bytes": 40,
+          "packets": [
+            {
+              "class": "initial",
+              "size": 40,
+              "acknowledges": true,
+              "crypto": []
+            }
+          ]
+        },
+        {
+          "afterMs": 13.227,
+          "bytes": 1250,
+          "packets": [
+            {
+              "class": "initial",
+              "size": 1250,
+              "acknowledges": false,
+              "crypto": [
+                {
+                  "offset": 0,
+                  "length": 1178
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "afterMs": 13.237,
+          "bytes": 1250,
+          "packets": [
+            {
+              "class": "handshake",
+              "size": 1250
+            }
+          ]
+        },
+        {
+          "afterMs": 13.239,
+          "bytes": 1250,
+          "packets": [
+            {
+              "class": "handshake",
+              "size": 1250
+            }
+          ]
+        },
+        {
+          "afterMs": 13.241,
+          "bytes": 1250,
+          "packets": [
+            {
+              "class": "short-header",
+              "size": 1250
+            }
+          ]
+        },
+        {
+          "afterMs": 13.248,
+          "bytes": 1118,
+          "packets": [
+            {
+              "class": "handshake",
+              "size": 1118
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

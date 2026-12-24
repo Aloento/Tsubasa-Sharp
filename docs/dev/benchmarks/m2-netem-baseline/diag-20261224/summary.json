@@ -1,0 +1,1390 @@
+{
+  "schema": "tsubasa-netem-summary/1",
+  "status": "completed",
+  "generated_at_utc": "2026-12-24T16:50:09.990+00:00",
+  "scope": {
+    "claim": "plain v2 UDP echo-path baseline over a controlled veth + netem path on E2; C# CLI vs unmodified upstream Go CLI",
+    "not_claimed": [
+      "G1 streams pass",
+      "G4/G5 pass",
+      "M3 performance target met"
+    ],
+    "goodput_definition": "unique valid echo application payload bytes (1200 B per echo) * 8 / first-send-to-last-send time, decimal Mbit/s; does not include tunnel headers, control traffic, or any stream framing.",
+    "fragmentation": "At 1200 B app payload and MaxWire/MTU 1200, each direction carries two fragments (1159 B and 41 B app bytes; 1200 B and 82 B UDP payload) in a single DATA frame set, no retransmit. A successful echo needs all four wire datagrams to survive: 0.95^4 = 0.81450625 ideal. 1100 B fits in one frame per direction: 0.95^2 = 0.9025 ideal.",
+    "cpu_definition": "sum of client and server process CPU seconds (utime+stime from /proc/<pid>/stat, CLK_TCK=100, 10 ms tick granularity) from the measurement_begin snapshot (just before GO) through drain_end (includes the ~drain_seconds wait after the last send, a small conservative overestimate), divided by echo payload decimal GB. schedstat runtime ns summed over tasks is a finer-grained cross-check.",
+    "memory_definition": "VmRSS and VmHWM from /proc/<pid>/status at the end snapshot; not steady-state allocation rate, GC rate, or retained memory."
+  },
+  "config": {
+    "topology": "two network namespaces joined by a veth pair; necessarily a single Linux host and shared CPU",
+    "netns": {
+      "client": "tsubasa-client",
+      "server": "tsubasa-server"
+    },
+    "veth": {
+      "client": "tsubasa-vcli",
+      "server": "tsubasa-vsrv"
+    },
+    "addresses": {
+      "client": "10.77.0.1/24",
+      "server": "10.77.0.2/24"
+    },
+    "ports": {
+      "client_app_listen": "10.77.0.1:17301",
+      "server_wire_listen": "10.77.0.2:17300",
+      "echo": "127.0.0.1:17302"
+    },
+    "netem": {
+      "applied_to": [
+        "tsubasa-vcli@tsubasa-client egress",
+        "tsubasa-vsrv@tsubasa-server egress"
+      ],
+      "args": [
+        "delay",
+        "60ms",
+        "loss",
+        "5%",
+        "rate",
+        "100mbit",
+        "limit",
+        "1000"
+      ],
+      "delay_ms_each_direction": 60,
+      "loss_percent_each_direction": 5,
+      "rate_mbit_each_direction": 100,
+      "limit_packets": 1000,
+      "expected_symmetric_rtt_ms": 120,
+      "initial_qdisc": {
+        "client": {
+          "ns": "tsubasa-client",
+          "dev": "tsubasa-vcli",
+          "kind": "netem",
+          "options": {
+            "limit": 1000,
+            "delay": {
+              "delay": 0.06,
+              "jitter": 0,
+              "correlation": 0
+            },
+            "loss-random": {
+              "loss": 0.05,
+              "correlation": 0
+            },
+            "rate": {
+              "rate": 12500000,
+              "packetoverhead": 0,
+              "cellsize": 0,
+              "celloverhead": 0
+            },
+            "seed": 1228650531904419734,
+            "ecn": false,
+            "gap": 0
+          },
+          "bytes": 0,
+          "packets": 0,
+          "drops": 0,
+          "overlimits": 0,
+          "requeues": 0,
+          "raw_text": "qdisc netem 8013: root refcnt 3 limit 1000 delay 60ms loss 5% rate 100Mbit seed 1228650531904419734\n Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) \n backlog 0b 0p requeues 0\n",
+          "json_file": "preflight/qdisc-client-initial.json",
+          "text_file": "preflight/qdisc-client-initial.txt"
+        },
+        "server": {
+          "ns": "tsubasa-server",
+          "dev": "tsubasa-vsrv",
+          "kind": "netem",
+          "options": {
+            "limit": 1000,
+            "delay": {
+              "delay": 0.06,
+              "jitter": 0,
+              "correlation": 0
+            },
+            "loss-random": {
+              "loss": 0.05,
+              "correlation": 0
+            },
+            "rate": {
+              "rate": 12500000,
+              "packetoverhead": 0,
+              "cellsize": 0,
+              "celloverhead": 0
+            },
+            "seed": 7418255783207052805,
+            "ecn": false,
+            "gap": 0
+          },
+          "bytes": 0,
+          "packets": 0,
+          "drops": 0,
+          "overlimits": 0,
+          "requeues": 0,
+          "raw_text": "qdisc netem 8014: root refcnt 3 limit 1000 delay 60ms loss 5% rate 100Mbit seed 7418255783207052805\n Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) \n backlog 0b 0p requeues 0\n",
+          "json_file": "preflight/qdisc-server-initial.json",
+          "text_file": "preflight/qdisc-server-initial.txt"
+        }
+      }
+    },
+    "measured_parameters": {
+      "payload_bytes": 1200,
+      "pps": 2000,
+      "warmup_seconds": 2.0,
+      "settle_seconds": 1.0,
+      "duration_seconds": 10.0,
+      "drain_seconds": 2.0
+    },
+    "smoke_parameters": {
+      "payload_bytes": 1200,
+      "pps": 100,
+      "warmup_seconds": 1.5,
+      "settle_seconds": 0.5,
+      "duration_seconds": 2.0,
+      "drain_seconds": 1.5
+    },
+    "raw_probe_parameters": {
+      "payload_bytes": 1200,
+      "pps": 50,
+      "warmup_seconds": 0.3,
+      "settle_seconds": 0.2,
+      "duration_seconds": 2.0,
+      "drain_seconds": 0.5
+    },
+    "primary_round_order": [
+      "r01-csharp",
+      "r02-go",
+      "r03-csharp",
+      "r04-go",
+      "r05-csharp",
+      "r06-go"
+    ],
+    "primary_backend_order": [
+      "csharp",
+      "go",
+      "csharp",
+      "go",
+      "csharp",
+      "go"
+    ],
+    "primary_rounds_per_backend": 3,
+    "secondary_1100_payload": {
+      "executed": true,
+      "payload_bytes": 1100,
+      "rounds_per_backend": 1,
+      "round_order": [
+        "s01-csharp-1100b",
+        "s02-go-1100b"
+      ],
+      "parameters": {
+        "payload_bytes": 1100,
+        "pps": 2000,
+        "warmup_seconds": 2.0,
+        "settle_seconds": 1.0,
+        "duration_seconds": 10.0,
+        "drain_seconds": 2.0
+      }
+    },
+    "password_note": "PASSWORD is generated per run (or read from TSUBASA_TEST_PASSWORD); command lines are redacted in summaries and logs.",
+    "csharp_runtime_env": "",
+    "child_environment": {
+      "DOTNET_EnableDiagnostics": "0",
+      "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+      "DOTNET_NOLOGO": "1",
+      "HOME": "/tmp/tsubasa-netem/home",
+      "TMPDIR": "/tmp/tsubasa-netem/tmp"
+    }
+  },
+  "backend_notes": {
+    "csharp": {
+      "product": "repository at measured source state; commit=c507b8d178ce149e8140cc0c92f9fcee2a5fc44b",
+      "flags": "CLI client/server with only --listen/--server/--upstream/--password; defaults leave caps=0x0, FEC off, obfs off (no calibration/pacing switches on the plain UDP path)",
+      "negotiated_caps_hex": "0x0",
+      "caps_evidence": "startup logs: capabilities=0x0; client established line: caps=0x0"
+    },
+    "go": {
+      "product": "unmodified upstream Go CLI at commit 808c8d6b231d4e1fc29f75843717d72ce63227ff (no local patches)",
+      "flags": "window none, calibrate=false, pmtu=false, fec=false, harq=false, cc=false, obfs=false, look empty, transport udp, paths 1, reorder=false, keepalive 0, autotune 0, report 0, mtu 1200, workers 1; server idle default, keepalive N/A",
+      "advertised_client_caps": "CapPQ|CapStream|CapDatagram = 0x19 (crypto/crypto.go:107,112,117,134; relay/pq.go:122)",
+      "advertised_server_caps": "CapPQ = 0x1 (relay/peers.go:176-180 masks CapStream|CapDatagram when Streams=false)",
+      "negotiated_caps_expected_hex": "0x1 (CapPQ)",
+      "caps_note": "Go-to-Go performs the CapPQ post-quantum key-encapsulation upgrade before application data; C# negotiates caps=0. This is a product capability difference, not matched configuration. Stock upstream has no CLI/env switch to turn PQ off for the server; no patched Go secondary was built.",
+      "caps_source_refs": [
+        "crypto/crypto.go:102-134",
+        "relay/peers.go:162-185",
+        "relay/pq.go:107,122"
+      ]
+    }
+  },
+  "aggregates": {
+    "csharp": {
+      "n_rounds": 3,
+      "round_ids": [
+        "r01-csharp",
+        "r03-csharp",
+        "r05-csharp"
+      ],
+      "medians": {
+        "sent": 20000,
+        "unique_echoes": 6017,
+        "missing_echoes": 13983,
+        "duplicate_echoes": 0,
+        "invalid_replies": 0,
+        "echo_loss_fraction": 0.69915,
+        "echo_goodput_mbps": 5.776824597541041,
+        "echo_goodput_mb_s": 0.72210307469263,
+        "echo_payload_gb": 0.0072204,
+        "offered_mbps": 19.201111087653977,
+        "actual_pps": 2000.1157382972892,
+        "elapsed_seconds": 9.999421342,
+        "rtt_ms_min": 121.369489,
+        "rtt_ms_mean": 202.19038671307825,
+        "rtt_ms_p50": 203.352377,
+        "rtt_ms_p95": 213.776286,
+        "rtt_ms_p99": 260.837716,
+        "rtt_ms_max": 278.25853,
+        "client_cpu_ticks_delta": 332,
+        "server_cpu_ticks_delta": 140,
+        "client_cpu_seconds": 3.32,
+        "server_cpu_seconds": 1.4,
+        "total_cpu_seconds": 4.85,
+        "cpu_seconds_per_gb": 673.0929034402526,
+        "client_task_cpu_ticks_sum_delta": 331,
+        "server_task_cpu_ticks_sum_delta": 137,
+        "client_schedstat_runtime_seconds": 3.315022415,
+        "server_schedstat_runtime_seconds": 1.399353577,
+        "total_schedstat_seconds": 4.720252155,
+        "schedstat_seconds_per_gb": 662.6589391004043,
+        "client_rss_mib": 126.39453125,
+        "server_rss_mib": 126.84375,
+        "client_vmhwm_mib": 126.39453125,
+        "server_vmhwm_mib": 126.84375,
+        "client_threads": 13,
+        "server_threads": 11,
+        "qdisc_drops_client": 1881,
+        "qdisc_drops_server": 746,
+        "qdisc_drops_total": 2609,
+        "qdisc_bytes_total": 33617910,
+        "qdisc_packets_total": 49254,
+        "qdisc_overlimits_total": 0,
+        "client_qdisc_bytes": 23836034,
+        "server_qdisc_bytes": 9781876,
+        "udp_rcvbuf_errors_client": 3447,
+        "udp_rcvbuf_errors_server": 18890,
+        "udp_in_errors_client": 3447,
+        "udp_in_errors_server": 18890,
+        "udp_in_datagrams_client": 37024,
+        "udp_in_datagrams_server": 31122,
+        "udp_out_datagrams_client": 62738,
+        "udp_out_datagrams_server": 30188,
+        "udp_sndbuf_errors_client": 0,
+        "udp_sndbuf_errors_server": 0,
+        "ip_in_discards_client": 0,
+        "ip_in_discards_server": 0
+      },
+      "values": {
+        "sent": [
+          20000,
+          20000,
+          20000
+        ],
+        "unique_echoes": [
+          6033,
+          5936,
+          6017
+        ],
+        "missing_echoes": [
+          13967,
+          14064,
+          13983
+        ],
+        "duplicate_echoes": [
+          0,
+          0,
+          0
+        ],
+        "invalid_replies": [
+          0,
+          0,
+          0
+        ],
+        "echo_loss_fraction": [
+          0.69835,
+          0.7032,
+          0.69915
+        ],
+        "echo_goodput_mbps": [
+          5.792015159590822,
+          5.664259501102309,
+          5.776824597541041
+        ],
+        "echo_goodput_mb_s": [
+          0.7240018949488528,
+          0.7080324376377887,
+          0.72210307469263
+        ],
+        "echo_payload_gb": [
+          0.0072396,
+          0.0071232,
+          0.0072204
+        ],
+        "offered_mbps": [
+          19.201111087653977,
+          19.084432281342014,
+          19.201677239624534
+        ],
+        "actual_pps": [
+          2000.1157382972892,
+          1987.9616959731266,
+          2000.1747124608887
+        ],
+        "elapsed_seconds": [
+          9.999421342,
+          10.060556016,
+          9.999126514
+        ],
+        "rtt_ms_min": [
+          121.369489,
+          121.055772,
+          122.181765
+        ],
+        "rtt_ms_mean": [
+          202.19038671307825,
+          205.25351640414408,
+          201.23629127538626
+        ],
+        "rtt_ms_p50": [
+          203.352377,
+          204.121437,
+          203.299837
+        ],
+        "rtt_ms_p95": [
+          213.776286,
+          254.567346,
+          212.76725
+        ],
+        "rtt_ms_p99": [
+          260.837716,
+          284.51836,
+          258.611909
+        ],
+        "rtt_ms_max": [
+          277.068245,
+          311.018998,
+          278.25853
+        ],
+        "client_cpu_ticks_delta": [
+          323,
+          332,
+          356
+        ],
+        "server_cpu_ticks_delta": [
+          140,
+          153,
+          130
+        ],
+        "client_cpu_seconds": [
+          3.23,
+          3.32,
+          3.56
+        ],
+        "server_cpu_seconds": [
+          1.4,
+          1.53,
+          1.3
+        ],
+        "total_cpu_seconds": [
+          4.63,
+          4.85,
+          4.86
+        ],
+        "cpu_seconds_per_gb": [
+          639.5380960274049,
+          680.8737646001797,
+          673.0929034402526
+        ],
+        "client_task_cpu_ticks_sum_delta": [
+          321,
+          331,
+          352
+        ],
+        "server_task_cpu_ticks_sum_delta": [
+          138,
+          137,
+          126
+        ],
+        "client_schedstat_runtime_seconds": [
+          3.229362462,
+          3.315022415,
+          3.565068692
+        ],
+        "server_schedstat_runtime_seconds": [
+          1.399353577,
+          1.40522974,
+          1.307008544
+        ],
+        "total_schedstat_seconds": [
+          4.628716039,
+          4.720252155,
+          4.872077236
+        ],
+        "schedstat_seconds_per_gb": [
+          639.3607435493675,
+          662.6589391004043,
+          674.7655581408233
+        ],
+        "client_rss_mib": [
+          126.234375,
+          126.39453125,
+          126.40234375
+        ],
+        "server_rss_mib": [
+          126.68359375,
+          127.52734375,
+          126.84375
+        ],
+        "client_vmhwm_mib": [
+          126.234375,
+          126.39453125,
+          126.40234375
+        ],
+        "server_vmhwm_mib": [
+          126.68359375,
+          127.52734375,
+          126.84375
+        ],
+        "client_threads": [
+          14,
+          13,
+          13
+        ],
+        "server_threads": [
+          11,
+          12,
+          11
+        ],
+        "qdisc_drops_client": [
+          1891,
+          1881,
+          1808
+        ],
+        "qdisc_drops_server": [
+          755,
+          728,
+          746
+        ],
+        "qdisc_drops_total": [
+          2646,
+          2609,
+          2554
+        ],
+        "qdisc_bytes_total": [
+          33609058,
+          33617910,
+          33650326
+        ],
+        "qdisc_packets_total": [
+          49193,
+          49291,
+          49254
+        ],
+        "qdisc_overlimits_total": [
+          0,
+          0,
+          0
+        ],
+        "client_qdisc_bytes": [
+          23865802,
+          23836034,
+          23764718
+        ],
+        "server_qdisc_bytes": [
+          9743256,
+          9781876,
+          9885608
+        ],
+        "udp_rcvbuf_errors_client": [
+          3162,
+          3447,
+          3456
+        ],
+        "udp_rcvbuf_errors_server": [
+          18890,
+          18893,
+          18667
+        ],
+        "udp_in_errors_client": [
+          3162,
+          3447,
+          3456
+        ],
+        "udp_in_errors_server": [
+          18890,
+          18893,
+          18667
+        ],
+        "udp_in_datagrams_client": [
+          37178,
+          36855,
+          37024
+        ],
+        "udp_in_datagrams_server": [
+          31053,
+          31122,
+          31329
+        ],
+        "udp_out_datagrams_client": [
+          62805,
+          62738,
+          62613
+        ],
+        "udp_out_datagrams_server": [
+          30124,
+          30188,
+          30416
+        ],
+        "udp_sndbuf_errors_client": [
+          0,
+          0,
+          0
+        ],
+        "udp_sndbuf_errors_server": [
+          0,
+          0,
+          0
+        ],
+        "ip_in_discards_client": [
+          0,
+          0,
+          0
+        ],
+        "ip_in_discards_server": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "go": {
+      "n_rounds": 3,
+      "round_ids": [
+        "r02-go",
+        "r04-go",
+        "r06-go"
+      ],
+      "medians": {
+        "sent": 20000,
+        "unique_echoes": 16346,
+        "missing_echoes": 3654,
+        "duplicate_echoes": 0,
+        "invalid_replies": 0,
+        "echo_loss_fraction": 0.1827,
+        "echo_goodput_mbps": 15.626153552172774,
+        "echo_goodput_mb_s": 1.9532691940215967,
+        "echo_payload_gb": 0.0196152,
+        "offered_mbps": 19.146641091370636,
+        "actual_pps": 1994.4417803511078,
+        "elapsed_seconds": 10.027868548,
+        "rtt_ms_min": 120.558122,
+        "rtt_ms_mean": 205.62584281795213,
+        "rtt_ms_p50": 201.822703,
+        "rtt_ms_p95": 306.022057,
+        "rtt_ms_p99": 400.54927,
+        "rtt_ms_max": 415.795766,
+        "client_cpu_ticks_delta": 191,
+        "server_cpu_ticks_delta": 219,
+        "client_cpu_seconds": 1.91,
+        "server_cpu_seconds": 2.19,
+        "total_cpu_seconds": 4.45,
+        "cpu_seconds_per_gb": 227.8405832718932,
+        "client_task_cpu_ticks_sum_delta": 190,
+        "server_task_cpu_ticks_sum_delta": 220,
+        "client_schedstat_runtime_seconds": 1.903433846,
+        "server_schedstat_runtime_seconds": 2.187939558,
+        "total_schedstat_seconds": 4.457579574,
+        "schedstat_seconds_per_gb": 228.22865845416567,
+        "client_rss_mib": 11.81640625,
+        "server_rss_mib": 9.68359375,
+        "client_vmhwm_mib": 69.6171875,
+        "server_vmhwm_mib": 69.1640625,
+        "client_threads": 9,
+        "server_threads": 9,
+        "qdisc_drops_client": 1979,
+        "qdisc_drops_server": 1759,
+        "qdisc_drops_total": 3738,
+        "qdisc_bytes_total": 49421624,
+        "qdisc_packets_total": 72406,
+        "qdisc_overlimits_total": 0,
+        "client_qdisc_bytes": 25976770,
+        "server_qdisc_bytes": 23444854,
+        "udp_rcvbuf_errors_client": 0,
+        "udp_rcvbuf_errors_server": 0,
+        "udp_in_errors_client": 0,
+        "udp_in_errors_server": 0,
+        "udp_in_datagrams_client": 70729,
+        "udp_in_datagrams_server": 74157,
+        "udp_out_datagrams_client": 76346,
+        "udp_out_datagrams_server": 72278,
+        "udp_sndbuf_errors_client": 0,
+        "udp_sndbuf_errors_server": 0,
+        "ip_in_discards_client": 0,
+        "ip_in_discards_server": 0
+      },
+      "values": {
+        "sent": [
+          20000,
+          20000,
+          20000
+        ],
+        "unique_echoes": [
+          16346,
+          16393,
+          16276
+        ],
+        "missing_echoes": [
+          3654,
+          3607,
+          3724
+        ],
+        "duplicate_echoes": [
+          0,
+          0,
+          0
+        ],
+        "invalid_replies": [
+          0,
+          0,
+          0
+        ],
+        "echo_loss_fraction": [
+          0.1827,
+          0.18035,
+          0.1862
+        ],
+        "echo_goodput_mbps": [
+          15.605455831470874,
+          15.693544370541941,
+          15.626153552172774
+        ],
+        "echo_goodput_mb_s": [
+          1.9506819789338594,
+          1.9616930463177429,
+          1.9532691940215967
+        ],
+        "echo_payload_gb": [
+          0.0196152,
+          0.0196716,
+          0.0195312
+        ],
+        "offered_mbps": [
+          19.09391390122461,
+          19.146641091370636,
+          19.201466640664506
+        ],
+        "actual_pps": [
+          1988.9493647108968,
+          1994.4417803511078,
+          2000.1527750692194
+        ],
+        "elapsed_seconds": [
+          10.055560164,
+          10.027868548,
+          9.999236183
+        ],
+        "rtt_ms_min": [
+          120.558122,
+          120.475422,
+          120.653302
+        ],
+        "rtt_ms_mean": [
+          221.1459892363262,
+          195.35489484401816,
+          205.62584281795213
+        ],
+        "rtt_ms_p50": [
+          202.777787,
+          200.622574,
+          201.822703
+        ],
+        "rtt_ms_p95": [
+          396.885779,
+          211.439197,
+          306.022057
+        ],
+        "rtt_ms_p99": [
+          414.86701,
+          285.27498,
+          400.54927
+        ],
+        "rtt_ms_max": [
+          506.133867,
+          309.129931,
+          415.795766
+        ],
+        "client_cpu_ticks_delta": [
+          191,
+          180,
+          237
+        ],
+        "server_cpu_ticks_delta": [
+          285,
+          219,
+          208
+        ],
+        "client_cpu_seconds": [
+          1.91,
+          1.8,
+          2.37
+        ],
+        "server_cpu_seconds": [
+          2.85,
+          2.19,
+          2.08
+        ],
+        "total_cpu_seconds": [
+          4.76,
+          3.99,
+          4.45
+        ],
+        "cpu_seconds_per_gb": [
+          242.66895060973124,
+          202.83047642286343,
+          227.8405832718932
+        ],
+        "client_task_cpu_ticks_sum_delta": [
+          190,
+          179,
+          238
+        ],
+        "server_task_cpu_ticks_sum_delta": [
+          285,
+          220,
+          206
+        ],
+        "client_schedstat_runtime_seconds": [
+          1.903433846,
+          1.80171504,
+          2.377043827
+        ],
+        "server_schedstat_runtime_seconds": [
+          2.848362922,
+          2.187939558,
+          2.080535747
+        ],
+        "total_schedstat_seconds": [
+          4.751796768,
+          3.989654598,
+          4.457579574
+        ],
+        "schedstat_seconds_per_gb": [
+          242.25074268934299,
+          202.81291801378637,
+          228.22865845416567
+        ],
+        "client_rss_mib": [
+          11.41015625,
+          11.81640625,
+          12.046875
+        ],
+        "server_rss_mib": [
+          10.3125,
+          9.58984375,
+          9.68359375
+        ],
+        "client_vmhwm_mib": [
+          69.5546875,
+          69.6171875,
+          69.6328125
+        ],
+        "server_vmhwm_mib": [
+          68.98828125,
+          69.1640625,
+          69.2109375
+        ],
+        "client_threads": [
+          9,
+          9,
+          9
+        ],
+        "server_threads": [
+          9,
+          9,
+          9
+        ],
+        "qdisc_drops_client": [
+          1979,
+          1951,
+          2018
+        ],
+        "qdisc_drops_server": [
+          1759,
+          1737,
+          1790
+        ],
+        "qdisc_drops_total": [
+          3738,
+          3688,
+          3808
+        ],
+        "qdisc_bytes_total": [
+          49421624,
+          49509809,
+          49369755
+        ],
+        "qdisc_packets_total": [
+          72406,
+          72501,
+          72257
+        ],
+        "qdisc_overlimits_total": [
+          0,
+          0,
+          0
+        ],
+        "client_qdisc_bytes": [
+          25976770,
+          26008221,
+          25967533
+        ],
+        "server_qdisc_bytes": [
+          23444854,
+          23501588,
+          23402222
+        ],
+        "udp_rcvbuf_errors_client": [
+          0,
+          0,
+          0
+        ],
+        "udp_rcvbuf_errors_server": [
+          0,
+          0,
+          0
+        ],
+        "udp_in_errors_client": [
+          0,
+          0,
+          0
+        ],
+        "udp_in_errors_server": [
+          0,
+          0,
+          0
+        ],
+        "udp_in_datagrams_client": [
+          70729,
+          70844,
+          70548
+        ],
+        "udp_in_datagrams_server": [
+          74157,
+          74234,
+          74041
+        ],
+        "udp_out_datagrams_client": [
+          76346,
+          76394,
+          76277
+        ],
+        "udp_out_datagrams_server": [
+          72278,
+          72372,
+          72120
+        ],
+        "udp_sndbuf_errors_client": [
+          0,
+          0,
+          0
+        ],
+        "udp_sndbuf_errors_server": [
+          0,
+          0,
+          0
+        ],
+        "ip_in_discards_client": [
+          0,
+          0,
+          0
+        ],
+        "ip_in_discards_server": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "secondary_1100_bytes": {
+    "executed": true,
+    "payload_bytes": 1100,
+    "aggregates": {
+      "csharp": {
+        "n_rounds": 1,
+        "round_ids": [
+          "s01-csharp-1100b"
+        ],
+        "medians": {
+          "sent": 20000,
+          "unique_echoes": 9333,
+          "missing_echoes": 10667,
+          "duplicate_echoes": 0,
+          "invalid_replies": 0,
+          "echo_loss_fraction": 0.53335,
+          "echo_goodput_mbps": 8.213597101186503,
+          "echo_goodput_mb_s": 1.0266996376483128,
+          "echo_payload_gb": 0.0102663,
+          "offered_mbps": 17.60119383089361,
+          "actual_pps": 2000.1356626015465,
+          "elapsed_seconds": 9.999321733,
+          "rtt_ms_min": 120.910707,
+          "rtt_ms_mean": 199.6736792587601,
+          "rtt_ms_p50": 202.00816,
+          "rtt_ms_p95": 211.32666,
+          "rtt_ms_p99": 304.824029,
+          "rtt_ms_max": 403.792602,
+          "client_cpu_ticks_delta": 325,
+          "server_cpu_ticks_delta": 168,
+          "client_cpu_seconds": 3.25,
+          "server_cpu_seconds": 1.68,
+          "total_cpu_seconds": 4.93,
+          "cpu_seconds_per_gb": 480.2119556217916,
+          "client_task_cpu_ticks_sum_delta": 321,
+          "server_task_cpu_ticks_sum_delta": 167,
+          "client_schedstat_runtime_seconds": 3.245372248,
+          "server_schedstat_runtime_seconds": 1.685145753,
+          "total_schedstat_seconds": 4.930518000999999,
+          "schedstat_seconds_per_gb": 480.26241206666464,
+          "client_rss_mib": 122.18359375,
+          "server_rss_mib": 123.06640625,
+          "client_vmhwm_mib": 122.18359375,
+          "server_vmhwm_mib": 123.06640625,
+          "client_threads": 13,
+          "server_threads": 10,
+          "qdisc_drops_client": 931,
+          "qdisc_drops_server": 555,
+          "qdisc_drops_total": 1486,
+          "qdisc_bytes_total": 33781161,
+          "qdisc_packets_total": 28703,
+          "qdisc_overlimits_total": 0,
+          "client_qdisc_bytes": 21143670,
+          "server_qdisc_bytes": 12637491,
+          "udp_rcvbuf_errors_client": 2509,
+          "udp_rcvbuf_errors_server": 6672,
+          "udp_in_errors_client": 2509,
+          "udp_in_errors_server": 6672,
+          "udp_in_datagrams_client": 37561,
+          "udp_in_datagrams_server": 34346,
+          "udp_out_datagrams_client": 48228,
+          "udp_out_datagrams_server": 34346,
+          "udp_sndbuf_errors_client": 0,
+          "udp_sndbuf_errors_server": 0,
+          "ip_in_discards_client": 0,
+          "ip_in_discards_server": 0
+        },
+        "values": {
+          "sent": [
+            20000
+          ],
+          "unique_echoes": [
+            9333
+          ],
+          "missing_echoes": [
+            10667
+          ],
+          "duplicate_echoes": [
+            0
+          ],
+          "invalid_replies": [
+            0
+          ],
+          "echo_loss_fraction": [
+            0.53335
+          ],
+          "echo_goodput_mbps": [
+            8.213597101186503
+          ],
+          "echo_goodput_mb_s": [
+            1.0266996376483128
+          ],
+          "echo_payload_gb": [
+            0.0102663
+          ],
+          "offered_mbps": [
+            17.60119383089361
+          ],
+          "actual_pps": [
+            2000.1356626015465
+          ],
+          "elapsed_seconds": [
+            9.999321733
+          ],
+          "rtt_ms_min": [
+            120.910707
+          ],
+          "rtt_ms_mean": [
+            199.6736792587601
+          ],
+          "rtt_ms_p50": [
+            202.00816
+          ],
+          "rtt_ms_p95": [
+            211.32666
+          ],
+          "rtt_ms_p99": [
+            304.824029
+          ],
+          "rtt_ms_max": [
+            403.792602
+          ],
+          "client_cpu_ticks_delta": [
+            325
+          ],
+          "server_cpu_ticks_delta": [
+            168
+          ],
+          "client_cpu_seconds": [
+            3.25
+          ],
+          "server_cpu_seconds": [
+            1.68
+          ],
+          "total_cpu_seconds": [
+            4.93
+          ],
+          "cpu_seconds_per_gb": [
+            480.2119556217916
+          ],
+          "client_task_cpu_ticks_sum_delta": [
+            321
+          ],
+          "server_task_cpu_ticks_sum_delta": [
+            167
+          ],
+          "client_schedstat_runtime_seconds": [
+            3.245372248
+          ],
+          "server_schedstat_runtime_seconds": [
+            1.685145753
+          ],
+          "total_schedstat_seconds": [
+            4.930518000999999
+          ],
+          "schedstat_seconds_per_gb": [
+            480.26241206666464
+          ],
+          "client_rss_mib": [
+            122.18359375
+          ],
+          "server_rss_mib": [
+            123.06640625
+          ],
+          "client_vmhwm_mib": [
+            122.18359375
+          ],
+          "server_vmhwm_mib": [
+            123.06640625
+          ],
+          "client_threads": [
+            13
+          ],
+          "server_threads": [
+            10
+          ],
+          "qdisc_drops_client": [
+            931
+          ],
+          "qdisc_drops_server": [
+            555
+          ],
+          "qdisc_drops_total": [
+            1486
+          ],
+          "qdisc_bytes_total": [
+            33781161
+          ],
+          "qdisc_packets_total": [
+            28703
+          ],
+          "qdisc_overlimits_total": [
+            0
+          ],
+          "client_qdisc_bytes": [
+            21143670
+          ],
+          "server_qdisc_bytes": [
+            12637491
+          ],
+          "udp_rcvbuf_errors_client": [
+            2509
+          ],
+          "udp_rcvbuf_errors_server": [
+            6672
+          ],
+          "udp_in_errors_client": [
+            2509
+          ],
+          "udp_in_errors_server": [
+            6672
+          ],
+          "udp_in_datagrams_client": [
+            37561
+          ],
+          "udp_in_datagrams_server": [
+            34346
+          ],
+          "udp_out_datagrams_client": [
+            48228
+          ],
+          "udp_out_datagrams_server": [
+            34346
+          ],
+          "udp_sndbuf_errors_client": [
+            0
+          ],
+          "udp_sndbuf_errors_server": [
+            0
+          ],
+          "ip_in_discards_client": [
+            0
+          ],
+          "ip_in_discards_server": [
+            0
+          ]
+        }
+      },
+      "go": {
+        "n_rounds": 1,
+        "round_ids": [
+          "s02-go-1100b"
+        ],
+        "medians": {
+          "sent": 20000,
+          "unique_echoes": 18066,
+          "missing_echoes": 1934,
+          "duplicate_echoes": 0,
+          "invalid_replies": 0,
+          "echo_loss_fraction": 0.0967,
+          "echo_goodput_mbps": 15.899152043254226,
+          "echo_goodput_mb_s": 1.9873940054067782,
+          "echo_payload_gb": 0.0198726,
+          "offered_mbps": 17.6011868075437,
+          "actual_pps": 2000.1348644936027,
+          "elapsed_seconds": 9.999325723,
+          "rtt_ms_min": 120.450029,
+          "rtt_ms_mean": 178.07862149662301,
+          "rtt_ms_p50": 183.828105,
+          "rtt_ms_p95": 203.775613,
+          "rtt_ms_p99": 209.323818,
+          "rtt_ms_max": 281.214433,
+          "client_cpu_ticks_delta": 217,
+          "server_cpu_ticks_delta": 206,
+          "client_cpu_seconds": 2.17,
+          "server_cpu_seconds": 2.06,
+          "total_cpu_seconds": 4.23,
+          "cpu_seconds_per_gb": 212.8558920322454,
+          "client_task_cpu_ticks_sum_delta": 218,
+          "server_task_cpu_ticks_sum_delta": 206,
+          "client_schedstat_runtime_seconds": 2.175528087,
+          "server_schedstat_runtime_seconds": 2.062401547,
+          "total_schedstat_seconds": 4.237929634,
+          "schedstat_seconds_per_gb": 213.25491551181025,
+          "client_rss_mib": 10.52734375,
+          "server_rss_mib": 9.91796875,
+          "client_vmhwm_mib": 69.72265625,
+          "server_vmhwm_mib": 69.2265625,
+          "client_threads": 9,
+          "server_threads": 8,
+          "qdisc_drops_client": 1025,
+          "qdisc_drops_server": 909,
+          "qdisc_drops_total": 1934,
+          "qdisc_bytes_total": 43598918,
+          "qdisc_packets_total": 37045,
+          "qdisc_overlimits_total": 0,
+          "client_qdisc_bytes": 22333617,
+          "server_qdisc_bytes": 21265301,
+          "udp_rcvbuf_errors_client": 0,
+          "udp_rcvbuf_errors_server": 0,
+          "udp_in_errors_client": 0,
+          "udp_in_errors_server": 0,
+          "udp_in_datagrams_client": 56134,
+          "udp_in_datagrams_server": 56925,
+          "udp_out_datagrams_client": 58066,
+          "udp_out_datagrams_server": 56927,
+          "udp_sndbuf_errors_client": 0,
+          "udp_sndbuf_errors_server": 0,
+          "ip_in_discards_client": 0,
+          "ip_in_discards_server": 0
+        },
+        "values": {
+          "sent": [
+            20000
+          ],
+          "unique_echoes": [
+            18066
+          ],
+          "missing_echoes": [
+            1934
+          ],
+          "duplicate_echoes": [
+            0
+          ],
+          "invalid_replies": [
+            0
+          ],
+          "echo_loss_fraction": [
+            0.0967
+          ],
+          "echo_goodput_mbps": [
+            15.899152043254226
+          ],
+          "echo_goodput_mb_s": [
+            1.9873940054067782
+          ],
+          "echo_payload_gb": [
+            0.0198726
+          ],
+          "offered_mbps": [
+            17.6011868075437
+          ],
+          "actual_pps": [
+            2000.1348644936027
+          ],
+          "elapsed_seconds": [
+            9.999325723
+          ],
+          "rtt_ms_min": [
+            120.450029
+          ],
+          "rtt_ms_mean": [
+            178.07862149662301
+          ],
+          "rtt_ms_p50": [
+            183.828105
+          ],
+          "rtt_ms_p95": [
+            203.775613
+          ],
+          "rtt_ms_p99": [
+            209.323818
+          ],
+          "rtt_ms_max": [
+            281.214433
+          ],
+          "client_cpu_ticks_delta": [
+            217
+          ],
+          "server_cpu_ticks_delta": [
+            206
+          ],
+          "client_cpu_seconds": [
+            2.17
+          ],
+          "server_cpu_seconds": [
+            2.06
+          ],
+          "total_cpu_seconds": [
+            4.23
+          ],
+          "cpu_seconds_per_gb": [
+            212.8558920322454
+          ],
+          "client_task_cpu_ticks_sum_delta": [
+            218
+          ],
+          "server_task_cpu_ticks_sum_delta": [
+            206
+          ],
+          "client_schedstat_runtime_seconds": [
+            2.175528087
+          ],
+          "server_schedstat_runtime_seconds": [
+            2.062401547
+          ],
+          "total_schedstat_seconds": [
+            4.237929634
+          ],
+          "schedstat_seconds_per_gb": [
+            213.25491551181025
+          ],
+          "client_rss_mib": [
+            10.52734375
+          ],
+          "server_rss_mib": [
+            9.91796875
+          ],
+          "client_vmhwm_mib": [
+            69.72265625
+          ],
+          "server_vmhwm_mib": [
+            69.2265625
+          ],
+          "client_threads": [
+            9
+          ],
+          "server_threads": [
+            8
+          ],
+          "qdisc_drops_client": [
+            1025
+          ],
+          "qdisc_drops_server": [
+            909
+          ],
+          "qdisc_drops_total": [
+            1934
+          ],
+          "qdisc_bytes_total": [
+            43598918
+          ],
+          "qdisc_packets_total": [
+            37045
+          ],
+          "qdisc_overlimits_total": [
+            0
+          ],
+          "client_qdisc_bytes": [
+            22333617
+          ],
+          "server_qdisc_bytes": [
+            21265301
+          ],
+          "udp_rcvbuf_errors_client": [
+            0
+          ],
+          "udp_rcvbuf_errors_server": [
+            0
+          ],
+          "udp_in_errors_client": [
+            0
+          ],
+          "udp_in_errors_server": [
+            0
+          ],
+          "udp_in_datagrams_client": [
+            56134
+          ],
+          "udp_in_datagrams_server": [
+            56925
+          ],
+          "udp_out_datagrams_client": [
+            58066
+          ],
+          "udp_out_datagrams_server": [
+            56927
+          ],
+          "udp_sndbuf_errors_client": [
+            0
+          ],
+          "udp_sndbuf_errors_server": [
+            0
+          ],
+          "ip_in_discards_client": [
+            0
+          ],
+          "ip_in_discards_server": [
+            0
+          ]
+        }
+      }
+    }
+  },
+  "cleanup_note": "Network namespace, veth, qdisc and child-process cleanup is recorded in cleanup.json / cleanup.txt; controller removes /tmp/tsubasa-netem after evidence collection.",
+  "sanitized_summary_note": "Raw logs, command lines, host environment, paths and per-round records were removed during the 2026-12-24 privacy cleanup; aggregate metrics and configuration are retained."
+}

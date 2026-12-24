@@ -1,0 +1,81 @@
+{
+  "kind": "m4-obfs-socks5-over-v2-e2e",
+  "pass": true,
+  "checks": 12,
+  "passed": 12,
+  "results": [
+    {
+      "name": "echo-v4-1B",
+      "pass": true,
+      "detail": "1 bytes exact echo via 127.0.0.1:59666 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "echo-v4-1024B",
+      "pass": true,
+      "detail": "1024 bytes exact echo via 127.0.0.1:59666 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "echo-v4-64KiB",
+      "pass": true,
+      "detail": "65536 bytes exact echo via 127.0.0.1:59666 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "echo-v4-1MiB",
+      "pass": true,
+      "detail": "1048576 bytes exact echo via 127.0.0.1:59666 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "echo-domain-8KiB",
+      "pass": true,
+      "detail": "8192 bytes exact echo via localhost:59666 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "echo-half-close-128KiB",
+      "pass": true,
+      "detail": "131072 bytes exact echo via 127.0.0.1:59667 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "concurrent-8x128KiB",
+      "pass": true,
+      "detail": "all 8 exact"
+    },
+    {
+      "name": "refused-target-reply",
+      "pass": true,
+      "detail": "REP=0x01 for closed port 59705"
+    },
+    {
+      "name": "post-refusal-echo",
+      "pass": true,
+      "detail": "2048 bytes exact echo via 127.0.0.1:59666 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "abrupt-reset-recovery",
+      "pass": true,
+      "detail": "after RST: 4096 bytes exact echo via 127.0.0.1:59666 (bnd=0.0.0.0:0)"
+    },
+    {
+      "name": "process-alive-relay",
+      "pass": true,
+      "detail": "pid=19984"
+    },
+    {
+      "name": "process-alive-socks5",
+      "pass": true,
+      "detail": "pid=29188"
+    }
+  ],
+  "edition": "M4 obfs first slice + provisional TSMS/1; not upstream streams interop and not G3",
+  "obfs": {
+    "enabled": true,
+    "prefix": "tls"
+  },
+  "target": {
+    "connections": 17,
+    "bytes_in": 2325505,
+    "bytes_out": 2325505,
+    "errors": []
+  },
+  "cli_dll": "<repo>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+  "log_dir": "<repo>\\docs\\dev\\evidence\\m4-obfs-proxy-logs"
+}

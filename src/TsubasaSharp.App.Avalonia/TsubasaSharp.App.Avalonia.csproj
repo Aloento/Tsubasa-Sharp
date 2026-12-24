@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAndroidTarget Condition="'$(TargetFramework)' != '' and $(TargetFramework.Contains('-android'))">true</IsAndroidTarget>
+    <IsAndroidTarget Condition="'$(IsAndroidTarget)' == ''">false</IsAndroidTarget>
+    <OutputType Condition="'$(IsAndroidTarget)' == 'true'">Exe</OutputType>
+    <OutputType Condition="'$(IsAndroidTarget)' != 'true'">WinExe</OutputType>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport Condition="'$(IsAndroidTarget)' != 'true'">true</BuiltInComInteropSupport>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <!-- Android head: enabled only when the caller explicitly targets the Android TFM.
+       The default net11.0 desktop path (and m0-desktop.yml) stays unchanged. -->
+  <PropertyGroup Condition="'$(IsAndroidTarget)' == 'true'">
+    <SupportedOSPlatformVersion>31.0</SupportedOSPlatformVersion>
+    <ApplicationId>io.github.aloento.tsubasharp</ApplicationId>
+    <ApplicationTitle>Tsubasa-Sharp</ApplicationTitle>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <AndroidManifest>Platforms/Android/AndroidManifest.xml</AndroidManifest>
+    <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" Condition="'$(IsAndroidTarget)' != 'true'" />
+    <PackageReference Include="Avalonia.Android" VersionOverride="12.2.2" Condition="'$(IsAndroidTarget)' == 'true'" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="Platforms/Android/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(IsAndroidTarget)' == 'true'">
+    <Compile Remove="Program.cs" />
+    <Compile Include="Platforms/Android/**/*.cs" />
+    <AndroidResource Include="Platforms/Android/Resources/**/*">
+      <Link>Resources/%(RecursiveDir)%(Filename)%(Extension)</Link>
+    </AndroidResource>
+  </ItemGroup>
+</Project>

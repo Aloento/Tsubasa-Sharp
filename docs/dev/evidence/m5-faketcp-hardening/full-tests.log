@@ -1,0 +1,65 @@
+  正在确定要还原的项目…
+  已还原 <repo>\src\TsubasaSharp.FakeTcp\TsubasaSharp.FakeTcp.csproj (用时 297 毫秒)。
+  25 个项目(共 26 个)是最新的，无法还原。
+  TsubasaSharp.FakeTcp -> <repo>\src\TsubasaSharp.FakeTcp\bin\Release\net11.0\TsubasaSharp.FakeTcp.dll
+  TsubasaSharp.Carrier -> <repo>\src\TsubasaSharp.Carrier\bin\Release\net11.0\TsubasaSharp.Carrier.dll
+  TsubasaSharp.Obfs -> <repo>\src\TsubasaSharp.Obfs\bin\Release\net11.0\TsubasaSharp.Obfs.dll
+  TsubasaSharp.Streams -> <repo>\src\TsubasaSharp.Streams\bin\Release\net11.0\TsubasaSharp.Streams.dll
+  TsubasaSharp.Socks5 -> <repo>\src\TsubasaSharp.Socks5\bin\Release\net11.0\TsubasaSharp.Socks5.dll
+  TsubasaSharp.Crypto -> <repo>\src\TsubasaSharp.Crypto\bin\Release\net11.0\TsubasaSharp.Crypto.dll
+  TsubasaSharp.Look -> <repo>\src\TsubasaSharp.Look\bin\Release\net11.0\TsubasaSharp.Look.dll
+  TsubasaSharp.UpstreamStreams -> <repo>\src\TsubasaSharp.UpstreamStreams\bin\Release\net11.0\TsubasaSharp.UpstreamStreams.dll
+  TsubasaSharp.FakeTcp.Tests -> <repo>\tests\TsubasaSharp.FakeTcp.Tests\bin\Release\net11.0\TsubasaSharp.FakeTcp.Tests.dll
+<repo>\tests\TsubasaSharp.FakeTcp.Tests\bin\Release\net11.0\TsubasaSharp.FakeTcp.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+  TsubasaSharp.Config -> <repo>\src\TsubasaSharp.Config\bin\Release\net11.0\TsubasaSharp.Config.dll
+总共 1 个测试文件与指定模式相匹配。
+  TsubasaSharp.Obfs.Tests -> <repo>\tests\TsubasaSharp.Obfs.Tests\bin\Release\net11.0\TsubasaSharp.Obfs.Tests.dll
+<repo>\tests\TsubasaSharp.Obfs.Tests\bin\Release\net11.0\TsubasaSharp.Obfs.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+  TsubasaSharp.Streams.Tests -> <repo>\tests\TsubasaSharp.Streams.Tests\bin\Release\net11.0\TsubasaSharp.Streams.Tests.dll
+  TsubasaSharp.Socks5.Tests -> <repo>\tests\TsubasaSharp.Socks5.Tests\bin\Release\net11.0\TsubasaSharp.Socks5.Tests.dll
+<repo>\tests\TsubasaSharp.Streams.Tests\bin\Release\net11.0\TsubasaSharp.Streams.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+  TsubasaSharp.Crypto.Tests -> <repo>\tests\TsubasaSharp.Crypto.Tests\bin\Release\net11.0\TsubasaSharp.Crypto.Tests.dll
+<repo>\tests\TsubasaSharp.Crypto.Tests\bin\Release\net11.0\TsubasaSharp.Crypto.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+  TsubasaSharp.Protocol -> <repo>\src\TsubasaSharp.Protocol\bin\Release\net11.0\TsubasaSharp.Protocol.dll
+<repo>\tests\TsubasaSharp.Socks5.Tests\bin\Release\net11.0\TsubasaSharp.Socks5.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+  TsubasaSharp.Carrier.Tests -> <repo>\tests\TsubasaSharp.Carrier.Tests\bin\Release\net11.0\TsubasaSharp.Carrier.Tests.dll
+总共 1 个测试文件与指定模式相匹配。
+<repo>\tests\TsubasaSharp.Carrier.Tests\bin\Release\net11.0\TsubasaSharp.Carrier.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+总共 1 个测试文件与指定模式相匹配。
+  TsubasaSharp.Look.Tests -> <repo>\tests\TsubasaSharp.Look.Tests\bin\Release\net11.0\TsubasaSharp.Look.Tests.dll
+<repo>\tests\TsubasaSharp.Look.Tests\bin\Release\net11.0\TsubasaSharp.Look.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+  TsubasaSharp.UpstreamStreams.Tests -> <repo>\tests\TsubasaSharp.UpstreamStreams.Tests\bin\Release\net11.0\TsubasaSharp.UpstreamStreams.Tests.dll
+<repo>\tests\TsubasaSharp.UpstreamStreams.Tests\bin\Release\net11.0\TsubasaSharp.UpstreamStreams.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+总共 1 个测试文件与指定模式相匹配。
+总共 1 个测试文件与指定模式相匹配。
+总共 1 个测试文件与指定模式相匹配。
+总共 1 个测试文件与指定模式相匹配。
+总共 1 个测试文件与指定模式相匹配。
+  TsubasaSharp.Config.Tool -> <repo>\src\TsubasaSharp.Config\tools\TsubasaSharp.Config.Tool\bin\Debug\net11.0\TsubasaSharp.Config.Tool.dll
+
+已通过! - 失败:     0，通过:    83，已跳过:     0，总计:    83，持续时间: 159 ms - TsubasaSharp.FakeTcp.Tests.dll (net11.0)
+
+已通过! - 失败:     0，通过:    24，已跳过:     0，总计:    24，持续时间: 106 ms - TsubasaSharp.Obfs.Tests.dll (net11.0)
+  TsubasaSharp.Cli -> <repo>\src\TsubasaSharp.Cli\bin\Release\net11.0\TsubasaSharp.Cli.dll
+
+已通过! - 失败:     0，通过:    45，已跳过:     0，总计:    45，持续时间: 104 ms - TsubasaSharp.Carrier.Tests.dll (net11.0)
+  TsubasaSharp.Config.Tests -> <repo>\tests\TsubasaSharp.Config.Tests\bin\Release\net11.0\TsubasaSharp.Config.Tests.dll
+<repo>\tests\TsubasaSharp.Config.Tests\bin\Release\net11.0\TsubasaSharp.Config.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+
+已通过! - 失败:     0，通过:    22，已跳过:     0，总计:    22，持续时间: 199 ms - TsubasaSharp.UpstreamStreams.Tests.dll (net11.0)
+总共 1 个测试文件与指定模式相匹配。
+  TsubasaSharp.Protocol.Tests -> <repo>\tests\TsubasaSharp.Protocol.Tests\bin\Release\net11.0\TsubasaSharp.Protocol.Tests.dll
+<repo>\tests\TsubasaSharp.Protocol.Tests\bin\Release\net11.0\TsubasaSharp.Protocol.Tests.dll (.NETCoreApp,Version=v11.0)的测试运行
+
+已通过! - 失败:     0，通过:    26，已跳过:     0，总计:    26，持续时间: 1 s - TsubasaSharp.Streams.Tests.dll (net11.0)
+
+已通过! - 失败:     0，通过:   117，已跳过:     0，总计:   117，持续时间: 792 ms - TsubasaSharp.Look.Tests.dll (net11.0)
+总共 1 个测试文件与指定模式相匹配。
+
+已通过! - 失败:     0，通过:    94，已跳过:     0，总计:    94，持续时间: 215 ms - TsubasaSharp.Config.Tests.dll (net11.0)
+
+已通过! - 失败:     0，通过:    38，已跳过:     0，总计:    38，持续时间: 2 s - TsubasaSharp.Crypto.Tests.dll (net11.0)
+
+已通过! - 失败:     0，通过:   124，已跳过:     0，总计:   124，持续时间: 1 s - TsubasaSharp.Protocol.Tests.dll (net11.0)
+
+已通过! - 失败:     0，通过:    44，已跳过:     0，总计:    44，持续时间: 6 s - TsubasaSharp.Socks5.Tests.dll (net11.0)

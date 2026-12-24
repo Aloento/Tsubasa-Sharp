@@ -1,0 +1,416 @@
+name: M0 Android Shell
+
+# M0 Android shell evidence only. A push to main (paths below) or workflow_dispatch
+# runs the bounded APK build; the KVM emulator smoke is a separate job. The desktop
+# workflow m0-desktop.yml is untouched and remains the desktop gate.
+"on":
+  workflow_dispatch:
+    inputs:
+      emulator_smoke:
+        description: "在 ubuntu-latest 的 KVM 模拟器上安装并短时启动 APK（/dev/kvm 不可用会明确失败并留证据）"
+        required: false
+        default: true
+        type: boolean
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/m0-android.yml
+      - Directory.Build.props
+      - Directory.Packages.props
+      - global.json
+      - src/TsubasaSharp.App.Avalonia/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: m0-android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  ANDROID_TFM: net11.0-android37.0
+  ANDROID_HOME: /usr/local/lib/android/sdk
+  ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
+jobs:
+  build-apk:
+    name: Build Android APK (arm64 + x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Preflight (runner, SDK, Java, Android SDK)
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=artifacts/android-shell
+          mkdir -p "$out"
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF}"
+            echo "workflow=${GITHUB_WORKFLOW}"
+            echo "runner=${RUNNER_OS}-${RUNNER_ARCH} image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            uname -a
+            echo "JAVA_HOME=${JAVA_HOME:-}"
+            echo "ANDROID_HOME=${ANDROID_HOME}"
+            command -v unzip
+          } | tee "$out/preflight.txt"
+          dotnet --info | tee "$out/dotnet-info.txt"
+          java -version 2>&1 | tee "$out/java-version.txt"
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          find "$ANDROID_HOME" -maxdepth 1 -mindepth 1 -printf '%f\n' | sort | tee -a "$out/preflight.txt"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version | tail -n 3 | tee "$out/sdkmanager-version.txt"
+
+      - name: Install .NET Android workload
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet workload install android 2>&1 | tee artifacts/android-shell/workload-install.log
+          dotnet workload list 2>&1 | tee artifacts/android-shell/workload-list.txt
+
+      - name: Install required Android SDK packages
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=artifacts/android-shell
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +e
+          yes | "$sdkmanager" --licenses > "$out/sdk-licenses.log" 2>&1
+          license_code=${PIPESTATUS[1]}
+          set -e
+          if [ "$license_code" -ne 0 ]; then
+            echo "sdkmanager --licenses exited $license_code (see sdk-licenses.log)" >&2
+          fi
+          "$sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "cmdline-tools;21.0" > "$out/sdk-install.log" 2>&1
+          "$sdkmanager" --list_installed > "$out/sdk-packages.txt" 2>&1 || true
+          tail -n 30 "$out/sdk-install.log"
+          find "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -printf '%p\n' | sort | tee "$out/sdk-dirs.txt"
+
+      - name: Restore Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -p:TargetFramework="$ANDROID_TFM" --nologo 2>&1 | tee artifacts/android-shell/restore.log
+
+      - name: Publish Release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -c Release -f "$ANDROID_TFM" --no-restore \
+            -p:AndroidPackageFormat=apk -p:AndroidEnableProfiledAot=false \
+            --nologo 2>&1 | tee artifacts/android-shell/publish.log
+
+      - name: Collect APK, hashes, file listing and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=artifacts/android-shell
+          mkdir -p "$out/apk"
+          : > "$out/apk-duplicates.txt"
+          mapfile -t apks < <(find src/TsubasaSharp.App.Avalonia/bin/Release -type f -name '*-Signed.apk' | sort)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "No *-Signed.apk found; listing bin/Release outputs:" >&2
+            find src/TsubasaSharp.App.Avalonia/bin/Release -maxdepth 5 -type f | sort >&2 || true
+            exit 1
+          fi
+          aapt2="$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -n 1)"
+          test -x "$aapt2"
+          : > "$out/apk-sha256.txt"
+          : > "$out/apk-badging.txt"
+          : > "$out/apk-manifest.txt"
+          : > "$out/apk-listing.txt"
+          : > "$out/runtime-libs.txt"
+          for apk in "${apks[@]}"; do
+            base="$(basename "$apk")"
+            input_hash="$(sha256sum "$apk" | awk '{print $1}')"
+            if grep -q "^$input_hash " "$out/apk-sha256.txt"; then
+              echo "duplicate_path=$apk sha256=$input_hash (identical bytes to a previously collected APK; not copied again)" >> "$out/apk-duplicates.txt"
+              continue
+            fi
+            cp -f "$apk" "$out/apk/$base"
+            sha256sum "$out/apk/$base" >> "$out/apk-sha256.txt"
+            {
+              echo "=== $base ==="
+              unzip -l "$out/apk/$base"
+            } >> "$out/apk-listing.txt"
+            {
+              echo "=== $base ==="
+              if ! "$aapt2" dump badging "$out/apk/$base" 2>> "$out/apk-metadata-errors.txt"; then
+                "$(dirname "$aapt2")/aapt" dump badging "$out/apk/$base"
+              fi
+            } >> "$out/apk-badging.txt"
+            {
+              echo "=== $base ==="
+              if ! "$aapt2" dump xmltree --file AndroidManifest.xml "$out/apk/$base" 2>> "$out/apk-metadata-errors.txt"; then
+                "$(dirname "$aapt2")/aapt" dump xmltree "$out/apk/$base" AndroidManifest.xml
+              fi
+            } >> "$out/apk-manifest.txt"
+            {
+              echo "=== $base ==="
+              unzip -Z1 "$out/apk/$base" | grep -E '^lib/[^/]+/(libcoreclr|libmonosgen|libmonodroid|libSystem\.Native|libassemblies)' || true
+            } >> "$out/runtime-libs.txt"
+          done
+          apk_count="$(wc -l < "$out/apk-sha256.txt" | tr -d ' ')"
+          {
+            echo "commit=${GITHUB_SHA}"
+            echo "ref=${GITHUB_REF}"
+            echo "runner=${RUNNER_OS}-${RUNNER_ARCH}"
+            echo "configuration=Release"
+            echo "tfm=$ANDROID_TFM"
+            echo "package_format=apk"
+            echo "abis=android-arm64;android-x64"
+            echo "signing=CI debug keystore (not a production signing artifact)"
+            echo "runtime=detected from APK entries; see runtime-libs.txt"
+            echo "dotnet_sdk=$(dotnet --version)"
+            echo "workload=$(grep -E 'android|microsoft.net.sdk.android' artifacts/android-shell/workload-list.txt | tr '\n' ' ' || true)"
+            echo "java=$(java -version 2>&1 | sed -n '1p')"
+            echo "signed_apk_paths_found=${#apks[@]}"
+            echo "apk_count=$apk_count"
+            while IFS= read -r line; do
+              file_hash="$(echo "$line" | awk '{print $1}')"
+              file_name="$(basename "$(echo "$line" | awk '{print $2}')")"
+              file_bytes="$(wc -c < "$out/apk/$file_name" | tr -d ' ')"
+              echo "apk_file=$file_name"
+              echo "apk_bytes=$file_bytes"
+              echo "apk_sha256=$file_hash"
+            done < "$out/apk-sha256.txt"
+            cat "$out/apk-duplicates.txt"
+          } > "$out/build-info.txt"
+          cat "$out/build-info.txt"
+          {
+            echo "### M0 Android APK build"
+            echo ""
+            echo "- dotnet SDK: $(dotnet --version); TFM: $ANDROID_TFM (Release)"
+            echo "- ABIs: android-arm64;android-x64; APK count: $apk_count; CI debug signing only"
+            echo "- Emulator smoke is a separate job; APK build success alone is not a runtime pass."
+            echo ""
+            echo '```text'
+            cat "$out/build-info.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK and build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m0-avalonia-android-apk
+          path: artifacts/android-shell/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  emulator-smoke:
+    name: Emulator smoke (API 36.1, KVM)
+    needs: build-apk
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.emulator_smoke == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: m0-avalonia-android-apk
+          path: artifacts/android-shell
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android emulator and API 36.1 x86_64 image
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=artifacts/android-shell/emulator
+          mkdir -p "$out"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          set +e
+          yes | "$sdkmanager" --licenses > "$out/sdk-licenses.log" 2>&1
+          set -e
+          "$sdkmanager" "platform-tools" "build-tools;37.0.0" "emulator" "system-images;android-36.1;google_apis;x86_64" > "$out/sdk-install.log" 2>&1
+          tail -n 20 "$out/sdk-install.log"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+
+      - name: Enable KVM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot headless emulator and smoke-launch APK
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          out=artifacts/android-shell/emulator
+          status="$out/smoke-status.txt"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          emu_pid=""
+          cleanup() {
+            if [ -n "$emu_pid" ] && kill -0 "$emu_pid" 2>/dev/null; then
+              "$adb" emu kill >/dev/null 2>&1 || true
+              kill "$emu_pid" >/dev/null 2>&1 || true
+              sleep 2
+              kill -9 "$emu_pid" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          {
+            echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "runner=${RUNNER_OS}-${RUNNER_ARCH} image=${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            uname -a
+            echo "kvm=$(ls -l /dev/kvm 2>&1 || true)"
+            echo "cpu_virt=$(grep -cE '(vmx|svm)' /proc/cpuinfo || true)"
+            df -h / /home/runner 2>/dev/null || df -h
+          } > "$out/emulator-preflight.txt"
+          cat "$out/emulator-preflight.txt"
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "FAIL: /dev/kvm is missing or not readable/writable by the runner; hardware-accelerated emulator cannot start." | tee "$status" >&2
+            exit 1
+          fi
+          # avdmanager and the emulator must agree on the AVD directory. Keep it inside
+          # the job workspace and pass it explicitly to avdmanager instead of relying on
+          # the runner's HOME/.android location (attempt 51610212044 wrote no AVD there).
+          export ANDROID_AVD_HOME="$PWD/artifacts/android-shell/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME HOME=$HOME" > "$out/avd-home.txt"
+          echo "no" | "$avdmanager" create avd -n tsubasa-api36 -k "system-images;android-36.1;google_apis;x86_64" -p "$ANDROID_AVD_HOME/tsubasa-api36.avd" --force > "$out/avd-create.log" 2>&1
+          cat "$out/avd-create.log"
+          "$emulator" -list-avds > "$out/avd-list.txt" 2>&1 || true
+          find "$ANDROID_AVD_HOME" -maxdepth 2 -type f > "$out/avd-files.txt" 2>&1 || true
+          cat "$out/avd-list.txt" "$out/avd-files.txt"
+          nohup "$emulator" -avd tsubasa-api36 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 2048 > "$out/emulator.log" 2>&1 &
+          emu_pid=$!
+          echo "$emu_pid" > "$out/emulator.pid"
+          boot_deadline=$((SECONDS + 300))
+          "$adb" start-server >/dev/null 2>&1 || true
+          until [ "$(timeout 10 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" = "1" ]; do
+            if ! kill -0 "$emu_pid" 2>/dev/null; then
+              echo "FAIL: emulator exited during boot (pid=$emu_pid)." | tee "$status" >&2
+              tail -n 80 "$out/emulator.log" >&2 || true
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$boot_deadline" ]; then
+              echo "FAIL: emulator did not report sys.boot_completed=1 within 300s." | tee "$status" >&2
+              tail -n 80 "$out/emulator.log" >&2 || true
+              "$adb" logcat -d > "$out/logcat.txt" 2>&1 || true
+              exit 1
+            fi
+            sleep 3
+          done
+          "$adb" wait-for-device
+          {
+            echo "android_release=$("$adb" shell getprop ro.build.version.release | tr -d '\r')"
+            echo "android_sdk=$("$adb" shell getprop ro.build.version.sdk | tr -d '\r')"
+            echo "abi=$("$adb" shell getprop ro.product.cpu.abi | tr -d '\r')"
+            "$adb" shell wm size
+          } > "$out/device-info.txt"
+          cat "$out/device-info.txt"
+          apk=""
+          for candidate in artifacts/android-shell/apk/*.apk; do
+            [ -f "$candidate" ] || continue
+            if unzip -Z1 "$candidate" | grep '^lib/x86_64/' >/dev/null; then
+              apk="$candidate"
+              break
+            fi
+          done
+          if [ -z "$apk" ]; then
+            echo "FAIL: no APK in artifacts/android-shell/apk contains lib/x86_64/." | tee "$status" >&2
+            ls -la artifacts/android-shell/apk >&2 || true
+            exit 1
+          fi
+          echo "selected_apk=$apk" > "$out/selected-apk.txt"
+          "$adb" install -r "$apk" > "$out/adb-install.txt" 2>&1
+          cat "$out/adb-install.txt"
+          aapt2="$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 | sort -V | tail -n 1)"
+          badging="$("$aapt2" dump badging "$apk")"
+          package="$(printf '%s\n' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | sed -n '1p')"
+          activity="$(printf '%s\n' "$badging" | sed -n "s/^launchable-activity: name='\([^']*\)'.*/\1/p" | sed -n '1p')"
+          if [ -z "$package" ] || [ -z "$activity" ]; then
+            echo "FAIL: could not parse package/launchable-activity from aapt2 badging." | tee "$status" >&2
+            exit 1
+          fi
+          echo "package=$package activity=$activity" | tee "$out/resolved-component.txt"
+          "$adb" logcat -c || true
+          "$adb" shell am start -W -n "$package/$activity" > "$out/am-start.txt" 2>&1
+          cat "$out/am-start.txt"
+          if ! grep -q 'Status: ok' "$out/am-start.txt"; then
+            echo "FAIL: am start -W did not report Status: ok." | tee "$status" >&2
+            exit 1
+          fi
+          sleep 8
+          pid="$("$adb" shell pidof "$package" | tr -d '\r' | sed -n '1p' || true)"
+          "$adb" shell dumpsys activity activities > "$out/activities.txt" 2>&1
+          resumed="$(grep -E 'ResumedActivity|topResumedActivity|mResumedActivity' "$out/activities.txt" | sed -n '1,5p' || true)"
+          printf '%s\n' "$resumed" | tee "$out/resumed-activity.txt"
+          "$adb" shell dumpsys activity exit-info "$package" > "$out/exit-info.txt" 2>&1 || true
+          "$adb" logcat -d > "$out/logcat.txt" 2>&1 || true
+          "$adb" exec-out screencap -p > "$out/screenshot.png" 2> "$out/screencap.err" || true
+          timeout 15 "$adb" shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+          "$adb" shell cat /sdcard/window_dump.xml > "$out/ui-dump.xml" 2>/dev/null || true
+          screenshot_bytes="$(wc -c < "$out/screenshot.png" | tr -d ' ')"
+          fatal_context="$(grep -n -A 5 'FATAL EXCEPTION' "$out/logcat.txt" || true)"
+          if [ -z "$pid" ]; then
+            echo "FAIL: $package has no live process 8s after am start -W." | tee "$status" >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$resumed" | grep "$package" >/dev/null; then
+            echo "FAIL: $package is not the resumed/top activity 8s after launch." | tee "$status" >&2
+            exit 1
+          fi
+          if printf '%s\n' "$fatal_context" | grep -F "Process: $package" >/dev/null; then
+            echo "FAIL: logcat has FATAL EXCEPTION for $package 8s after launch." | tee "$status" >&2
+            exit 1
+          fi
+          {
+            echo "PASS: process alive and resumed 8s after launch"
+            echo "package=$package"
+            echo "launchable_activity=$activity"
+            echo "pid=$pid"
+            echo "screenshot_bytes=$screenshot_bytes"
+            echo "note=process and foreground activity check only; screenshot is captured for manual visual review, not automatically judged"
+          } | tee "$status"
+          {
+            echo "### M0 Android emulator smoke"
+            echo ""
+            cat "$status"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m0-avalonia-android-emulator
+          path: artifacts/android-shell/emulator/**
+          if-no-files-found: warn
+          retention-days: 7

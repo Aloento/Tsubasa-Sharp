@@ -1,0 +1,682 @@
+{
+  "schema": "tsubasa-netem-summary/1",
+  "status": "completed",
+  "generated_at_utc": "2026-12-24T16:44:58.144+00:00",
+  "scope": {
+    "claim": "plain v2 UDP echo-path baseline over a controlled veth + netem path on E2; C# CLI vs unmodified upstream Go CLI",
+    "not_claimed": [
+      "G1 streams pass",
+      "G4/G5 pass",
+      "M3 performance target met"
+    ],
+    "goodput_definition": "unique valid echo application payload bytes (1200 B per echo) * 8 / first-send-to-last-send time, decimal Mbit/s; does not include tunnel headers, control traffic, or any stream framing.",
+    "fragmentation": "At 1200 B app payload and MaxWire/MTU 1200, each direction carries two fragments (1159 B and 41 B app bytes; 1200 B and 82 B UDP payload) in a single DATA frame set, no retransmit. A successful echo needs all four wire datagrams to survive: 0.95^4 = 0.81450625 ideal. 1100 B fits in one frame per direction: 0.95^2 = 0.9025 ideal.",
+    "cpu_definition": "sum of client and server process CPU seconds (utime+stime from /proc/<pid>/stat, CLK_TCK=100, 10 ms tick granularity) from the measurement_begin snapshot (just before GO) through drain_end (includes the ~drain_seconds wait after the last send, a small conservative overestimate), divided by echo payload decimal GB. schedstat runtime ns summed over tasks is a finer-grained cross-check.",
+    "memory_definition": "VmRSS and VmHWM from /proc/<pid>/status at the end snapshot; not steady-state allocation rate, GC rate, or retained memory."
+  },
+  "config": {
+    "topology": "two network namespaces joined by a veth pair; necessarily a single Linux host and shared CPU",
+    "netns": {
+      "client": "tsubasa-client",
+      "server": "tsubasa-server"
+    },
+    "veth": {
+      "client": "tsubasa-vcli",
+      "server": "tsubasa-vsrv"
+    },
+    "addresses": {
+      "client": "10.77.0.1/24",
+      "server": "10.77.0.2/24"
+    },
+    "ports": {
+      "client_app_listen": "10.77.0.1:17301",
+      "server_wire_listen": "10.77.0.2:17300",
+      "echo": "127.0.0.1:17302"
+    },
+    "netem": {
+      "applied_to": [
+        "tsubasa-vcli@tsubasa-client egress",
+        "tsubasa-vsrv@tsubasa-server egress"
+      ],
+      "args": [
+        "delay",
+        "60ms",
+        "loss",
+        "5%",
+        "rate",
+        "100mbit",
+        "limit",
+        "1000"
+      ],
+      "delay_ms_each_direction": 60,
+      "loss_percent_each_direction": 5,
+      "rate_mbit_each_direction": 100,
+      "limit_packets": 1000,
+      "expected_symmetric_rtt_ms": 120,
+      "initial_qdisc": {
+        "client": {
+          "ns": "tsubasa-client",
+          "dev": "tsubasa-vcli",
+          "kind": "netem",
+          "options": {
+            "limit": 1000,
+            "delay": {
+              "delay": 0.06,
+              "jitter": 0,
+              "correlation": 0
+            },
+            "loss-random": {
+              "loss": 0.05,
+              "correlation": 0
+            },
+            "rate": {
+              "rate": 12500000,
+              "packetoverhead": 0,
+              "cellsize": 0,
+              "celloverhead": 0
+            },
+            "seed": 11077010436024986513,
+            "ecn": false,
+            "gap": 0
+          },
+          "bytes": 0,
+          "packets": 0,
+          "drops": 0,
+          "overlimits": 0,
+          "requeues": 0,
+          "raw_text": "qdisc netem 8011: root refcnt 3 limit 1000 delay 60ms loss 5% rate 100Mbit seed 11077010436024986513\n Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) \n backlog 0b 0p requeues 0\n",
+          "json_file": "preflight/qdisc-client-initial.json",
+          "text_file": "preflight/qdisc-client-initial.txt"
+        },
+        "server": {
+          "ns": "tsubasa-server",
+          "dev": "tsubasa-vsrv",
+          "kind": "netem",
+          "options": {
+            "limit": 1000,
+            "delay": {
+              "delay": 0.06,
+              "jitter": 0,
+              "correlation": 0
+            },
+            "loss-random": {
+              "loss": 0.05,
+              "correlation": 0
+            },
+            "rate": {
+              "rate": 12500000,
+              "packetoverhead": 0,
+              "cellsize": 0,
+              "celloverhead": 0
+            },
+            "seed": 11280750062808885432,
+            "ecn": false,
+            "gap": 0
+          },
+          "bytes": 0,
+          "packets": 0,
+          "drops": 0,
+          "overlimits": 0,
+          "requeues": 0,
+          "raw_text": "qdisc netem 8012: root refcnt 3 limit 1000 delay 60ms loss 5% rate 100Mbit seed 11280750062808885432\n Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) \n backlog 0b 0p requeues 0\n",
+          "json_file": "preflight/qdisc-server-initial.json",
+          "text_file": "preflight/qdisc-server-initial.txt"
+        }
+      }
+    },
+    "measured_parameters": {
+      "payload_bytes": 1200,
+      "pps": 2000,
+      "warmup_seconds": 1.5,
+      "settle_seconds": 0.5,
+      "duration_seconds": 5.0,
+      "drain_seconds": 1.5
+    },
+    "smoke_parameters": {
+      "payload_bytes": 1200,
+      "pps": 100,
+      "warmup_seconds": 1.5,
+      "settle_seconds": 0.5,
+      "duration_seconds": 2.0,
+      "drain_seconds": 1.5
+    },
+    "raw_probe_parameters": {
+      "payload_bytes": 1200,
+      "pps": 50,
+      "warmup_seconds": 0.3,
+      "settle_seconds": 0.2,
+      "duration_seconds": 2.0,
+      "drain_seconds": 0.5
+    },
+    "primary_round_order": [
+      "r01-csharp",
+      "r02-go"
+    ],
+    "primary_backend_order": [
+      "csharp",
+      "go"
+    ],
+    "primary_rounds_per_backend": 1,
+    "secondary_1100_payload": {
+      "executed": false,
+      "payload_bytes": 1100,
+      "rounds_per_backend": 0,
+      "round_order": [],
+      "parameters": {
+        "payload_bytes": 1100,
+        "pps": 2000,
+        "warmup_seconds": 1.5,
+        "settle_seconds": 0.5,
+        "duration_seconds": 5.0,
+        "drain_seconds": 1.5
+      }
+    },
+    "password_note": "PASSWORD is generated per run (or read from TSUBASA_TEST_PASSWORD); command lines are redacted in summaries and logs.",
+    "csharp_runtime_env": "DOTNET_TieredCompilation=0",
+    "child_environment": {
+      "DOTNET_EnableDiagnostics": "0",
+      "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+      "DOTNET_NOLOGO": "1",
+      "HOME": "/tmp/tsubasa-netem/home",
+      "TMPDIR": "/tmp/tsubasa-netem/tmp"
+    }
+  },
+  "backend_notes": {
+    "csharp": {
+      "product": "repository at measured source state; commit=c507b8d178ce149e8140cc0c92f9fcee2a5fc44b",
+      "flags": "CLI client/server with only --listen/--server/--upstream/--password; defaults leave caps=0x0, FEC off, obfs off (no calibration/pacing switches on the plain UDP path)",
+      "negotiated_caps_hex": "0x0",
+      "caps_evidence": "startup logs: capabilities=0x0; client established line: caps=0x0"
+    },
+    "go": {
+      "product": "unmodified upstream Go CLI at commit 808c8d6b231d4e1fc29f75843717d72ce63227ff (no local patches)",
+      "flags": "window none, calibrate=false, pmtu=false, fec=false, harq=false, cc=false, obfs=false, look empty, transport udp, paths 1, reorder=false, keepalive 0, autotune 0, report 0, mtu 1200, workers 1; server idle default, keepalive N/A",
+      "advertised_client_caps": "CapPQ|CapStream|CapDatagram = 0x19 (crypto/crypto.go:107,112,117,134; relay/pq.go:122)",
+      "advertised_server_caps": "CapPQ = 0x1 (relay/peers.go:176-180 masks CapStream|CapDatagram when Streams=false)",
+      "negotiated_caps_expected_hex": "0x1 (CapPQ)",
+      "caps_note": "Go-to-Go performs the CapPQ post-quantum key-encapsulation upgrade before application data; C# negotiates caps=0. This is a product capability difference, not matched configuration. Stock upstream has no CLI/env switch to turn PQ off for the server; no patched Go secondary was built.",
+      "caps_source_refs": [
+        "crypto/crypto.go:102-134",
+        "relay/peers.go:162-185",
+        "relay/pq.go:107,122"
+      ]
+    }
+  },
+  "aggregates": {
+    "csharp": {
+      "n_rounds": 1,
+      "round_ids": [
+        "r01-csharp"
+      ],
+      "medians": {
+        "sent": 10000,
+        "unique_echoes": 8194,
+        "missing_echoes": 1806,
+        "duplicate_echoes": 0,
+        "invalid_replies": 0,
+        "echo_loss_fraction": 0.1806,
+        "echo_goodput_mbps": 15.473086470616455,
+        "echo_goodput_mb_s": 1.9341358088270568,
+        "echo_payload_gb": 0.0098328,
+        "offered_mbps": 18.88343479450385,
+        "actual_pps": 1967.0244577608175,
+        "elapsed_seconds": 5.083820875,
+        "rtt_ms_min": 177.044336,
+        "rtt_ms_mean": 355.83513247144333,
+        "rtt_ms_p50": 286.614266,
+        "rtt_ms_p95": 897.456876,
+        "rtt_ms_p99": 1089.37464,
+        "rtt_ms_max": 1108.248188,
+        "client_cpu_ticks_delta": 390,
+        "server_cpu_ticks_delta": 350,
+        "client_cpu_seconds": 3.9,
+        "server_cpu_seconds": 3.5,
+        "total_cpu_seconds": 7.4,
+        "cpu_seconds_per_gb": 752.5831909527298,
+        "client_task_cpu_ticks_sum_delta": 387,
+        "server_task_cpu_ticks_sum_delta": 347,
+        "client_schedstat_runtime_seconds": 3.908339384,
+        "server_schedstat_runtime_seconds": 3.49601354,
+        "total_schedstat_seconds": 7.4043529239999994,
+        "schedstat_seconds_per_gb": 753.0258852005533,
+        "client_rss_mib": 126.19140625,
+        "server_rss_mib": 127.234375,
+        "client_vmhwm_mib": 126.19140625,
+        "server_vmhwm_mib": 127.234375,
+        "client_threads": 13,
+        "server_threads": 13,
+        "qdisc_drops_client": 971,
+        "qdisc_drops_server": 922,
+        "qdisc_drops_total": 1893,
+        "qdisc_bytes_total": 25273722,
+        "qdisc_packets_total": 37007,
+        "qdisc_overlimits_total": 0,
+        "client_qdisc_bytes": 12999756,
+        "server_qdisc_bytes": 12273966,
+        "udp_rcvbuf_errors_client": 0,
+        "udp_rcvbuf_errors_server": 0,
+        "udp_in_errors_client": 0,
+        "udp_in_errors_server": 0,
+        "udp_in_datagrams_client": 39469,
+        "udp_in_datagrams_server": 40302,
+        "udp_out_datagrams_client": 39485,
+        "udp_out_datagrams_server": 39616,
+        "udp_sndbuf_errors_client": 0,
+        "udp_sndbuf_errors_server": 0,
+        "ip_in_discards_client": 0,
+        "ip_in_discards_server": 0
+      },
+      "values": {
+        "sent": [
+          10000
+        ],
+        "unique_echoes": [
+          8194
+        ],
+        "missing_echoes": [
+          1806
+        ],
+        "duplicate_echoes": [
+          0
+        ],
+        "invalid_replies": [
+          0
+        ],
+        "echo_loss_fraction": [
+          0.1806
+        ],
+        "echo_goodput_mbps": [
+          15.473086470616455
+        ],
+        "echo_goodput_mb_s": [
+          1.9341358088270568
+        ],
+        "echo_payload_gb": [
+          0.0098328
+        ],
+        "offered_mbps": [
+          18.88343479450385
+        ],
+        "actual_pps": [
+          1967.0244577608175
+        ],
+        "elapsed_seconds": [
+          5.083820875
+        ],
+        "rtt_ms_min": [
+          177.044336
+        ],
+        "rtt_ms_mean": [
+          355.83513247144333
+        ],
+        "rtt_ms_p50": [
+          286.614266
+        ],
+        "rtt_ms_p95": [
+          897.456876
+        ],
+        "rtt_ms_p99": [
+          1089.37464
+        ],
+        "rtt_ms_max": [
+          1108.248188
+        ],
+        "client_cpu_ticks_delta": [
+          390
+        ],
+        "server_cpu_ticks_delta": [
+          350
+        ],
+        "client_cpu_seconds": [
+          3.9
+        ],
+        "server_cpu_seconds": [
+          3.5
+        ],
+        "total_cpu_seconds": [
+          7.4
+        ],
+        "cpu_seconds_per_gb": [
+          752.5831909527298
+        ],
+        "client_task_cpu_ticks_sum_delta": [
+          387
+        ],
+        "server_task_cpu_ticks_sum_delta": [
+          347
+        ],
+        "client_schedstat_runtime_seconds": [
+          3.908339384
+        ],
+        "server_schedstat_runtime_seconds": [
+          3.49601354
+        ],
+        "total_schedstat_seconds": [
+          7.4043529239999994
+        ],
+        "schedstat_seconds_per_gb": [
+          753.0258852005533
+        ],
+        "client_rss_mib": [
+          126.19140625
+        ],
+        "server_rss_mib": [
+          127.234375
+        ],
+        "client_vmhwm_mib": [
+          126.19140625
+        ],
+        "server_vmhwm_mib": [
+          127.234375
+        ],
+        "client_threads": [
+          13
+        ],
+        "server_threads": [
+          13
+        ],
+        "qdisc_drops_client": [
+          971
+        ],
+        "qdisc_drops_server": [
+          922
+        ],
+        "qdisc_drops_total": [
+          1893
+        ],
+        "qdisc_bytes_total": [
+          25273722
+        ],
+        "qdisc_packets_total": [
+          37007
+        ],
+        "qdisc_overlimits_total": [
+          0
+        ],
+        "client_qdisc_bytes": [
+          12999756
+        ],
+        "server_qdisc_bytes": [
+          12273966
+        ],
+        "udp_rcvbuf_errors_client": [
+          0
+        ],
+        "udp_rcvbuf_errors_server": [
+          0
+        ],
+        "udp_in_errors_client": [
+          0
+        ],
+        "udp_in_errors_server": [
+          0
+        ],
+        "udp_in_datagrams_client": [
+          39469
+        ],
+        "udp_in_datagrams_server": [
+          40302
+        ],
+        "udp_out_datagrams_client": [
+          39485
+        ],
+        "udp_out_datagrams_server": [
+          39616
+        ],
+        "udp_sndbuf_errors_client": [
+          0
+        ],
+        "udp_sndbuf_errors_server": [
+          0
+        ],
+        "ip_in_discards_client": [
+          0
+        ],
+        "ip_in_discards_server": [
+          0
+        ]
+      }
+    },
+    "go": {
+      "n_rounds": 1,
+      "round_ids": [
+        "r02-go"
+      ],
+      "medians": {
+        "sent": 10000,
+        "unique_echoes": 8132,
+        "missing_echoes": 1868,
+        "duplicate_echoes": 0,
+        "invalid_replies": 0,
+        "echo_loss_fraction": 0.1868,
+        "echo_goodput_mbps": 15.59122384686347,
+        "echo_goodput_mb_s": 1.9489029808579337,
+        "echo_payload_gb": 0.0097584,
+        "offered_mbps": 19.172680579025418,
+        "actual_pps": 1997.1542269818144,
+        "elapsed_seconds": 5.00712457,
+        "rtt_ms_min": 120.791314,
+        "rtt_ms_mean": 211.34617767486543,
+        "rtt_ms_p50": 201.482545,
+        "rtt_ms_p95": 302.892632,
+        "rtt_ms_p99": 419.706452,
+        "rtt_ms_max": 421.186653,
+        "client_cpu_ticks_delta": 147,
+        "server_cpu_ticks_delta": 132,
+        "client_cpu_seconds": 1.47,
+        "server_cpu_seconds": 1.32,
+        "total_cpu_seconds": 2.79,
+        "cpu_seconds_per_gb": 285.90752582390553,
+        "client_task_cpu_ticks_sum_delta": 146,
+        "server_task_cpu_ticks_sum_delta": 132,
+        "client_schedstat_runtime_seconds": 1.479101194,
+        "server_schedstat_runtime_seconds": 1.318294278,
+        "total_schedstat_seconds": 2.797395472,
+        "schedstat_seconds_per_gb": 286.6653828496475,
+        "client_rss_mib": 11.890625,
+        "server_rss_mib": 9.65234375,
+        "client_vmhwm_mib": 69.7109375,
+        "server_vmhwm_mib": 68.85546875,
+        "client_threads": 9,
+        "server_threads": 9,
+        "qdisc_drops_client": 1008,
+        "qdisc_drops_server": 892,
+        "qdisc_drops_total": 1900,
+        "qdisc_bytes_total": 24682728,
+        "qdisc_packets_total": 36129,
+        "qdisc_overlimits_total": 0,
+        "client_qdisc_bytes": 12981598,
+        "server_qdisc_bytes": 11701130,
+        "udp_rcvbuf_errors_client": 0,
+        "udp_rcvbuf_errors_server": 0,
+        "udp_in_errors_client": 0,
+        "udp_in_errors_server": 0,
+        "udp_in_datagrams_client": 35268,
+        "udp_in_datagrams_server": 37016,
+        "udp_out_datagrams_client": 38132,
+        "udp_out_datagrams_server": 36052,
+        "udp_sndbuf_errors_client": 0,
+        "udp_sndbuf_errors_server": 0,
+        "ip_in_discards_client": 0,
+        "ip_in_discards_server": 0
+      },
+      "values": {
+        "sent": [
+          10000
+        ],
+        "unique_echoes": [
+          8132
+        ],
+        "missing_echoes": [
+          1868
+        ],
+        "duplicate_echoes": [
+          0
+        ],
+        "invalid_replies": [
+          0
+        ],
+        "echo_loss_fraction": [
+          0.1868
+        ],
+        "echo_goodput_mbps": [
+          15.59122384686347
+        ],
+        "echo_goodput_mb_s": [
+          1.9489029808579337
+        ],
+        "echo_payload_gb": [
+          0.0097584
+        ],
+        "offered_mbps": [
+          19.172680579025418
+        ],
+        "actual_pps": [
+          1997.1542269818144
+        ],
+        "elapsed_seconds": [
+          5.00712457
+        ],
+        "rtt_ms_min": [
+          120.791314
+        ],
+        "rtt_ms_mean": [
+          211.34617767486543
+        ],
+        "rtt_ms_p50": [
+          201.482545
+        ],
+        "rtt_ms_p95": [
+          302.892632
+        ],
+        "rtt_ms_p99": [
+          419.706452
+        ],
+        "rtt_ms_max": [
+          421.186653
+        ],
+        "client_cpu_ticks_delta": [
+          147
+        ],
+        "server_cpu_ticks_delta": [
+          132
+        ],
+        "client_cpu_seconds": [
+          1.47
+        ],
+        "server_cpu_seconds": [
+          1.32
+        ],
+        "total_cpu_seconds": [
+          2.79
+        ],
+        "cpu_seconds_per_gb": [
+          285.90752582390553
+        ],
+        "client_task_cpu_ticks_sum_delta": [
+          146
+        ],
+        "server_task_cpu_ticks_sum_delta": [
+          132
+        ],
+        "client_schedstat_runtime_seconds": [
+          1.479101194
+        ],
+        "server_schedstat_runtime_seconds": [
+          1.318294278
+        ],
+        "total_schedstat_seconds": [
+          2.797395472
+        ],
+        "schedstat_seconds_per_gb": [
+          286.6653828496475
+        ],
+        "client_rss_mib": [
+          11.890625
+        ],
+        "server_rss_mib": [
+          9.65234375
+        ],
+        "client_vmhwm_mib": [
+          69.7109375
+        ],
+        "server_vmhwm_mib": [
+          68.85546875
+        ],
+        "client_threads": [
+          9
+        ],
+        "server_threads": [
+          9
+        ],
+        "qdisc_drops_client": [
+          1008
+        ],
+        "qdisc_drops_server": [
+          892
+        ],
+        "qdisc_drops_total": [
+          1900
+        ],
+        "qdisc_bytes_total": [
+          24682728
+        ],
+        "qdisc_packets_total": [
+          36129
+        ],
+        "qdisc_overlimits_total": [
+          0
+        ],
+        "client_qdisc_bytes": [
+          12981598
+        ],
+        "server_qdisc_bytes": [
+          11701130
+        ],
+        "udp_rcvbuf_errors_client": [
+          0
+        ],
+        "udp_rcvbuf_errors_server": [
+          0
+        ],
+        "udp_in_errors_client": [
+          0
+        ],
+        "udp_in_errors_server": [
+          0
+        ],
+        "udp_in_datagrams_client": [
+          35268
+        ],
+        "udp_in_datagrams_server": [
+          37016
+        ],
+        "udp_out_datagrams_client": [
+          38132
+        ],
+        "udp_out_datagrams_server": [
+          36052
+        ],
+        "udp_sndbuf_errors_client": [
+          0
+        ],
+        "udp_sndbuf_errors_server": [
+          0
+        ],
+        "ip_in_discards_client": [
+          0
+        ],
+        "ip_in_discards_server": [
+          0
+        ]
+      }
+    }
+  },
+  "secondary_1100_bytes": {
+    "executed": false,
+    "payload_bytes": 1100,
+    "aggregates": {}
+  },
+  "cleanup_note": "Network namespace, veth, qdisc and child-process cleanup is recorded in cleanup.json / cleanup.txt; controller removes /tmp/tsubasa-netem after evidence collection.",
+  "sanitized_summary_note": "Raw logs, command lines, host environment, paths and per-round records were removed during the 2026-12-24 privacy cleanup; aggregate metrics and configuration are retained."
+}
