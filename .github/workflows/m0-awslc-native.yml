@@ -24,8 +24,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build nasm
+      - name: Install Ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
       - name: Fetch pinned AWS-LC source
         run: |
           set -euo pipefail
@@ -36,10 +36,12 @@ jobs:
       - name: Build shared libcrypto
         run: |
           set -euo pipefail
-          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build -j4
+          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=1 -DBUILD_TESTING=OFF -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF -DDISABLE_GO=ON -DDISABLE_PERL=ON
+          cmake --build build --target crypto --parallel 4
           mkdir -p out
-          cp -L build/libcrypto.so out/libtsubasa_awslc.so
+          src=$(find build -name 'libcrypto.so' -type f -o -type l | head -1)
+          test -n "$src"
+          cp -L "$src" out/libtsubasa_awslc.so
           file out/libtsubasa_awslc.so
           sha256sum out/libtsubasa_awslc.so
       - uses: actions/upload-artifact@v4
@@ -49,12 +51,12 @@ jobs:
           if-no-files-found: error
 
   linux-arm64:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build nasm
+      - name: Install cross compiler and Ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
       - name: Fetch pinned AWS-LC source
         run: |
           set -euo pipefail
@@ -62,14 +64,15 @@ jobs:
           curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
           echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | sha256sum -c -
           tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
-      - name: Build shared libcrypto
+      - name: Cross-build shared libcrypto for aarch64
         run: |
           set -euo pipefail
-          uname -m
-          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          cmake --build build -j4
+          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=1 -DBUILD_TESTING=OFF -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF -DDISABLE_GO=ON -DDISABLE_PERL=ON -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_C_COMPILER=aarch64-linux-gnu-gcc -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ -DCMAKE_AR=aarch64-linux-gnu-ar -DCMAKE_RANLIB=aarch64-linux-gnu-ranlib
+          cmake --build build --target crypto --parallel 4
           mkdir -p out
-          cp -L build/libcrypto.so out/libtsubasa_awslc.so
+          src=$(find build -name 'libcrypto.so' -type f -o -type l | head -1)
+          test -n "$src"
+          cp -L "$src" out/libtsubasa_awslc.so
           file out/libtsubasa_awslc.so
           sha256sum out/libtsubasa_awslc.so
       - uses: actions/upload-artifact@v4
@@ -90,14 +93,16 @@ jobs:
           curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
           echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | shasum -a 256 -c -
           tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
-      - name: Build shared libcrypto
+      - name: Build shared libcrypto arm64
         run: |
           set -euo pipefail
           uname -m
-          cmake -S artifacts/awslc-src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-          cmake --build build -j3
+          cmake -S artifacts/awslc-src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=1 -DBUILD_TESTING=OFF -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF -DDISABLE_GO=ON -DDISABLE_PERL=ON -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build build --target crypto --parallel 4
           mkdir -p out
-          cp -L build/libcrypto.dylib out/libtsubasa_awslc.dylib
+          src=$(find build -name 'libcrypto.dylib' -type f -o -type l | head -1)
+          test -n "$src"
+          cp -L "$src" out/libtsubasa_awslc.dylib
           file out/libtsubasa_awslc.dylib
           shasum -a 256 out/libtsubasa_awslc.dylib
       - uses: actions/upload-artifact@v4
@@ -117,8 +122,8 @@ jobs:
           - { abi: x86_64, rid: android-x64 }
     steps:
       - uses: actions/checkout@v4
-      - name: Install build tools
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build nasm
+      - name: Install Ninja
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
       - name: Fetch pinned AWS-LC source
         run: |
           set -euo pipefail
@@ -131,10 +136,12 @@ jobs:
           set -euo pipefail
           NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:?NDK path unavailable}}"
           echo "NDK=$NDK"
-          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-31
-          cmake --build build -j4
+          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=1 -DBUILD_TESTING=OFF -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF -DDISABLE_GO=ON -DDISABLE_PERL=ON -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-24
+          cmake --build build --target crypto --parallel 4
           mkdir -p out
-          cp -L build/libcrypto.so out/libtsubasa_awslc.so
+          src=$(find build -name 'libcrypto.so' -type f -o -type l | head -1)
+          test -n "$src"
+          cp -L "$src" out/libtsubasa_awslc.so
           file out/libtsubasa_awslc.so
           sha256sum out/libtsubasa_awslc.so
       - uses: actions/upload-artifact@v4
@@ -161,9 +168,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          cmake -S artifacts/awslc-src -B build -G 'Visual Studio 17 2022' -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+          cmake -S artifacts/awslc-src -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=1 -DBUILD_TESTING=OFF -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF -DDISABLE_GO=ON -DDISABLE_PERL=ON
           if($LASTEXITCODE -ne 0){ throw 'cmake configure failed' }
-          cmake --build build --config Release --target crypto -j 4
+          cmake --build build --config Release --target crypto --parallel 4
           if($LASTEXITCODE -ne 0){ throw 'build failed' }
           New-Item -ItemType Directory -Force out | Out-Null
           $dll=Get-ChildItem build -Recurse -Filter 'crypto.dll' | Select-Object -First 1
@@ -177,7 +184,7 @@ jobs:
           if-no-files-found: error
 
   windows-arm64:
-    runs-on: windows-11-arm
+    runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 25
     steps:
@@ -191,15 +198,13 @@ jobs:
           $hash=(Get-FileHash artifacts/awslc-src/src.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant()
           if($hash -ne $env:AWS_LC_SHA256){ throw "source hash mismatch: $hash" }
           tar.exe -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
-      - name: Build shared libcrypto native ARM64
+      - name: Cross-build shared libcrypto for ARM64
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $arch=(Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture
-          Write-Host "processor architecture=$arch"
-          cmake -S artifacts/awslc-src -B build -G 'Visual Studio 17 2022' -A ARM64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+          cmake -S artifacts/awslc-src -B build -A ARM64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=1 -DBUILD_TESTING=OFF -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF -DDISABLE_GO=ON -DDISABLE_PERL=ON
           if($LASTEXITCODE -ne 0){ throw 'cmake configure failed' }
-          cmake --build build --config Release --target crypto -j 4
+          cmake --build build --config Release --target crypto --parallel 4
           if($LASTEXITCODE -ne 0){ throw 'build failed' }
           New-Item -ItemType Directory -Force out | Out-Null
           $dll=Get-ChildItem build -Recurse -Filter 'crypto.dll' | Select-Object -First 1
