@@ -31,7 +31,7 @@
     <PackageReference Include="Avalonia.Android" VersionOverride="12.2.2" Condition="'$(IsAndroidTarget)' == 'true'" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
-    <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>
@@ -41,6 +41,7 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsAndroidTarget)' == 'true'">
+    <Compile Include="..\TsubasaSharp.Client.Core\*.cs" Link="ClientCore\%(Filename)%(Extension)" />
     <Compile Remove="Program.cs" />
     <Compile Include="Platforms/Android/**/*.cs" />
     <AndroidResource Include="Platforms/Android/Resources/**/*">
