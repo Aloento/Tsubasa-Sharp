@@ -17,7 +17,20 @@ def check(r,what):
 def ensure_secret(hosts):
     pw=secrets.token_urlsafe(32)
     for h in hosts:
-        r=ssh(h,"umask 077; cat > /tmp/tsubasa-perf/secret",input_data=pw.encode()); check(r,'set secret '+h)
+        last=None
+        # The Mesh SSH endpoint sometimes times out transiently; do not start a
+        # one-sided run when a host did not receive the shared per-run secret.
+        for attempt in range(6):
+            try:
+                r=ssh(h,"umask 077; cat > /tmp/tsubasa-perf/secret",input_data=pw.encode(),timeout=20)
+                if r.returncode==0: break
+                last=r
+            except Exception as ex:
+                last=ex
+            time.sleep(2.0)
+        else:
+            check(last,'set secret '+h)
+            raise RuntimeError('set secret '+h+' failed after retries')
     return pw
 def start_serve(label,impl,config,port,echo):
     rs="( exec python3 /tmp/tsubasa-perf/perf_agent.py serve --impl %s --config %s --port %d --echo-port %d ) > /tmp/tsubasa-perf/logs/serve-%s-%s.log 2>&1 < /dev/null & echo $!"%(impl,config,port,echo,impl,config)
