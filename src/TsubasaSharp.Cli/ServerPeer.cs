@@ -18,7 +18,6 @@ internal sealed class ServerPeer
     private readonly TimeSpan _reorderTick;
     private readonly TunnelMessageSink _forwardToUpstream;
     private readonly bool _fastReceive;
-    private readonly PathSizeCalibrator? _calibrator;
 
     public ServerPeer(
         Session session,
@@ -29,8 +28,7 @@ internal sealed class ServerPeer
         int fecGeneration = 16,
         bool harq = false,
         ReorderConfig? reorder = null,
-        TunnelEndpointWireSender? sendWireFast = null,
-        bool autoSize = false)
+        TunnelEndpointWireSender? sendWireFast = null)
     {
         _session = session;
         _clientEndpoint = clientEndpoint;
@@ -50,11 +48,6 @@ internal sealed class ServerPeer
             fecGeneration,
             harq,
             sendWireFast is null ? null : wire => sendWireFast(wire, _clientEndpoint));
-        if (autoSize && !harq && reorder is null && sendWireFast != null)
-        {
-            _calibrator = new PathSizeCalibrator(_sender, "server");
-            _calibrator.Attach(_receiver);
-        }
     }
 
     public Task Completion { get; private set; } = Task.CompletedTask;
@@ -127,7 +120,6 @@ internal sealed class ServerPeer
         Task flusher = _sender.FlushLoopAsync(pair.Token);
         Task nacks = NackLoopAsync(pair.Token);
         Task releases = ReorderLoopAsync(pair.Token);
-        Task calibration = _calibrator == null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : _calibrator.RunAsync(pair.Token);
         try
         {
             var buffer = new byte[65535];
@@ -160,7 +152,7 @@ internal sealed class ServerPeer
         finally
         {
             pair.Cancel();
-            try { await Task.WhenAll(flusher, nacks, releases, calibration).ConfigureAwait(false); }
+            try { await Task.WhenAll(flusher, nacks, releases).ConfigureAwait(false); }
             catch (OperationCanceledException) when (pair.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("server", $"session {_session.SessionId:x8}: fec loop: {ex.Message}"); }
         }

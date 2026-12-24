@@ -11,7 +11,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AutoSize = false);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null);
 
 internal static class CommandLine
 {
@@ -52,7 +52,6 @@ internal static class CommandLine
         writer.WriteLine("  --fec-repairs N        Repairs per generation, 0..256; 0 disables FEC (default 0).");
         writer.WriteLine("  --fec-gen N            FEC sources per generation, 1..256 (default 16).");
         writer.WriteLine("  --harq                 With FEC, answer NACKs with fresh repairs and request missing symbols (default off).");
-        writer.WriteLine("  --auto-size            Basic path only: probe wire sizes, then apply a peer SIZES window (split below detected drop window; default off).");
         writer.WriteLine("  --reorder[=DEPTH|Nms]  Enable receive reorder on the inner DATA/FRAG sequence (default off). DEPTH sets the ring depth; an Nms value sets the hold timer.");
         writer.WriteLine("  --reorder-depth N      Enable reorder and set ring depth, 1..1048576 (rounded up to a power of two, minimum 8; default 256).");
         writer.WriteLine("  --reorder-hold MS      Enable reorder and set the hold timer in milliseconds, 1..60000 (default 40; a trailing 'ms' is accepted).");
@@ -70,7 +69,7 @@ internal static class CommandLine
         writer.WriteLine("frames are unchanged. --reorder opts into receive-side reordering of the inner");
         writer.WriteLine("DATA/FRAG sequence after fragment reassembly and outer FEC recovery, with a");
         writer.WriteLine("hold timer and bounded late-accept window. Without it the baseline immediate-");
-        writer.WriteLine("delivery path is unchanged. --auto-size enables the basic path's PROBEREQ/PROBE/SIZES probe and split policy (default off); this slice still has no PQ or carries.");
+        writer.WriteLine("delivery path is unchanged. This slice still has no sizing probes, PQ, or carries.");
     }
 
     public static void WriteClient(TextWriter writer)
@@ -84,7 +83,6 @@ internal static class CommandLine
         writer.WriteLine("frames and repaired with FECREPAIR frames every --fec-gen sources or 20 ms.");
         writer.WriteLine("With --harq (requires FEC), missing sources trigger authenticated NACKs and recently sealed generations are retained to answer peer NACKs with fresh repairs.");
         writer.WriteLine("With --reorder, decrypted DATA/FRAG inner sequence numbers (never the wire frame counter) are reordered after FRAG reassembly and outer FEC recovery; hold gaps expire after --reorder-hold and late data is accepted for --reorder-late.");
-        writer.WriteLine("With --auto-size (basic mode: no FEC/HARQ/reorder/obfs), both peers probe PROBE/PROBEREQ sizes and exchange SIZES fields; oversized DATA is split into FRAG chunks below the largest safe probed wire size.");
         writer.WriteLine("If --password is omitted, the TSUBASA_PASSWORD environment variable is used.");
         writer.WriteLine("With --obfs, every wire datagram is AES-256-CTR wrapped with a 17-byte outer header.");
     }
@@ -100,7 +98,6 @@ internal static class CommandLine
         writer.WriteLine("frames and repaired with FECREPAIR frames every --fec-gen sources or 20 ms.");
         writer.WriteLine("With --harq (requires FEC), missing sources trigger authenticated NACKs and recently sealed generations are retained to answer peer NACKs with fresh repairs.");
         writer.WriteLine("With --reorder, decrypted DATA/FRAG inner sequence numbers (never the wire frame counter) are reordered after FRAG reassembly and outer FEC recovery; hold gaps expire after --reorder-hold and late data is accepted for --reorder-late.");
-        writer.WriteLine("With --auto-size (basic mode: no FEC/HARQ/reorder/obfs), both peers probe PROBE/PROBEREQ sizes and exchange SIZES fields; oversized DATA is split into FRAG chunks below the largest safe probed wire size.");
         writer.WriteLine("If --password is omitted, the TSUBASA_PASSWORD environment variable is used.");
         writer.WriteLine("With --obfs, every wire datagram is AES-256-CTR wrapped with a 17-byte outer header.");
     }
@@ -142,7 +139,6 @@ internal static class CommandLine
         int reorderHoldMs = (int)ReorderConfig.Default.Hold.TotalMilliseconds;
         int reorderLateMs = (int)ReorderConfig.Default.AcceptLate.TotalMilliseconds;
         bool obfsEnabled = false;
-        bool autoSize = false;
         bool prefixSpecified = false;
         ObfsPrefixStyle obfsPrefix = ObfsPrefixStyle.Random;
 
@@ -221,10 +217,6 @@ internal static class CommandLine
                     reorderEnabled = true;
                     reorderLateMs = ParseMilliseconds(TakeValue(), "--reorder-late", 0, 600000);
                     break;
-                case "--auto-size" when isTunnel:
-                    if (inline != null) throw new CommandLineException("--auto-size takes no value");
-                    autoSize = true;
-                    break;
                 case "--obfs":
                     if (inline != null) throw new CommandLineException("--obfs takes no value; use --obfs-prefix tls|random to select the prefix style");
                     obfsEnabled = true;
@@ -268,8 +260,7 @@ internal static class CommandLine
             fecGeneration,
             harq,
             obfsEnabled ? obfsPrefix : null,
-            reorder,
-            autoSize);
+            reorder);
     }
 
     public static IPEndPoint ParseEndpoint(string value, string optionName)
