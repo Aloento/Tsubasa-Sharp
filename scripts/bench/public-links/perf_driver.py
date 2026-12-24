@@ -21,13 +21,13 @@ def ensure_secret(hosts):
     return pw
 def start_serve(label,impl,config,port,echo):
     rs="( exec python3 /tmp/tsubasa-perf/perf_agent.py serve --impl %s --config %s --port %d --echo-port %d ) >> /tmp/tsubasa-perf/logs/serve-%s-%s.log 2>&1 < /dev/null & echo $!"%(impl,config,port,echo,impl,config)
-    r=ssh(label,rs,timeout=15); check(r,'start serve '+label+' '+impl)
+    r=ssh(label,rs,timeout=30); check(r,'start serve '+label+' '+impl)
     pid=int(r.stdout.decode().strip().splitlines()[-1]); time.sleep(.6)
-    c=ssh(label,'kill -0 %d'%pid,timeout=10)
+    c=ssh(label,'kill -0 %d'%pid,timeout=30)
     if c.returncode!=0: raise RuntimeError('serve died on %s %s; log: %s'%(label,impl,tail_log(label,'serve-%s-%s.log'%(impl,config))))
     return pid
 def tail_log(label,name):
-    r=ssh(label,'tail -c 1800 /tmp/tsubasa-perf/logs/'+name,timeout=10); return r.stdout.decode(errors='replace')
+    r=ssh(label,'tail -c 1800 /tmp/tsubasa-perf/logs/'+name,timeout=20); return r.stdout.decode(errors='replace')
 def stop_serve(label,pid):
     cmd="kill -TERM %d 2>/dev/null; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do kill -0 %d 2>/dev/null || exit 0; sleep .2; done; kill -KILL %d 2>/dev/null; exit 0"%(pid,pid,pid)
     for attempt in range(3):
