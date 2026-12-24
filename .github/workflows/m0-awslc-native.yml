@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/awslc-src
-          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          curl -fsSL "https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz" -o artifacts/awslc-src/src.tar.gz
           echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | sha256sum -c -
           tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
       - name: Build shared libcrypto
@@ -61,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/awslc-src
-          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          curl -fsSL "https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz" -o artifacts/awslc-src/src.tar.gz
           echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | sha256sum -c -
           tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
       - name: Cross-build shared libcrypto for aarch64
@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/awslc-src
-          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          curl -fsSL "https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz" -o artifacts/awslc-src/src.tar.gz
           echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | shasum -a 256 -c -
           tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
       - name: Build shared libcrypto arm64
@@ -128,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts/awslc-src
-          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          curl -fsSL "https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz" -o artifacts/awslc-src/src.tar.gz
           echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | sha256sum -c -
           tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
       - name: Build Android shared libcrypto
@@ -160,7 +160,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           New-Item -ItemType Directory -Force artifacts/awslc-src | Out-Null
-          curl.exe -fsSL "https://github.com/aws/aws-lc/archive/$env:AWS_LC_COMMIT.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          curl.exe -fsSL "https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz" -o artifacts/awslc-src/src.tar.gz
           $hash=(Get-FileHash artifacts/awslc-src/src.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant()
           if($hash -ne $env:AWS_LC_SHA256){ throw "source hash mismatch: $hash" }
           tar.exe -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
@@ -194,7 +194,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           New-Item -ItemType Directory -Force artifacts/awslc-src | Out-Null
-          curl.exe -fsSL "https://github.com/aws/aws-lc/archive/$env:AWS_LC_COMMIT.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          curl.exe -fsSL "https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz" -o artifacts/awslc-src/src.tar.gz
           $hash=(Get-FileHash artifacts/awslc-src/src.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant()
           if($hash -ne $env:AWS_LC_SHA256){ throw "source hash mismatch: $hash" }
           tar.exe -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
