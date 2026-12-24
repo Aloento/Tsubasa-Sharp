@@ -47,3 +47,20 @@
 - `967340d` 集成 Client.Core 与 Settings：Desktop `51684414874` success；CI `51684414925` failure（Windows 检出 CRLF 导致两个 ProfileStore 测试的字符串替换未触发异常）；Android `51684414831` failure（Android publish 无法消费普通 net11.0 项目引用，项目资产仅恢复 net11.0 而非 Android 目标）。均为真实发现，未以本地通过掩盖。
 - `0bbf0b6`：仅 Android 条件分支把同一组 Client.Core 源码 `Compile Include` 编译进 App，桌面仍通过 ProjectReference。Desktop `51684674111` success；Android `51684674061` success（APK 构建 1m56s + API 36.1 x86_64 KVM emulator smoke 2m18s，均通过）；该提交 CI `51684674147` 被更新提交取代为 cancelled，不记成功。
 - `3b77fca`：测试夹具 `ValidDocument` 统一替换 CRLF→LF，消除 Windows/Linux 检出差异。最新 CI `51684841890` **success**（Windows + Ubuntu 全部 **757** 项测试）。工作树在文档提交前仅 harness 的未跟踪 `PROJECT-CARDS.md`（永不提交）。
+
+## 6. M0–M5 遗留项逐项处置矩阵（供 A2 对照）
+
+下表只对照本轮交付后的真实状态；详细测量/复现步骤均在链接原报告中，不把切片写成整关通过。
+
+| 阶段 | 遗留项 | 状态（完成证据或明确阻塞/复现入口） |
+|---|---|---|
+| M0 | UDP 批量 pps 未明显超过逐包 syscall | **失败/环境阻塞**：E1 两逻辑核为同物理核 SMT，减少 syscall 数但 pps 无稳定提升；需非 SMT 物理核/真实 NIC 或 Windows RIO。见 [UDP 诊断](udp-io-batch-pps-diagnosis.md)、[M0 报告](../m0-report.md)。 |
+| M0 | 产品服务/TUN 集成 NativeAOT 未验证 | **未完成**：原生 AOT 只在 benchmark app/CLI 及桌面/Android shell CI 验证；服务/TUN 生产集成发布与跨 OS 复现命令见 M0 §10。 |
+| M0 | Android 仅模拟器壳层 | **部分完成**：v20 更新后 Android APK 与 API36 emulator smoke 真 CI `51684674061` success；真机、正式签名/AAB、交互/性能未做。 |
+| M1 | PQ/streams/carry/hops、错误口令/丢包端到端、fuzz 广度 | **部分**：L1 双向互通、坏口令/重放/丢包已有负向用例与证据；PQ/streams 协议上游数据面未进 M1 CLI。见 [M1 核心](m1-protocol-core.md)、[负向证据](m1-negative-evidence.md)。 |
+| M2 | 自适应冗余、数据面批量 I/O/缓冲池、完整包长发现/PMTU | **未完成/已回滚有害候选**：HARQ/NACK、重排、SIZES/PROBE 模型与 E2 netem 基线已实现；自动包长实验因误判/高丢包被回滚，[0005](../optimize/0005-rejected-auto-sizing.md)。G1/G4/G5 未过。 |
+| M3 | 上游 streams REPAIR/FEC、pacing/CC、FieldReport 产品接线、上游 server 角色、G3 | **未完成**：UpstreamStreams 22 项与 harness 1 MiB 回显已过，但 FieldReport 仅 harness、无完整 FEC/CC/产品 SOCKS5 接线；TSMS 是临时自有协议。见 [M3 报告](../m3-report.md)、[上游 notes](m3-upstream-interop-notes-zh.md)。 |
+| M4 | Look/Config/Padding 接真实运行时、完整 QUIC/TLS/Finished/抓包/6h 调度/默认 setup | **部分**：obfs 上游互通 34/34，Look 117 项与 LookTool mock/公开单次探测、Config 94 项、Padding 设计模型；运行时未接线/无 wire padding KAT；G6/G7/G11 未过。见 [M4 报告](../m4-report.md)、[Issue36 ADR](../adr/quic-look-first-flight.md)。 |
+| M5 | ReliableTcpEndpoint 接生产、TLS look/synGate/诱饵、Carrier 运行时、跨主机/性能/G2/G8 | **部分/未完成**：FakeTcp 83 项、E1 raw self-echo 与 framed 上游互通、4 流加固回显已过；仍为 loopback harness，生产接入/look/auto 运行时/CC/性能未完成。见 [M5 报告](../m5-report.md)、[加固证据](m5-faketcp-hardening/README.md)。 |
+
+**A2 结论**：上述每个未完成遗留项已有对应报告/负向实测证据或明确阻塞与复现入口；M6 首片 `TsubasaSharp.Client.Core`已在 Release 构建/757 项测试、真实 Avalonia Settings 读写和 CI 成功。但“有处置记录”不等于 M0–M5 全部通过；原门槛均未降低。
