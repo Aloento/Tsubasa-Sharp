@@ -36,6 +36,7 @@
   <ItemGroup>
     <Compile Remove="Platforms/Android/**/*.cs" />
     <AvaloniaResource Include="Assets/logo.png" />
+    <AvaloniaResource Include="Assets/app.ico" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsAndroidTarget)' == 'true'">
