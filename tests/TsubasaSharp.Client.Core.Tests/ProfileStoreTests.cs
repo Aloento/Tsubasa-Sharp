@@ -4,7 +4,7 @@ namespace TsubasaSharp.Client.Core.Tests;
 
 public sealed class ProfileStoreTests : IDisposable
 {
-    private const string ValidDocument = """
+    private static readonly string ValidDocument = """
         {
           "schema": "tsubasa-sharp.client-profile",
           "version": 1,
@@ -20,7 +20,7 @@ public sealed class ProfileStoreTests : IDisposable
             "obfsPrefix": "off"
           }
         }
-        """;
+        """.Replace("\r\n", "\n");
 
     private readonly TempDirectory _temp = new();
 
