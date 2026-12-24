@@ -116,6 +116,69 @@ public sealed class CliAdaptiveFecTests
     }
 
     [Fact]
+    public void AdaptiveMonitor_AfterTrigger_IsOneWayLatchedAndStopsOwnDetection()
+    {
+        var (client, server) = NewSessions();
+        using var _c = client; using var _s = server;
+        var wires = new List<byte[]>();
+        var sender = new TunnelDatagramSender(client, w => wires.Add(w), sendWireFast: w => wires.Add(w.ToArray()), adaptive: true);
+        var clientReceiver = new TunnelDatagramReceiver();
+        var serverReceiver = new TunnelDatagramReceiver();
+        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(750));
+        monitor.Tick(TimeSpan.FromSeconds(1));
+        serverReceiver.Accept(server, Assert.Single(wires));
+        uint generation = Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
+        // Trigger FEC/HARQ once with 12 of 16 replies (below the 80% threshold).
+        for (int i = 0; i < 12; i++)
+        {
+            byte[] probe = SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
+            clientReceiver.AcceptFast(client, server.Send(probe), _ => { });
+        }
+        TimeSpan triggerAt = TimeSpan.FromSeconds(2);
+        monitor.Tick(triggerAt);
+        Assert.True(sender.FecEnabled);
+        Assert.True(sender.HarqEnabled);
+        Assert.Equal(1, monitor.Triggers);
+        Assert.Equal(1, monitor.CompletedRounds);
+        Assert.Equal(12, monitor.ProbeReplies);
+        uint latchedGeneration = monitor.CurrentGeneration;
+        wires.Clear();
+        // Even if the path becomes perfectly clean, the session stays latched.
+        // Advance through two simulated hours of 50 ms ticks and inject healthy
+        // replies for the old generation to prove they are ignored after the latch.
+        for (int i = 1; i <= 144_000; i++)
+        {
+            TimeSpan now = triggerAt + TimeSpan.FromMilliseconds(i * 50);
+            if ((i & 31) == 0)
+            {
+                byte[] healthy = SizeProbeCodec.BuildProbe(latchedGeneration, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
+                clientReceiver.AcceptFast(client, server.Send(healthy), _ => { });
+            }
+            monitor.Tick(now);
+        }
+        Assert.True(sender.FecEnabled);
+        Assert.True(sender.HarqEnabled);
+        Assert.True(monitor.FecTriggered);
+        Assert.Equal(1, monitor.Triggers);
+        Assert.Equal(1, monitor.CompletedRounds);
+        Assert.Equal(12, monitor.ProbeReplies);
+        Assert.Equal(latchedGeneration, monitor.CurrentGeneration);
+        Assert.Empty(wires); // no new PROBEREQ/PROBE control traffic from this latched monitor
+        // Application egress still uses the latched FEC/HARQ pipeline after the long run.
+        sender.Send(Payload(1100));
+        sender.Flush();
+        var openedFrames = new List<byte>();
+        foreach (byte[] wire in wires)
+        {
+            SessionOpenResult opened = server.Open(wire);
+            Assert.True(opened.Success);
+            openedFrames.Add(TunnelFrameCodec.ParsePlaintext(opened.Plaintext!).Frame!.Type);
+        }
+        Assert.Contains((byte)TunnelFrameType.FecData, openedFrames);
+        Assert.Contains((byte)TunnelFrameType.FecRepair, openedFrames);
+    }
+
+    [Fact]
     public void AdaptiveMonitor_AnswersPeerProbeRequest_WithSizedAuthenticatedProbes()
     {
         var (client, server) = NewSessions();
