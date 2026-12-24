@@ -175,11 +175,6 @@ def traffic(sock,payload,rate,duration,window,record=True,warm=False):
         if now>=end and now>end+4.0: break
         while now<end and len(outstanding)<window:
             if now<next_send: break
-            if next_send < now-interval:
-                # Catch up a late schedule instead of discarding whole slots (which lowered
-                # offered load on a busy pinned CPU). Advance by whole missed intervals so
-                # at most one interval of catch-up packets is emitted after a stall.
-                next_send += int((now-next_send)/interval)*interval
             seq+=1; struct.pack_into('!Q',buf,0,seq)
             try: sock.send(buf); outstanding[seq]=time.monotonic_ns(); sent+=1
             except BlockingIOError: break
