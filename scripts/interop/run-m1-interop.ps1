@@ -179,7 +179,7 @@ try {
     Wait-ForLog $echoProcA 'echo-ready'
     $upServerProc = Start-Logged -Name 'a-upstream-server' -FilePath $upstreamServer -Arguments @('-listen', "127.0.0.1:$wireA", '-upstream', "127.0.0.1:$echoA", '-window', 'none', '-password', $Password, '-v')
     Wait-ForLog $upServerProc 'tsubasa-server.*window'
-    $ourClientProc = Start-Logged -Name 'a-our-client' -FilePath $dotnet -Arguments @($cliDll, 'client', '--listen', "127.0.0.1:$clientA", '--server', "127.0.0.1:$wireA", '--password', $Password)
+    $ourClientProc = Start-Logged -Name 'a-our-client' -FilePath $dotnet -Arguments @($cliDll, 'client', '--basic', '--listen', "127.0.0.1:$clientA", '--server', "127.0.0.1:$wireA", '--password', $Password)
     Wait-ForLog $ourClientProc 'ready listen=' 15000
     Write-Host "ready: echo=$echoA upstream-server=$wireA our-client=$clientA"
     Invoke-EchoChecks -Label 'A-ourclient-upstreamserver' -Port $clientA
@@ -191,7 +191,7 @@ try {
     $echoB = Get-FreeUdpPort; $wireB = Get-FreeUdpPort; $upClientB = Get-FreeUdpPort
     $echoProcB = Start-Logged -Name 'b-echo' -FilePath $pwshExe -Arguments @('-NoProfile', '-File', (Join-Path $scriptDir 'udp-echo.ps1'), '-Listen', "127.0.0.1:$echoB")
     Wait-ForLog $echoProcB 'echo-ready'
-    $ourServerProc = Start-Logged -Name 'b-our-server' -FilePath $dotnet -Arguments @($cliDll, 'server', '--listen', "127.0.0.1:$wireB", '--upstream', "127.0.0.1:$echoB", '--password', $Password)
+    $ourServerProc = Start-Logged -Name 'b-our-server' -FilePath $dotnet -Arguments @($cliDll, 'server', '--basic', '--listen', "127.0.0.1:$wireB", '--upstream', "127.0.0.1:$echoB", '--password', $Password)
     Wait-ForLog $ourServerProc 'ready listen=' 15000
     $upClientProc = Start-Logged -Name 'b-upstream-client' -FilePath $upstreamClient -Arguments @('-listen', "127.0.0.1:$upClientB", '-server', "127.0.0.1:$wireB", '-window', 'none', '-calibrate=false', '-pmtu=false', '-fec=false', '-reorder=false', '-keepalive', '0', '-paths', '1', '-obfs=false', '-password', $Password, '-v')
     Wait-ForLog $upClientProc 'tsubasa-client: .*->' 8000

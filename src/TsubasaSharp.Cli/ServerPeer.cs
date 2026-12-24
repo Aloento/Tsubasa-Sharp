@@ -14,6 +14,7 @@ internal sealed class ServerPeer
     private readonly TunnelDatagramSender _sender;
     private readonly TunnelDatagramReceiver _receiver;
     private readonly bool _harq;
+    private readonly bool _adaptive;
     private readonly object _deliveryGate = new();
     private readonly TimeSpan _reorderTick;
     private readonly TunnelMessageSink _forwardToUpstream;
@@ -28,14 +29,17 @@ internal sealed class ServerPeer
         int fecGeneration = 16,
         bool harq = false,
         ReorderConfig? reorder = null,
-        TunnelEndpointWireSender? sendWireFast = null)
+        TunnelEndpointWireSender? sendWireFast = null,
+        bool adaptive = false)
     {
         _session = session;
         _clientEndpoint = clientEndpoint;
         _upstream = UdpSupport.Connect(upstreamEndpoint);
         _harq = harq;
-        byte[] fields = harq ? FecFieldConfig.Build(fecRepairs, harq: true, keep: true) : Array.Empty<byte>();
-        _receiver = new TunnelDatagramReceiver(harq, null, fields, reorder);
+        _adaptive = adaptive;
+        int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
+        byte[] fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
+        _receiver = new TunnelDatagramReceiver(harq || adaptive, null, fields, reorder);
         _forwardToUpstream = ForwardOneToUpstream;
         _fastReceive = !harq && reorder is null;
         _reorderTick = reorder is null
@@ -47,7 +51,8 @@ internal sealed class ServerPeer
             fecRepairs,
             fecGeneration,
             harq,
-            sendWireFast is null ? null : wire => sendWireFast(wire, _clientEndpoint));
+            sendWireFast is null ? null : wire => sendWireFast(wire, _clientEndpoint),
+            adaptive);
     }
 
     public Task Completion { get; private set; } = Task.CompletedTask;
@@ -56,18 +61,32 @@ internal sealed class ServerPeer
 
     public void HandleWireDatagram(ReadOnlySpan<byte> datagram)
     {
+        long recovered = _receiver.RecoveredSymbols;
         if (_fastReceive)
         {
             try
             {
                 _receiver.AcceptFast(_session, datagram, _forwardToUpstream);
+                if (_adaptive)
+                {
+                    IReadOnlyList<NackEntry> fastNacks = _receiver.TakeReceivedNacks();
+                    if (fastNacks.Count > 0)
+                    {
+                        NackEntry[] fastReceived = fastNacks as NackEntry[] ?? fastNacks.ToArray();
+                        int answeredFast = _sender.AnswerNack(fastReceived);
+                        if (answeredFast > 0)
+                            CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq answered repairs={answeredFast} entries={fastReceived.Length}");
+                    }
+                    long fastRecovered = _receiver.RecoveredSymbols;
+                    if (fastRecovered != recovered)
+                        CliLog.Info("server", $"session {_session.SessionId:x8}: fec recovered symbols={fastRecovered}");
+                }
             }
             catch (ObjectDisposedException)
             {
             }
             return;
         }
-        long recovered = _receiver.RecoveredSymbols;
         IReadOnlyList<NackEntry> nacks;
         lock (_deliveryGate)
         {
@@ -120,6 +139,8 @@ internal sealed class ServerPeer
         Task flusher = _sender.FlushLoopAsync(pair.Token);
         Task nacks = NackLoopAsync(pair.Token);
         Task releases = ReorderLoopAsync(pair.Token);
+        AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(_sender, _receiver, "server") : null;
+        Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
         try
         {
             var buffer = new byte[65535];
@@ -152,7 +173,7 @@ internal sealed class ServerPeer
         finally
         {
             pair.Cancel();
-            try { await Task.WhenAll(flusher, nacks, releases).ConfigureAwait(false); }
+            try { await Task.WhenAll(flusher, nacks, releases, probing).ConfigureAwait(false); }
             catch (OperationCanceledException) when (pair.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("server", $"session {_session.SessionId:x8}: fec loop: {ex.Message}"); }
         }
@@ -160,7 +181,7 @@ internal sealed class ServerPeer
 
     private async Task NackLoopAsync(CancellationToken ct)
     {
-        if (!_harq)
+        if (!_harq && !_adaptive)
         {
             try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

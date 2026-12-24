@@ -10,7 +10,7 @@ namespace TsubasaSharp.Cli;
 
 internal static class ClientRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
     {
         using var app = UdpAppSocket.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -19,6 +19,7 @@ internal static class ClientRuntime
         var buffer = new byte[65535];
         string fec = fecRepairs > 0 ? $"gen={fecGeneration},repairs={fecRepairs}" : "off";
         if (harq) fec += " harq=on";
+        if (adaptive) fec += " adaptive=on";
         string reorderText = reorder is null ? "off" : reorder.Describe();
         CliLog.Info("client", $"ready listen={app.LocalEndPoint} server={server} capabilities=0x0 fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
         try
@@ -51,7 +52,7 @@ internal static class ClientRuntime
                 if (!peers.TryGetValue(key, out var peer) || peer.Completion.IsCompleted)
                 {
                     if (peer != null) peers.Remove(key);
-                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder);
+                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, adaptive);
                     peers[key] = peer;
                     peer.Start(link.Token);
                     tasks.Add(peer.Completion);
@@ -132,6 +133,7 @@ internal sealed class TunnelPeer
     private readonly int _fecRepairs;
     private readonly int _fecGeneration;
     private readonly bool _harq;
+    private readonly bool _adaptive;
     private readonly ObfsCodec? _obfs;
     private readonly byte[] _fields;
     private readonly Socket _wire;
@@ -143,7 +145,7 @@ internal sealed class TunnelPeer
     private readonly bool _fastReceive;
     private TunnelDatagramSender? _directSender;
 
-    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
     {
         _serverEndpoint = serverEndpoint;
         _appPeer = appPeer;
@@ -152,9 +154,11 @@ internal sealed class TunnelPeer
         _fecRepairs = fecRepairs;
         _fecGeneration = fecGeneration;
         _harq = harq;
+        _adaptive = adaptive;
         _obfs = obfs;
-        _fields = harq ? FecFieldConfig.Build(fecRepairs, harq: true, keep: true) : Array.Empty<byte>();
-        _receiver = new TunnelDatagramReceiver(harq, null, _fields, reorder);
+        int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
+        _fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
+        _receiver = new TunnelDatagramReceiver(harq || adaptive, null, _fields, reorder);
         _reorderTick = reorder is null
             ? TimeSpan.FromMilliseconds(5)
             : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
@@ -211,8 +215,11 @@ internal sealed class TunnelPeer
                 _fecRepairs,
                 _fecGeneration,
                 _harq,
-                _obfs is null ? SendWireFast : null);
+                _obfs is null ? SendWireFast : null,
+                _adaptive);
             if (_fastReceive) Volatile.Write(ref _directSender, datagramSender);
+            AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(datagramSender, _receiver, "client") : null;
+            Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
             Task sender = SendLoopAsync(datagramSender, pair.Token);
             Task flusher = datagramSender.FlushLoopAsync(pair.Token);
             Task receiver = ReceiveLoopAsync(session, datagramSender, pair.Token);
@@ -220,14 +227,14 @@ internal sealed class TunnelPeer
             Task releases = ReleaseLoopAsync(pair.Token);
             try
             {
-                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases).ConfigureAwait(false);
+                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases, probing).ConfigureAwait(false);
                 await first.ConfigureAwait(false);
             }
             finally
             {
                 Volatile.Write(ref _directSender, null);
                 pair.Cancel();
-                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases).ConfigureAwait(false); }
+                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases, probing).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
                 catch { /* the first completed task carried the real error */ }
             }
@@ -342,6 +349,23 @@ internal sealed class TunnelPeer
             if (_fastReceive)
             {
                 _receiver.AcceptFast(session, wirePayload, _deliverToApp);
+                if (_adaptive)
+                {
+                    IReadOnlyList<NackEntry> fastNacks = _receiver.TakeReceivedNacks();
+                    if (fastNacks.Count > 0)
+                    {
+                        NackEntry[] fastReceived = fastNacks as NackEntry[] ?? fastNacks.ToArray();
+                        int answeredFast = sender.AnswerNack(fastReceived);
+                        if (answeredFast > 0)
+                            CliLog.Info("client", $"fec harq answered repairs={answeredFast} entries={fastReceived.Length}");
+                    }
+                    long fastRecovered = _receiver.RecoveredSymbols;
+                    if (fastRecovered != recovered)
+                    {
+                        recovered = fastRecovered;
+                        CliLog.Info("client", $"fec recovered symbols={recovered}");
+                    }
+                }
                 continue;
             }
             IReadOnlyList<NackEntry> nacks;
@@ -371,7 +395,7 @@ internal sealed class TunnelPeer
 
     private async Task NackLoopAsync(TunnelDatagramSender sender, CancellationToken ct)
     {
-        if (!_harq)
+        if (!_harq && !_adaptive)
         {
             // Like FlushLoopAsync, this task must not complete while HARQ is off:
             // RunAsync uses WhenAny over these loops as the session lifetime.

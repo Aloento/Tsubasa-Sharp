@@ -8,7 +8,7 @@ namespace TsubasaSharp.Cli;
 
 internal static class ServerRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
     {
         using var wire = UdpSupport.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -19,6 +19,7 @@ internal static class ServerRuntime
         var buffer = new byte[65535];
         string fec = fecRepairs > 0 ? $"gen={fecGeneration},repairs={fecRepairs}" : "off";
         if (harq) fec += " harq=on";
+        if (adaptive) fec += " adaptive=on";
         string reorderText = reorder is null ? "off" : reorder.Describe();
         CliLog.Info("server", $"ready listen={wire.LocalEndPoint} upstream={upstream} capabilities=0x0 fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
         try
@@ -89,7 +90,8 @@ internal static class ServerRuntime
                                 fecGeneration,
                                 harq,
                                 reorder,
-                                obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null);
+                                obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null,
+                                adaptive);
                         }
                         catch (Exception ex)
                         {

@@ -22,9 +22,10 @@ internal sealed class TunnelDatagramSender
     private readonly Session _session;
     private readonly Action<byte[]> _sendWire;
     private readonly TunnelWireSink? _sendWireFast;
-    private readonly OuterFecSender? _fec;
-    private readonly bool _harq;
-    private readonly byte[] _fields;
+    private OuterFecSender? _fec;
+    private bool _harq;
+    private byte[] _fields;
+    private readonly bool _adaptive;
     private readonly object _gate = new();
     private uint _sequence;
     private ushort _nextMessageId;
@@ -35,7 +36,8 @@ internal sealed class TunnelDatagramSender
         int fecRepairs = 0,
         int fecGeneration = 16,
         bool harq = false,
-        TunnelWireSink? sendWireFast = null)
+        TunnelWireSink? sendWireFast = null,
+        bool adaptive = false)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(sendWire);
@@ -49,6 +51,7 @@ internal sealed class TunnelDatagramSender
         _sendWire = sendWire;
         _sendWireFast = sendWireFast;
         _harq = harq;
+        _adaptive = adaptive;
         _fields = Array.Empty<byte>();
         if (fecRepairs > 0)
         {
@@ -72,9 +75,34 @@ internal sealed class TunnelDatagramSender
         }
     }
 
-    public bool FecEnabled => _fec != null;
+    public bool FecEnabled => Volatile.Read(ref _fec) != null;
     public bool HarqEnabled => _harq;
+    public bool AdaptiveEnabled => _adaptive;
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromMilliseconds(20);
+
+    /// <summary>Switches an adaptive basic tunnel to FEC+HARQ without renegotiating the session.</summary>
+    public bool EnableAdaptiveFec(int repairs = AdaptivePathMonitor.DefaultRepairs, int generation = AdaptivePathMonitor.DefaultGeneration)
+    {
+        if (!_adaptive) throw new InvalidOperationException("sender was not created in adaptive mode");
+        ArgumentOutOfRangeException.ThrowIfLessThan(repairs, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(repairs, 256);
+        ArgumentOutOfRangeException.ThrowIfLessThan(generation, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(generation, 256);
+        lock (_gate)
+        {
+            if (_fec != null) return false;
+            byte[] fields = FecFieldConfig.Build(repairs, harq: true, keep: true);
+            _fields = fields;
+            _fec = new OuterFecSender(
+                generation,
+                repairs,
+                OuterFecSender.MaxInnerFrameBytesForMtu(MaxWireDatagram - FecFieldConfig.WireOverhead),
+                OuterFecHarqOptions.Default,
+                fields);
+            _harq = true;
+            return true;
+        }
+    }
 
     public void Send(ReadOnlySpan<byte> datagram)
     {
@@ -201,7 +229,7 @@ internal sealed class TunnelDatagramSender
     /// <summary>Periodic timer for partial generations; completes only on cancellation.</summary>
     public async Task FlushLoopAsync(CancellationToken ct)
     {
-        if (_fec == null)
+        if (_fec == null && !_adaptive)
         {
             // Must not complete while FEC is off: callers include this task in a
             // WhenAny that governs the session lifetime. Completing here used to
@@ -239,6 +267,8 @@ internal sealed class TunnelDatagramReceiver
     private readonly byte[] _nackFields;
     private readonly List<NackEntry> _receivedNacks = new();
     private readonly ReorderBuffer? _reorder;
+    private readonly List<SizeProbeRequest> _probeRequests = new();
+    private readonly List<SizeProbeFrame> _probeReplies = new();
     private readonly Func<TimeSpan> _clock;
 
     public TunnelDatagramReceiver(bool harq = false, NackPolicy? policy = null, ReadOnlyMemory<byte> nackFields = default, ReorderConfig? reorder = null, Func<TimeSpan>? clock = null)
@@ -318,6 +348,19 @@ internal sealed class TunnelDatagramReceiver
         ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(plaintext);
         if (!parsed.Success || parsed.Frame is not { } frame) return Array.Empty<byte[]>();
 
+        if (frame.Type == (byte)TunnelFrameType.ProbeRequest)
+        {
+            if (parsed.Split != null && SizeProbeCodec.TryParseProbeRequest(parsed.Split.FrameBytes, out SizeProbeRequest? request) && request != null)
+                _probeRequests.Add(request);
+            return Array.Empty<byte[]>();
+        }
+        if (frame.Type == (byte)TunnelFrameType.Probe)
+        {
+            if (parsed.Split != null && SizeProbeCodec.TryParseProbe(parsed.Split.FrameBytes, out SizeProbeFrame? probe) && probe.HasValue)
+                _probeReplies.Add(probe.Value);
+            return Array.Empty<byte[]>();
+        }
+
         if (frame.Type == (byte)TunnelFrameType.Nack)
         {
             if (_fec.HarqEnabled && frame.Nacks.Length > 0)
@@ -390,6 +433,30 @@ internal sealed class TunnelDatagramReceiver
     }
 
     public IReadOnlyList<byte[]> ReleaseDue() => ReleaseDue(_clock());
+
+    /// <summary>Returns and clears authenticated peer probe requests for the adaptive controller.</summary>
+    public IReadOnlyList<SizeProbeRequest> TakeProbeRequests()
+    {
+        lock (_gate)
+        {
+            if (_probeRequests.Count == 0) return Array.Empty<SizeProbeRequest>();
+            SizeProbeRequest[] result = _probeRequests.ToArray();
+            _probeRequests.Clear();
+            return result;
+        }
+    }
+
+    /// <summary>Returns and clears authenticated PROBE replies received since the last call.</summary>
+    public IReadOnlyList<SizeProbeFrame> TakeProbeReplies()
+    {
+        lock (_gate)
+        {
+            if (_probeReplies.Count == 0) return Array.Empty<SizeProbeFrame>();
+            SizeProbeFrame[] result = _probeReplies.ToArray();
+            _probeReplies.Clear();
+            return result;
+        }
+    }
 
     /// <summary>Returns and clears authenticated NACK entries observed since the last call.</summary>
     public IReadOnlyList<NackEntry> TakeReceivedNacks()

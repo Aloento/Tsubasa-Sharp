@@ -11,7 +11,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false);
 
 internal static class CommandLine
 {
@@ -48,8 +48,9 @@ internal static class CommandLine
         writer.WriteLine("  --server HOST:PORT     Server UDP address (client only).");
         writer.WriteLine("  --upstream HOST:PORT   Target UDP address for decrypted datagrams (server only).");
         writer.WriteLine("  --password PW          Password; if omitted, TSUBASA_PASSWORD is used.");
-        writer.WriteLine("  --fec[=N]              Enable outer FEC with N repairs per generation (default N=1).");
-        writer.WriteLine("  --fec-repairs N        Repairs per generation, 0..256; 0 disables FEC (default 0).");
+        writer.WriteLine("  --basic                Disable the adaptive loss-probe default; use fixed plain DATA/FRAG (no FEC).");
+        writer.WriteLine("  --fec[=N]              Explicit fixed outer FEC with N repairs per generation (default N=1).");
+        writer.WriteLine("  --fec-repairs N        Repairs per generation, 0..256; 0 disables FEC and adaptive probing.");
         writer.WriteLine("  --fec-gen N            FEC sources per generation, 1..256 (default 16).");
         writer.WriteLine("  --harq                 With FEC, answer NACKs with fresh repairs and request missing symbols (default off).");
         writer.WriteLine("  --reorder[=DEPTH|Nms]  Enable receive reorder on the inner DATA/FRAG sequence (default off). DEPTH sets the ring depth; an Nms value sets the hold timer.");
@@ -61,15 +62,18 @@ internal static class CommandLine
         writer.WriteLine("  -h, --help             Show help; also works after client/server.");
         writer.WriteLine("");
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
-        writer.WriteLine("By default capabilities are 0 (baseline v2 UDP) and DATA/FRAG frames are sent.");
-        writer.WriteLine("--fec keeps capabilities at 0 and wraps DATA/FRAG in upstream-compatible outer");
+        writer.WriteLine("By default capabilities are 0 and client/server use adaptive loss protection:");
+        writer.WriteLine("small encrypted PROBEREQ/PROBE probes run periodically; if fewer than 80% of a");
+        writer.WriteLine("round's replies return, that sender enables outer FEC (gen=16, repairs=8) + HARQ.");
+        writer.WriteLine("Lossless paths stay on basic DATA/FRAG. --basic disables probing for a fixed basic");
+        writer.WriteLine("tunnel. --fec keeps capabilities at 0 and wraps DATA/FRAG in upstream-compatible outer");
         writer.WriteLine("FECDATA/FECREPAIR frames, flushing a partial generation every 20 ms. --harq adds");
         writer.WriteLine("a NACK-driven repair loop and retains recent sealed generations for it; it");
         writer.WriteLine("requires FEC and keeps capabilities at 0. Without --harq the baseline FEC");
         writer.WriteLine("frames are unchanged. --reorder opts into receive-side reordering of the inner");
         writer.WriteLine("DATA/FRAG sequence after fragment reassembly and outer FEC recovery, with a");
         writer.WriteLine("hold timer and bounded late-accept window. Without it the baseline immediate-");
-        writer.WriteLine("delivery path is unchanged. This slice still has no sizing probes, PQ, or carries.");
+        writer.WriteLine("delivery path is unchanged. PROBEREQ/PROBE are used only for adaptive loss detection; this slice has no PQ or carries.");
     }
 
     public static void WriteClient(TextWriter writer)
@@ -134,6 +138,8 @@ internal static class CommandLine
         int fecRepairs = 0;
         int fecGeneration = 16;
         bool harq = false;
+        bool basic = false;
+        bool fecSpecified = false;
         bool reorderEnabled = false;
         int reorderDepth = ReorderConfig.Default.Depth;
         int reorderHoldMs = (int)ReorderConfig.Default.Hold.TotalMilliseconds;
@@ -182,17 +188,25 @@ internal static class CommandLine
                 case "--password":
                     password = TakeValue();
                     break;
+                case "--basic" when isTunnel:
+                    if (inline != null) throw new CommandLineException("--basic takes no value");
+                    basic = true;
+                    break;
                 case "--fec" when isTunnel:
+                    fecSpecified = true;
                     fecRepairs = inline == null ? 1 : ParseInteger(inline, "--fec", 1, 256);
                     break;
                 case "--fec-repairs" when isTunnel:
+                    fecSpecified = true;
                     fecRepairs = ParseInteger(TakeValue(), "--fec-repairs", 0, 256);
                     break;
                 case "--fec-gen" when isTunnel:
+                    fecSpecified = true;
                     fecGeneration = ParseInteger(TakeValue(), "--fec-gen", 1, 256);
                     break;
                 case "--harq" when isTunnel:
                     if (inline != null) throw new CommandLineException("--harq takes no value");
+                    fecSpecified = true;
                     harq = true;
                     break;
                 case "--reorder" when isTunnel:
@@ -260,7 +274,8 @@ internal static class CommandLine
             fecGeneration,
             harq,
             obfsEnabled ? obfsPrefix : null,
-            reorder);
+            reorder,
+            isTunnel && !basic && !fecSpecified);
     }
 
     public static IPEndPoint ParseEndpoint(string value, string optionName)

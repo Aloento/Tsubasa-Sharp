@@ -243,7 +243,7 @@ function Invoke-LossClientScenario {
         $upServer = Start-Logged -Name "$prefix-upstream-server" -FilePath $script:UpstreamServer -Arguments @('-listen', "127.0.0.1:$upstreamPort", '-upstream', "127.0.0.1:$echoPort", '-window', 'none', '-password', $Password, '-v')
         Wait-ForLog $upServer 'tsubasa-server.*window'
         $proxy = Start-Proxy -Name "$prefix-proxy" -ListenPort $proxyPort -UpstreamPort $upstreamPort -ControlPort $controlPort -DropFirstInit -DropFirstResponse
-        $client = Start-Cli -Name "$prefix-client" -CliArgs @('client', '--listen', "127.0.0.1:$appPort", '--server', "127.0.0.1:$proxyPort", '--password', $Password)
+        $client = Start-Cli -Name "$prefix-client" -CliArgs @('client', '--basic', '--listen', "127.0.0.1:$appPort", '--server', "127.0.0.1:$proxyPort", '--password', $Password)
         Wait-ForLog $client 'ready listen='
         $probe = New-EchoProbe
         try {
@@ -304,7 +304,7 @@ function Invoke-LossServerScenario {
     try {
         $echo = Start-Logged -Name "$prefix-echo" -FilePath $script:PwshExe -Arguments @('-NoProfile', '-File', (Join-Path $scriptDir 'udp-echo.ps1'), '-Listen', "127.0.0.1:$echoPort")
         Wait-ForLog $echo 'echo-ready'
-        $server = Start-Cli -Name "$prefix-server" -CliArgs @('server', '--listen', "127.0.0.1:$serverPort", '--upstream', "127.0.0.1:$echoPort", '--password', $Password)
+        $server = Start-Cli -Name "$prefix-server" -CliArgs @('server', '--basic', '--listen', "127.0.0.1:$serverPort", '--upstream', "127.0.0.1:$echoPort", '--password', $Password)
         Wait-ForLog $server 'ready listen='
         $proxy = Start-Proxy -Name "$prefix-proxy" -ListenPort $proxyPort -UpstreamPort $serverPort -ControlPort $controlPort -DropFirstInit -DropFirstResponse
         $upClient = Start-Logged -Name "$prefix-upstream-client" -FilePath $script:UpstreamClient -Arguments @('-listen', "127.0.0.1:$appPort", '-server', "127.0.0.1:$proxyPort", '-window', 'none', '-calibrate=false', '-pmtu=false', '-fec=false', '-reorder=false', '-keepalive', '0', '-paths', '1', '-obfs=false', '-password', $Password, '-v')
@@ -389,7 +389,7 @@ function Invoke-WrongPasswordClientScenario {
         Wait-ForLog $echo 'echo-ready'
         $upServer = Start-Logged -Name "$prefix-upstream-server" -FilePath $script:UpstreamServer -Arguments @('-listen', "127.0.0.1:$upstreamPort", '-upstream', "127.0.0.1:$echoPort", '-window', 'none', '-password', $Password, '-v')
         Wait-ForLog $upServer 'tsubasa-server.*window'
-        $client = Start-Cli -Name "$prefix-client" -CliArgs @('client', '--listen', "127.0.0.1:$appPort", '--server', "127.0.0.1:$upstreamPort", '--password', $WrongPassword)
+        $client = Start-Cli -Name "$prefix-client" -CliArgs @('client', '--basic', '--listen', "127.0.0.1:$appPort", '--server', "127.0.0.1:$upstreamPort", '--password', $WrongPassword)
         Wait-ForLog $client 'ready listen='
         $probe = New-EchoProbe
         try {
@@ -421,7 +421,7 @@ function Invoke-WrongPasswordServerScenario {
     try {
         $echo = Start-Logged -Name "$prefix-echo" -FilePath $script:PwshExe -Arguments @('-NoProfile', '-File', (Join-Path $scriptDir 'udp-echo.ps1'), '-Listen', "127.0.0.1:$echoPort")
         Wait-ForLog $echo 'echo-ready'
-        $server = Start-Cli -Name "$prefix-server" -CliArgs @('server', '--listen', "127.0.0.1:$serverPort", '--upstream', "127.0.0.1:$echoPort", '--password', $WrongPassword)
+        $server = Start-Cli -Name "$prefix-server" -CliArgs @('server', '--basic', '--listen', "127.0.0.1:$serverPort", '--upstream', "127.0.0.1:$echoPort", '--password', $WrongPassword)
         Wait-ForLog $server 'ready listen='
         $upClient = Start-Logged -Name "$prefix-upstream-client" -FilePath $script:UpstreamClient -Arguments @('-listen', "127.0.0.1:$appPort", '-server', "127.0.0.1:$serverPort", '-window', 'none', '-calibrate=false', '-pmtu=false', '-fec=false', '-reorder=false', '-keepalive', '0', '-paths', '1', '-obfs=false', '-password', $Password, '-v')
         Wait-ForLog $upClient 'tsubasa-client: .*->'

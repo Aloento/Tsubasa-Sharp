@@ -123,7 +123,7 @@ def run_scenario(spec, a, env, log_dir):
             server_cmd = [up_server, '-listen', f'127.0.0.1:{wire}', '-upstream', f'127.0.0.1:{echo.port}', '-window', 'none', '-password', a.password, '-v', '-fec=false', '-obfs=true', '-obfs-prefix', spec['server_prefix']]
             server_ready = r'tsubasa-server.*window'
         else:
-            server_cmd = [a.dotnet, a.cli_dll, 'server', '--listen', f'127.0.0.1:{wire}', '--upstream', f'127.0.0.1:{echo.port}', '--password', a.password]
+            server_cmd = [a.dotnet, a.cli_dll, 'server', '--basic', '--listen', f'127.0.0.1:{wire}', '--upstream', f'127.0.0.1:{echo.port}', '--password', a.password]
             if spec.get('server_prefix'): server_cmd += ['--obfs', '--obfs-prefix', spec['server_prefix']]
             server_ready = r'tsubasa-sharp server: ready listen=[^\r\n]*'
         server = Proc(sid + '-server', server_cmd, log_dir, env); procs.append(server)
@@ -133,7 +133,7 @@ def run_scenario(spec, a, env, log_dir):
             if spec.get('client_prefix'): client_cmd += ['-obfs-prefix', spec['client_prefix']]
             client_ready = r'tsubasa-client: .*->'
         else:
-            client_cmd = [a.dotnet, a.cli_dll, 'client', '--listen', f'127.0.0.1:{app}', '--server', f'127.0.0.1:{wire}', '--password', a.password]
+            client_cmd = [a.dotnet, a.cli_dll, 'client', '--basic', '--listen', f'127.0.0.1:{app}', '--server', f'127.0.0.1:{wire}', '--password', a.password]
             if spec.get('client_prefix'): client_cmd += ['--obfs', '--obfs-prefix', spec['client_prefix']]
             client_ready = r'tsubasa-sharp client: ready listen=[^\r\n]*'
         client = Proc(sid + '-client', client_cmd, log_dir, env); procs.append(client)
