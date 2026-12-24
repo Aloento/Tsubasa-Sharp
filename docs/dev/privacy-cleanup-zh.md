@@ -40,6 +40,7 @@
 
 - 清理后的当前树重建为新的单根提交并替换远端 `main`（旧 SHA 仅作开发过程标识，不再是可达提交）；旧历史的完整 bundle 备份仅保存在本机私有目录，不在仓库、不上传。
 - 重写前记录旧远端 HEAD；随后删除旧 Actions 运行（63 次）与遗留 artifacts（40 个），并核对清理结果；新提交触发的新 Actions 运行仅基于干净历史。GitHub 之外曾克隆/缓存旧对象的副本无法由本次操作撤回。
+- 新的干净单根提交 `3cb0cd3` 已由 CI run `51646942315` 验证：Windows/Ubuntu 均 success，Linux job 实际执行防复发隐私扫描（[CI 记录](evidence/v13-ci-root-3cb0cd3.json)）。
 - 防复发隐私扫描已加入 Linux CI；本地 gitignored 的未脱敏路由/性能原始日志、操作脚本与临时二进制在收尾时删除；远程临时目录/防火墙规则已清理并独立复查（见 [清理记录](evidence/v13-public-cleanup-zh.md)）。
 - 审计阶段未改动 GitHub 远端历史、refs、Actions 日志或 artifacts；之后仅执行用户明确确认的历史重写、旧运行记录删除及本地临时数据清理。
 

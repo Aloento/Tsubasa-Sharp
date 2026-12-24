@@ -1,6 +1,6 @@
 # Tsubasa-Sharp M0 收尾报告：交付、G0 闸门与未决项
 
-> **2026-12-24 晚 v13/v14 更新（最新；下文 v12 的 596 项/旧 CI 数字为当时记录）**：本地 Release 全量 **617/617** 通过（10 个项目；FakeTcp 62→83），构建 0 警告/0 错误，见 [M5 加固证据](evidence/m5-faketcp-hardening/README.md)。六条公网链路正式实测中 Sharp goodput 中位 4/6 不低于上游、CN–NL 98.66% 与 NL–HK 99.93% 低于上游，延迟/CPU 非全面更优，**G2 未通过**；见 [公网链路实测报告](benchmarks/public-links-v13/README.md)。**G0 仍未全部通过**：UDP 批量 pps 未明显超过逐包 syscall、产品服务/TUN 集成 AOT 等缺口仍在；Android 仅 CI 模拟器壳层、FakeTcp 可靠性切片未接生产、不改变本报告 G0 结论。隐私清理与历史重写见 [隐私清理报告](privacy-cleanup-zh.md)；最新总进度见 [PLAN §0.1](../PLAN.md)。
+> **2026-12-24 晚 v13/v14 更新（最新；下文 v12 的 596 项/旧 CI 数字为当时记录）**：本地 Release 全量 **617/617** 通过（10 个项目；FakeTcp 62→83），构建 0 警告/0 错误，见 [M5 加固证据](evidence/m5-faketcp-hardening/README.md)。 干净单根提交 `3cb0cd3` 的 CI run `51646942315` 在 Windows/Ubuntu 成功（[CI 记录](evidence/v13-ci-root-3cb0cd3.json)）。六条公网链路正式实测中 Sharp goodput 中位 4/6 不低于上游、CN–NL 98.66% 与 NL–HK 99.93% 低于上游，延迟/CPU 非全面更优，**G2 未通过**；见 [公网链路实测报告](benchmarks/public-links-v13/README.md)。**G0 仍未全部通过**：UDP 批量 pps 未明显超过逐包 syscall、产品服务/TUN 集成 AOT 等缺口仍在；Android 仅 CI 模拟器壳层、FakeTcp 可靠性切片未接生产、不改变本报告 G0 结论。隐私清理与历史重写见 [隐私清理报告](privacy-cleanup-zh.md)；最新总进度见 [PLAN §0.1](../PLAN.md)。
 
 | 项 | 内容 |
 | --- | --- |

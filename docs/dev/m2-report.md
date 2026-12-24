@@ -1,6 +1,6 @@
 # Tsubasa-Sharp M2 第一片报告：外层 FEC、丢包恢复互通、重排/包长模型与 E2 netem 基线
 
-> **2026-12-24 晚 v13/v14 更新**：v13/v14 未改动 M2 数据面（仅新增/加固 M5 FakeTcp，不改此处结论）；本地 Release 全量 **617/617** 通过（本报告 v12 的 596 项/旧 CI 数字为当时记录）。六条公网链路的普通 v2 UDP 正式实测（3 轮交替、1100 B/500 pps）Sharp goodput 中位 4/6 ≥ 上游、2/6 略低，延迟/CPU 非全面更优，单轮饱和高负载下 enhanced 明显落后；**G1/G4/G5 与 G2 均未通过**，详见 [公网链路实测报告](benchmarks/public-links-v13/README.md)。自适应冗余、数据面批量 I/O/缓冲池、完整包长发现仍未实现；G0 仍未全部通过。最新总进度见 [PLAN §0.1](../PLAN.md)。
+> **2026-12-24 晚 v13/v14 更新**：v13/v14 未改动 M2 数据面（仅新增/加固 M5 FakeTcp，不改此处结论）；本地 Release 全量 **617/617** 通过，干净单根提交 `3cb0cd3` 的 CI run `51646942315` Windows/Ubuntu success（[CI 记录](evidence/v13-ci-root-3cb0cd3.json)；本报告 v12 的 596 项/旧 CI 数字为当时记录）。六条公网链路的普通 v2 UDP 正式实测（3 轮交替、1100 B/500 pps）Sharp goodput 中位 4/6 ≥ 上游、2/6 略低，延迟/CPU 非全面更优，单轮饱和高负载下 enhanced 明显落后；**G1/G4/G5 与 G2 均未通过**，详见 [公网链路实测报告](benchmarks/public-links-v13/README.md)。自适应冗余、数据面批量 I/O/缓冲池、完整包长发现仍未实现；G0 仍未全部通过。最新总进度见 [PLAN §0.1](../PLAN.md)。
 
 | 项 | 内容 |
 | --- | --- |
