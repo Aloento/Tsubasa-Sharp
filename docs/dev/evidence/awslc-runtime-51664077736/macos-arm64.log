@@ -1,0 +1,172 @@
+macos-arm64	Set up job	﻿2026-12-24T20:45:31.7772180Z Current runner version: '2.338.2'
+macos-arm64	Set up job	2026-12-24T20:45:31.7813600Z ##[group]Runner Image Provisioner
+macos-arm64	Set up job	2026-12-24T20:45:31.7816070Z Hosted Compute Agent
+macos-arm64	Set up job	2026-12-24T20:45:31.7816620Z Version: 20261207.648
+macos-arm64	Set up job	2026-12-24T20:45:31.7817150Z Commit: 28fb6ac5947595b6550f32bd231881ac121b6eb5
+macos-arm64	Set up job	2026-12-24T20:45:31.7817720Z Build Date: 2026-12-07T12:11:09Z
+macos-arm64	Set up job	2026-12-24T20:45:31.7818170Z Worker ID: {c5348b60-6886-4f17-902f-33df7f266181}
+macos-arm64	Set up job	2026-12-24T20:45:31.7819200Z Region: westus
+macos-arm64	Set up job	2026-12-24T20:45:31.7819760Z Cloud: MacCloud
+macos-arm64	Set up job	2026-12-24T20:45:31.7820400Z ##[endgroup]
+macos-arm64	Set up job	2026-12-24T20:45:31.7822510Z ##[group]Operating System
+macos-arm64	Set up job	2026-12-24T20:45:31.7822910Z macOS
+macos-arm64	Set up job	2026-12-24T20:45:31.7823240Z 26.7.3
+macos-arm64	Set up job	2026-12-24T20:45:31.7823560Z 25G342
+macos-arm64	Set up job	2026-12-24T20:45:31.7823900Z ##[endgroup]
+macos-arm64	Set up job	2026-12-24T20:45:31.7824270Z ##[group]Runner Image
+macos-arm64	Set up job	2026-12-24T20:45:31.7826270Z Image: macos-26-arm64
+macos-arm64	Set up job	2026-12-24T20:45:31.7827110Z Version: 20261215.0569.1
+macos-arm64	Set up job	2026-12-24T20:45:31.7827850Z Included Software: https://github.com/actions/runner-images/blob/macos-26-arm64/20261215.0569/images/macos/macos-26-arm64-Readme.md
+macos-arm64	Set up job	2026-12-24T20:45:31.7829330Z Image Release: https://github.com/actions/runner-images/releases/tag/macos-26-arm64%2F20261215.0569
+macos-arm64	Set up job	2026-12-24T20:45:31.7829980Z ##[endgroup]
+macos-arm64	Set up job	2026-12-24T20:45:31.7830830Z ##[group]GITHUB_TOKEN Permissions
+macos-arm64	Set up job	2026-12-24T20:45:31.7833550Z Contents: read
+macos-arm64	Set up job	2026-12-24T20:45:31.7834060Z Metadata: read
+macos-arm64	Set up job	2026-12-24T20:45:31.7834430Z ##[endgroup]
+macos-arm64	Set up job	2026-12-24T20:45:31.7836240Z Secret source: Actions
+macos-arm64	Set up job	2026-12-24T20:45:31.7836810Z Cache mode: write
+macos-arm64	Set up job	2026-12-24T20:45:31.7837280Z Prepare workflow directory
+macos-arm64	Set up job	2026-12-24T20:45:31.8306840Z Prepare all required actions
+macos-arm64	Set up job	2026-12-24T20:45:31.8360700Z Getting action download info
+macos-arm64	Set up job	2026-12-24T20:45:32.2127290Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+macos-arm64	Set up job	2026-12-24T20:45:32.5721850Z Download action repository 'actions/setup-dotnet@v4' (SHA:67a3573c9a986a3f9c594539f4ab511d57bb3ce9)
+macos-arm64	Set up job	2026-12-24T20:45:33.2136030Z Complete job name: macos-arm64
+macos-arm64	Run actions/checkout@v4	﻿2026-12-24T20:45:33.3074650Z ##[group]Run actions/checkout@v4
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3078420Z with:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3079830Z   repository: Aloento/Tsubasa-Sharp
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3088160Z   token: ***
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3088730Z   ssh-strict: true
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3089130Z   ssh-user: git
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3090030Z   persist-credentials: true
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3090470Z   clean: true
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3090850Z   sparse-checkout-cone-mode: true
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3091310Z   fetch-depth: 1
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3091660Z   fetch-tags: false
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3092060Z   show-progress: true
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3092470Z   lfs: false
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3092820Z   submodules: false
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3093210Z   set-safe-directory: true
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3093590Z   allow-unsafe-pr-checkout: false
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3095450Z env:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3095830Z   TSUBASA_AEAD_REQUIRE_NATIVE: 1
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3096220Z   TSUBASA_AEAD_EXPECT_BACKEND: awslc
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.3096600Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8510700Z Syncing repository: Aloento/Tsubasa-Sharp
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8512440Z ##[group]Getting Git version info
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8513120Z Working directory is '/Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp'
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8514090Z [command]/opt/homebrew/bin/git version
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8861900Z git version 2.56.1
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8867950Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8885060Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/de0f7709-0eed-4a24-a153-5fec0b539ff5/.gitconfig'
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8894040Z Temporarily overriding HOME='/Users/runner/work/_temp/de0f7709-0eed-4a24-a153-5fec0b539ff5' before making global git config changes
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8895300Z Adding repository directory to the temporary git global config as a safe directory
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.8901660Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9110350Z Deleting the contents of '/Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp'
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9114260Z ##[group]Initializing the repository
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9118110Z [command]/opt/homebrew/bin/git init /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9476680Z hint: Using 'master' as the name for the initial branch. This default branch name
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9479100Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9481230Z hint: to use in all of your new repositories, which will suppress this warning,
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9482770Z hint: call:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9483680Z hint:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9484840Z hint: 	git config --global init.defaultBranch <name>
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9485340Z hint:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9485810Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9486470Z hint: 'development'. The just-created branch can be renamed via this command:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9487080Z hint:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9487430Z hint: 	git branch -m <name>
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9487860Z hint:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9488350Z hint: Disable this message with "git config set advice.defaultBranchName false"
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9493020Z Initialized empty Git repository in /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/.git/
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9501020Z [command]/opt/homebrew/bin/git remote add origin https://github.com/Aloento/Tsubasa-Sharp
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9658580Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9660460Z ##[group]Disabling automatic garbage collection
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9662200Z [command]/opt/homebrew/bin/git config --local gc.auto 0
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9727840Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9729730Z ##[group]Setting up auth
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9731750Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:33.9827810Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.1209390Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.1293780Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.2908970Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.2927940Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.4468650Z [command]/opt/homebrew/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.4782900Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.4784800Z ##[group]Fetching the repository
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:34.4801030Z [command]/opt/homebrew/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +e45d3557bd5ff2d6390cb16fac5fc53235829dab:refs/remotes/origin/main
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4567770Z From https://github.com/Aloento/Tsubasa-Sharp
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4570160Z  * [new ref]         e45d3557bd5ff2d6390cb16fac5fc53235829dab -> origin/main
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4577290Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4578610Z ##[group]Determining the checkout info
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4580040Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4589450Z [command]/opt/homebrew/bin/git sparse-checkout disable
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4748710Z [command]/opt/homebrew/bin/git config --local --unset-all extensions.worktreeConfig
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4874990Z ##[group]Checking out the ref
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.4883850Z [command]/opt/homebrew/bin/git checkout --progress --force -B main refs/remotes/origin/main
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.7528600Z Switched to a new branch 'main'
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.7553800Z branch 'main' set up to track 'origin/main'.
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.7575130Z ##[endgroup]
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.7691250Z [command]/opt/homebrew/bin/git log -1 --format=%H
+macos-arm64	Run actions/checkout@v4	2026-12-24T20:45:35.7783100Z e45d3557bd5ff2d6390cb16fac5fc53235829dab
+macos-arm64	Run actions/setup-dotnet@v4	﻿2026-12-24T20:45:35.8205840Z ##[group]Run actions/setup-dotnet@v4
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.8207970Z with:
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.8209490Z   global-json-file: global.json
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.8211240Z   cache: false
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.8212660Z env:
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.8214070Z   TSUBASA_AEAD_REQUIRE_NATIVE: 1
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.8215860Z   TSUBASA_AEAD_EXPECT_BACKEND: awslc
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.8217550Z ##[endgroup]
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.0190560Z (node:1203) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.0196580Z (Use `node --trace-deprecation ...` to show where the warning was created)
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.0217180Z [command]/Users/runner/work/_actions/actions/setup-dotnet/v4/externals/install-dotnet.sh --skip-non-versioned-files --runtime dotnet --channel LTS
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.9102930Z dotnet-install: .NET Core Runtime with version '10.0.16' is already installed.
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.9140380Z [command]/Users/runner/work/_actions/actions/setup-dotnet/v4/externals/install-dotnet.sh --skip-non-versioned-files --channel 11.0
+macos-arm64	Run actions/setup-dotnet@v4	2026-12-24T20:45:37.8275900Z dotnet-install: .NET Core SDK with version '11.0.101' is already installed.
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	﻿2026-12-24T20:45:37.9232550Z ##[group]Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:37.9233270Z ^[[36;1muname -m; file native/osx-arm64/libtsubasa_awslc.dylib^[[0m
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:37.9371880Z shell: /bin/bash -e {0}
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:37.9372690Z env:
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:37.9373320Z   TSUBASA_AEAD_REQUIRE_NATIVE: 1
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:37.9373980Z   TSUBASA_AEAD_EXPECT_BACKEND: awslc
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:37.9374640Z   DOTNET_ROOT: /Users/runner/.dotnet
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:37.9375450Z ##[endgroup]
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:38.1936920Z arm64
+macos-arm64	Run uname -m; file native/osx-arm64/libtsubasa_awslc.dylib	2026-12-24T20:45:38.3193800Z native/osx-arm64/libtsubasa_awslc.dylib: Mach-O 64-bit dynamically linked shared library arm64
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	﻿2026-12-24T20:45:38.3515730Z ##[group]Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:38.3518580Z ^[[36;1mdotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo^[[0m
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:38.3583860Z shell: /bin/bash -e {0}
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:38.3586550Z env:
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:38.3587200Z   TSUBASA_AEAD_REQUIRE_NATIVE: 1
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:38.3587930Z   TSUBASA_AEAD_EXPECT_BACKEND: awslc
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:38.3588950Z   DOTNET_ROOT: /Users/runner/.dotnet
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:38.3589740Z ##[endgroup]
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:41.2441780Z   Determining projects to restore...
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.7468470Z   Restored /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/src/TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj (in 1.16 sec).
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:43.1989090Z   Restored /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj (in 1.61 sec).
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:47.7691890Z   TsubasaSharp.Crypto -> /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/src/TsubasaSharp.Crypto/bin/Release/net11.0/TsubasaSharp.Crypto.dll
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:48.8835820Z   TsubasaSharp.Crypto.Tests -> /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/tests/TsubasaSharp.Crypto.Tests/bin/Release/net11.0/TsubasaSharp.Crypto.Tests.dll
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:48.9153040Z Test run for /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/tests/TsubasaSharp.Crypto.Tests/bin/Release/net11.0/TsubasaSharp.Crypto.Tests.dll (.NETCoreApp,Version=v11.0)
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:49.3224270Z A total of 1 test files matched the specified pattern.
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:53.8250580Z 
+macos-arm64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:53.8253500Z Passed!  - Failed:     0, Passed:    51, Skipped:     0, Total:    51, Duration: 3 s - TsubasaSharp.Crypto.Tests.dll (net11.0)
+macos-arm64	Post Run actions/setup-dotnet@v4	﻿2026-12-24T20:45:54.0998410Z Post job cleanup.
+macos-arm64	Post Run actions/setup-dotnet@v4	2026-12-24T20:45:54.5859770Z (node:1510) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+macos-arm64	Post Run actions/setup-dotnet@v4	2026-12-24T20:45:54.5868090Z (Use `node --trace-deprecation ...` to show where the warning was created)
+macos-arm64	Post Run actions/checkout@v4	﻿2026-12-24T20:45:54.6106580Z Post job cleanup.
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8125620Z [command]/opt/homebrew/bin/git version
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8354810Z git version 2.56.1
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8407090Z Copying '/Users/runner/.gitconfig' to '/Users/runner/work/_temp/0370e8de-a63f-4c75-ad85-4077d41e56bc/.gitconfig'
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8413380Z Temporarily overriding HOME='/Users/runner/work/_temp/0370e8de-a63f-4c75-ad85-4077d41e56bc' before making global git config changes
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8449850Z Adding repository directory to the temporary git global config as a safe directory
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8459160Z [command]/opt/homebrew/bin/git config --global --add safe.directory /Users/runner/work/Tsubasa-Sharp/Tsubasa-Sharp
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8694690Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp core\.sshCommand
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:54.8841700Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:55.0558480Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:55.0638780Z http.https://github.com/.extraheader
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:55.0648720Z [command]/opt/homebrew/bin/git config --local --unset-all http.https://github.com/.extraheader
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:55.0786810Z [command]/opt/homebrew/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:55.2342350Z [command]/opt/homebrew/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+macos-arm64	Post Run actions/checkout@v4	2026-12-24T20:45:55.2441860Z [command]/opt/homebrew/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+macos-arm64	Complete job	﻿2026-12-24T20:45:55.4582560Z Cleaning up orphan processes
+macos-arm64	Complete job	2026-12-24T20:45:55.7090540Z Terminate orphan process: pid (1434) (VBCSCompiler)
+macos-arm64	Complete job	2026-12-24T20:45:55.9944130Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-dotnet@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

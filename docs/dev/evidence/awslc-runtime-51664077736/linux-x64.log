@@ -1,0 +1,178 @@
+linux-x64	Set up job	﻿2026-12-24T20:45:32.1388814Z Current runner version: '2.338.2'
+linux-x64	Set up job	2026-12-24T20:45:32.1410980Z ##[group]Runner Image Provisioner
+linux-x64	Set up job	2026-12-24T20:45:32.1412035Z Hosted Compute Agent
+linux-x64	Set up job	2026-12-24T20:45:32.1412627Z Version: 20261111.635
+linux-x64	Set up job	2026-12-24T20:45:32.1413168Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+linux-x64	Set up job	2026-12-24T20:45:32.1413756Z Build Date: 2026-11-11T01:49:01Z
+linux-x64	Set up job	2026-12-24T20:45:32.1414428Z Worker ID: {577b15ad-54a8-474c-9ae7-f081c9985fd3}
+linux-x64	Set up job	2026-12-24T20:45:32.1415036Z Region: westus3
+linux-x64	Set up job	2026-12-24T20:45:32.1415606Z Cloud: Azure
+linux-x64	Set up job	2026-12-24T20:45:32.1416089Z ##[endgroup]
+linux-x64	Set up job	2026-12-24T20:45:32.1417269Z ##[group]Operating System
+linux-x64	Set up job	2026-12-24T20:45:32.1417915Z Ubuntu
+linux-x64	Set up job	2026-12-24T20:45:32.1418376Z 24.04.5
+linux-x64	Set up job	2026-12-24T20:45:32.1418849Z LTS
+linux-x64	Set up job	2026-12-24T20:45:32.1419322Z ##[endgroup]
+linux-x64	Set up job	2026-12-24T20:45:32.1419802Z ##[group]Runner Image
+linux-x64	Set up job	2026-12-24T20:45:32.1420382Z Image: ubuntu-24.04
+linux-x64	Set up job	2026-12-24T20:45:32.1420885Z Version: 20261129.29.1
+linux-x64	Set up job	2026-12-24T20:45:32.1422124Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261129.29/images/ubuntu/Ubuntu2404-Readme.md
+linux-x64	Set up job	2026-12-24T20:45:32.1423552Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261129.29
+linux-x64	Set up job	2026-12-24T20:45:32.1424419Z ##[endgroup]
+linux-x64	Set up job	2026-12-24T20:45:32.1425378Z ##[group]GITHUB_TOKEN Permissions
+linux-x64	Set up job	2026-12-24T20:45:32.1426979Z Contents: read
+linux-x64	Set up job	2026-12-24T20:45:32.1427550Z Metadata: read
+linux-x64	Set up job	2026-12-24T20:45:32.1428076Z ##[endgroup]
+linux-x64	Set up job	2026-12-24T20:45:32.1429767Z Secret source: Actions
+linux-x64	Set up job	2026-12-24T20:45:32.1430535Z Cache mode: write
+linux-x64	Set up job	2026-12-24T20:45:32.1431468Z Prepare workflow directory
+linux-x64	Set up job	2026-12-24T20:45:32.1777342Z Prepare all required actions
+linux-x64	Set up job	2026-12-24T20:45:32.1816066Z Getting action download info
+linux-x64	Set up job	2026-12-24T20:45:32.5323452Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+linux-x64	Set up job	2026-12-24T20:45:32.6889635Z Download action repository 'actions/setup-dotnet@v4' (SHA:67a3573c9a986a3f9c594539f4ab511d57bb3ce9)
+linux-x64	Set up job	2026-12-24T20:45:33.3879518Z Complete job name: linux-x64
+linux-x64	Run actions/checkout@v4	﻿2026-12-24T20:45:33.4554631Z ##[group]Run actions/checkout@v4
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4555397Z with:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4555791Z   repository: Aloento/Tsubasa-Sharp
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4559057Z   token: ***
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4559442Z   ssh-strict: true
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4559824Z   ssh-user: git
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4560210Z   persist-credentials: true
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4560630Z   clean: true
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4561026Z   sparse-checkout-cone-mode: true
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4561627Z   fetch-depth: 1
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4562011Z   fetch-tags: false
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4562396Z   show-progress: true
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4562792Z   lfs: false
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4563154Z   submodules: false
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4563543Z   set-safe-directory: true
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4563977Z   allow-unsafe-pr-checkout: false
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4564573Z env:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4564948Z   TSUBASA_AEAD_REQUIRE_NATIVE: 1
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4565407Z   TSUBASA_AEAD_EXPECT_BACKEND: awslc
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.4565871Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6395589Z Syncing repository: Aloento/Tsubasa-Sharp
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6397620Z ##[group]Getting Git version info
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6398520Z Working directory is '/home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp'
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6399464Z [command]/usr/bin/git version
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6458143Z git version 2.56.1
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6474099Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6485513Z Temporarily overriding HOME='/home/runner/work/_temp/5ada3c49-0638-4ceb-a5d5-bd0515bc58c9' before making global git config changes
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6487686Z Adding repository directory to the temporary git global config as a safe directory
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6489385Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6528638Z Deleting the contents of '/home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp'
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6531735Z ##[group]Initializing the repository
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6534643Z [command]/usr/bin/git init /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6607513Z hint: Using 'master' as the name for the initial branch. This default branch name
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6609616Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6611529Z hint: to use in all of your new repositories, which will suppress this warning,
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6613024Z hint: call:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6613688Z hint:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6614281Z hint: 	git config --global init.defaultBranch <name>
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6615090Z hint:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6615900Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6616851Z hint: 'development'. The just-created branch can be renamed via this command:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6617499Z hint:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6617857Z hint: 	git branch -m <name>
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6618265Z hint:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6618791Z hint: Disable this message with "git config set advice.defaultBranchName false"
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6619654Z Initialized empty Git repository in /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/.git/
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6629991Z [command]/usr/bin/git remote add origin https://github.com/Aloento/Tsubasa-Sharp
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6680446Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6681710Z ##[group]Disabling automatic garbage collection
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6685207Z [command]/usr/bin/git config --local gc.auto 0
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6715727Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6716734Z ##[group]Setting up auth
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6722029Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.6770020Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7088399Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7128131Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7347889Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7384918Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7590115Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7635158Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7635948Z ##[group]Fetching the repository
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:33.7645197Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +e45d3557bd5ff2d6390cb16fac5fc53235829dab:refs/remotes/origin/main
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.8917529Z From https://github.com/Aloento/Tsubasa-Sharp
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.8919795Z  * [new ref]         e45d3557bd5ff2d6390cb16fac5fc53235829dab -> origin/main
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.8925068Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.8926633Z ##[group]Determining the checkout info
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.8928364Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.8931968Z [command]/usr/bin/git sparse-checkout disable
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.8990206Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.9026228Z ##[group]Checking out the ref
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:34.9028572Z [command]/usr/bin/git checkout --progress --force -B main refs/remotes/origin/main
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:35.0740553Z Switched to a new branch 'main'
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:35.0750838Z branch 'main' set up to track 'origin/main'.
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:35.0754688Z ##[endgroup]
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:35.0799248Z [command]/usr/bin/git log -1 --format=%H
+linux-x64	Run actions/checkout@v4	2026-12-24T20:45:35.0829140Z e45d3557bd5ff2d6390cb16fac5fc53235829dab
+linux-x64	Run actions/setup-dotnet@v4	﻿2026-12-24T20:45:35.1109218Z ##[group]Run actions/setup-dotnet@v4
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.1110185Z with:
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.1110885Z   global-json-file: global.json
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.1111988Z   cache: false
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.1112926Z env:
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.1113622Z   TSUBASA_AEAD_REQUIRE_NATIVE: 1
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.1114552Z   TSUBASA_AEAD_EXPECT_BACKEND: awslc
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.1115475Z ##[endgroup]
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.2277910Z (node:2054) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.2280612Z (Use `node --trace-deprecation ...` to show where the warning was created)
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.2297795Z [command]/home/runner/work/_actions/actions/setup-dotnet/v4/externals/install-dotnet.sh --skip-non-versioned-files --runtime dotnet --channel LTS
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.5705755Z dotnet-install: Attempting to download using aka.ms link https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.9791624Z dotnet-install: Remote file https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz size is 36689690 bytes.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:35.9793748Z dotnet-install: Extracting archive from https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5465624Z dotnet-install: Downloaded file size is 36689690 bytes.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5466838Z dotnet-install: The remote and local file sizes are equal.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5713631Z dotnet-install: Installed version is 10.0.16
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5770983Z dotnet-install: Adding to current process PATH: `/usr/share/dotnet`. Note: This change will be visible only when sourcing script.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5773640Z dotnet-install: Note that the script does not resolve dependencies during installation.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5776180Z dotnet-install: To check the list of dependencies, go to https://learn.microsoft.com/dotnet/core/install, select your operating system and check the "Dependencies" section.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5777029Z dotnet-install: Installation finished successfully.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.5820264Z [command]/home/runner/work/_actions/actions/setup-dotnet/v4/externals/install-dotnet.sh --skip-non-versioned-files --channel 11.0
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:36.8358420Z dotnet-install: Attempting to download using aka.ms link https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-linux-x64.tar.gz
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:38.6278076Z dotnet-install: Remote file https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-linux-x64.tar.gz size is 211478232 bytes.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:38.6284784Z dotnet-install: Extracting archive from https://builds.dotnet.microsoft.com/dotnet/Sdk/11.0.101/dotnet-sdk-11.0.101-linux-x64.tar.gz
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:42.0915984Z dotnet-install: Downloaded file size is 211478232 bytes.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:42.0916654Z dotnet-install: The remote and local file sizes are equal.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:42.2848628Z dotnet-install: Installed version is 11.0.101
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:42.2902155Z dotnet-install: Adding to current process PATH: `/usr/share/dotnet`. Note: This change will be visible only when sourcing script.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:42.2903218Z dotnet-install: Note that the script does not resolve dependencies during installation.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:42.2904693Z dotnet-install: To check the list of dependencies, go to https://learn.microsoft.com/dotnet/core/install, select your operating system and check the "Dependencies" section.
+linux-x64	Run actions/setup-dotnet@v4	2026-12-24T20:45:42.2913835Z dotnet-install: Installation finished successfully.
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	﻿2026-12-24T20:45:42.3050577Z ##[group]Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.3051593Z ^[[36;1mdotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo^[[0m
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.3095581Z shell: /usr/bin/bash -e {0}
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.3095831Z env:
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.3096014Z   TSUBASA_AEAD_REQUIRE_NATIVE: 1
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.3096252Z   TSUBASA_AEAD_EXPECT_BACKEND: awslc
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.3096484Z   DOTNET_ROOT: /usr/share/dotnet
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:42.3096684Z ##[endgroup]
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:43.2805036Z   Determining projects to restore...
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:44.7576283Z   Restored /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj (in 1.15 sec).
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:44.7592199Z   Restored /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/src/TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj (in 1.15 sec).
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:46.8006151Z   TsubasaSharp.Crypto -> /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/src/TsubasaSharp.Crypto/bin/Release/net11.0/TsubasaSharp.Crypto.dll
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:47.3078192Z   TsubasaSharp.Crypto.Tests -> /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/tests/TsubasaSharp.Crypto.Tests/bin/Release/net11.0/TsubasaSharp.Crypto.Tests.dll
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:47.3184131Z Test run for /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp/tests/TsubasaSharp.Crypto.Tests/bin/Release/net11.0/TsubasaSharp.Crypto.Tests.dll (.NETCoreApp,Version=v11.0)
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:47.4325331Z A total of 1 test files matched the specified pattern.
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:50.0186103Z 
+linux-x64	Run dotnet test tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj -c Release --nologo	2026-12-24T20:45:50.0230806Z Passed!  - Failed:     0, Passed:    51, Skipped:     0, Total:    51, Duration: 2 s - TsubasaSharp.Crypto.Tests.dll (net11.0)
+linux-x64	Post Run actions/setup-dotnet@v4	﻿2026-12-24T20:45:50.3243549Z Post job cleanup.
+linux-x64	Post Run actions/setup-dotnet@v4	2026-12-24T20:45:50.4204226Z (node:2692) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+linux-x64	Post Run actions/setup-dotnet@v4	2026-12-24T20:45:50.4204957Z (Use `node --trace-deprecation ...` to show where the warning was created)
+linux-x64	Post Run actions/checkout@v4	﻿2026-12-24T20:45:50.4348215Z Post job cleanup.
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5098750Z [command]/usr/bin/git version
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5166682Z git version 2.56.1
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5200353Z Temporarily overriding HOME='/home/runner/work/_temp/ec8e41d0-6a98-4c19-820b-5d8145477ee9' before making global git config changes
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5205104Z Adding repository directory to the temporary git global config as a safe directory
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5205896Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Tsubasa-Sharp/Tsubasa-Sharp
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5242991Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5273982Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.5496656Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.9178872Z http.https://github.com/.extraheader
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.9190499Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.9236563Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.9445039Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+linux-x64	Post Run actions/checkout@v4	2026-12-24T20:45:50.9481403Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+linux-x64	Complete job	﻿2026-12-24T20:45:50.9817351Z Cleaning up orphan processes
+linux-x64	Complete job	2026-12-24T20:45:51.0061936Z Terminate orphan process: pid (2626) (VBCSCompiler)
+linux-x64	Complete job	2026-12-24T20:45:51.0147688Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-dotnet@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

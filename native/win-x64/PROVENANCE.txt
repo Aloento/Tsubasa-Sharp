@@ -2,7 +2,7 @@ AWS-LC shared crypto library for win-x64
 ==========================================
 Project: https://github.com/aws/aws-lc
 Release: v5.19.0 (tag commit 99ba05918ab9a80159d7404f8aefc2c21fb668ed)
-Source archive: https://github.com/aws/aws-lc/archive/99ba05918ab9a80159d7404f8aefc2c21fb668ed.tar.gz
+Source archive: https://github.com/aws/aws-lc/archive/refs/tags/v5.19.0.tar.gz
 Source archive SHA-256: c11806b5b53c781916d31e1e966ba68ee76d5c3ec30e0b11fab25702736a2929
 License: Apache-2.0 OR ISC (new AWS-LC code); BoringSSL-derived ISC; OpenSSL-derived Apache-2.0.
          See LICENSE.aws-lc and NOTICE.aws-lc (copied verbatim from the release source tree).
