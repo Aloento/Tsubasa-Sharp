@@ -1,0 +1,3 @@
+tsubasa-sharp server: deriving password key (Argon2id)...
+tsubasa-sharp server: ready listen=127.0.0.1:41514 upstream=127.0.0.1:35631 capabilities=0x0 fec=off obfs=off reorder=off
+tsubasa-sharp server: session 004df674 established peer=127.0.0.1:39029

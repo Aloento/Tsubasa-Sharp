@@ -1,13 +1,15 @@
 # Tsubasa-Sharp M4 报告：obfs、look 首片、setup 配置与 padding 设计切片
 
+> **2026-12-24 v19 更新（最新；下文 v10–v14 的测试/CI 数字为历史）**：v19 未新增 M4 功能；共享后端切至 AWS-LC（`7d87540`，库级矩阵 run `51664077736`，[ADR](adr/native-aead-matrix.md)），基础 UDP 路径加入受限零分配 fast path（`2fbbc03`），自动包长实验已回滚。当前 HEAD `eef41c1`，本地 Release **638 passed**（Crypto 51 + Protocol 132 等，见 §3），构建 0 警告/错误；v19 全量 CI run `51678599292`（`eef41c1`）success，最近已确认 v14 历史 CI `51646942315`（`3cb0cd3`，617 项）成功。CLI NativeAOT 最新 run `51671182857`（`b0995b3`，Windows/Linux x64）覆盖 obfs TLS 与 TSMS/1 回环（[摘要](evidence/aot-m3m4-b0995b3/summary.md)）。**Look/Config/Padding 未接运行时，G6/G7/G11 未通过；G0 仍未全部通过**。v19 公开链路报告待归档，详见 [PLAN §0.1](../PLAN.md)。
+
 | 项 | 内容 |
 | --- | --- |
 | 日期 | 2026-12-24（Europe/Paris） |
-| 状态 | **obfs、look 首片、setup 配置/校验库与只读工具已落地并验证；padding 仅有预算/长度规划库。Look 未接 CLI/relay，Config/Padding 未接运行时；G6/G7/G11 未通过，M0 G0 仍未全部通过** |
+| 状态 | **v19 当前：obfs、look 首片、setup 配置/校验库与只读工具已落地并验证；padding 仅有预算/长度规划库；v19 未新增 M4 功能，仅共享 Crypto/测试变更。Look 未接 CLI/relay，Config/Padding 未接运行时；G6/G7/G11 未通过，M0 G0 仍未全部通过** |
 | 设计基线 | [docs/PLAN.md](../PLAN.md) v0.4 + §0.1 实施进度；门槛未降低 |
-| 代码提交 | `00c1f0d`（Obfs 库/KAT；FEC HARQ/Streams/SOCKS5）、`5c67d47`（CLI `--obfs` 接线与互通证据）、`c0b02dd`（Linux CI SOCKS5 abortive Dispose 测试修复）、`af5e431`（Look 库、测试与 LookTool）、`7ba9109`（Config/Padding 库、只读工具与样本）、`5e9398a`（Config 测试 Windows CRLF 规范化，仅测试）；v12 `e4373f3`/`c507b8d`/`88cfd13` 后全量 596 项，最终 CI run `51631027395` success |
+| 代码提交 | `00c1f0d`（Obfs 库/KAT）、`5c67d47`（CLI `--obfs`）、`c0b02dd`（测试兼容修复）、`af5e431`（Look 库/Tool）、`7ba9109`（Config/Padding 库/工具/样本）、`5e9398a`（CRLF 测试规范化）；v12 `88cfd13`；v14 `3cb0cd3`；v19 共享运行时 `2fbbc03`、`7d87540`、`e45d355`，AOT 证据 `b0995b3`，当前 HEAD `eef41c1`；v19 全量 CI run `51678599292`（`eef41c1`）success（最近已确认 `51646942315` @`3cb0cd3`，617 项） |
 | 上游参考（只读） | 线协议/obfs：`808c8d6b231d4e1fc29f75843717d72ce63227ff`（v310.34）；issue #36 核对：上游 `main` `d6cf4c093d4a83f612ddde01053c2f8f82f99070` 与最新 tag `v310.34` `433632ed64f58ce201035d7445dec2baaca8c0c4` |
-| 关联 | [obfs 规范](specs/m4-obfs-slice-zh.md) · [look 首片规范](specs/m4-look-slice-zh.md) · [setup/padding 规范](specs/m4-setup-padding-slice-zh.md) · [look 证据](evidence/m4-look-first-flight/README.md) · [setup 证据](evidence/m4-setup-spec-zh.md) · [首飞 ADR](adr/quic-look-first-flight.md) · [M5 报告](m5-report.md) · v12 测试日志 · [M3 报告](m3-report.md) · [M2 报告](m2-report.md) · [M0 报告](m0-report.md) |
+| 关联 | [obfs 规范](specs/m4-obfs-slice-zh.md) · [look 首片规范](specs/m4-look-slice-zh.md) · [setup/padding 规范](specs/m4-setup-padding-slice-zh.md) · [look 证据](evidence/m4-look-first-flight/README.md) · [setup 证据](evidence/m4-setup-spec-zh.md) · [首飞 ADR](adr/quic-look-first-flight.md) · [原生 AEAD 矩阵](adr/native-aead-matrix.md) · [CLI AOT 当前证据](evidence/aot-m3m4-b0995b3/summary.md) · [M5 报告](m5-report.md) · [v14 CI 记录](evidence/v13-ci-root-3cb0cd3.json) · [M3 报告](m3-report.md) · [M2 报告](m2-report.md) · [M0 报告](m0-report.md) |
 
 ## 1. 结论
 
@@ -18,7 +20,7 @@
 - **Obfs.Tests 24/24**（含上游 KAT）；与上游 Go CLI 双向互通的 cross-prefix 场景 **34/34 检查通过**；obfs 与 M3 本地 SOCKS5/relay 叠加 **12/12 检查通过**。
 - **Look 首片**（`TsubasaSharp.Look` + 独立验证工具 `LookTool`，`af5e431`）：首飞形状 JSON/校验、3× 反放大账本、服务端首飞规划/构造与整 datagram 截断、真实 X25519MLKEM768 客户端首飞、cover 形状、look-site 探测/校准状态与比较器；**Look.Tests 117/117**，UDP 回环 mock 与两次公开站点单次短探测+离线回放有原始证据。**不是完整 QUIC/TLS 握手，也未接产品 CLI/relay。**
 - **setup 配置**（`TsubasaSharp.Config` + 只读 `TsubasaSharp.Config.Tool`，`7ba9109`）：自有的 `tsubasa-sharp.setup` schemaVersion 1、`china` profile 的默认文档生成、严格 JSON 解析、静态校验与稳定错误码；**Config.Tests 94/94**。同提交含独立的 `PaddingPolicy`/`PaddingSession` 预算/长度规划核心，仅设计切片。
-- 对上游 issue #36 形成 [ADR](adr/quic-look-first-flight.md)：历史核对区分上游 `main`/v310.34 已实现、仅文档滞后、下一版本尚未验证的部分；v10 已按该 ADR 落地 Look 第一层库与工具，但产品接线、真实抓包与完整握手验收仍缺。v12 无新增 M4 代码；M5 FakeTcp 只是独立 Linux raw 首片，不含 TLS look/诱饵，G6/G7/G11 仍未通过。
+- 对上游 issue #36 形成 [ADR](adr/quic-look-first-flight.md)：历史核对区分上游 `main`/v310.34 已实现、仅文档滞后、下一版本尚未验证的部分；v10 已落地 Look 第一层库与工具，但产品接线、真实抓包与完整握手验收仍缺。v12 无新增 M4 代码；v14 的 M5 FakeTcp 加固只是独立 raw 库，不含 TLS look/诱饵；v19 未新增 M4 功能，共享后端改为 AWS-LC（库级验证）且基础 UDP fast path 仅受限模式。G6/G7/G11 仍未通过，测试/CI 数字以 §3 与 [PLAN §0.1](../PLAN.md) 为准。
 
 **明确不能声称：**
 
@@ -26,7 +28,7 @@
 - **Config/Padding 未接入运行时**：配置文档是 setup 生成/校验格式，不是 PLAN §6.2 的完整运行时 Profile，现有 CLI 不加载；只做离线静态校验，不解析 DNS、不探测 HTTP/3/look-site/证书/端口、不生成或读取口令。Padding 只有预算/长度规划库：**没有线协议、默认档数值、KAT、服务端下发/摘要/更新或真实吞吐回归**，不等于 G11。
 - **obfs 只是混淆层**：不认证、不提供语义机密性、无重放保护、不填充、不支持 QUIC 外观/fake-TCP/padding；安全性依赖内层 v2 Session AEAD。QUIC look 的形状/采样能力本身也不提供隐藏流量分析或不可检测性。
 - **G6 未通过**（无默认配置抓包检查）；**G7 未通过**（无主动探测/重放抗性验证）；**G11 未通过**（无默认低开销 padding 档与吞吐/字节开销验收）。公开站点各一次短采样不等于抓包验收、稳定性或抗探测证明。
-- issue #36 的 ADR 只做代码/文档核对与设计；本切片未解决上游 issue，不声称上游已被修复。M3 的 TSMS 是本地临时流复用、上游 streams 仅是首片；M0 G0 仍因 UDP 批量 pps、产品服务/TUN AOT 等未全部通过，详见 [M0 报告](m0-report.md)。
+- issue #36 的 ADR 只做代码/文档核对与设计；本切片未解决上游 issue，不声称上游已被修复。M3 的 TSMS 是本地临时流复用、上游 streams 仅是首片；v19 M0 G0 仍因 UDP 批量 pps、产品服务/TUN AOT 等未全部通过，详见 [M0 报告](m0-report.md)。v19 的 AWS-LC 仅是 Crypto 库级矩阵，不改变 M4 Look/Config 的未接入状态。
 
 ## 2. 实现范围
 
@@ -97,19 +99,19 @@
 
 ## 3. 验证记录
 
-- **最终全解构建/测试**：Release 构建 0 警告/0 错误；`dotnet test TsubasaSharp.slnx -c Release --no-build` **596 passed / 0 failed / 0 skipped**（Crypto 38、Protocol 124、Socks5 44、Obfs 24、Streams 26、Config 94、Look 117、UpstreamStreams 22、Carrier 45、FakeTcp 62）；CI run **[`51631027395`](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51631027395)**（`88cfd13`）在 Windows + Ubuntu success；此前 `51616294806`（`c47c1b5`，486 项）为历史快照。Config 测试曾暴露 Windows CRLF 与样本 LF 的断言差异，`5e9398a` 仅修测试行尾规范化，样本生成/解析未改。历史 197 项快照见 `m2-m3-m4-tests.log`（当时 CI run `51599216589` 在 `c0b02dd` 成功）。
+- **最新全解构建/测试（v19，`fc8c402`）**：Release 构建 0 警告/0 错误；`dotnet test TsubasaSharp.slnx -c Release --no-build` **638 passed / 0 failed / 0 skipped**（Crypto 51、Protocol 132、Socks5 44、Obfs 24、Streams 26、Config 94、Look 117、UpstreamStreams 22、Carrier 45、FakeTcp 83）。**v19 全量 CI run `51678599292`（`eef41c1`）success**；最近已确认全量 CI **[`51646942315`](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51646942315)**（`3cb0cd3`，617 项）Windows+Ubuntu success（[记录](evidence/v13-ci-root-3cb0cd3.json)）；`51631027395`（`88cfd13`，596 项）为更早历史。Config 的 Windows CRLF 差异由 `5e9398a` 仅修测试行尾规范化，样本生成/解析未改。历史 197 项快照见 `m2-m3-m4-tests.log`（CI `51599216589` @`c0b02dd`）。
 - **M4 切片证据**：Obfs.Tests 24/24（[obfs 规范](specs/m4-obfs-slice-zh.md)）；LookTool 构建 0 warning/0 error、Look.Tests 117/117（`looktool-build.log`、`test-run.log`）；Config.Tests 94/94（`m4-setup-tests.log`）。测试数量不能替代各切片明确标注的功能边界。
-- **CLI NativeAOT 冒烟**（最新 run **`51631027362`**，`88cfd13`，success，[记录](evidence/v12-ci-51631027362-aot.json)；历史 run `51607268171`，`28ef5f1`，[证据](evidence/aot-m3m4-28ef5f1/summary.md)）：Windows/Linux x64 原生 CLI 成功执行 `--help`、基线 1024 B echo、outer-FEC gen=4/repairs=2 的 5120 B echo，以及 M3/M4 `relay`+`socks5` 本地 TSMS/1 回环：纯 obfs off 与 `--obfs --obfs-prefix tls` 各 4 档（1/1024/65536/131072 B），合计 2/2 stage、8/8 检查、395,266 B、`allStopped=true`；win PE 3,537,920 B、linux ELF 3,705,448 B。**边界**：默认指令集（非 `IlcInstructionSet=native`），仅短时无损 loopback；不覆盖 Look/Config/Padding、上游 streams、丢包/乱序/重排/FEC 恢复、性能或产品服务；更早 run `51598277640` 的 CLI 冒烟不含 `socks5`/`relay`/`--obfs`。
+- **CLI NativeAOT 冒烟（最新 run `51671182857`，`b0995b3`；run.json 记录 Windows/Linux x64 两 job success，细项与二进制来自[归档 Linux 摘要](evidence/aot-m3m4-b0995b3/summary.md)）**：Linux 原生 CLI 成功执行 `--help`、基线 1024 B、outer FEC 5120 B，以及 M3/M4 `relay`+`socks5` 本地 TSMS/1 回环：obfs off 与 `--obfs --obfs-prefix tls` 各 4 档（1/1024/65536/131072 B），摘要记录 2/2 stage、8/8 检查、395,266 B、`allStopped=true`；ELF 3,759,272 B。更早已记录的 `51631027362` @`88cfd13`（[记录](evidence/v12-ci-51631027362-aot.json)）为历史。**边界**：默认指令集（非 `IlcInstructionSet=native`），仅短时无损 loopback；不覆盖 Look/Config/Padding、上游 streams、丢包/乱序/HARQ、性能或产品服务；Crypto 的 AWS-LC 运行时矩阵仅库级，不等于 CLI 服务 AOT 或 Android APK 加载。
 - **历史 harness 复跑**（代码 `5c67d47`，记录见 `c0b02dd`）：HARQ 4 场景/27 检查、M3 本地代理 12/12、obfs 代理 12/12、上游 obfs 互通 34/34；记录在 [m2-harq-evidence.md](evidence/m2-harq-evidence.md)、[m3-proxy-slice.md](evidence/m3-proxy-slice.md)、`m4-obfs-interop-logs/` 等。后续 `c0b02dd` 仅改 SOCKS5 测试预期，不改产品实现。
-- **CI 历史失败**：run `51598277652`（`5c67d47`）仅 Ubuntu 上 SOCKS5 abortive Dispose 测试因 `ECONNRESET` vs EOF 预期失败；`c0b02dd` 仅让测试接受两者，随后 CI `51599216589` 通过，详见 [M3 报告](m3-report.md)。AOT run 51631027362 与最新全量 CI 51631027395 均成功（`88cfd13`），但不能外推未运行的范围。
+- **CI 状态**：run `51598277652`（`5c67d47`）仅 Ubuntu 上 SOCKS5 abortive Dispose 测试因 `ECONNRESET` vs EOF 预期失败；`c0b02dd` 仅让测试接受两者，随后 CI `51599216589` 通过（详见 [M3 报告](m3-report.md)）。`51646942315`（`3cb0cd3`，617 项）是最近已确认的历史全量成功；v19 全量 CI run `51678599292`（`eef41c1`）success，不将历史结果当作 v19 CI。
 
 ## 4. 仍缺少的 M4 工作（不包装成通过）
 
 1. **Look 产品化**：接入 CLI/relay/server/doctor 与真实握手会话（证书验证、Finished、真实 ACK）；将 cover 占位包替换为合法握手形态；look-site 的后台 6 h 调度、300 ms 起重试/退避、失败回退策略、多站点、SNI 与路由；真实 pcap 采集/解析/回放、5-tuple 分类与未知流量；Chrome 精确指纹/ECH GREASE；现无真实 relay 集成验收。
 2. **Config/Padding**：将 setup 配置接入运行时/CLI/Profile 并完成真实口令引用与文件权限；DNS/HTTP3/look-site/证书/端口检查；padding 的 wire 格式、默认低开销档、capability/摘要/版本更新/服务端关闭、自动吞吐回归与真实对称/不对称路径长短流测量（G11）；当前无 KAT/上游兼容承诺。
-3. **M5 后续内容**：v12 的 `TsubasaSharp.FakeTcp` 首片只做 Linux x64 raw socket 的 IPv4/TCP 包、最小端点状态机、listener/dial 与 RST 规则，E1 自环与 framed 单向互通 PASS；TLS look、`synGate`、诱饵 TCP 栈、TCP look-site 与 Carrier 产品接线均未实现，见 [M5 报告](m5-report.md) 与 [fake-TCP look ADR](adr/faketcp-look.md)。
-4. **验收**：G6（默认配置抓包无明文 session id/counter）、G7（UDP look 主动探测/重放抗性）、G11（padding 开销）均未通过；G0 仍未全部通过（UDP batch pps 负结果、产品服务/TUN AOT 未证、Android UI 仅壳层）；M1/M2/M3 的 G1/G3/G4/G5 等也未通过，全部保持原门槛。
-5. **平台/性能**：obfs 的 NativeAOT 冒烟只覆盖 Windows/Linux x64 的短时无损 TSMS/1 回环；Look/Config/Padding 未做 NativeAOT/AOT 冒烟，未在 macOS/Android 验证；无真实跨主机、丢包、弱网、吞吐、CPU、内存或长稳数据。Look 的公开站点仅各一次短采样，不能外推稳定性。
+3. **M5 后续内容**：`TsubasaSharp.FakeTcp` 基础首片为 Linux x64 raw socket、最小端点状态机与 framed 单向互通；v14 独立 `ReliableTcpEndpoint` 增加有界队列、RTO、累计 ACK、乱序重组/FIN 等，FakeTcp 83 项，但未接生产 `FakeTcpConnection`/CLI；TLS look、`synGate`、诱饵 TCP 栈、TCP look-site、Carrier 产品接线、拥塞/跨主机/性能/AOT 仍未完成。见 [M5 报告](m5-report.md)、[加固证据](evidence/m5-faketcp-hardening/README.md) 与 [fake-TCP look ADR](adr/faketcp-look.md)。
+4. **验收**：G6（默认配置抓包无明文 session id/counter）、G7（UDP look 主动探测/重放抗性）、G11（padding 开销）均未通过；v19 M0 G0 仍未全部通过（UDP batch pps 负结果、产品服务/TUN AOT 未证、Android UI 仅壳层）；M1/M2/M3 的 G1/G3/G4/G5 与 G2 等也未通过，全部保持原门槛。自动包长实验已回滚，不视作任何 gate 改善。
+5. **平台/性能**：obfs 的 NativeAOT 冒烟只覆盖 Windows/Linux x64 的短时无损 TSMS/1 回环；Look/Config/Padding 未做 NativeAOT/AOT 冒烟，未在 macOS/Android 验证；无真实跨主机、丢包、弱网、吞吐、CPU、内存或长稳数据。Look 的公开站点仅各一次短采样，不能外推稳定性。v19 AWS-LC 库级矩阵仅证明库的加载/回退，Android 库未打包、iOS 未测；v19 未重跑 M4 性能，亦无 v19 公开链路正式归档。
 
 ## 5. 复现
 
@@ -117,6 +119,7 @@
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'; $env:DOTNET_NOLOGO='1'
 %USERPROFILE%/.dotnet/dotnet.exe build TsubasaSharp.slnx -c Release --nologo
 %USERPROFILE%/.dotnet/dotnet.exe test TsubasaSharp.slnx -c Release --no-build
+# v19 当前本地 638 项；v19 全量 CI run `51678599292`（`eef41c1`）success；AWS-LC 原生库验证见原生 AEAD 矩阵 ADR
 
 # obfs 单测 + 上游 Go CLI 回环互通 + obfs(TLS) + SOCKS5（需要预构建上游二进制/已构建 CLI）
 %USERPROFILE%/.dotnet/dotnet.exe test tests/TsubasaSharp.Obfs.Tests/TsubasaSharp.Obfs.Tests.csproj -c Release --nologo

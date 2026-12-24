@@ -53,7 +53,7 @@
 - `tests/TsubasaSharp.Crypto.Tests/AesGcmAwsLcTests.cs`：版本/自检、NIST 向量、AAD/篡改、随机差分（与 BCL）、单次/批量 Seal/Open、指针校验、环境禁用、期望后端断言。
 - 本地 `TSUBASA_AEAD_EXPECT_BACKEND=awslc`：Crypto 51/51 passed（Windows x64）；完整解 Release 当前 51 Crypto + 其它测试由后续报告汇总。
 - 原生矩阵原始日志归档：`docs/dev/evidence/awslc-runtime-51664077736/`；库构建记录：`docs/dev/evidence/awslc-native-51656560628/`（如果链接不存在，以工作流 run 页与 `native/PROVENANCE.md` 为准，后续补档）。
-- 六条公网链路性能对比与是否有收益的结论见 [公网链路报告](../benchmarks/public-links-v19-zh.md)（性能轮次完成后生成）；不以库级矩阵结果推断性能门槛通过。
+- 六条公网链路性能对比与是否有收益的结论见 [公网链路报告](../benchmarks/public-links-v19-zh.md)（最终三轮实测：goodput 3/6 中位不低于上游；G1/G4 未通过）；不以库级矩阵结果推断性能门槛通过。
 
 ## 6. 回退与复发预防
 

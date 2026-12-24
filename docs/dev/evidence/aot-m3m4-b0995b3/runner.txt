@@ -1,0 +1,4 @@
+runner_os=Linux
+runner_arch=X64
+rid=linux-x64
+dotnet_sdk=11.0.101

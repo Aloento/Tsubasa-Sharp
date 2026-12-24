@@ -1,0 +1,4 @@
+tsubasa-sharp socks5: deriving password key (Argon2id)...
+tsubasa-sharp socks5: connecting relay=127.0.0.1:36435 capabilities=0x8 stream=TSMS/1 provisional obfs=off
+tsubasa-sharp socks5: session sid=fa50e1bd version=2 caps=0x8
+tsubasa-sharp socks5: ready listen=127.0.0.1:34613 relay=127.0.0.1:36435 caps=0x8 stream=TSMS/1

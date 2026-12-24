@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **M0 采纳 Avalonia 12.2.2 外壳架构；桌面三端发布与短时存活冒烟（`cd7408d`）及 Android CI 调试签名 APK/模拟器启动（`160c06c`）已通过；UI G0 仍为部分通过（无桌面 CI 启动耗时，Android 仅壳层）** |
-| 日期 | 2026-12-24（v10 纳入 Android 启动证据） |
-| 关联 | [PLAN](../../PLAN.md) §5.1、§5.3、§5.7、§9、§10.2；[运行时形态 ADR](runtime-form.md)；[基准汇总](../benchmarks/final/summary.md)；[M0 Desktop Shell 工作流](../../../.github/workflows/m0-desktop.yml)；[M0 Android Shell 工作流](../../../.github/workflows/m0-android.yml)；[Android 摘要](../evidence/android-shell-160c06c/summary.md) |
+| 状态 | **M0 采纳 Avalonia 12.2.2 外壳架构；桌面三端发布与短时存活冒烟（`cd7408d`）及 Android CI 调试签名 APK/模拟器启动（`160c06c`）已通过；UI G0 仍为部分通过（无桌面 CI 启动耗时，Android 仅壳层）**。v19 未新增 UI 功能，仍为桌面/Android CoreCLR 外壳证据；AWS-LC 的 Android 库仅编译、未打包/加载，当前本地全量 638 项、v19 全量 CI run `51678599292`（`eef41c1`）success。 |
+| 日期 | 2026-12-24（v19 更新状态；Android 启动证据为 v10） |
+| 关联 | [PLAN](../../PLAN.md) §5.1、§5.3、§5.7、§9、§10.2；[运行时形态 ADR](runtime-form.md)；[原生 AEAD 矩阵](native-aead-matrix.md)；[M0 报告](../m0-report.md)；[M0 Desktop Shell 工作流](../../../.github/workflows/m0-desktop.yml)；[M0 Android Shell 工作流](../../../.github/workflows/m0-android.yml)；[Android 摘要](../evidence/android-shell-160c06c/summary.md) |
 
 ## 1. 决策
 

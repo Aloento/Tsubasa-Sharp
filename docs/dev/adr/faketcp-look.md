@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **设计提案；其中配套的 FakeTcp 基础首片已落地（`88cfd13`，62 项测试、E1 raw self-echo 8/8 与 framed 单向互通 4/4），但本 ADR 的 TLS look、`synGate`、诱饵 TCP 栈、TCP look-site、M5 接线 A–F 均未实现**；2026-12-24（v12 更新）；不改变 [QUIC 首飞 ADR](quic-look-first-flight.md) 的边界。 |
+| 状态 | **设计提案；FakeTcp 基础首片（`88cfd13`，62 项）与 v14 独立可靠状态机加固（`3cb0cd3`，FakeTcp 总计 83 项；当前本地全量 638 项、v19 全量 CI run `51678599292`（`eef41c1`）success）已落地；但本 ADR 的 TLS look、`synGate`、诱饵 TCP 栈、TCP look-site、M5 接线 A–F 均未实现**；2026-12-24（v19：无新增 M5 功能，AWS-LC 仅共享后端、基础 UDP fast path 与自动包长回滚不改变本边界）；不改变 [QUIC 首飞 ADR](quic-look-first-flight.md) 的边界。 |
 | 上游 | 只读 `C:/CaChe/tsubasa-ref` @ `808c8d6b231d4e1fc29f75843717d72ce63227ff`；以下行号相对该快照。 |
-| 本地 | `TsubasaSharp.Look` 仅 QUIC 首飞（117 tests，未接 CLI/relay/doctor）；`TsubasaSharp.FakeTcp` 基础首片已落地，E1 真实 raw 自环与上游 framed 单向 echo 通过（[M5 报告](../m5-report.md)、[E1 证据](../evidence/m5-faketcp-linux-raw/README.md)），但只含 IPv4/TCP codec、最小端点状态机、raw listener/dial 与 RST 规则，不含本文 TLS look/门/诱饵。 |
+| 本地 | `TsubasaSharp.Look` 仅 QUIC 首飞（117 tests，未接 CLI/relay/doctor）；`TsubasaSharp.FakeTcp` 基础首片与 v14 `ReliableTcpEndpoint` 已落地，E1 真实 raw 自环、上游 framed 单向 echo 与 harness 丢包恢复通过（[M5 报告](../m5-report.md)、[加固证据](../evidence/m5-faketcp-hardening/README.md)），但可靠性实现未接生产 `FakeTcpConnection`/CLI，不含本文 TLS look/门/诱饵，也无真实拥塞控制/跨主机/性能/AOT。 |
 
 ## 决策摘要
 

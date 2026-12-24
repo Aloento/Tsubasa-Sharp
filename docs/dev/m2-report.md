@@ -1,15 +1,15 @@
 # Tsubasa-Sharp M2 第一片报告：外层 FEC、丢包恢复互通、重排/包长模型与 E2 netem 基线
 
-> **2026-12-24 晚 v13/v14 更新**：v13/v14 未改动 M2 数据面（仅新增/加固 M5 FakeTcp，不改此处结论）；本地 Release 全量 **617/617** 通过，干净单根提交 `3cb0cd3` 的 CI run `51646942315` Windows/Ubuntu success（[CI 记录](evidence/v13-ci-root-3cb0cd3.json)；本报告 v12 的 596 项/旧 CI 数字为当时记录）。六条公网链路的普通 v2 UDP 正式实测（3 轮交替、1100 B/500 pps）Sharp goodput 中位 4/6 ≥ 上游、2/6 略低，延迟/CPU 非全面更优，单轮饱和高负载下 enhanced 明显落后；**G1/G4/G5 与 G2 均未通过**，详见 [公网链路实测报告](benchmarks/public-links-v13/README.md)。自适应冗余、数据面批量 I/O/缓冲池、完整包长发现仍未实现；G0 仍未全部通过。最新总进度见 [PLAN §0.1](../PLAN.md)。
+> **2026-12-24 v19 更新（最新；v12–v14 数字为当时记录）**：当前 HEAD `eef41c1`，本地 Release 全量 **638 passed**（Crypto 51 + Protocol 132 + Socks5 44 + Streams 26 + Obfs 24 + Config 94 + Look 117 + UpstreamStreams 22 + Carrier 45 + FakeTcp 83），构建 0 警告/0 错误；v19 全量 CI run `51678599292`（`eef41c1`）success，最近已确认 v14 历史 CI run `51646942315`（`3cb0cd3`，617 项）Windows/Ubuntu success（[CI 记录](evidence/v13-ci-root-3cb0cd3.json)）。v19 以 AWS-LC v5.19.0 取代 Intel IPsec MB（`7d87540`；库级矩阵 run `51664077736`，[ADR](adr/native-aead-matrix.md)），基础 UDP 路径新增零分配 fast path（`2fbbc03`，`CliFastPathTests` 8 项），自动包长实验已完整回滚（`436c626`→`bc4b0f6`，[优化记录 0005](optimize/0005-rejected-auto-sizing.md)）；M2 尚无新的达标 goodput/CPU/分配证据，**G1/G4/G5 仍未通过**；公开链路 v19 正式报告待归档，不能以探索性观察代替验收。v13 公网报告仍是历史证据（G2 未通过），详见 [PLAN §0.1](../PLAN.md)。
 
 | 项 | 内容 |
 | --- | --- |
 | 日期 | 2026-12-24（Europe/Paris） |
-| 状态 | **M2 外层 FEC、HARQ/NACK、CLI opt-in 重排与包长模型已落地，E2 netem 基线与 v12 消融已测；v12 仅保留队列回压修复，候选回滚后默认态未重跑 E2；自适应冗余、数据面批量 I/O/缓冲池与完整包长发现未完成，G1/G4/G5 未通过，M0 G0 仍未全部通过** |
+| 状态 | **v19 当前：M2 有外层 FEC、HARQ/NACK、CLI opt-in 重排、仅库包长模型、基础 UDP 零分配 fast path；AWS-LC 已替换 Intel IPsec MB；自动包长实验否决并完整回滚。仍无自适应冗余、数据面批量 I/O/缓冲池、完整包长发现与 M2 达标吞吐/CPU/分平台分配测量；G1/G4/G5 未通过，G0 仍未全部通过** |
 | 设计基线 | [docs/PLAN.md](../PLAN.md) v0.4 + §0.1 实施进度；门槛未降低 |
-| 代码提交 | 第一片 `df7965d`、`7947d61`、`ea006cd`、`ab3c0ae`；修复 `9a2ba31`、`456f2fc`；HARQ/NACK 库/协议/CLI 集成 `00c1f0d`、`5c67d47`、`c0b02dd`；v10 重排与包长模型 `e9d6c11`、UDP 诊断 `51c049d`、E2 netem 基线 `0f97d7c`；v12 M2 回压修复 `e4373f3`、Carrier `c507b8d`、FakeTcp `88cfd13`；最终代码基线 `88cfd13`（CI run `51631027395` success，596 项） |
+| 代码提交 | 第一片 `df7965d`、`7947d61`、`ea006cd`、`ab3c0ae`；修复 `9a2ba31`、`456f2fc`；HARQ `00c1f0d`/`5c67d47`/`c0b02dd`；v10 重排/包长 `e9d6c11`、UDP 诊断 `51c049d`、E2 netem `0f97d7c`；v12 回压 `e4373f3`、`c507b8d`、`88cfd13`；v14 FakeTcp 加固 `3cb0cd3`；v19 零分配 fast path `2fbbc03`、AWS-LC `7d87540`、pacing `22485f9`、自动包长 `436c626`→完整回滚 `bc4b0f6`、运行时矩阵 `e45d355`、AOT 证据 `b0995b3`、当前 HEAD `eef41c1`；v19 全量 CI run `51678599292`（`eef41c1`）success（最近已确认 `51646942315` @`3cb0cd3` 617 项） |
 | 上游参考（只读） | `C:/CaChe/tsubasa-ref` @ `808c8d6b231d4e1fc29f75843717d72ce63227ff`；oracle 在 gitignored 临时副本构建，不入库 |
-| 关联 | [FEC 核心证据](evidence/m2-fec-core.md) · [丢包恢复证据](evidence/m2-fec-loss-evidence.md) · [HARQ/NACK 证据](evidence/m2-harq-evidence.md) · [重排证据](evidence/m2-reorder-evidence.md) · [包长模型证据](evidence/m2-sizing-evidence.md) · [netem 基线](benchmarks/m2-netem-baseline/README.md) · [UDP 批量诊断](evidence/udp-io-batch-pps-diagnosis.md) · [M0 报告](m0-report.md) · [M3 报告](m3-report.md) · [M4 报告](m4-report.md) · [v12 消融报告](benchmarks/m2-netem-baseline/diag-20261224/README.md) · [M5 报告](m5-report.md) · v12 测试日志 · [基准方法](benchmarks/methodology.md) · [运行时 ADR](adr/runtime-form.md) |
+| 关联 | [FEC 核心证据](evidence/m2-fec-core.md) · [丢包恢复证据](evidence/m2-fec-loss-evidence.md) · [HARQ/NACK 证据](evidence/m2-harq-evidence.md) · [重排证据](evidence/m2-reorder-evidence.md) · [包长模型证据](evidence/m2-sizing-evidence.md) · [netem 基线](benchmarks/m2-netem-baseline/README.md) · [UDP 批量诊断](evidence/udp-io-batch-pps-diagnosis.md) · [优化记录 0005](optimize/0005-rejected-auto-sizing.md) · [原生 AEAD 矩阵 ADR](adr/native-aead-matrix.md) · [M0 报告](m0-report.md) · [M3 报告](m3-report.md) · [M4 报告](m4-report.md) · [v12 消融报告](benchmarks/m2-netem-baseline/diag-20261224/README.md) · [M5 报告](m5-report.md) · [v14 CI 记录](evidence/v13-ci-root-3cb0cd3.json) · [基准方法](benchmarks/methodology.md) · [运行时 ADR](adr/runtime-form.md) |
 
 ## 1. 结论
 
@@ -21,10 +21,12 @@ v10 又补上两个 **M2 模型/运行时切片**：CLI 可选重排缓冲（默
 
 **v12 M2 收口结论**：E2 消融定位到每侧 4 分片/8000 wire frames/s 的单物理核 CPU 饱和；4 MiB socket buffer 与 `TieredCompilation=false` 最终均被否决/回滚，产品只保留有界 512 `Wait` 队列回压修复（3 测试），不解决 E2 丢包。**回滚后默认态未重跑 E2**；不能引用消融候选或短 5 s 假阳性作为最终改善，历史正式默认基线仍是上段数字。详见 §3.10。
 
+**v19 状态**：共享 Crypto 后端切换为 AWS-LC（`7d87540`），Protocol 新增 8 项基础 UDP fast path 测试并达 132；这些是共享运行时/测试变化，不是完整 M2。自动包长探测实验 `436c626` 经评估无收益/有害，已由 `bc4b0f6` 完整回滚，不能作为默认能力或达标依据。M2 仍缺自适应冗余、数据面批量 I/O/缓冲池、完整包长发现/M2 达标测量；**G1/G4/G5 未通过**。当前 638 项本地通过、v19 全量 CI run `51678599292`（`eef41c1`）success，公开链路 v19 正式报告待归档。详见 §3.11。
+
 **不能声称的内容：**
 
-- M2 整项仍未完成：已有 FEC、HARQ/NACK、可选重排缓冲和包长窗口模型；v12 只保留队列回压修复，E2 候选均否决；但重排只做无损 loopback 的 3 包单向验证、未 AOT，包长模型未接 CLI/数据面，不是完整的上游探测/MTU 发现；自适应冗余仍未实现，批量 I/O 与缓冲池未接入数据面，也没有 M2 的吞吐/CPU/逐包分配基准。**G1、G4、G5 均未测、未通过。**
-- M0 G0 仍不通过：UDP 批量 I/O 的 pps 目标仍是负结果（新诊断见 §3.9）；Android 外壳已由 CI 在模拟器上构建/启动，但仍是部分 UI 证据，桌面/Android 缺数据面 smoke 与 CI 启动耗时，真实 TUN 仍只是 E2 Linux x64 harness、未集成进产品。独立 CLI 的 NativeAOT 冒烟现已在 Windows/Linux x64 覆盖 M3/M4 本地路径（最新 run `51631027362` @`88cfd13` success，历史 `51607268171` @`28ef5f1`；见 [AOT 证据](evidence/aot-m3m4-28ef5f1/summary.md)），仍不等于产品服务/TUN 集成、上游 streams 或所有 RID 已验证。
+- M2 整项仍未完成：已有 FEC、HARQ/NACK、可选重排缓冲、包长窗口模型与基础 UDP 零分配 fast path（仅受限模式、带回退）；自动包长实验已回滚；重排只做无损 loopback 的 3 包单向验证、未 AOT，包长模型未接 CLI/数据面，不是完整上游探测/MTU 发现；自适应冗余仍未实现，批量 I/O 与缓冲池未接入数据面，没有 M2 达标 goodput/CPU/逐包分配基准。**G1、G4、G5 均未通过。**
+- M0 G0 仍不通过：UDP 批量 I/O 的 pps 目标仍是负结果（新诊断见 §3.9）；Android 外壳已由 CI 在模拟器上构建/启动，但仍是部分 UI 证据，桌面/Android 缺数据面 smoke 与 CI 启动耗时，真实 TUN 仍只是 E2 Linux x64 harness、未集成进产品。独立 CLI NativeAOT 冒烟最新 run `51671182857` @`b0995b3`（[证据](evidence/aot-m3m4-b0995b3/summary.md)；历史 `51631027362` @`88cfd13`）仍只是无损短时 loopback，不等于产品服务/TUN 集成、上游 streams、HARQ 丢包或所有 RID 已验证。Android 的 AWS-LC 库仍仅编译，未打包/加载。
 - M2 外层 FEC 只覆盖普通 v2 UDP 明文帧的 baseline xorshift 系数，**不是** streams 的 mixed FEC；`capabilities` 仍为 `0x0`，不包含 PQ、carry/hops 或上游兼容 streams。仓库另有 M3 本地 TSMS/1+SOCKS5 切片与上游 streams 首片、M4 obfs/Look/Config 切片（均非完整里程碑，不是生产隧道产品），见 [M3 报告](m3-report.md) 与 [M4 报告](m4-report.md)。
 
 ## 2. 实现范围
@@ -51,8 +53,8 @@ v10 又补上两个 **M2 模型/运行时切片**：CLI 可选重排缓冲（默
 
 ### 3.1 构建、单测与 KAT
 
-- 当前（`88cfd13`）Release 全解构建 **0 警告 / 0 错误**；`dotnet test TsubasaSharp.slnx -c Release --no-build`：**596 passed / 0 failed / 0 skipped**（Crypto 38 + Protocol 124 + Socks5 44 + Streams 26 + Obfs 24 + Config 94 + Look 117 + UpstreamStreams 22 + Carrier 45 + FakeTcp 62；最终 CI run `51631027395` 在 Windows+Ubuntu success）。本报告第一片写作时的 93 项（Crypto 38 + Protocol 55）与后续 197 项是历史快照；HARQ 切片新增 10 项 Protocol 测试，v10 重排/包长模型新增 56 项（其中 29 项属重排、27 项属包长）。
-- v12 的 `e4373f3` 新增 `CliOutboundQueueTests` 3 项（Protocol 124）。M2 第一片新增 27 项：`FecDecoderTests` 11、`FecFrameTests` 7、`OuterFecTests` 7、`CliSessionLifetimeTests` 2（flusher 生命周期回归的长期守护测试）；HARQ 另增 10 项 `OuterFecHarqTests`；v10 重排/包长模型新增 56 项 Protocol 测试。M1 原有 66 项保持通过。
+- 当前 v19（`fc8c402`）Release 全解构建 **0 警告 / 0 错误**；`dotnet test TsubasaSharp.slnx -c Release --no-build`：**638 passed / 0 failed / 0 skipped**（**Crypto 51 + Protocol 132 + Socks5 44 + Streams 26 + Obfs 24 + Config 94 + Look 117 + UpstreamStreams 22 + Carrier 45 + FakeTcp 83**）。v19 全量 CI run `51678599292`（`eef41c1`）success；最近已确认全量 CI run `51646942315`（`3cb0cd3`，617 项）成功（[记录](evidence/v13-ci-root-3cb0cd3.json)），`51631027395`（`88cfd13`，596 项）是更早历史。本报告第一片写作时的 93 项（Crypto 38 + Protocol 55）与后续 197 项是历史快照；HARQ 新增 10 项 Protocol 测试，v10 重排/包长新增 56 项（重排 29、包长 27），v12 `CliOutboundQueueTests` 3，v19 `CliFastPathTests` 8（Protocol 124→132）；Crypto 38→51 来自 AWS-LC 测试替换/新增，不是 M2 新功能。
+- v12 的 `e4373f3` 新增 `CliOutboundQueueTests` 3 项（当时 Protocol 124）；v19 `CliFastPathTests` 8 项（基础 UDP fast path），详见 §3.11。M2 第一片新增 27 项：`FecDecoderTests` 11、`FecFrameTests` 7、`OuterFecTests` 7、`CliSessionLifetimeTests` 2；HARQ 另增 10 项 `OuterFecHarqTests`；v10 重排/包长新增 56 项 Protocol 测试；M1 原有 66 项保持通过。
 - 解码器 KAT 覆盖 5 个场景：不同长度与 1/2/3 个丢失、k=8 全丢仅靠修复、混合顺序与重复注入、多代交错、k=256 部分丢失（24 个丢失）。向量 `tests/TsubasaSharp.Crypto.Tests/Vectors/fec-decoder-kat.json` 由上游 encoder/decoder oracle 生成；详见 [m2-fec-core.md](evidence/m2-fec-core.md)。
 - 回归重跑：最终代码 `456f2fc` 上重跑 [run-m1-negative.ps1](../../scripts/interop/run-m1-negative.ps1)，**4 场景 / 41 条断言 PASS**，退出码 0；日志 `m2-regression-m1-negative.log`。
 
@@ -84,7 +86,7 @@ v10 又补上两个 **M2 模型/运行时切片**：CLI 可选重排缓冲（默
 
 工作流 [.github/workflows/m1-cli-nativeaot.yml](../../.github/workflows/m1-cli-nativeaot.yml) 与脚本 [run-m1-cli-aot-smoke.ps1](../../scripts/interop/run-m1-cli-aot-smoke.ps1)：在 `windows-latest` 和 `ubuntu-latest` 上以 `-r <rid> -p:PublishAot=true -p:SelfContained=true` 发布 CLI，运行 `--help` 并做原生二进制回环 UDP 回声 1024 B。
 
-**最终成功：run `51485260649`（push `456f2fc`，Windows 与 Linux 两个 job 均 success）**。
+**该历史切片成功：run `51485260649`（push `456f2fc`，Windows 与 Linux 两 job success；下表的二进制/大小只属于该历史冒烟）**。
 
 | RID | 原生二进制 | 大小（字节） | SHA-256 | 冒烟 |
 | --- | --- | ---: | --- | --- |
@@ -92,9 +94,9 @@ v10 又补上两个 **M2 模型/运行时切片**：CLI 可选重排缓冲（默
 | `linux-x64` | `TsubasaSharp.Cli` (ELF) | 3,268,920 | `8cfeaa0b9fc0bc0920a938dde1610e9faf50d42f57bb39b3ff4b5ed125aaf155` | `--help` exit 0；1024/1024 字节逐字节回显 |
 
 - 成功证据：[docs/dev/evidence/m1-cli-aot-456f2fc/](evidence/m1-cli-aot-456f2fc/)（`run.json`、各 RID 的 `summary.md/json`、`publish-files.txt`、logs）。
-- 扩展历史：run `51591601424`（`5a70c6f`）加入 **FEC 5120 B 回环**（`--fec-gen 4 --fec-repairs 2`）；run `51598277640`（`5c67d47`）在含 HARQ/M3/M4 依赖的 CLI 上再次成功，但仍只跑 `--help`、1024 B 基线与 FEC 5120 B。证据：[首次 FEC 冒烟](evidence/m2-cli-aot-fec/summary.md)、[`5c67d47` 冒烟](evidence/m2-cli-aot-fec-5c67d47/summary.md)。**v10 最新** run `51607268171`（`28ef5f1`）已扩展 smoke 覆盖本地 `relay`+`socks5` 与 `--obfs --obfs-prefix tls` 各 4 个尺寸（1 B–128 KiB），两平台均 2/2 stages、8/8 checks、395,266 B、`allStopped=true`，见 [AOT M3/M4 证据](evidence/aot-m3m4-28ef5f1/summary.md)；仍不覆盖上游 streams、丢包/HARQ、性能或产品服务/TUN。
+- 历史扩展：run `51591601424`（`5a70c6f`）首次加入 FEC 5120 B 回环；run `51598277640`（`5c67d47`）在含 HARQ/M3/M4 依赖的 CLI 上再次成功；run `51607268171`（`28ef5f1`）首次覆盖 M3/M4 本地路径；run `51631027362`（`88cfd13`，[记录](evidence/v12-ci-51631027362-aot.json)）继续通过。**v19 最新** run **`51671182857`（`b0995b3`，run.json 记录 Windows/Linux x64 两 job success；细项与二进制来自 [归档 Linux 摘要](evidence/aot-m3m4-b0995b3/summary.md)）**：Linux 原生 CLI 执行 `--help`、1024 B 基线、outer FEC 5120 B（`--fec-gen 4 --fec-repairs 2`），以及 `relay`+`socks5` 纯模式与 `--obfs --obfs-prefix tls` 各 4 档（1/1024/65536/131072 B），摘要记录 2/2 stages、8/8 checks、395,266 B、`allStopped=true`；ELF 3,759,272 B，SHA-256 `e9b686322937f38a36b6406d26c7678e1da25bb8323f0ab508f4136ae35ba070`。仍不覆盖上游 streams、HARQ 丢包、Look/Config/M5 FakeTcp、性能或产品服务/TUN；CLI 使用默认指令集，不是 benchmark 的 `IlcInstructionSet=native`，测试仍运行在 CoreCLR。
 - 同一 push 的普通 CI run `51485260867` 在 windows-latest + ubuntu-latest 成功（构建与全量 93 项测试）。
-- 这是 **CLI 的独立 NativeAOT 冒烟**（Windows/Linux x64；默认指令集），不是性能基准，也不是产品客户端服务/TUN 集成验证；其他 RID/平台未测。`--harq` 等丢包路径也不在该 smoke 中。
+- 这是 **CLI 的独立 NativeAOT 冒烟**（Windows/Linux x64，默认指令集），不是性能基准，也不是产品客户端服务/TUN 集成验证；其他 RID/平台未测。v19 AWS-LC 原生库矩阵只证明库级加载/回退（[ADR](adr/native-aead-matrix.md)），不替代 CLI/服务 AOT。`--harq` 等丢包路径不在该 smoke 中。
 
 ### 3.5 发现并修复的缺陷
 
@@ -141,13 +143,19 @@ v10 又补上两个 **M2 模型/运行时切片**：CLI 可选重排缓冲（默
 - **正式 10 s ×3 消融**：`174603`（`TieredCompilation=false`+Wait，OS 默认 buffer）C# 丢包 69.835/70.32/69.915%、goodput 5.792/5.664/5.777 Mbit/s、CPU 4.63/4.85/4.86 s，RcvbufErrors client 3162–3456/server 18667–18893，约 800 CPU s/GB，未改善；`175050`（4 MiB buffer+Wait+`TieredCompilation=false`）C# 丢包 **36.82/53.935/20.79%**、goodput 12.131/8.843/15.082 Mbit/s、CPU s/GB 892.95/1014.87/901.61、p50 1819/3812/601.6 ms、qdisc drops 7962/5594/5071，中位 36.82%/12.1315 Mbit/s/901.61 s/GB；对应 Go 三轮丢包 18.495/18.72/18.595%、goodput 15.555/15.531/15.542 Mbit/s、CPU s/GB 254.07/272.72/337.31，中位 18.595%/15.5423 Mbit/s/272.72 s/GB。1100 B 副对照单轮：C# 丢包 9.805%、goodput 15.873 Mbit/s、CPU s/GB 321.02、p50 203.2/p95 918.1 ms；Go 9.66%、15.9005 Mbit/s、183.65 s/GB、p50 185.1/p95 204.0 ms。
 - **结论**：1200 B 回显在每侧约 4 分片、8000 wire frames/s 下受单物理核（2 SMT）CPU 饱和/调度限制，1100 B 单帧（2 帧/回显）随之接近 Go；两候选无稳定收益且增加延迟，均**否决并回滚**。最终产品回到 OS 默认 socket buffer + tiering ON + `Wait`；**该回滚后默认态尚未在 E2 重跑，不能把任何候选数字（尤其 36.82% 或 18.06%）作为最终已改善结果**。历史正式默认基线仍是 §3.8 的 C# 73.20%/5.145 Mbit/s/1614.1 CPU s/GB 与 Go 18.72%/15.604 Mbit/s/250.2；G1/G4/G5 均不通过。E2 清理确认 netns/veth/qdisc/进程无残留、`/tmp/tsubasa-netem` 不存在。证据：[专项报告（含全部表格）](benchmarks/m2-netem-baseline/diag-20261224/README.md)、[消融数据](benchmarks/m2-netem-baseline/diag-20261224/)、[候选数据](benchmarks/m2-netem-baseline/diag-20261224-final/)、`evidence/m2-netem-diag-20261224*/`。
 
+## 3.11 v19：基础 UDP 零分配 fast path 与自动包长否决（`2fbbc03`、`436c626`→`bc4b0f6`）
+
+- **基础 UDP fast path（已交付）**：`CliFastPathTests` 新增 8 项（Protocol 132），覆盖 fast/generic 线字节一致、接收 fast path、发送/接收回退队列。启用条件受限：我方 client 需 `obfs is null && !harq && reorder is null && fecRepairs == 0`，server 需 `!harq && reorder is null`；发送直达还要求 sender ready 且出站队列为空，遇 `SocketException` 回退普通路径。它是基础模式的优化与回退保护，不代表 FEC/HARQ/重排/streams/fake-TCP/TUN 或所有模式，也不是 M2/M0 的 G5 稳态逐包零分配实测通过。
+- **自动包长实验（已否决并完整回滚）**：实验提交 `436c626` 由 `bc4b0f6` 完整回退，不保留运行时自动包长切换；[优化记录 0005](optimize/0005-rejected-auto-sizing.md)记录 204 次探测、17 个尺寸×12 次、每轮 2500 ms、判定阈值 ≥11/12。高丢包 CN–E1 上 1100 B 被拆成 960+222 B，goodput **0.5735 vs 上游 3.1064 Mbit/s**；CN–HK 仍约 **50.38%** 丢包。证据支持该方案无收益/有害，保持固定配置、**不降低门槛**。
+- **口径与当前缺口**：`fc8c402` 修正 benchmark 发送端 lost-slot 造成的失真；v19 公开链路正式多轮报告尚未归档，已有探索性结果不作 G1/G2/G4/G5 或任何最终性能结论。M2 门禁仍未通过，当前本地 638 项与历史正式基线见 §3.1、§3.8；最终 v19 全量 CI 待补。
+
 ## 4. 仍缺少的工作（不包装成通过）
 
 ### 4.1 M2 自身
 
-- **已补齐**：HARQ/NACK 接收请求与发送回答闭环、opt-in `--harq`、10 项单元测试与四方向双丢互通（见 §2.1、§3.6）；CLI 重排缓冲（默认关闭，见 §3.7）；包长窗口的库内模型与 27 项测试（未接 CLI/数据面，见 §3.7）；E2 netem 受控基线（见 §3.8）与 v12 消融/回压修复（见 §3.10）。仍没有 NACK 丢失/乱序/超时放弃的端到端注入测试。
-- **仍缺**：重排深度溢出/超时/Reset 的端到端与 AOT 验证；完整上游包长发现/PMTU（声明/探测/收敛，当前只有模型）；自适应冗余、丢包/延迟反馈与修复报告；与上游在丢包/乱序/可变包长下的互通。
-- 单路径 UDP 批量 I/O 与缓冲池接入真实数据面；FEC 解码与 CLI 的端到端内存/吞吐/逐包分配基准；不能把 M0 合成 AEAD+FEC 的 114.31% 当作此数据面结果。
+- **已补齐**：HARQ/NACK 接收请求与发送回答闭环、opt-in `--harq`、10 项单元测试与四方向双丢互通（见 §2.1、§3.6）；CLI 重排缓冲（默认关闭，见 §3.7）；包长窗口库内模型（未接 CLI/数据面）；E2 netem 受控基线（见 §3.8）；v12 消融/回压修复（见 §3.10）；v19 基础 UDP 零分配 fast path（受限模式、带回退，见 §3.11）。仍没有 NACK 丢失/乱序/超时放弃的端到端注入测试，也未做 NACK/重排/发现的 AOT。
+- **仍缺**：重排深度溢出/超时/Reset 的端到端与 AOT 验证；完整上游包长发现/PMTU（声明/探测/收敛，当前只有模型，v19 自动包长实验已否决回滚）；自适应冗余、丢包/延迟反馈与修复报告；与上游在丢包/乱序/可变包长下的互通；v19 AWS-LC 后端下的 M2 性能/分配测量也未做。
+- 单路径 UDP 批量 I/O 与缓冲池接入真实数据面；FEC 解码与 CLI 的端到端内存/吞吐/逐包分配基准；不能把 M0 历史 Intel 路径合成 AEAD+FEC 的 114.31% 当作此数据面或 AWS-LC 结果。
 - E2 消融两候选（4 MiB buffer、关闭 tiering）均否决并回滚；回滚默认态未重跑；只保留队列 `Wait` 回压修复，不构成 E2 改善。仍无 G1/G4/G5 通过证据。
 - G1（受限 UDP goodput 对上游几何均值 ≥110%，主场景 ≥100%）、G4（CPU 秒/GB ≤90%）、G5（稳态逐包堆分配 0）均无 M2 数据，**不通过/未测**。
 
@@ -155,14 +163,17 @@ v10 又补上两个 **M2 模型/运行时切片**：CLI 可选重排缓冲（默
 
 - UDP 批量 I/O pps 门槛：E1 loopback 的批量 syscall 降幅已证明，但 pps 未明显/可重复提高；v10 诊断（两 vCPU 为同一物理核 SMT 兄弟）显示 roundtrip 合并配对中位 0.961–1.038×、stream 仅 1.017–1.134× 的温和提升，G0 仍未通过；见 §3.9、[UDP I/O 基线汇总](benchmarks/udp-io/summary.md)。
 - Android 外壳已由 CI 在 API 36 x86_64 KVM 模拟器上构建/启动（debug-signed APK，COLD 7914 ms，见 [Android 证据](evidence/android-shell-160c06c/summary.md)），但仅模拟器/调试签名，仍缺真机/正式 AAB/交互/性能/数据面 smoke；桌面 CI 只有 8 s 存活冒烟与 Android 一样缺 CI 启动耗时或数据面 smoke；真实 TUN 仅 E2 Linux x64 harness；产品 TUN/客户端服务、fake-TCP、PQ、上游 streams 产品集成与 M1 剩余项未做。
-- 本机 Windows NativeAOT 仍因非管理员且缺 MSVC/Windows SDK 无法发布；CI 已覆盖 CLI 基线/FEC 与 M3/M4 本地路径（最新 run `51631027362`），产品服务/TUN AOT 仍未验证；早期失败日志保留。
+- 本机 Windows NativeAOT 仍因非管理员且缺 MSVC/Windows SDK 无法发布；CI 已覆盖 CLI 基线/FEC 与 M3/M4 本地路径（最新 run `51671182857` @`b0995b3`，[证据](evidence/aot-m3m4-b0995b3/summary.md)；历史 `51631027362` @`88cfd13`），产品服务/TUN AOT 仍未验证；早期失败日志保留。v19 原生 AEAD 换成 AWS-LC 仅做库级矩阵（[ADR](adr/native-aead-matrix.md)），Android 库未打包加载。
 
 ## 5. 复现
 
 ```powershell
-# 构建与全部单测（当前结果：38+124+44+26+24+94+117+22+45+62 = 596；M2 相关 Crypto+Protocol=162）
+# 构建与全部单测（v19 当前结果：51+132+44+26+24+94+117+22+45+83 = 638；M2 相关 Crypto+Protocol=183）
 %USERPROFILE%/.dotnet/dotnet.exe build TsubasaSharp.slnx -c Release --nologo
 %USERPROFILE%/.dotnet/dotnet.exe test TsubasaSharp.slnx -c Release --no-build --nologo
+
+# 仅基础 UDP fast path 的 8 项定向测试（Protocol 132 的一部分）
+dotnet test tests/TsubasaSharp.Protocol.Tests/TsubasaSharp.Protocol.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~CliFastPathTests"
 
 # M2 FEC 无丢包双向互通（需要 artifacts/m1/upstream 预构建上游二进制，或 gitignored 上游副本）
 pwsh -NoProfile -File scripts/interop/run-m2-fec-interop.ps1
@@ -185,4 +196,4 @@ pwsh -NoProfile -File scripts/bench/m2-netem/run-e2.ps1 -Rounds 3 -Pps 2000 -Pay
 pwsh -NoProfile -File scripts/interop/run-m1-negative.ps1 -LogDirectory artifacts/m1/negative-recheck
 ```
 
-本地 Windows x64 执行环境：.NET SDK 11.0.101 / runtime 11.0.1，CoreCLR Release；上游 oracle 为 go1.27.3 从只读参考快照的临时副本构建，二进制不签入仓库。CLI AOT 由 GitHub Actions 的 `M1 CLI NativeAOT smoke` 工作流派发；最新成功 run 为 `51631027362`（`88cfd13`，success；历史 `51607268171` @`28ef5f1` 覆盖 M3/M4 本地路径），历史 run `51485260649`、`51598277640` 不覆盖新增子命令。该工作流只做短时冒烟并设置 20 分钟超时，不在其中跑长稳或基准。
+本地 Windows x64 执行环境：.NET SDK 11.0.101 / runtime 11.0.1，CoreCLR Release；v19 当前本地 638 项、v19 全量 CI run `51678599292`（`eef41c1`）success（最近已确认历史全量 CI 为 `51646942315` @`3cb0cd3` 617 项）。上游 oracle 为 go1.27.3 从只读参考快照的临时副本构建，二进制不签入仓库。CLI AOT 由 GitHub Actions 的 `M1 CLI NativeAOT smoke` 工作流派发；最新成功 run 为 `51671182857`（`b0995b3`，Windows/Linux x64 success，[证据](evidence/aot-m3m4-b0995b3/summary.md)；历史 `51631027362` @`88cfd13`、`51607268171` @`28ef5f1`），覆盖 M3/M4 本地路径的短时无损 loopback，不含上游 streams、HARQ 丢包、性能或产品服务。历史 `51485260649`、`51598277640` 不覆盖新增子命令。该工作流不跑长稳或基准。
