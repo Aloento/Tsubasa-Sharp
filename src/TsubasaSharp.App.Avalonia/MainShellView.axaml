@@ -6,9 +6,10 @@
                 BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,1,0">
             <Grid Margin="18,24,18,20" RowDefinitions="Auto,*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource AccentBrush}">
-                        <TextBlock Text="T" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource OnAccentBrush}"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Width="34" Height="34" CornerRadius="10" Background="White" ClipToBounds="True"
+                            ToolTip.Tip="Tsubasa-Sharp logo">
+                        <Image Source="avares://TsubasaSharp.App.Avalonia/Assets/logo.png" Width="30" Height="30"
+                               Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="TSUBASA-SHARP" FontSize="12" FontWeight="Bold" LetterSpacing="1.2" Foreground="{DynamicResource TextBrush}" />

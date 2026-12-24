@@ -3,7 +3,27 @@ name: CI
 "on":
   push:
     branches: [main]
+    paths:
+      - .github/workflows/ci.yml
+      - Directory.Build.props
+      - Directory.Packages.props
+      - global.json
+      - TsubasaSharp.slnx
+      - src/**
+      - tests/**
+      - native/**
+      - scripts/ci/check-privacy.py
   pull_request:
+    paths:
+      - .github/workflows/ci.yml
+      - Directory.Build.props
+      - Directory.Packages.props
+      - global.json
+      - TsubasaSharp.slnx
+      - src/**
+      - tests/**
+      - native/**
+      - scripts/ci/check-privacy.py
 
 permissions:
   contents: read

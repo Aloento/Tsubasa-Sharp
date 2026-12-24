@@ -1,5 +1,7 @@
 # Tsubasa-Sharp
 
+<p align="center"><img src="assets/branding/Tsubasa-Sharp.jpeg" alt="Tsubasa-Sharp wings logo" width="180" /></p>
+
 Copyright (C) 2026 Aloento. Upstream tsubasa names and copyrights belong to their authors; Tsubasa-Sharp is an independent rewrite.
 
 Tsubasa-Sharp is a planned high-performance, cross-platform tunnel server and native client written in **C# 15 / .NET 11**. It follows tsubasa wire protocol v2, preserves **bidirectional interoperability with upstream tsubasa**, and targets restrictive networks with two fast carriers (UDP and fake-TCP). Its goal is to **exceed upstream performance on protocol-limited paths** through algorithm and .NET 11 tuning: goodput ≥110% (geometric mean), CPU seconds/GB ≤90% (target 80%), with p99 not worse, while keeping upstream v2 compatibility. These are targets, not measured results.

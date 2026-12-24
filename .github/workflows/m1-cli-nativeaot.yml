@@ -19,7 +19,7 @@ name: M1 CLI NativeAOT smoke
       - src/TsubasaSharp.Crypto/**
       - src/TsubasaSharp.Socks5/**
       - src/TsubasaSharp.Streams/**
-      - native/win-x64/**
+      - native/**
       - Directory.Build.props
       - Directory.Packages.props
       - global.json
@@ -35,7 +35,7 @@ name: M1 CLI NativeAOT smoke
       - src/TsubasaSharp.Crypto/**
       - src/TsubasaSharp.Socks5/**
       - src/TsubasaSharp.Streams/**
-      - native/win-x64/**
+      - native/**
       - Directory.Build.props
       - Directory.Packages.props
       - global.json

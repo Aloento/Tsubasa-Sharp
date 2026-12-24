@@ -6,6 +6,7 @@
     <OutputType Condition="'$(IsAndroidTarget)' != 'true'">WinExe</OutputType>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <BuiltInComInteropSupport Condition="'$(IsAndroidTarget)' != 'true'">true</BuiltInComInteropSupport>
+    <ApplicationIcon Condition="'$(IsAndroidTarget)' != 'true'">Assets/app.ico</ApplicationIcon>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
@@ -34,6 +35,7 @@
 
   <ItemGroup>
     <Compile Remove="Platforms/Android/**/*.cs" />
+    <AvaloniaResource Include="Assets/logo.png" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsAndroidTarget)' == 'true'">

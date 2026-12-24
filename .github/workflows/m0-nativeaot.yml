@@ -7,6 +7,12 @@ name: M0 NativeAOT benchmark
     paths:
       - .github/workflows/m0-nativeaot.yml
       - scripts/bench/*nativeaot*
+      - Directory.Build.props
+      - Directory.Packages.props
+      - global.json
+      - src/TsubasaSharp.Benchmarks/**
+      - src/TsubasaSharp.Crypto/**
+      - native/win-x64/**
 
 permissions:
   contents: read
