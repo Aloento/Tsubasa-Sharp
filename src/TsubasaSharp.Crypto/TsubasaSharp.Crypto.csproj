@@ -12,9 +12,41 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.Crypto.Tests" />
   </ItemGroup>
-  <ItemGroup Condition="'$(OS)' == 'Windows_NT'">
-    <Content Include="..\..\native\win-x64\libIPSec_MB.dll" Link="libIPSec_MB.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\..\native\win-x64\LICENSE.intel-ipsec-mb" Link="LICENSE.intel-ipsec-mb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="..\..\native\win-x64\LICENSE.OpenSSL" Link="LICENSE.OpenSSL" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  <!--
+    AWS-LC native library shipping (see docs/dev/adr/native-aead-matrix.md).
+    native/<rid>/ is the single source of truth: the build for a RID copies that
+    RID's library and licence files next to TsubasaSharp.Crypto.dll. RIDs without
+    a checked-in library (for example ios-arm64) build only the managed fallback.
+  -->
+  <PropertyGroup>
+    <TsubasaNativeRid Condition="'$(TsubasaNativeRid)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</TsubasaNativeRid>
+    <TsubasaNativeRid Condition="'$(TsubasaNativeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</TsubasaNativeRid>
+    <TsubasaNativeSuffix Condition="$(TsubasaNativeRid.StartsWith('win'))">dll</TsubasaNativeSuffix>
+    <TsubasaNativeSuffix Condition="$(TsubasaNativeRid.StartsWith('osx')) or $(TsubasaNativeRid.StartsWith('ios')) or $(TsubasaNativeRid.StartsWith('maccatalyst'))">dylib</TsubasaNativeSuffix>
+    <TsubasaNativeSuffix Condition="'$(TsubasaNativeSuffix)' == ''">so</TsubasaNativeSuffix>
+    <TsubasaNativeDir>$(MSBuildProjectDirectory)/../../native/$(TsubasaNativeRid)</TsubasaNativeDir>
+    <TsubasaNativeLibrary>$(TsubasaNativeDir)/libtsubasa_awslc.$(TsubasaNativeSuffix)</TsubasaNativeLibrary>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(TsubasaNativeLibrary)')">
+    <Content Include="$(TsubasaNativeLibrary)">
+      <Link>libtsubasa_awslc.$(TsubasaNativeSuffix)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="$(TsubasaNativeDir)/LICENSE.aws-lc" Condition="Exists('$(TsubasaNativeDir)/LICENSE.aws-lc')">
+      <Link>LICENSE.aws-lc</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+    <Content Include="$(TsubasaNativeDir)/NOTICE.aws-lc" Condition="Exists('$(TsubasaNativeDir)/NOTICE.aws-lc')">
+      <Link>NOTICE.aws-lc</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
   </ItemGroup>
 </Project>

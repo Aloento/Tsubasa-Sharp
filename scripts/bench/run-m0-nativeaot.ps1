@@ -9,11 +9,11 @@
       1. Capture environment (runner, CPU/OS, dotnet --info, vswhere/MSVC/Windows SDK probe) into environment.txt and logs/.
       2. Publish the benchmark project as framework-dependent CoreCLR Release (win-x64), then as NativeAOT Release (win-x64, PublishAot=true, SelfContained=true, IlcInstructionSet=native). CoreCLR is published first because both configurations share obj/; NativeAOT leaves native intermediates behind.
          IlcInstructionSet=native is required for the FEC SIMD paths: a baseline NativeAOT image reports Avx2/Avx512F/Gfni.V512.IsSupported as false and silently selects the scalar fallback, which is not comparable with CoreCLR on the same host. The resulting AOT executable targets the build host's CPU features and is not a portable baseline binary.
-      3. Verify libIPSec_MB.dll from the Crypto project's Content CopyToPublishDirectory lands next to both entry points and matches native/win-x64/libIPSec_MB.dll.
+      3. Verify libtsubasa_awslc.dll from the Crypto project's Content CopyToPublishDirectory lands next to both entry points and matches native/win-x64/libtsubasa_awslc.dll.
       4. Run the same fixed hotloop CLI with NativeAOT and CoreCLR, each writing raw/<runtime>-hotloop.json plus stdout/stderr logs.
       5. Validate runtimeKind/commit/workload/samples and compare the deterministic digest across runtimes; write summary.json and summary.txt.
 
-    The JSON's aead and aeadStatus fields record whether the Intel IPsec MB library loaded (with its path) or the .NET built-in AesGcm fallback was used.
+    The JSON's aead and aeadStatus fields record whether the AWS-LC library loaded (with its path) or the .NET built-in AesGcm fallback was used.
 
 .PARAMETER OutDir
     Output directory relative to the repo root (or absolute). Default: artifacts/m0-nativeaot. Contains raw/, logs/, publish/{coreclr,aot}/, environment.txt, files-*.txt, summary.json, summary.txt.
@@ -167,14 +167,14 @@ function Get-PublishedFile {
 
 function Assert-NativeLibraryCopy {
     param([Parameter(Mandatory = $true)][string]$Directory, [Parameter(Mandatory = $true)][string]$RuntimeName)
-    $dll = Join-Path $Directory 'libIPSec_MB.dll'
+    $dll = Join-Path $Directory 'libtsubasa_awslc.dll'
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) {
-        throw ("libIPSec_MB.dll was not copied to the {0} publish directory: {1}" -f $RuntimeName, $dll)
+        throw ("libtsubasa_awslc.dll was not copied to the {0} publish directory: {1}" -f $RuntimeName, $dll)
     }
     $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
-    $source = (Get-FileHash -LiteralPath (Join-Path $repoRoot 'native/win-x64/libIPSec_MB.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($hash -ne $source) { throw ("libIPSec_MB.dll in {0} publish directory differs from native/win-x64/libIPSec_MB.dll (sha256 {1} vs {2})" -f $RuntimeName, $hash, $source) }
-    Write-Step ("{0}: libIPSec_MB.dll present ({1} bytes, sha256={2})" -f $RuntimeName, (Get-Item -LiteralPath $dll).Length, $hash)
+    $source = (Get-FileHash -LiteralPath (Join-Path $repoRoot 'native/win-x64/libtsubasa_awslc.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $source) { throw ("libtsubasa_awslc.dll in {0} publish directory differs from native/win-x64/libtsubasa_awslc.dll (sha256 {1} vs {2})" -f $RuntimeName, $hash, $source) }
+    Write-Step ("{0}: libtsubasa_awslc.dll present ({1} bytes, sha256={2})" -f $RuntimeName, (Get-Item -LiteralPath $dll).Length, $hash)
 }
 
 function Write-FileListing {

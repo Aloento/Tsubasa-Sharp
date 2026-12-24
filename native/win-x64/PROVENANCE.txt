@@ -1,0 +1,18 @@
+AWS-LC shared crypto library for win-x64
+==========================================
+Project: https://github.com/aws/aws-lc
+Release: v5.19.0 (tag commit 99ba05918ab9a80159d7404f8aefc2c21fb668ed)
+Source archive: https://github.com/aws/aws-lc/archive/99ba05918ab9a80159d7404f8aefc2c21fb668ed.tar.gz
+Source archive SHA-256: c11806b5b53c781916d31e1e966ba68ee76d5c3ec30e0b11fab25702736a2929
+License: Apache-2.0 OR ISC (new AWS-LC code); BoringSSL-derived ISC; OpenSSL-derived Apache-2.0.
+         See LICENSE.aws-lc and NOTICE.aws-lc (copied verbatim from the release source tree).
+File: libtsubasa_awslc.dll (renamed from crypto/libcrypto.dll produced by the build)
+Build host: Windows x64, Git Bash, MinGW-w64 GCC 16.2.0, NASM 3.02, CMake 4.5.2, Ninja, Go 1.27.1, Perl 5.x (Git for Windows)
+Build config: cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=1 -DBUILD_TESTING=OFF
+              -DBUILD_LIBSSL=OFF -DBUILD_TOOL=OFF -DCMAKE_C_COMPILER=gcc -DCMAKE_SHARED_LINKER_FLAGS=-static-libgcc
+Build date (UTC): 2026-12-24
+Notes: linked with -static-libgcc so the DLL imports only KERNEL32, UCRT API sets and WS2_32.
+Exports used by TsubasaSharp.Crypto: EVP_aead_aes_256_gcm, EVP_AEAD_key_length, EVP_AEAD_nonce_length,
+  EVP_AEAD_CTX_new, EVP_AEAD_CTX_free, EVP_AEAD_CTX_seal_scatter, EVP_AEAD_CTX_open_gather,
+  EVP_has_aes_hardware, OpenSSL_version.
+Runtime version probe output: "AWS-LC 5.19.0"; EVP_has_aes_hardware() = 1 on the build host.

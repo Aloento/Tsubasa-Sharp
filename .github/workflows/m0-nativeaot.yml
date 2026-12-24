@@ -36,7 +36,7 @@ jobs:
           global-json-file: global.json
 
       # The helper captures runner/toolchain environment, publishes CoreCLR then
-      # NativeAOT (Release, win-x64), checks libIPSec_MB.dll beside both entry
+      # NativeAOT (Release, win-x64), checks libtsubasa_awslc.dll beside both entry
       # points, runs the same hotloop CLI on both, and writes summary.json/txt.
       - name: Publish and run NativeAOT + CoreCLR hotloop
         shell: pwsh

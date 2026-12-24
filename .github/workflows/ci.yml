@@ -45,12 +45,15 @@ jobs:
       - name: Restore
         run: dotnet restore TsubasaSharp.slnx
 
-      # Windows runs with the checked-in Intel IPsec MB DLL copied by the Crypto
-      # project. Other RIDs/CPUs (and a missing library) fall back to the .NET BCL
-      # AesGcm; FEC falls back to managed AVX2/scalar paths without GFNI. The
-      # experimental AesGcmSimd backend is tested only when its CPU features exist.
+      # Windows and Linux x64 run with the checked-in AWS-LC shared library copied
+      # by the Crypto project; other RIDs/CPUs (and a missing library) fall back to
+      # the .NET BCL AesGcm. FEC falls back to managed AVX2/scalar paths without
+      # GFNI. The experimental AesGcmSimd backend is tested only when its CPU
+      # features exist.
       - name: Build (Release)
         run: dotnet build TsubasaSharp.slnx -c Release --no-restore --nologo
 
       - name: Test (Release)
+        env:
+          TSUBASA_AEAD_REQUIRE_NATIVE: "1"
         run: dotnet test TsubasaSharp.slnx -c Release --no-build --no-restore --nologo --logger "console;verbosity=normal"
