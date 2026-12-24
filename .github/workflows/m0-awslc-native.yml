@@ -1,0 +1,213 @@
+name: AWS-LC native AEAD builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/m0-awslc-native.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: awslc-native-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AWS_LC_COMMIT: 99ba05918ab9a80159d7404f8aefc2c21fb668ed
+  AWS_LC_SHA256: c11806b5b53c781916d31e1e966ba68ee76d5c3ec30e0b11fab25702736a2929
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build nasm
+      - name: Fetch pinned AWS-LC source
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/awslc-src
+          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | sha256sum -c -
+          tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
+      - name: Build shared libcrypto
+        run: |
+          set -euo pipefail
+          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build -j4
+          mkdir -p out
+          cp -L build/libcrypto.so out/libtsubasa_awslc.so
+          file out/libtsubasa_awslc.so
+          sha256sum out/libtsubasa_awslc.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awslc-linux-x64
+          path: out/libtsubasa_awslc.so
+          if-no-files-found: error
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build nasm
+      - name: Fetch pinned AWS-LC source
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/awslc-src
+          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | sha256sum -c -
+          tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
+      - name: Build shared libcrypto
+        run: |
+          set -euo pipefail
+          uname -m
+          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build -j4
+          mkdir -p out
+          cp -L build/libcrypto.so out/libtsubasa_awslc.so
+          file out/libtsubasa_awslc.so
+          sha256sum out/libtsubasa_awslc.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awslc-linux-arm64
+          path: out/libtsubasa_awslc.so
+          if-no-files-found: error
+
+  macos-arm64:
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned AWS-LC source
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/awslc-src
+          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | shasum -a 256 -c -
+          tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
+      - name: Build shared libcrypto
+        run: |
+          set -euo pipefail
+          uname -m
+          cmake -S artifacts/awslc-src -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+          cmake --build build -j3
+          mkdir -p out
+          cp -L build/libcrypto.dylib out/libtsubasa_awslc.dylib
+          file out/libtsubasa_awslc.dylib
+          shasum -a 256 out/libtsubasa_awslc.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awslc-osx-arm64
+          path: out/libtsubasa_awslc.dylib
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { abi: arm64-v8a, rid: android-arm64 }
+          - { abi: x86_64, rid: android-x64 }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build nasm
+      - name: Fetch pinned AWS-LC source
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/awslc-src
+          curl -fsSL "https://github.com/aws/aws-lc/archive/${AWS_LC_COMMIT}.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          echo "${AWS_LC_SHA256}  artifacts/awslc-src/src.tar.gz" | sha256sum -c -
+          tar -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
+      - name: Build Android shared libcrypto
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:?NDK path unavailable}}"
+          echo "NDK=$NDK"
+          cmake -S artifacts/awslc-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=${{ matrix.abi }} -DANDROID_PLATFORM=android-31
+          cmake --build build -j4
+          mkdir -p out
+          cp -L build/libcrypto.so out/libtsubasa_awslc.so
+          file out/libtsubasa_awslc.so
+          sha256sum out/libtsubasa_awslc.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awslc-${{ matrix.rid }}
+          path: out/libtsubasa_awslc.so
+          if-no-files-found: error
+
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned AWS-LC source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force artifacts/awslc-src | Out-Null
+          curl.exe -fsSL "https://github.com/aws/aws-lc/archive/$env:AWS_LC_COMMIT.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          $hash=(Get-FileHash artifacts/awslc-src/src.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($hash -ne $env:AWS_LC_SHA256){ throw "source hash mismatch: $hash" }
+          tar.exe -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
+      - name: Build shared libcrypto
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          cmake -S artifacts/awslc-src -B build -G 'Visual Studio 17 2022' -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+          if($LASTEXITCODE -ne 0){ throw 'cmake configure failed' }
+          cmake --build build --config Release --target crypto -j 4
+          if($LASTEXITCODE -ne 0){ throw 'build failed' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          $dll=Get-ChildItem build -Recurse -Filter 'crypto.dll' | Select-Object -First 1
+          if(-not $dll){ Get-ChildItem build -Recurse -Filter '*.dll' | Select-Object -First 20 FullName; throw 'crypto.dll not found' }
+          Copy-Item -LiteralPath $dll.FullName -Destination out/libtsubasa_awslc.dll
+          Get-FileHash out/libtsubasa_awslc.dll -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awslc-win-x64
+          path: out/libtsubasa_awslc.dll
+          if-no-files-found: error
+
+  windows-arm64:
+    runs-on: windows-11-arm
+    continue-on-error: true
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned AWS-LC source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force artifacts/awslc-src | Out-Null
+          curl.exe -fsSL "https://github.com/aws/aws-lc/archive/$env:AWS_LC_COMMIT.tar.gz" -o artifacts/awslc-src/src.tar.gz
+          $hash=(Get-FileHash artifacts/awslc-src/src.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant()
+          if($hash -ne $env:AWS_LC_SHA256){ throw "source hash mismatch: $hash" }
+          tar.exe -xzf artifacts/awslc-src/src.tar.gz -C artifacts/awslc-src --strip-components=1
+      - name: Build shared libcrypto native ARM64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $arch=(Get-CimInstance Win32_Processor | Select-Object -First 1).Architecture
+          Write-Host "processor architecture=$arch"
+          cmake -S artifacts/awslc-src -B build -G 'Visual Studio 17 2022' -A ARM64 -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+          if($LASTEXITCODE -ne 0){ throw 'cmake configure failed' }
+          cmake --build build --config Release --target crypto -j 4
+          if($LASTEXITCODE -ne 0){ throw 'build failed' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          $dll=Get-ChildItem build -Recurse -Filter 'crypto.dll' | Select-Object -First 1
+          if(-not $dll){ Get-ChildItem build -Recurse -Filter '*.dll' | Select-Object -First 20 FullName; throw 'crypto.dll not found' }
+          Copy-Item -LiteralPath $dll.FullName -Destination out/libtsubasa_awslc.dll
+          Get-FileHash out/libtsubasa_awslc.dll -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: awslc-win-arm64
+          path: out/libtsubasa_awslc.dll
+          if-no-files-found: error
