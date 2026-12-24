@@ -172,21 +172,24 @@ def traffic(sock,payload,rate,duration,window,record=True,warm=False):
     interval=1.0/rate; buf=bytearray(payload); fill=bytes((i*37+11)&255 for i in range(max(0,payload-8))); buf[8:]=fill[:payload-8]
     outstanding={}; sent=0; recv=0; recv_bytes=0; duplicates=0; invalid=0; rtts=[]; seq0=random.randrange(1,1<<32); seq=seq0; skipped=0
     t0=time.monotonic(); end=t0+duration; next_send=t0
+    # Integer packet budget eliminates floating accumulation drift (3000 vs 3001).
+    # Both implementations must be offered exactly the same number of requests.
+    target_packets=int(round(duration*rate))
     sock.setblocking(False)
     while True:
         now=time.monotonic()
         # Every slot whose scheduled time lies inside the offered-load window must be
         # emitted even if draining replies made the scheduler cross `end`. Otherwise the
         # measurement generator silently offers less load to whichever CLI replies faster.
-        if now>=end and next_send>=end and not outstanding: break
-        if now>=end and now>end+4.0: break
-        while len(outstanding)<window and next_send<end:
+        if sent>=target_packets and not outstanding: break
+        if now>end+4.0: break
+        while len(outstanding)<window and sent<target_packets:
             if now<next_send: break
             seq+=1; struct.pack_into('!Q',buf,0,seq)
             try: sock.send(buf); outstanding[seq]=time.monotonic_ns(); sent+=1
             except BlockingIOError: break
             next_send+=interval
-        if now>=end and outstanding:
+        if sent>=target_packets and outstanding:
             timeout=min(.05,max(0,end+4.0-now))
         else: timeout=max(0,min(next_send,end+.1)-now)
         import select
@@ -206,7 +209,9 @@ def traffic(sock,payload,rate,duration,window,record=True,warm=False):
     elapsed=time.monotonic()-t0; sock.setblocking(True)
     # Throughput is bytes delivered per fixed active measurement window. Waiting up to 4s for
     # stragglers after the offered-load window must not inflate elapsed and penalize goodput.
-    active=min(elapsed,duration)
+    # The offered-load window length is fixed; using a slightly variable elapsed
+    # time made identical 3000/3000 lossless runs differ by 0.02% from float timing.
+    active=float(duration)
     return {'sent':sent,'received':recv,'received_bytes':recv_bytes,'unreceived_at_end':len(outstanding),'duplicates':duplicates,'invalid':invalid,'rtt_ms':rtt_summary(rtts) if record else {'n':len(rtts)},'actual_send_pps':round(sent/max(active,1e-9),2),'actual_receive_pps':round(recv/max(active,1e-9),2),'goodput_mbps':round(recv_bytes*8/max(active,1e-9)/1e6,4),'loss_pct':round((sent-recv)*100.0/max(sent,1),4),'elapsed_s':round(elapsed,4),'active_s':round(active,4),'target_pps':rate,'window':window,'payload':payload}
 def cmd_bench(a):
     ncpu_=ncpu()
