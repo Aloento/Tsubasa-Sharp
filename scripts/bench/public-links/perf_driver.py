@@ -20,12 +20,34 @@ def ensure_secret(hosts):
         r=ssh(h,"umask 077; cat > /tmp/tsubasa-perf/secret",input_data=pw.encode()); check(r,'set secret '+h)
     return pw
 def start_serve(label,impl,config,port,echo):
-    rs="( exec python3 /tmp/tsubasa-perf/perf_agent.py serve --impl %s --config %s --port %d --echo-port %d ) >> /tmp/tsubasa-perf/logs/serve-%s-%s.log 2>&1 < /dev/null & echo $!"%(impl,config,port,echo,impl,config)
-    r=ssh(label,rs,timeout=30); check(r,'start serve '+label+' '+impl)
-    pid=int(r.stdout.decode().strip().splitlines()[-1]); time.sleep(.6)
-    c=ssh(label,'kill -0 %d'%pid,timeout=30)
-    if c.returncode!=0: raise RuntimeError('serve died on %s %s; log: %s'%(label,impl,tail_log(label,'serve-%s-%s.log'%(impl,config))))
-    return pid
+    rs="( exec python3 /tmp/tsubasa-perf/perf_agent.py serve --impl %s --config %s --port %d --echo-port %d ) > /tmp/tsubasa-perf/logs/serve-%s-%s.log 2>&1 < /dev/null & echo $!"%(impl,config,port,echo,impl,config)
+    last=''
+    # Mesh SSH can occasionally timeout even though the remote shell accepted the
+    # command. Retry the complete launch after clearing a possibly orphaned agent;
+    # never publish a row until the selected server is confirmed alive.
+    for launch in range(3):
+        try:
+            r=ssh(label,rs,timeout=30)
+            if r.returncode==0:
+                pid=int(r.stdout.decode().strip().splitlines()[-1]); time.sleep(.6)
+                for _ in range(6):
+                    try:
+                        c=ssh(label,'kill -0 %d'%pid,timeout=30)
+                        if c.returncode==0: return pid
+                        last='rc=%s %s'%(c.returncode,c.stderr.decode(errors='replace')[-200:])
+                    except Exception as ex:
+                        last=type(ex).__name__+': '+str(ex)
+                    time.sleep(.7)
+            else:
+                last='start rc=%s %s'%(r.returncode,r.stderr.decode(errors='replace')[-200:])
+        except Exception as ex:
+            last=type(ex).__name__+': '+str(ex)
+        try:
+            ssh(label,"pkill -f '^python3 /tmp/tsubasa-perf/perf_agent.py serve' 2>/dev/null || true",timeout=15)
+        except Exception:
+            pass
+        time.sleep(1.0)
+    raise RuntimeError('serve died on %s %s (%s); log: %s'%(label,impl,last,tail_log(label,'serve-%s-%s.log'%(impl,config))))
 def tail_log(label,name):
     r=ssh(label,'tail -c 1800 /tmp/tsubasa-perf/logs/'+name,timeout=20); return r.stdout.decode(errors='replace')
 def stop_serve(label,pid):
@@ -119,6 +141,16 @@ def main():
     sel=LINKS if a.links=='all' else [x for x in LINKS if x[0] in a.links.split(',')]
     os.makedirs(a.out,exist_ok=True); log=os.path.join(a.out,'runs.jsonl')
     hosts=sorted(set([x[1] for x in sel]+[x[2] for x in sel]));
+    # The benchmark directory is owned exclusively by this driver. Remove any orphaned
+    # agent from an interrupted previous run so port 21100 is free and never attributed
+    # to the next implementation being measured.
+    for h in hosts:
+        try:
+            r=ssh(h,"pkill -f '^python3 /tmp/tsubasa-perf/perf_agent.py (serve|echo)' 2>/dev/null || true",timeout=15)
+            print('preflight orphan cleanup',h,'rc',r.returncode,flush=True)
+        except Exception as ex:
+            print('preflight cleanup warning',h,type(ex).__name__,flush=True)
+        time.sleep(.25)
     if not a.no_secret: ensure_secret(hosts)
     if a.mode=='pilot':
         stages=[{'kind':'ping','payload':64,'count':25,'warm':3},{'kind':'bulk','payload':1100,'rate':500,'duration':4,'warmup':1,'window':2048}]
