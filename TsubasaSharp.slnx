@@ -24,4 +24,6 @@
   <Project Path="tests/TsubasaSharp.Carrier.Tests/TsubasaSharp.Carrier.Tests.csproj" />
   <Project Path="src/TsubasaSharp.FakeTcp/TsubasaSharp.FakeTcp.csproj" />
   <Project Path="tests/TsubasaSharp.FakeTcp.Tests/TsubasaSharp.FakeTcp.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
+  <Project Path="tests/TsubasaSharp.Client.Core.Tests/TsubasaSharp.Client.Core.Tests.csproj" />
 </Solution>

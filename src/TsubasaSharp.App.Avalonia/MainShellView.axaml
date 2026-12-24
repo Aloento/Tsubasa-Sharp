@@ -124,6 +124,13 @@
                     </StackPanel>
                     <StackPanel x:Name="SettingsPanel" IsVisible="False" Spacing="16">
                         <Border Classes="card">
+                            <StackPanel Spacing="8">
+                                <TextBlock Classes="eyebrow" Text="客户端配置 · M6 本地档案" />
+                                <TextBlock x:Name="ClientProfileTitle" Classes="section" Text="正在读取本地配置…" />
+                                <TextBlock x:Name="ClientProfileSummary" Classes="body" Text="尚未读取。" />
+                            </StackPanel>
+                        </Border>
+                        <Border Classes="card">
                             <StackPanel Spacing="12">
                                 <TextBlock Classes="eyebrow" Text="外观" />
                                 <TextBlock Classes="section" Text="主题" />

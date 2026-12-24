@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Button = Avalonia.Controls.Button;
 using Application = Avalonia.Application;
 using Avalonia.Styling;
+using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.App.Avalonia;
 
@@ -37,6 +38,7 @@ public partial class MainShellView : UserControl
             "shell-theme.txt");
 
         ApplyTheme(LoadThemePreference(), persist: false);
+        LoadClientProfile();
         ShowPage(0);
         SizeChanged += (_, _) => ApplyResponsiveLayout(Bounds.Width < 820);
         Loaded += (_, _) => ApplyResponsiveLayout(Bounds.Width < 820);
@@ -46,6 +48,34 @@ public partial class MainShellView : UserControl
     {
         if (sender is Button { Tag: not null } button && int.TryParse(button.Tag.ToString(), out var index))
             ShowPage(index);
+    }
+
+    private void LoadClientProfile()
+    {
+        var store = new ProfileStore(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "TsubasaSharp",
+            "client-profile.json"));
+        ClientProfile profile;
+        try
+        {
+            profile = store.Load();
+        }
+        catch (ProfileStoreException ex) when (ex.Error == ProfileStoreError.NotFound)
+        {
+            profile = ClientProfile.DefaultChinaLossy;
+            try { store.Save(profile); }
+            catch (ProfileStoreException) { /* read-only profile: still show candidate in memory */ }
+        }
+        catch (ProfileStoreException ex)
+        {
+            ClientProfileTitle.Text = "配置不可用 · " + ex.Error;
+            ClientProfileSummary.Text = "不会静默覆盖已有文件；请修复或移走本地配置后重试。引擎未启动。";
+            return;
+        }
+
+        ClientProfileTitle.Text = profile.Name + " · " + profile.ServerHost + ":" + profile.ServerPort;
+        ClientProfileSummary.Text = $"FEC gen={profile.FecGeneration} repairs={profile.FecRepairs}; HARQ={profile.Harq}; reorder={profile.Reorder}; obfs={profile.ObfsPrefix}. 口令仅从环境变量 {profile.PasswordEnvironmentVariable} 引用；此页不连接，也不表示已连接。默认 china-lossy-v1 是对照候选，非全部链路最优证明。";
     }
 
     private void OnOpenPlanClick(object? sender, RoutedEventArgs e) => PlanHint.IsVisible = !PlanHint.IsVisible;
