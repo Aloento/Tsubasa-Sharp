@@ -19,6 +19,28 @@ public sealed unsafe class AesGcmAwsLcTests
     }
 
     [Fact]
+    public void ExpectedBackend_FromEnvironment_MatchesRuntimeSelection()
+    {
+        string? expected = Environment.GetEnvironmentVariable("TSUBASA_AEAD_EXPECT_BACKEND");
+        if (string.IsNullOrEmpty(expected)) return;
+        if (expected == "awslc")
+        {
+            Assert.True(AesGcmAwsLc.Available, AesGcmAwsLc.Diagnostic);
+            Assert.StartsWith("AWS-LC EVP AEAD ", Aes256GcmKey.ActiveBackend);
+            using var key = new Aes256GcmKey(new byte[32]);
+            Assert.Equal(AesGcmAwsLc.BackendName, key.BackendName);
+        }
+        else if (expected == "bcl")
+        {
+            Assert.False(AesGcmAwsLc.Available, AesGcmAwsLc.Diagnostic);
+            Assert.Equal(Aes256GcmKey.BuiltInBackendName, Aes256GcmKey.ActiveBackend);
+            using var key = new Aes256GcmKey(new byte[32]);
+            Assert.Equal(Aes256GcmKey.BuiltInBackendName, key.BackendName);
+        }
+        else throw new InvalidOperationException("TSUBASA_AEAD_EXPECT_BACKEND must be awslc or bcl");
+    }
+
+    [Fact]
     public void BackendStatus_IsConsistentWithSelection()
     {
         Assert.False(string.IsNullOrWhiteSpace(Aes256GcmKey.NativeBackendStatus));
