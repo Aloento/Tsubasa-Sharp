@@ -40,3 +40,10 @@
 - `dotnet build TsubasaSharp.slnx -c Release --nologo`：0 警告 / 0 错误。
 - `dotnet test TsubasaSharp.slnx -c Release --no-build --no-restore`：**757 passed, 0 failed, 0 skipped**（原 638 + Client.Core 119）。各项目：Crypto 51、Protocol 132、Socks5 44、Streams 26、Obfs 24、Config 94、Look 117、UpstreamStreams 22、Carrier 45、FakeTcp 83、Client.Core 119。
 - 源码/工作流提交 `8e08eed` 的 CI/desktop/Android 成功记录见上；本证据文档提交为 docs-only，按设计不触发动作。
+
+
+## 5. M6 集成后的真实 CI 复验
+
+- `967340d` 集成 Client.Core 与 Settings：Desktop `51684414874` success；CI `51684414925` failure（Windows 检出 CRLF 导致两个 ProfileStore 测试的字符串替换未触发异常）；Android `51684414831` failure（Android publish 无法消费普通 net11.0 项目引用，项目资产仅恢复 net11.0 而非 Android 目标）。均为真实发现，未以本地通过掩盖。
+- `0bbf0b6`：仅 Android 条件分支把同一组 Client.Core 源码 `Compile Include` 编译进 App，桌面仍通过 ProjectReference。Desktop `51684674111` success；Android `51684674061` success（APK 构建 1m56s + API 36.1 x86_64 KVM emulator smoke 2m18s，均通过）；该提交 CI `51684674147` 被更新提交取代为 cancelled，不记成功。
+- `3b77fca`：测试夹具 `ValidDocument` 统一替换 CRLF→LF，消除 Windows/Linux 检出差异。最新 CI `51684841890` **success**（Windows + Ubuntu 全部 **757** 项测试）。工作树在文档提交前仅 harness 的未跟踪 `PROJECT-CARDS.md`（永不提交）。
