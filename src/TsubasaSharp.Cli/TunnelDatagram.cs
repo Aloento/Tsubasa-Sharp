@@ -28,6 +28,8 @@ internal sealed class TunnelDatagramSender
     private readonly object _gate = new();
     private uint _sequence;
     private ushort _nextMessageId;
+    private SizeWindow _shapeWindow;
+    private int _shapeMaxWire = MaxWireDatagram;
 
     public TunnelDatagramSender(
         Session session,
@@ -74,7 +76,50 @@ internal sealed class TunnelDatagramSender
 
     public bool FecEnabled => _fec != null;
     public bool HarqEnabled => _harq;
+    public bool ShapeEnabled
+    {
+        get { lock (_gate) return _shapeWindow.IsActive; }
+    }
+    public SizeWindow ActiveShapeWindow
+    {
+        get { lock (_gate) return _shapeWindow; }
+    }
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromMilliseconds(20);
+
+    /// <summary>
+    /// Applies a peer's SIZES declaration to our egress. Only the basic unframed
+    /// path (no FEC/HARQ/obfs) is shaped here; an empty window clears shaping.
+    /// </summary>
+    public void ApplyShape(SizeWindow window, int maxWire)
+    {
+        lock (_gate)
+        {
+            if (!window.IsActive)
+            {
+                _shapeWindow = default;
+                _shapeMaxWire = MaxWireDatagram;
+                return;
+            }
+            int effectiveMax = Math.Min(Math.Max(maxWire, 0), MaxWireDatagram);
+            var candidate = new SizingParams(
+                ProtocolConstants.DataOverhead,
+                TunnelFrameCodec.DataHeaderSize,
+                TunnelFrameCodec.FragHeaderSize,
+                effectiveMax, window, SizePolicy.Auto);
+            candidate.Validate();
+            _shapeWindow = window;
+            _shapeMaxWire = effectiveMax;
+        }
+    }
+
+    /// <summary>Seals a raw control plaintext (PROBEREQ/PROBE/SIZES) without a DATA wrapper.</summary>
+    public void SendRawControl(byte[] plaintext)
+    {
+        ArgumentNullException.ThrowIfNull(plaintext);
+        byte[] wire;
+        lock (_gate) wire = _session.Send(plaintext);
+        _sendWire(wire);
+    }
 
     public void Send(ReadOnlySpan<byte> datagram)
     {
@@ -114,6 +159,13 @@ internal sealed class TunnelDatagramSender
     {
         Span<byte> plaintext = stackalloc byte[MaxWireDatagram];
         Span<byte> wire = stackalloc byte[MaxWireDatagram];
+        SizeWindow window = _shapeWindow;
+        int maxWire = _shapeMaxWire;
+        if (window.IsActive)
+        {
+            SendShapedDirect(datagram, sink, plaintext, wire, window, maxWire);
+            return;
+        }
         uint seq = _sequence++;
         if (datagram.Length <= MaxDataPayload)
         {
@@ -130,6 +182,56 @@ internal sealed class TunnelDatagramSender
             int length = Math.Min(MaxFragmentPayload, datagram.Length - offset);
             int plainLength = TunnelFrameCodec.BuildFragInto(plaintext, messageId, seq, (ushort)offset, total, datagram.Slice(offset, length));
             int wireLength = _session.SealInto(plaintext[..plainLength], wire);
+            sink(wire[..wireLength]);
+        }
+    }
+
+    /// <summary>
+    /// Auto sizing (pad out of the forbidden window when it fits, otherwise split
+    /// FRAG chunks below it) without allocating per datagram. This mirrors
+    /// PacketSizing.Params.Plan for the basic unframed path.
+    /// </summary>
+    private void SendShapedDirect(ReadOnlySpan<byte> datagram, TunnelWireSink sink, Span<byte> plaintext, Span<byte> wire, SizeWindow window, int maxWire)
+    {
+        if (datagram.Length > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65535 bytes");
+        int dataWire = ProtocolConstants.DataOverhead + TunnelFrameCodec.DataHeaderSize + datagram.Length;
+        bool canPadUp = window.IsActive && window.Hi + 1 <= maxWire;
+        if (dataWire <= maxWire && !window.Contains(dataWire))
+        {
+            uint seq = _sequence++;
+            int plainLength = TunnelFrameCodec.BuildDataInto(plaintext, datagram, seq);
+            int wireLength = _session.SealInto(plaintext[..plainLength], wire);
+            sink(wire[..wireLength]);
+            return;
+        }
+        if (dataWire <= maxWire && window.Contains(dataWire) && canPadUp)
+        {
+            uint seq = _sequence++;
+            int plainLength = TunnelFrameCodec.BuildDataInto(plaintext, datagram, seq);
+            int paddedPlain = Math.Max(window.Hi + 1 - ProtocolConstants.DataOverhead, plainLength);
+            plaintext[plainLength..paddedPlain].Clear();
+            int wireLength = _session.SealInto(plaintext[..paddedPlain], wire);
+            sink(wire[..wireLength]);
+            return;
+        }
+        int target = window.IsActive && window.Hi < maxWire ? maxWire : window.IsActive ? window.Lo - 1 : maxWire;
+        int perChunk = target - ProtocolConstants.DataOverhead - TunnelFrameCodec.FragHeaderSize;
+        if (perChunk <= 0) throw new InvalidOperationException($"no legal shaped chunk for window={window} maxWire={maxWire}");
+        uint fragmentSeq = _sequence++;
+        ushort messageId = _nextMessageId++;
+        ushort total = (ushort)datagram.Length;
+        for (int offset = 0; offset < datagram.Length; offset += perChunk)
+        {
+            int length = Math.Min(perChunk, datagram.Length - offset);
+            int plainLength = TunnelFrameCodec.BuildFragInto(plaintext, messageId, fragmentSeq, (ushort)offset, total, datagram.Slice(offset, length));
+            int chunkWire = ProtocolConstants.DataOverhead + plainLength;
+            int sealPlain = plainLength;
+            if (window.Contains(chunkWire) && canPadUp)
+            {
+                sealPlain = Math.Max(window.Hi + 1 - ProtocolConstants.DataOverhead, plainLength);
+                plaintext[plainLength..sealPlain].Clear();
+            }
+            int wireLength = _session.SealInto(plaintext[..sealPlain], wire);
             sink(wire[..wireLength]);
         }
     }
@@ -258,6 +360,10 @@ internal sealed class TunnelDatagramReceiver
     public long RecoveredSymbols => _fec.RecoveredSymbols;
     public int OpenGenerations => _fec.OpenGenerations;
     public bool HarqEnabled => _fec.HarqEnabled;
+    /// <summary>Optional callbacks for packet-size calibration frames and SIZES fields.</summary>
+    public Action<uint, SizeProbeSpec[]>? ProbeRequestReceived { get; set; }
+    public Action<uint, ushort>? ProbeReceived { get; set; }
+    public Action<SizeShapeField>? ShapeReceived { get; set; }
     public bool ReorderEnabled => _reorder != null;
     public int ReorderPending
     {
@@ -299,7 +405,7 @@ internal sealed class TunnelDatagramReceiver
         SessionOpenStatus status = session.OpenInto(wire, plaintext, out int plaintextLength, out _);
         if (status != SessionOpenStatus.Ok) return 0;
         ReadOnlySpan<byte> opened = plaintext[..plaintextLength];
-        if (!ReorderEnabled && TunnelFrameCodec.TryParseDataView(opened, out _, out ReadOnlySpan<byte> payload))
+        if (!ReorderEnabled && (opened[0] & TunnelFrameCodec.FlagFields) == 0 && TunnelFrameCodec.TryParseDataView(opened, out _, out ReadOnlySpan<byte> payload))
         {
             sink(payload);
             return 1;
@@ -316,7 +422,37 @@ internal sealed class TunnelDatagramReceiver
     private IReadOnlyList<byte[]> RouteOpenedPlaintextLocked(byte[] plaintext)
     {
         ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(plaintext);
-        if (!parsed.Success || parsed.Frame is not { } frame) return Array.Empty<byte[]>();
+        if (!parsed.Success || parsed.Split is not { } split || parsed.Frame is not { } frame) return Array.Empty<byte[]>();
+
+        // SIZES declarations can ride on any frame (including an otherwise empty
+        // fields-only frame); process them before the frame-specific routing.
+        ReadOnlySpan<byte> fields = split.FieldsBytes;
+        while (fields.Length >= 2)
+        {
+            byte tag = fields[0];
+            int fieldLength = fields[1];
+            if (fields.Length < 2 + fieldLength) break;
+            if (tag == SizeProbeCodec.ShapeFieldTag && fieldLength == 8
+                && SizeProbeCodec.TryDecodeShapeField(fields[..(2 + fieldLength)], out SizeShapeField? shape, out _)
+                && shape is { } decoded)
+            {
+                ShapeReceived?.Invoke(decoded);
+            }
+            fields = fields[(2 + fieldLength)..];
+        }
+
+        if (frame.Type == (byte)TunnelFrameType.ProbeRequest)
+        {
+            if (SizeProbeCodec.TryParseProbeRequest(split.FrameBytes, out SizeProbeRequest? request) && request != null)
+                ProbeRequestReceived?.Invoke(request.Generation, request.Specs);
+            return Array.Empty<byte[]>();
+        }
+        if (frame.Type == (byte)TunnelFrameType.Probe)
+        {
+            if (SizeProbeCodec.TryParseProbe(split.FrameBytes, out SizeProbeFrame? probe) && probe is { } p)
+                ProbeReceived?.Invoke(p.Generation, p.Size);
+            return Array.Empty<byte[]>();
+        }
 
         if (frame.Type == (byte)TunnelFrameType.Nack)
         {

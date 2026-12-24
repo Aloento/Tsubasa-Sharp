@@ -8,7 +8,7 @@ namespace TsubasaSharp.Cli;
 
 internal static class ServerRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool autoSize = false)
     {
         using var wire = UdpSupport.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -89,7 +89,8 @@ internal static class ServerRuntime
                                 fecGeneration,
                                 harq,
                                 reorder,
-                                obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null);
+                                obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null,
+                                autoSize);
                         }
                         catch (Exception ex)
                         {

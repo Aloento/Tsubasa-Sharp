@@ -10,7 +10,7 @@ namespace TsubasaSharp.Cli;
 
 internal static class ClientRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool autoSize = false)
     {
         using var app = UdpAppSocket.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -51,7 +51,7 @@ internal static class ClientRuntime
                 if (!peers.TryGetValue(key, out var peer) || peer.Completion.IsCompleted)
                 {
                     if (peer != null) peers.Remove(key);
-                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder);
+                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, autoSize);
                     peers[key] = peer;
                     peer.Start(link.Token);
                     tasks.Add(peer.Completion);
@@ -141,9 +141,10 @@ internal sealed class TunnelPeer
     private readonly TimeSpan _reorderTick;
     private readonly TunnelMessageSink _deliverToApp;
     private readonly bool _fastReceive;
+    private readonly bool _autoSize;
     private TunnelDatagramSender? _directSender;
 
-    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null)
+    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool autoSize = false)
     {
         _serverEndpoint = serverEndpoint;
         _appPeer = appPeer;
@@ -162,6 +163,7 @@ internal sealed class TunnelPeer
         _outbound = new TunnelOutboundQueue(512);
         _deliverToApp = DeliverToApp;
         _fastReceive = obfs is null && !harq && reorder is null && fecRepairs == 0;
+        _autoSize = autoSize;
     }
 
     private void DeliverToApp(ReadOnlySpan<byte> payload) => _appSocket.SendTo(payload, _appPeer);
@@ -218,16 +220,19 @@ internal sealed class TunnelPeer
             Task receiver = ReceiveLoopAsync(session, datagramSender, pair.Token);
             Task nacks = NackLoopAsync(datagramSender, pair.Token);
             Task releases = ReleaseLoopAsync(pair.Token);
+            PathSizeCalibrator? calibrator = _autoSize && _fastReceive ? new PathSizeCalibrator(datagramSender, "client") : null;
+            if (calibrator != null) calibrator.Attach(_receiver);
+            Task calibration = calibrator == null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : calibrator.RunAsync(pair.Token);
             try
             {
-                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases).ConfigureAwait(false);
+                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases, calibration).ConfigureAwait(false);
                 await first.ConfigureAwait(false);
             }
             finally
             {
                 Volatile.Write(ref _directSender, null);
                 pair.Cancel();
-                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases).ConfigureAwait(false); }
+                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases, calibration).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
                 catch { /* the first completed task carried the real error */ }
             }
