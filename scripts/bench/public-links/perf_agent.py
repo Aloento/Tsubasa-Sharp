@@ -175,9 +175,12 @@ def traffic(sock,payload,rate,duration,window,record=True,warm=False):
     sock.setblocking(False)
     while True:
         now=time.monotonic()
-        if now>=end and not outstanding: break
+        # Every slot whose scheduled time lies inside the offered-load window must be
+        # emitted even if draining replies made the scheduler cross `end`. Otherwise the
+        # measurement generator silently offers less load to whichever CLI replies faster.
+        if now>=end and next_send>=end and not outstanding: break
         if now>=end and now>end+4.0: break
-        while now<end and len(outstanding)<window:
+        while len(outstanding)<window and next_send<end:
             if now<next_send: break
             seq+=1; struct.pack_into('!Q',buf,0,seq)
             try: sock.send(buf); outstanding[seq]=time.monotonic_ns(); sent+=1
