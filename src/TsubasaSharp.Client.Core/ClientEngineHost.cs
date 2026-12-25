@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace TsubasaSharp.Client.Core;
 
 /// <summary>Describes one engine launch without invoking a shell.</summary>
@@ -9,7 +11,28 @@ public sealed record ClientEngineStartInfo(
     string FileName,
     IReadOnlyList<string> Arguments,
     string ProfilePath,
-    string PasswordEnvironmentVariable);
+    string PasswordEnvironmentVariable)
+{
+    /// <summary>
+    /// Optional password supplied by the controller for this launch only. When non-null,
+    /// <see cref="ProcessClientEngineHost"/> sets the environment variable named by
+    /// <see cref="PasswordEnvironmentVariable"/> in the child process before it starts. The value
+    /// is never written to the profile envelope and is never printed by <see cref="ToString"/>.
+    /// </summary>
+    public string? PasswordValue { get; init; }
+
+    // Replaces the compiler-generated member so record printing can never reveal PasswordValue.
+    // The remaining launch metadata keeps its generated-style formatting.
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("FileName = ").Append(FileName);
+        builder.Append(", Arguments = ").Append(Arguments);
+        builder.Append(", ProfilePath = ").Append(ProfilePath);
+        builder.Append(", PasswordEnvironmentVariable = ").Append(PasswordEnvironmentVariable);
+        builder.Append(", PasswordValue = ").Append(PasswordValue is null ? "<null>" : "[REDACTED]");
+        return true;
+    }
+}
 
 /// <summary>Starts client engine processes. Inject a fake implementation for deterministic tests.</summary>
 public interface IClientEngineHost

@@ -5,6 +5,7 @@ namespace TsubasaSharp.Client.Core.Tests;
 internal static class ClientSessionTestKit
 {
     internal static readonly TimeSpan DefaultReadyTimeout = TimeSpan.FromSeconds(5);
+    internal const string DefaultProviderPassword = "unit-test-provider-password";
 
     internal static ClientProfile MakeProfile(string name = "unit-profile") => ClientProfile.Basic with
     {
@@ -20,7 +21,37 @@ internal static class ClientSessionTestKit
         string cliPath,
         TimeSpan? readyTimeout = null,
         int logCapacity = ClientSessionOptions.DefaultLogCapacity,
-        int maxLogLength = ClientSessionOptions.DefaultMaxLogMessageLength) => new()
+        int maxLogLength = ClientSessionOptions.DefaultMaxLogMessageLength,
+        Func<ClientProfile, string?>? passwordProvider = null) => CreateOptions(
+            host,
+            temp,
+            cliPath,
+            readyTimeout,
+            logCapacity,
+            maxLogLength,
+            passwordProvider ?? (static _ => DefaultProviderPassword));
+
+    internal static ClientSessionOptions MakeOptionsWithEnvironmentPassword(
+        FakeEngineHost host,
+        TempTestDirectory temp,
+        string cliPath,
+        TimeSpan? readyTimeout = null) => CreateOptions(
+            host,
+            temp,
+            cliPath,
+            readyTimeout,
+            ClientSessionOptions.DefaultLogCapacity,
+            ClientSessionOptions.DefaultMaxLogMessageLength,
+            null);
+
+    private static ClientSessionOptions CreateOptions(
+        FakeEngineHost host,
+        TempTestDirectory temp,
+        string cliPath,
+        TimeSpan? readyTimeout,
+        int logCapacity,
+        int maxLogLength,
+        Func<ClientProfile, string?>? passwordProvider) => new()
         {
             EngineHost = host,
             CliPath = cliPath,
@@ -29,6 +60,7 @@ internal static class ClientSessionTestKit
             StopTimeout = TimeSpan.FromMilliseconds(600),
             LogCapacity = logCapacity,
             MaxLogMessageLength = maxLogLength,
+            PasswordProvider = passwordProvider,
         };
 
     internal static string SessionsRoot(TempTestDirectory temp) => Path.Combine(temp.Root, "session temp folder");

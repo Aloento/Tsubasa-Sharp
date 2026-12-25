@@ -24,6 +24,14 @@ namespace TsubasaSharp.Client.Core;
 /// that joined another caller's pending start only cancels that caller's wait.
 /// </description></item>
 /// <item><description>
+/// Each real launch resolves a password before spawning: <see cref="ClientSessionOptions.PasswordProvider"/>
+/// when configured, otherwise the profile's environment variable. A missing value or provider
+/// exception publishes <see cref="ClientConnectionState.Error"/> without throwing or starting a
+/// process. The value is handed to the engine only through
+/// <see cref="ClientEngineStartInfo.PasswordValue"/> and is never logged, persisted, or included
+/// in the snapshot; engine text is additionally redacted against the literal value.
+/// </description></item>
+/// <item><description>
 /// <see cref="StopAsync"/> is idempotent from every state. It immediately publishes
 /// <see cref="ClientConnectionState.Disconnected"/>, clears the proxy endpoint, counters, profile,
 /// and error, and waits for the engine process tree to stop. Cancelling only cancels the wait;
@@ -378,6 +386,10 @@ public sealed class ClientSessionController : IAsyncDisposable
             await AbortOwnedStartupAsync(session).ConfigureAwait(false);
             throw new OperationCanceledException("Starting the client session was canceled.", ct);
         }
+        catch (SessionPasswordException ex)
+        {
+            FailSession(session, ex.Message);
+        }
         catch (Exception ex)
         {
             FailSession(session, "Could not start the engine: " + ex.Message);
@@ -464,19 +476,26 @@ public sealed class ClientSessionController : IAsyncDisposable
             session.LaunchCts.Token.ThrowIfCancellationRequested();
 
             CreateTempProfile(session);
-
             ClientCliExecutable executable = ClientCliLocator.Locate(new ClientCliSearchContext
             {
                 ExplicitCliPath = _options.CliPath,
                 EnvironmentCliPath = Environment.GetEnvironmentVariable(ClientCliLocator.EnvironmentVariable),
                 BaseDirectory = AppContext.BaseDirectory,
             });
+            string password = ResolvePassword(session, ct);
+
+            ct.ThrowIfCancellationRequested();
+            session.LaunchCts.Token.ThrowIfCancellationRequested();
+
             IReadOnlyList<string> arguments = executable.BuildEngineArguments(session.ProfilePath!);
             var startInfo = new ClientEngineStartInfo(
                 executable.FileName,
                 arguments,
                 session.ProfilePath!,
-                session.Profile.PasswordEnvironmentVariable);
+                session.Profile.PasswordEnvironmentVariable)
+            {
+                PasswordValue = password,
+            };
 
             ct.ThrowIfCancellationRequested();
             session.LaunchCts.Token.ThrowIfCancellationRequested();
@@ -501,6 +520,42 @@ public sealed class ClientSessionController : IAsyncDisposable
         {
             session.LaunchSettled.TrySetResult(process);
         }
+    }
+
+    private string ResolvePassword(EngineSession session, CancellationToken ct)
+    {
+        string? password;
+        if (_options.PasswordProvider is { } provider)
+        {
+            try
+            {
+                password = provider(session.Profile);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Provider exception text may contain user input; never copy it into the snapshot.
+                throw new SessionPasswordException($"The password provider failed for profile '{session.Profile.Name}'.");
+            }
+        }
+        else
+        {
+            password = Environment.GetEnvironmentVariable(session.Profile.PasswordEnvironmentVariable);
+        }
+
+        if (string.IsNullOrEmpty(password))
+        {
+            throw new SessionPasswordException(
+                $"No password is available for profile '{session.Profile.Name}'. Provide a password for the profile or set the {session.Profile.PasswordEnvironmentVariable} environment variable.");
+        }
+
+        // Held in memory only so log/error redaction can remove literal occurrences. It is never
+        // copied to the snapshot, log text, or profile envelope, and is cleared after cleanup.
+        session.PasswordValue = password;
+        return password;
     }
 
     private void StartRuntimeLoops(EngineSession session, IClientEngineProcess process)
@@ -837,7 +892,8 @@ public sealed class ClientSessionController : IAsyncDisposable
             string safe = ClientSessionTextRedactor.Redact(
                 selected,
                 session.Profile.PasswordEnvironmentVariable,
-                int.MaxValue);
+                int.MaxValue,
+                session.PasswordValue);
             ClientTransitionResult failed = _control.Fail(safe);
             if (!failed.Succeeded)
             {
@@ -1004,6 +1060,7 @@ public sealed class ClientSessionController : IAsyncDisposable
         }
         finally
         {
+            session.PasswordValue = null;
             lock (_gate)
             {
                 if (ReferenceEquals(_pendingCleanup, session.CleanupCompletion?.Task))
@@ -1023,7 +1080,8 @@ public sealed class ClientSessionController : IAsyncDisposable
         string text = ClientSessionTextRedactor.Redact(
             message,
             session.Profile.PasswordEnvironmentVariable,
-            _options.MaxLogMessageLength);
+            _options.MaxLogMessageLength,
+            session.PasswordValue);
         if (text.Length == 0)
         {
             return;
@@ -1047,7 +1105,8 @@ public sealed class ClientSessionController : IAsyncDisposable
         string text = ClientSessionTextRedactor.Redact(
             message,
             session.Profile.PasswordEnvironmentVariable,
-            _options.MaxLogMessageLength);
+            _options.MaxLogMessageLength,
+            session.PasswordValue);
         if (text.Length == 0)
         {
             return;
@@ -1248,9 +1307,18 @@ public sealed class ClientSessionController : IAsyncDisposable
         return ClientSessionLogLevel.Info;
     }
 
+    private sealed class SessionPasswordException : Exception
+    {
+        internal SessionPasswordException(string message)
+            : base(message)
+        {
+        }
+    }
+
     private sealed class EngineSession
     {
         private int _canceled;
+        private string? _passwordValue;
 
         internal EngineSession(ClientProfile profile, CancellationToken ownerToken)
         {
@@ -1280,6 +1348,12 @@ public sealed class ClientSessionController : IAsyncDisposable
         internal string? ProfilePath { get; set; }
 
         internal Task? Loops { get; set; }
+
+        internal string? PasswordValue
+        {
+            get => Volatile.Read(ref _passwordValue);
+            set => Volatile.Write(ref _passwordValue, value);
+        }
 
         internal void Cancel()
         {

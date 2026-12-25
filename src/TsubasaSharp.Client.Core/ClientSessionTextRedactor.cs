@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace TsubasaSharp.Client.Core;
 
 /// <summary>
-/// Pattern-based redaction for engine text. The controller never reads the password value, so
-/// redaction removes credential-shaped fragments rather than matching a known secret literal.
+/// Redaction for engine text. Removes credential-shaped fragments and literal occurrences of the
+/// resolved launch password (when supplied) before the text reaches logs or snapshots.
 /// </summary>
 internal static class ClientSessionTextRedactor
 {
@@ -19,7 +19,11 @@ internal static class ClientSessionTextRedactor
     private static readonly Regex WhitespacePattern = new(@"\s+", PatternOptions);
     private static readonly ConcurrentDictionary<string, Regex> AssignmentPatterns = new(StringComparer.Ordinal);
 
-    internal static string Redact(string? text, string? passwordEnvironmentVariable, int maxLength)
+    internal static string Redact(
+        string? text,
+        string? passwordEnvironmentVariable,
+        int maxLength,
+        string? secretValue = null)
     {
         if (string.IsNullOrWhiteSpace(text) || maxLength <= 0)
         {
@@ -35,6 +39,20 @@ internal static class ClientSessionTextRedactor
         result = assignment.Replace(
             result,
             match => match.Groups["key"].Value + match.Groups["quote"].Value + "=[REDACTED]");
+        if (!string.IsNullOrEmpty(secretValue))
+        {
+            // Replace the trimmed form first so a surrounding-space variant cannot leave the
+            // core value behind, then remove any exact occurrence. Pattern redaction runs first
+            // so a short password that occurs inside a keyword cannot disable pattern matching.
+            string trimmedSecret = secretValue.Trim();
+            if (trimmedSecret.Length > 0 && !string.Equals(trimmedSecret, secretValue, StringComparison.Ordinal))
+            {
+                result = result.Replace(trimmedSecret, "[REDACTED]", StringComparison.Ordinal);
+            }
+
+            result = result.Replace(secretValue, "[REDACTED]", StringComparison.Ordinal);
+        }
+
         result = WhitespacePattern.Replace(result, " ").Trim();
         return Truncate(result, maxLength);
     }

@@ -19,8 +19,6 @@ public sealed class ClientSessionControllerE2ETests
         using var temp = new TempTestDirectory();
         string fixturePassword = "e2e-synthetic-fixture-value";
         string envVariable = "TSUBASA_E2E_PASSWORD_" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-        string? previousValue = Environment.GetEnvironmentVariable(envVariable);
-        Environment.SetEnvironmentVariable(envVariable, fixturePassword);
         Process? relay = null;
         try
         {
@@ -61,6 +59,9 @@ public sealed class ClientSessionControllerE2ETests
                 TempDirectoryRoot = sessionsRoot,
                 ReadyTimeout = TimeSpan.FromSeconds(20),
                 StopTimeout = TimeSpan.FromSeconds(3),
+                // The secret lives only in memory; the unique environment variable is not set
+                // in this test process, so the CLI can only receive it through the engine child.
+                PasswordProvider = _ => fixturePassword,
             };
             await using var controller = new ClientSessionController(options);
 
@@ -123,8 +124,6 @@ public sealed class ClientSessionControllerE2ETests
 
                 relay.Dispose();
             }
-
-            Environment.SetEnvironmentVariable(envVariable, previousValue);
         }
     }
 

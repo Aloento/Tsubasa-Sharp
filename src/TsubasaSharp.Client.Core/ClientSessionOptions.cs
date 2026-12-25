@@ -30,6 +30,18 @@ public sealed class ClientSessionOptions
     /// <summary>Maximum length of one redacted log message. Must be positive. Defaults to 1024.</summary>
     public int MaxLogMessageLength { get; init; } = DefaultMaxLogMessageLength;
 
+    /// <summary>
+    /// Optional in-memory password source consulted once for every engine launch. When null,
+    /// the controller reads <see cref="ClientProfile.PasswordEnvironmentVariable"/> from the
+    /// environment at launch time. When set, the callback receives the profile passed to
+    /// <see cref="ClientSessionController.StartAsync"/>; returning null or an empty string fails the
+    /// start with <see cref="ClientConnectionState.Error"/> and does not fall back to the environment.
+    /// The returned value is handed to the engine host only through
+    /// <see cref="ClientEngineStartInfo.PasswordValue"/> and is never logged or persisted. Callback
+    /// exceptions fail the start without exposing the exception message.
+    /// </summary>
+    public Func<ClientProfile, string?>? PasswordProvider { get; init; }
+
     /// <summary>Engine process host. Defaults to <see cref="ProcessClientEngineHost.Instance"/>.</summary>
     public IClientEngineHost EngineHost { get; init; } = ProcessClientEngineHost.Instance;
 

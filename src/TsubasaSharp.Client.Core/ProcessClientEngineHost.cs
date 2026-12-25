@@ -34,6 +34,12 @@ public sealed class ProcessClientEngineHost : IClientEngineHost
             processStartInfo.ArgumentList.Add(argument);
         }
 
+        if (startInfo.PasswordValue is not null)
+        {
+            // Child-process only: the parent environment and the on-disk profile are unchanged.
+            processStartInfo.Environment[startInfo.PasswordEnvironmentVariable] = startInfo.PasswordValue;
+        }
+
         var process = new Process { StartInfo = processStartInfo };
         try
         {
