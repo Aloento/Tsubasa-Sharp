@@ -195,13 +195,15 @@ if [ -L "$cli_link" ]; then
   old_cli_target="$(readlink "$cli_link")"
 fi
 
-# Swap the CLI into place, keeping the previous directory for rollback.
-cli_touched=1
+# Swap the CLI into place, keeping the previous directory for rollback. Only
+# arm rollback after the backup move succeeded (or no old CLI existed), so a
+# failed backup setup can never make rollback delete the live old directory.
 if [ -d "$share_dir" ]; then
   backup_cli_root="$(mktemp -d "$prefix/share/.tsubasa-cli-backup.XXXXXX")"
   backup_cli="$backup_cli_root/old"
   mv "$share_dir" "$backup_cli"
 fi
+cli_touched=1
 mv "$stage_cli" "$share_dir"
 stage_cli=""
 
@@ -212,12 +214,12 @@ ln -s "$share_dir/tsubasa-sharp" "$cli_link"
 
 # Swap the verified app bundle into place, keeping the previous bundle for rollback.
 if [ "$install_app" -eq 1 ]; then
-  app_touched=1
   if [ -e "$app_dest" ]; then
     backup_app_root="$(mktemp -d "$app_dir/.tsubasa-app-backup.XXXXXX")"
     backup_app="$backup_app_root/TsubasaSharp.app"
     mv "$app_dest" "$backup_app"
   fi
+  app_touched=1
   mv "$stage_app" "$app_dest"
   stage_app=""
 fi

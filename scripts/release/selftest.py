@@ -1102,6 +1102,24 @@ def macos_installer_validates_stages_and_rolls_back():
             'fi',
             'exec /bin/ln "$@"',
         ]) + "\n")
+        write_stub("mktemp", "\n".join([
+            'if [ "$TSB_MKTEMP_FAIL" = "cli-backup" ]; then',
+            '  case "$2" in *.tsubasa-cli-backup.*) echo "mktemp failed" >&2; exit 1 ;; esac',
+            'fi',
+            'if [ "$TSB_MKTEMP_FAIL" = "app-backup" ]; then',
+            '  case "$2" in *.tsubasa-app-backup.*) echo "mktemp failed" >&2; exit 1 ;; esac',
+            'fi',
+            'exec /usr/bin/mktemp "$@"',
+        ]) + "\n")
+        write_stub("mv", "\n".join([
+            'if [ "$TSB_MV_FAIL" = "cli-backup" ]; then',
+            '  case "$2" in */.tsubasa-cli-backup.*/old) echo "mv failed" >&2; exit 1 ;; esac',
+            'fi',
+            'if [ "$TSB_MV_FAIL" = "app-backup" ]; then',
+            '  case "$2" in */.tsubasa-app-backup.*/TsubasaSharp.app) echo "mv failed" >&2; exit 1 ;; esac',
+            'fi',
+            'exec /bin/mv "$@"',
+        ]) + "\n")
 
         script = root / "install.zsh"
         script.write_text(source.replace("/usr/libexec/PlistBuddy", str(tools / "PlistBuddy")), encoding="utf-8")
@@ -1187,6 +1205,10 @@ def macos_installer_validates_stages_and_rolls_back():
         assert_failure_preserves_old("ditto", lambda case: make_bundle(case), TSB_DITTO_FAIL="1")
         assert_failure_preserves_old("codesign", lambda case: make_bundle(case), TSB_CODESIGN_FAIL="1")
         assert_failure_preserves_old("link-swap", lambda case: make_bundle(case), TSB_LN_FAIL_MARKER=str(root / "ln-failed"))
+        assert_failure_preserves_old("cli-backup-mktemp", lambda case: make_bundle(case), TSB_MKTEMP_FAIL="cli-backup")
+        assert_failure_preserves_old("cli-backup-mv", lambda case: make_bundle(case), TSB_MV_FAIL="cli-backup")
+        assert_failure_preserves_old("app-backup-mktemp", lambda case: make_bundle(case), TSB_MKTEMP_FAIL="app-backup")
+        assert_failure_preserves_old("app-backup-mv", lambda case: make_bundle(case), TSB_MV_FAIL="app-backup")
 
 
 def main() -> int:

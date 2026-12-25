@@ -486,6 +486,173 @@ public sealed class UpdateCommandTests
         Assert.DoesNotContain("http", missing.Stdout, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public async Task Check_WithPublicKeyFileAndKeyId_UsesOperatorTrustAnchor_AndCliBeatsEnvironment()
+    {
+        using var workspace = new TempWorkspace();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] content = Encoding.UTF8.GetBytes("operator trust cli payload");
+        string feedJson = CreateSignedFeed(key, content);
+        string pemPath = Path.Combine(workspace.Root, "release-public.pem");
+        File.WriteAllText(pemPath, key.ExportSubjectPublicKeyInfoPem());
+
+        var cliHandler = ServingFeed(feedJson, content);
+        var misleadingEnvironment = new Dictionary<string, string?>
+        {
+            [UpdateCommand.PublicKeyEnvironmentVariable] = Path.Combine(workspace.Root, "missing.pem"),
+            [UpdateCommand.KeyIdEnvironmentVariable] = "wrong-key-id",
+        };
+        CliResult viaFlags = await RunAsync(
+            ["check", "--feed", FeedUri.AbsoluteUri, "--public-key", pemPath, "--key-id", KeyId, "--json"],
+            FactoryUsingCliTrust(cliHandler), environment: name => misleadingEnvironment.GetValueOrDefault(name));
+        Assert.Equal(0, viaFlags.ExitCode);
+        Assert.Equal(string.Empty, viaFlags.Stderr);
+        Assert.Equal("available", ParseJson(viaFlags.Stdout).GetProperty("status").GetString());
+        Assert.Single(cliHandler.Requests);
+        Assert.DoesNotContain(KeyId, viaFlags.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(pemPath, viaFlags.Stdout, StringComparison.Ordinal);
+
+        var environmentHandler = ServingFeed(feedJson, content);
+        var environment = new Dictionary<string, string?>
+        {
+            [UpdateCommand.PublicKeyEnvironmentVariable] = pemPath,
+            [UpdateCommand.KeyIdEnvironmentVariable] = KeyId,
+        };
+        CliResult viaEnvironment = await RunAsync(
+            ["check", "--feed", FeedUri.AbsoluteUri, "--json"],
+            FactoryUsingCliTrust(environmentHandler), environment: name => environment.GetValueOrDefault(name));
+        Assert.Equal(0, viaEnvironment.ExitCode);
+        Assert.Equal(string.Empty, viaEnvironment.Stderr);
+        Assert.Equal("available", ParseJson(viaEnvironment.Stdout).GetProperty("status").GetString());
+        Assert.Single(environmentHandler.Requests);
+    }
+
+    [Fact]
+    public async Task Download_WithPublicKeyFileAndKeyId_StagesVerifiedAsset()
+    {
+        using var workspace = new TempWorkspace();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] content = Encoding.UTF8.GetBytes("operator trust staged payload");
+        string feedJson = CreateSignedFeed(key, content);
+        string pemPath = Path.Combine(workspace.Root, "release-public.pem");
+        File.WriteAllText(pemPath, key.ExportSubjectPublicKeyInfoPem());
+        string updatesRoot = Path.Combine(workspace.Root, "updates");
+        var handler = ServingFeed(feedJson, content);
+
+        CliResult run = await RunAsync(
+            ["download", "--feed", FeedUri.AbsoluteUri, "--public-key", pemPath, "--key-id", KeyId, "--updates-dir", updatesRoot, "--json"],
+            FactoryUsingCliTrust(handler, defaultRoot: updatesRoot));
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(string.Empty, run.Stderr);
+        JsonElement root = ParseJson(run.Stdout);
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.Equal("staged", root.GetProperty("status").GetString());
+        Assert.True(root.GetProperty("staged").GetBoolean());
+        Assert.False(root.GetProperty("executed").GetBoolean());
+        Assert.False(root.GetProperty("installed").GetBoolean());
+        Assert.Equal(content, await File.ReadAllBytesAsync(root.GetProperty("stagedPath").GetString()!));
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.DoesNotContain(KeyId, run.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Check_PublicKeyTrust_RejectsWrongKeyAndWrongKeyId()
+    {
+        using var workspace = new TempWorkspace();
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var otherKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] content = Encoding.UTF8.GetBytes("operator trust mismatch payload");
+        string feedJson = CreateSignedFeed(signer, content);
+        string otherPem = Path.Combine(workspace.Root, "other-public.pem");
+        File.WriteAllText(otherPem, otherKey.ExportSubjectPublicKeyInfoPem());
+        string signerPem = Path.Combine(workspace.Root, "signer-public.pem");
+        File.WriteAllText(signerPem, signer.ExportSubjectPublicKeyInfoPem());
+
+        CliResult wrongKey = await RunAsync(
+            ["check", "--feed", FeedUri.AbsoluteUri, "--public-key", otherPem, "--key-id", KeyId, "--json"],
+            FactoryUsingCliTrust(ServingFeed(feedJson, content)));
+        Assert.Equal(1, wrongKey.ExitCode);
+        Assert.Equal(string.Empty, wrongKey.Stderr);
+        JsonElement wrongKeyRoot = ParseJson(wrongKey.Stdout);
+        Assert.Equal("error", wrongKeyRoot.GetProperty("status").GetString());
+        Assert.Equal("invalidSignature", wrongKeyRoot.GetProperty("error").GetProperty("code").GetString());
+
+        CliResult wrongId = await RunAsync(
+            ["check", "--feed", FeedUri.AbsoluteUri, "--public-key", signerPem, "--key-id", "different-test-key", "--json"],
+            FactoryUsingCliTrust(ServingFeed(feedJson, content)));
+        Assert.Equal(1, wrongId.ExitCode);
+        Assert.Equal(string.Empty, wrongId.Stderr);
+        JsonElement wrongIdRoot = ParseJson(wrongId.Stdout);
+        Assert.Equal("error", wrongIdRoot.GetProperty("status").GetString());
+        Assert.Equal("unknownSigningKey", wrongIdRoot.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task TrustAnchorOptions_RequirePairs_AndSanitizeInvalidFiles()
+    {
+        using var workspace = new TempWorkspace();
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        string validPem = Path.Combine(workspace.Root, "release-public.pem");
+        File.WriteAllText(validPem, key.ExportSubjectPublicKeyInfoPem());
+        int factoryCalls = 0;
+        Func<UpdateCliOptions, UpdateWorkflow> neverCalled = _ =>
+        {
+            factoryCalls++;
+            throw new InvalidOperationException("factory must not be called for invalid trust options");
+        };
+
+        async Task AssertUsageAsync(string[] args, Dictionary<string, string?>? env, string expectedStderr)
+        {
+            CliResult result = await RunAsync(args, neverCalled, environment: name => env?.GetValueOrDefault(name));
+            Assert.Equal(2, result.ExitCode);
+            Assert.Equal(string.Empty, result.Stdout);
+            Assert.Contains(expectedStderr, result.Stderr, StringComparison.Ordinal);
+        }
+
+        await AssertUsageAsync(["check", "--public-key", validPem], null, "--public-key and --key-id must be supplied together");
+        await AssertUsageAsync(["download", "--key-id", KeyId], null, "--public-key and --key-id must be supplied together");
+        await AssertUsageAsync(["check"], new() { [UpdateCommand.PublicKeyEnvironmentVariable] = validPem },
+            "TSUBASA_UPDATE_PUBLIC_KEY and TSUBASA_UPDATE_KEY_ID must be set together");
+        await AssertUsageAsync(["check"], new() { [UpdateCommand.KeyIdEnvironmentVariable] = KeyId },
+            "TSUBASA_UPDATE_PUBLIC_KEY and TSUBASA_UPDATE_KEY_ID must be set together");
+
+        string missing = Path.Combine(workspace.Root, "missing-public.pem");
+        CliResult unreadable = await RunAsync(["check", "--public-key", missing, "--key-id", KeyId], neverCalled);
+        Assert.Equal(2, unreadable.ExitCode);
+        Assert.Equal(string.Empty, unreadable.Stdout);
+        Assert.Contains("trust anchor could not be loaded", unreadable.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain(missing, unreadable.Stderr, StringComparison.Ordinal);
+
+        string privateFile = Path.Combine(workspace.Root, "not-a-public-key.pem");
+        File.WriteAllText(privateFile, key.ExportPkcs8PrivateKeyPem());
+        CliResult privateKey = await RunAsync(["check", "--public-key", privateFile, "--key-id", KeyId], neverCalled);
+        Assert.Equal(2, privateKey.ExitCode);
+        Assert.Contains("trust anchor could not be loaded", privateKey.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRIVATE KEY", privateKey.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("PRIVATE KEY", privateKey.Stdout, StringComparison.Ordinal);
+
+        const string SampleFileBody = "fixture-arbitrary-key-material-9f2a";
+        string malformed = Path.Combine(workspace.Root, "malformed-key.txt");
+        File.WriteAllText(malformed, SampleFileBody);
+        CliResult malformedRun = await RunAsync(["check", "--public-key", malformed, "--key-id", KeyId], neverCalled);
+        Assert.Equal(2, malformedRun.ExitCode);
+        Assert.DoesNotContain(SampleFileBody, malformedRun.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain(malformed, malformedRun.Stderr, StringComparison.Ordinal);
+
+        CliResult invalidId = await RunAsync(["check", "--public-key", validPem, "--key-id", "not a valid key id!"], neverCalled);
+        Assert.Equal(2, invalidId.ExitCode);
+        Assert.Contains("trust anchor could not be loaded", invalidId.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("not a valid key id", invalidId.Stderr, StringComparison.Ordinal);
+
+        string oversized = Path.Combine(workspace.Root, "oversized.pem");
+        File.WriteAllText(oversized, new string('A', UpdateTrustAnchorFile.MaximumBytes + 1));
+        CliResult oversizedRun = await RunAsync(["check", "--public-key", oversized, "--key-id", KeyId], neverCalled);
+        Assert.Equal(2, oversizedRun.ExitCode);
+        Assert.Contains("trust anchor could not be loaded", oversizedRun.Stderr, StringComparison.Ordinal);
+        Assert.Equal(0, factoryCalls);
+    }
+
     private static UpdateTrustStore CreateTrust(ECDsa key) => new([UpdateVerificationKey.FromKey(KeyId, key)]);
 
     private static string CreateSignedFeed(
@@ -555,6 +722,26 @@ public sealed class UpdateCommandTests
             },
             new HttpClient(handler));
 
+    private static Func<UpdateCliOptions, UpdateWorkflow> FactoryUsingCliTrust(
+        HttpMessageHandler handler,
+        string? defaultRoot = null,
+        string currentVersion = "1.0.0") => options => new UpdateWorkflow(
+            new UpdateWorkflowOptions
+            {
+                FeedUrl = options.FeedUrl,
+                Channel = options.Channel,
+                AssetKind = options.AssetKind,
+                CurrentVersion = currentVersion,
+                Platform = UpdatePlatform.Windows,
+                RuntimeIdentifier = "win-x64",
+                TrustStore = options.TrustStore,
+                UpdatesRoot = options.UpdatesRoot ?? defaultRoot,
+                RequestTimeout = TimeSpan.FromSeconds(5),
+                DownloadTimeout = TimeSpan.FromSeconds(5),
+                UtcNow = () => FixedNow,
+            },
+            new HttpClient(handler));
+
     private static StubHandler ServingFeed(string feedJson, byte[] content, string fileName = "TsubasaSharp-1.4.0-win-x64.zip")
     {
         Uri assetUri = new(FeedUri, fileName);
@@ -618,6 +805,8 @@ public sealed class UpdateCommandTests
         foreach (string arg in args) info.ArgumentList.Add(arg);
         info.Environment.Remove("TSUBASA_UPDATE_FEED");
         info.Environment.Remove("TSUBASA_UPDATE_CHANNEL");
+        info.Environment.Remove("TSUBASA_UPDATE_PUBLIC_KEY");
+        info.Environment.Remove("TSUBASA_UPDATE_KEY_ID");
         if (!info.Environment.TryGetValue("DOTNET_ROOT", out string? dotnetRoot) || string.IsNullOrEmpty(dotnetRoot))
         {
             string? discovered = FindDotnetRoot();

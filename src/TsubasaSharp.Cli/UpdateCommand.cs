@@ -13,6 +13,7 @@ internal sealed record UpdateCliOptions
     public required string Channel { get; init; }
     public UpdateAssetKind AssetKind { get; init; }
     public string? UpdatesRoot { get; init; }
+    public UpdateTrustStore TrustStore { get; init; } = UpdateTrustStore.Default;
 }
 
 /// <summary>
@@ -24,14 +25,17 @@ internal static class UpdateCommand
     internal const string CheckSchema = "tsubasa-sharp.update.check";
     internal const string StageSchema = "tsubasa-sharp.update.stage";
     internal const int SchemaVersion = 1;
+    internal const string PublicKeyEnvironmentVariable = "TSUBASA_UPDATE_PUBLIC_KEY";
+    internal const string KeyIdEnvironmentVariable = "TSUBASA_UPDATE_KEY_ID";
 
     private static readonly string[] HelpLines =
     [
         "tsubasa-sharp update - check and stage signed client updates",
         "Usage:",
-        "  tsubasa-sharp update check [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--json]",
+        "  tsubasa-sharp update check [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk]",
+        "      [--public-key FILE --key-id ID] [--json]",
         "  tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk]",
-        "      [--updates-dir DIR] [--json]",
+        "      [--public-key FILE --key-id ID] [--updates-dir DIR] [--json]",
         "  tsubasa-sharp update --help",
         "",
         "  check     Fetch and verify the signed feed, select this device's asset and compare versions.",
@@ -47,8 +51,18 @@ internal static class UpdateCommand
         "  --feed URL            Absolute HTTPS update feed URL. URLs and response bodies are never echoed in output.",
         "  --channel CHANNEL     [a-z0-9][a-z0-9-]{0,31}; default stable or TSUBASA_UPDATE_CHANNEL.",
         "  --asset-kind KIND     cli (default), desktop, installer or apk.",
+        "  --public-key FILE     check/download: verify with this ECDSA P-256 public key PEM; requires --key-id.",
+        "  --key-id ID           check/download: key id expected in the signed feed for --public-key.",
         "  --updates-dir DIR     download only: staging root (default per-user LocalApplicationData/TsubasaSharp/updates).",
         "  --json                Emit one compact JSON object on stdout (errors included). Usage errors stay on stderr.",
+        "",
+        "Update trust: without trust options the CLI keeps the embedded demo key (tsubasa-demo-2026).",
+        "For a feed signed by another key, pass BOTH --public-key FILE and --key-id ID, or set both",
+        "TSUBASA_UPDATE_PUBLIC_KEY (file path) and TSUBASA_UPDATE_KEY_ID. FILE must contain exactly one",
+        "ECDSA P-256 SubjectPublicKeyInfo PUBLIC KEY PEM block. Private keys, multiple blocks, trailing data",
+        "and oversized files are rejected. The key id comes only from this local configuration, never from the feed.",
+        "Command-line trust options take precedence over both environment variables. Supplying only one value is",
+        "a usage error. The trust store is not printed in output.",
         "",
         "download replaces any same-slot incomplete or old staged file atomically only after size and SHA-256 match",
         "the signed feed. It writes only inside the staging root, persists a non-secret state.json and never executes",
@@ -114,6 +128,8 @@ internal static class UpdateCommand
         string? channelValue = null;
         string? assetKindValue = null;
         string? updatesDir = null;
+        string? publicKeyValue = null;
+        string? keyIdValue = null;
         for (int i = 1; i < args.Length; i++)
         {
             string arg = args[i];
@@ -129,7 +145,7 @@ internal static class UpdateCommand
                 json = true;
                 continue;
             }
-            if (option is not ("--feed" or "--channel" or "--asset-kind" or "--updates-dir"))
+            if (option is not ("--feed" or "--channel" or "--asset-kind" or "--updates-dir" or "--public-key" or "--key-id"))
                 return UsageError(stderr, "unknown option " + SafeOptionName(option) + " for update " + command + ".");
 
             string value;
@@ -153,6 +169,8 @@ internal static class UpdateCommand
                 case "--channel": channelValue = value.Trim(); break;
                 case "--asset-kind": assetKindValue = value.Trim(); break;
                 case "--updates-dir": if (string.IsNullOrWhiteSpace(value)) return UsageError(stderr, "option --updates-dir requires a value."); updatesDir = value; break;
+                case "--public-key": if (string.IsNullOrWhiteSpace(value)) return UsageError(stderr, "option --public-key requires a value."); publicKeyValue = value.Trim(); break;
+                case "--key-id": keyIdValue = value.Trim(); if (keyIdValue.Length == 0) return UsageError(stderr, "option --key-id requires a value."); break;
             }
         }
 
@@ -184,6 +202,35 @@ internal static class UpdateCommand
             feed = string.IsNullOrWhiteSpace(environmentFeed) ? null : environmentFeed.Trim();
         }
 
+        string? publicKeyPath = publicKeyValue;
+        string? keyId = keyIdValue;
+        if (publicKeyPath is null && keyId is null)
+        {
+            string? environmentPath = readEnvironment(PublicKeyEnvironmentVariable);
+            string? environmentKeyId = readEnvironment(KeyIdEnvironmentVariable);
+            publicKeyPath = string.IsNullOrWhiteSpace(environmentPath) ? null : environmentPath.Trim();
+            keyId = string.IsNullOrWhiteSpace(environmentKeyId) ? null : environmentKeyId.Trim();
+            if ((publicKeyPath is null) != (keyId is null))
+                return UsageError(stderr, "TSUBASA_UPDATE_PUBLIC_KEY and TSUBASA_UPDATE_KEY_ID must be set together.");
+        }
+        else if (publicKeyPath is null || keyId is null)
+        {
+            return UsageError(stderr, "options --public-key and --key-id must be supplied together.");
+        }
+
+        UpdateTrustStore trustStore = UpdateTrustStore.Default;
+        if (publicKeyPath is not null)
+        {
+            try
+            {
+                trustStore = UpdateTrustAnchorFile.Load(publicKeyPath, keyId!);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+            {
+                return UsageError(stderr, "the update trust anchor could not be loaded; --public-key must identify a readable file containing one ECDSA P-256 public key PEM and --key-id must be valid. No file contents are shown.");
+            }
+        }
+
         var options = new UpdateCliOptions
         {
             Command = command,
@@ -192,6 +239,7 @@ internal static class UpdateCommand
             Channel = channel,
             AssetKind = assetKind,
             UpdatesRoot = updatesDir,
+            TrustStore = trustStore,
         };
 
         try
@@ -203,6 +251,7 @@ internal static class UpdateCommand
                     Channel = options.Channel,
                     AssetKind = options.AssetKind,
                     UpdatesRoot = options.UpdatesRoot,
+                    TrustStore = options.TrustStore,
                 })
                 : workflowFactory(options);
             using (workflow)
