@@ -20,6 +20,17 @@ internal static class ServeCommand
         ServeOptions options = Parse(args);
         ServerConfigFile config = ServerConfigFile.Load(options.ConfigPath);
 
+        // Mode 'relay' is the plain v2 stream relay: it does not carry FEC, HARQ or reorder.
+        // setup writes these baseline values; a hand-edited config that asks for more is rejected
+        // instead of being silently ignored or reported as active.
+        if (config.Profile.FecGeneration != 16 || config.Profile.FecRepairs != 0 ||
+            config.Profile.Harq || config.Profile.Reorder)
+        {
+            throw new CliOperationException("E_SERVE_PROFILE_UNSUPPORTED",
+                "server config mode 'relay' uses plain v2 stream sessions and does not apply FEC, HARQ or reorder. " +
+                "Use fecGeneration=16, fecRepairs=0, harq=false and reorder=false, or use the direct 'server' command for the UDP tunnel.");
+        }
+
         byte[] psk = PasswordKeyDerivation.DerivePsk(config.Profile.Password);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
@@ -170,6 +181,7 @@ internal static class ServeCommand
         writer.WriteLine("Deterministic config mode is 'relay'. The fields are schema, version, mode, listen{host,port}, advertise{host,port},");
         writer.WriteLine("name, password, fecGeneration, fecRepairs, harq, reorder, and obfsPrefix (off|tls|random); unknown, duplicate,");
         writer.WriteLine("missing, or out-of-range fields are rejected without echoing config contents.");
+        writer.WriteLine("Relay mode is a plain stream relay: non-baseline fecGeneration=16/fecRepairs=0/harq=false/reorder=false values are rejected (E_SERVE_PROFILE_UNSUPPORTED).");
         writer.WriteLine("");
         writer.WriteLine("Service state uses schema tsubasa-sharp.service-state v1 and the same fields read by 'tsubasa-sharp status'.");
         writer.WriteLine("Running state is written only after the listener is bound, refreshed every 5 seconds, and replaced by stopped on Ctrl+C.");
