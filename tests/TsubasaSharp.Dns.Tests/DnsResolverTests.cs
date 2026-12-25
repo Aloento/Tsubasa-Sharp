@@ -289,6 +289,47 @@ public sealed class DnsResolverTests
     [InlineData((ushort)DnsType.SRV)]
     [InlineData(SvcbTypeCode)]
     [InlineData(HttpsTypeCode)]
+    public async Task FakeIpProxy_NonAddressQueryWithoutTransports_BypassesSeededCacheAndLeavesItIntact(ushort rawType)
+    {
+        DnsType type = (DnsType)rawType;
+        var direct = Direct("direct", Throwing("direct transport must not be called"));
+        var resolver = NewResolver(new DnsResolverOptions
+        {
+            FakeIpEnabled = true,
+            Ipv6Enabled = true,
+            DirectTransports = [direct],
+        });
+        DnsMessage seedQuery = DnsTestData.Query("metadata.example.test", type, 0x4A80);
+        DnsMessage seedResponse = NonAddressProxyResponse(seedQuery);
+        Assert.True(resolver.Cache.TryStore("metadata.example.test", type, seedResponse));
+        Assert.True(resolver.Cache.TryGet(new DnsCacheKey("metadata.example.test", type), out _));
+
+        DnsMessage query = DnsTestData.Query("metadata.example.test", type, 0x4A81);
+        DnsResolution result = await resolver.ResolveAsync(query);
+
+        // An affirmative non-address answer in the cache must not be served in fake-IP mode when no
+        // proxy tier is configured: this is a local NODATA answer, not a cache hit.
+        Assert.Equal(DnsQueryOutcome.Empty, result.Outcome);
+        Assert.Equal(DnsQuerySource.FakeIp, result.Source);
+        Assert.Equal(DnsRCode.NoError, result.RCode);
+        Assert.Empty(result.Response.Answers);
+        Assert.Equal(0x4A81, result.Response.Id);
+        DnsResolverStatistics stats = resolver.GetStatistics();
+        Assert.Equal(1, stats.Queries);
+        Assert.Equal(1, stats.EmptyAnswers);
+        Assert.Equal(0, stats.CacheHits);
+        Assert.Equal(0, stats.ProxyAnswers);
+        Assert.Equal(0, stats.Failures);
+        Assert.Equal(0, direct.CallCount);
+        Assert.True(resolver.Cache.TryGet(new DnsCacheKey("metadata.example.test", type), out _));
+    }
+
+    [Theory]
+    [InlineData((ushort)DnsType.AAAA)]
+    [InlineData((ushort)DnsType.TXT)]
+    [InlineData((ushort)DnsType.SRV)]
+    [InlineData(SvcbTypeCode)]
+    [InlineData(HttpsTypeCode)]
     public async Task NonFakeIpProxy_NonAddressQueryWithoutTransports_FailsClosedWithServfail(ushort rawType)
     {
         DnsType type = (DnsType)rawType;

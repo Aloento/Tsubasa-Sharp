@@ -72,8 +72,10 @@ dotnet test tests/TsubasaSharp.Protocol.Tests/TsubasaSharp.Protocol.Tests.csproj
 python scripts/ci/check-docs.py
 python scripts/ci/check-package.py
 python scripts/ci/check-release.py
-python scripts/release/selftest.py
+python scripts/release/selftest.py --require-complete
 ```
+
+平台专属的发布测试在缺少所需宿主机工具时会输出 `SKIP`，而不会计为通过。`--require-complete` 会把任何跳过变成失败退出，Linux CI 的仓库检查作业使用了该参数。Windows 构建/测试作业运行同一自测时不带此参数，因为其中两个仅限 POSIX 的安装程序用例在 Windows 上按预期跳过；该作业会实际演练 Windows PowerShell 5.1 的安装与卸载路径。
 
 文档检查会校验两套镜像文档树、各级标题、语言链接、相对链接与锚点、所需图片以及 README 的结尾行。更改标题或新增页面时请保持两种语言同步。
 
@@ -94,7 +96,7 @@ python scripts/release/selftest.py
 
 对于标签推送，工作流会发布带有产物与校验和的 GitHub Release。产品没有内置更新源或自动安装程序衔接，因此产物由运维人员校验并安装。CLI 的 `update check`/`update download` 只做校验与暂存；运维人员可以显式固定发布公钥与密钥 ID，默认则使用内置演示密钥。切勿把签名密钥存入仓库；更新源签名与制品签名使用运维人员持有的私钥，而公钥或信任锚必须由用户提供。更新与 Rollout 的运维侧内容见[运维与故障排查](operations.md)。
 
-发布工具是 `scripts/release/` 下的 Python 加上 `packaging/` 下的 PowerShell/shell 打包脚本。`scripts/release/selftest.py` 在没有私钥的情况下演练归档布局、签名/校验辅助逻辑、更新源与清单逻辑。修改打包时，请更新这些测试并运行 `scripts/ci/check-package.py` 与 `scripts/ci/check-release.py`。`data/rule-data/` 下的规则数据集是生成的产物，带有记录在 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) 中的清单、校验和与归属说明；用 `scripts/data/fetch_rule_data.py` 重新生成，并在再分发前审查许可条款。运行时不会下载规则数据。
+发布工具是 `scripts/release/` 下的 Python 加上 `packaging/` 下的 PowerShell/shell 打包脚本。`scripts/release/selftest.py` 在没有私钥的情况下演练归档布局、签名/校验辅助逻辑、更新源、清单逻辑与各平台安装程序。当前宿主机无法运行的平台测试会明确列为 `SKIP`；在必须执行全部用例的 CI 或其他环境中请使用 `--require-complete`。修改打包时，请更新这些测试并运行 `scripts/ci/check-package.py` 与 `scripts/ci/check-release.py`。`data/rule-data/` 下的规则数据集是生成的产物，带有记录在 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) 中的清单、校验和与归属说明；用 `scripts/data/fetch_rule_data.py` 重新生成，并在再分发前审查许可条款。运行时不会下载规则数据。
 
 ## 参与贡献
 

@@ -72,8 +72,10 @@ Python checks that mirror release CI:
 python scripts/ci/check-docs.py
 python scripts/ci/check-package.py
 python scripts/ci/check-release.py
-python scripts/release/selftest.py
+python scripts/release/selftest.py --require-complete
 ```
+
+Platform-specific release tests print `SKIP` when the required host tooling is unavailable; they are not counted as passes. `--require-complete` turns any skip into a failing exit and is used by the Linux CI repository-checks job. The Windows build/test job runs the same self-test without that flag because two POSIX-only installer cases are expected to skip there, and it exercises the Windows PowerShell 5.1 installer and uninstaller paths.
 
 The documentation check validates the two mirrored documentation trees, headings, language links, relative links and anchors, required images, and the README closing line. Keep both languages in sync when changing a heading or adding a page.
 
@@ -94,7 +96,7 @@ The release workflow is driven by a `v*` tag or manual dispatch. A tag version i
 
 For a tag push, the workflow publishes a GitHub Release with the resulting assets and checksums. The product has no built-in update feed or automatic installer handoff, so artifacts are checked and installed by the operator. The CLI `update check`/`update download` commands verify and stage only; an operator can pin the release public key and key id explicitly, while the default is an embedded demo key. Never store signing keys in the repository; feed signing and artifact signing use private keys held by the operator, while public keys or trust anchors must be provided by the user. See [Operations & Troubleshooting](operations.md) for the operator-facing side of updates and Rollout.
 
-Release tooling is Python under `scripts/release/` plus PowerShell/shell packaging under `packaging/`. `scripts/release/selftest.py` exercises archive layout, signing/verification helpers, feeds, and manifest logic without private keys. When changing packaging, update those tests and run `scripts/ci/check-package.py` and `scripts/ci/check-release.py`. Rule datasets under `data/rule-data/` are generated artifacts with manifests, checksums, and attribution recorded in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md); regenerate them with `scripts/data/fetch_rule_data.py` and review the license terms before redistribution. Runtime downloads of rule data are not performed.
+Release tooling is Python under `scripts/release/` plus PowerShell/shell packaging under `packaging/`. `scripts/release/selftest.py` exercises archive layout, signing/verification helpers, feeds, manifest logic, and the platform installers without private keys. Platform tests that cannot run on the current host are listed explicitly as `SKIP`; use `--require-complete` in CI or other environments that must run all cases. When changing packaging, update those tests and run `scripts/ci/check-package.py` and `scripts/ci/check-release.py`. Rule datasets under `data/rule-data/` are generated artifacts with manifests, checksums, and attribution recorded in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md); regenerate them with `scripts/data/fetch_rule_data.py` and review the license terms before redistribution. Runtime downloads of rule data are not performed.
 
 ## Contributing
 
