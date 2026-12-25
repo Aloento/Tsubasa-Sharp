@@ -155,7 +155,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     public bool HasSessionError => Lifecycle == ClientLifecycleState.Error && !string.IsNullOrWhiteSpace(_snapshot.ErrorMessage);
     public string SessionErrorText => _snapshot.ErrorMessage ?? string.Empty;
     /// <summary>TUN is selected but the process is not elevated; the dashboard offers to restart elevated.</summary>
-    public bool NeedsElevation => _session is ICaptureModeSessionControl { IsElevated: false } control &&
+    public bool NeedsElevation => _session is ICaptureModeSessionControl { IsElevated: false, IsTunSupported: true } control &&
         control.Preferences.Mode == ClientCaptureMode.Tun;
     public bool HasElevationError => !string.IsNullOrEmpty(_elevationError);
     public string ElevationErrorText => _elevationError ?? string.Empty;

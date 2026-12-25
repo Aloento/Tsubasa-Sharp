@@ -604,7 +604,8 @@
                         </Border>
 
                         <StackPanel Spacing="8">
-                            <RadioButton GroupName="CaptureMode" IsChecked="{Binding IsCaptureTun, Mode=OneWay}" Command="{Binding SelectTunCommand}" IsEnabled="{Binding CanChangeCaptureMode}">
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.TunUnavailable}" IsVisible="{Binding !IsTunAvailable}" />
+                            <RadioButton GroupName="CaptureMode" IsVisible="{Binding IsTunAvailable}" IsChecked="{Binding IsCaptureTun, Mode=OneWay}" Command="{Binding SelectTunCommand}" IsEnabled="{Binding CanChangeCaptureMode}">
                                 <StackPanel>
                                     <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.Tun}" />
                                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.TunHint}" />

@@ -1,14 +1,16 @@
 #if !ANDROID && !IOS
+using System.Runtime.InteropServices;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Presentation;
 
 /// <summary>
-/// Desktop capture-mode router. TUN (the default) is served by a <see cref="DesktopTunSessionService"/> child
+/// Desktop capture-mode router. TUN (the default on Windows/Linux) is served by a <see cref="DesktopTunSessionService"/> child
 /// process; system proxy and no-capture sessions keep using the coordinator-backed service. The choice and the
 /// TUN options are persisted through <see cref="ICapturePreferencesStore"/> and survive restarts. Capture mode
 /// or options can only change while no session is connecting or connected. Starting a TUN session without
-/// elevation returns the TUN backend's informative error snapshot instead of launching a child.
+/// elevation returns the TUN backend's informative error snapshot instead of launching a child. macOS has no TUN
+/// host: a stored TUN choice is normalized to system proxy, and choosing TUN again is refused.
 /// </summary>
 public sealed class CaptureModeSessionService : IClientSessionService, ISystemProxySessionControl, ICaptureModeSessionControl, IAsyncDisposable
 {
@@ -18,6 +20,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     private readonly ICapturePreferencesStore _store;
     private readonly ICaptureElevationService? _elevation;
     private readonly Action<Action> _dispatch;
+    private readonly OSPlatform _platform;
     private readonly SemaphoreSlim _mutationGate = new(1, 1);
     private readonly object _stateLock = new();
     private readonly TimeProvider _time;
@@ -36,7 +39,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         ICapturePreferencesStore store,
         ICaptureElevationService? elevation = null,
         Action<Action>? dispatch = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        OSPlatform? platform = null)
     {
         ArgumentNullException.ThrowIfNull(proxySession);
         ArgumentNullException.ThrowIfNull(proxyControl);
@@ -49,10 +53,11 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         _elevation = elevation;
         _dispatch = dispatch ?? (static action => action());
         _time = timeProvider ?? TimeProvider.System;
+        _platform = platform ?? CapturePreferences.CurrentPlatform;
 
         CapturePreferences loaded;
-        try { loaded = (store.Load() ?? CapturePreferences.Default).Normalize(); }
-        catch (Exception) { loaded = CapturePreferences.Default; }
+        try { loaded = (store.Load() ?? CapturePreferences.DefaultForPlatform(_platform)).NormalizeForPlatform(_platform); }
+        catch (Exception) { loaded = CapturePreferences.DefaultForPlatform(_platform); }
         _preferences = loaded;
         _snapshot = CreateIdle(loaded.Mode, revision: 0);
         _proxySession.Changed += OnBackendChanged;
@@ -88,6 +93,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     public bool IsElevated => _elevation?.IsElevated ?? false;
 
     public bool IsSystemProxySupported => _proxyControl.IsSystemProxySupported;
+
+    public bool IsTunSupported => CapturePreferences.IsModeSupported(ClientCaptureMode.Tun, _platform);
 
     public Task<ClientSessionSnapshot> StartAsync(ClientProfile profile, CancellationToken ct = default)
     {
@@ -209,6 +216,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     public async Task<ClientCaptureControlResult> SetCaptureModeAsync(ClientCaptureMode mode, CancellationToken ct = default)
     {
         if (!Enum.IsDefined(mode)) return Failure("Unsupported capture method.");
+        if (!CapturePreferences.IsModeSupported(mode, _platform))
+            return Failure("Capture method is not supported on this platform.");
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -294,6 +303,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         CapturePreferences normalized;
         try { normalized = preferences.Normalize(); }
         catch (ArgumentException ex) { return Failure(ex.Message); }
+        if (!CapturePreferences.IsModeSupported(normalized.Mode, _platform))
+            return Failure("Capture method is not supported on this platform.");
 
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
