@@ -14,6 +14,9 @@ def pin(pid,cpu):
         os.sched_setaffinity(pid,{cpu})
     except Exception: pass
 def flags_for(impl,config,role='client'):
+    if config.endswith('-vs-basic'):
+        # Exploratory screening only: compare a named Sharp profile with stock upstream basic.
+        config = config[:-len('-vs-basic')] if impl=='sharp' else 'basic'
     if impl=='sharp':
         if config=='basic': return []
         if config=='default': return []
@@ -26,6 +29,7 @@ def flags_for(impl,config,role='client'):
         if config=='fec16u8': return ['--fec','--fec-gen','16','--fec-repairs','16','--harq']
         if config=='fec10u8': return ['--fec','--fec-gen','16','--fec-repairs','10','--harq']
         if config=='fec14u8': return ['--fec','--fec-gen','16','--fec-repairs','14','--harq']
+        if config in ('fec4nh','fec6nh','fec4h','fec6h'): return ['--fec','--fec-gen','16','--fec-repairs',('4' if config.startswith('fec4') else '6')] + ([] if config.endswith('nh') else ['--harq'])
         if config=='fec11nh': return ['--fec','--fec-gen','16','--fec-repairs','11']
         if config=='fec12nh': return ['--fec','--fec-gen','16','--fec-repairs','12']
         if config=='fec13nh': return ['--fec','--fec-gen','16','--fec-repairs','13']
