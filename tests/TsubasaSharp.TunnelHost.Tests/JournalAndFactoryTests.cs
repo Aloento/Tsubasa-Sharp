@@ -48,7 +48,7 @@ public sealed class JournalAndFactoryTests
         Assert.Equal(new[] { "192.0.2.53", "203.0.113.10" }, loaded.Request.BypassAddresses.Select(static a => a.ToString()).ToArray());
         string raw = File.ReadAllText(store.FilePath);
         Assert.Contains("\"schema\":\"tsubasa.tunnel-host.journal\"", raw);
-        Assert.Contains("\"version\":1", raw);
+        Assert.Contains("\"version\":2", raw);
         Assert.DoesNotContain(TestOptions.RejectAllRules, raw);
 
         TunnelJournal replacement = journal with
@@ -78,9 +78,9 @@ public sealed class JournalAndFactoryTests
         TunnelHostOptions options = TestOptions.Create(platform, folder.JournalPath);
         store.Write(TestOptions.CreateStaleJournal(options, platform.Id));
         string valid = File.ReadAllText(folder.JournalPath);
-        Assert.Contains("\"version\":1", valid);
+        Assert.Contains("\"version\":2", valid);
 
-        File.WriteAllText(folder.JournalPath, valid.Replace("\"version\":1", "\"version\":1,\"version\":1", StringComparison.Ordinal));
+        File.WriteAllText(folder.JournalPath, valid.Replace("\"version\":2", "\"version\":2,\"version\":2", StringComparison.Ordinal));
         TunnelHostException duplicate = Assert.Throws<TunnelHostException>(() => store.Read());
         Assert.Equal(TunnelHostErrorCode.JournalCorrupt, duplicate.Code);
         Assert.Contains("defined more than once", duplicate.Message);

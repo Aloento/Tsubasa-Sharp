@@ -10,10 +10,16 @@ public sealed record TunnelPlatformRequest
     public required string InterfaceName { get; init; }
     public required IPAddress TunnelAddress { get; init; }
     public required int PrefixLength { get; init; }
+    /// <summary>When true, the platform also owns an IPv6 tunnel address, routes and IPv6 bypass endpoints.</summary>
+    public bool EnableIpv6 { get; init; }
+    /// <summary>Local IPv6 tunnel address when <see cref="EnableIpv6"/> is true; null while IPv6 is disabled.</summary>
+    public IPAddress? Ipv6TunnelAddress { get; init; }
+    /// <summary>Prefix length for <see cref="Ipv6TunnelAddress"/>; zero while IPv6 is disabled.</summary>
+    public int Ipv6PrefixLength { get; init; }
     public required int Mtu { get; init; }
     /// <summary>DNS servers written to the OS for this TUN interface (the in-tunnel sink when configured).</summary>
     public required IReadOnlyList<IPAddress> DnsServers { get; init; }
-    /// <summary>Effective non-loopback IPv4 addresses that must bypass the two half-default routes.</summary>
+    /// <summary>Effective non-loopback IPv4/IPv6 addresses that must bypass the half-default routes.</summary>
     public required IReadOnlyList<IPAddress> BypassAddresses { get; init; }
     /// <summary>DNS ownership backend for Linux platforms; defaults to resolvectl. Other platforms require Resolvectl.</summary>
     public LinuxDnsBackend LinuxDnsBackend { get; init; } = LinuxDnsBackend.Resolvectl;

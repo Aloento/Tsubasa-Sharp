@@ -32,6 +32,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         }
         $name = Decode-B64 '__NAME_B64__'
         $bypass = Decode-B64StringArray '__BYPASS_B64__'
+        $enableIpv6 = __ENABLE_IPV6__
         # A newly created Wintun adapter becomes visible to the network stack a little after
         # WintunCreateAdapter returns. Wait briefly for the exact cmdlet used to capture it so
         # startup does not fail on that visibility race.
@@ -68,10 +69,48 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             [string[]]$localIPv6 = @(Get-NetIPAddress -InterfaceIndex ([int]$route.InterfaceIndex) -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object { [string]$_.AddressState -eq 'Preferred' } | ForEach-Object { [string]$_.IPAddress })
             $defaults += [ordered]@{ gateway = [string]$route.NextHop; interfaceIndex = [int]$route.InterfaceIndex; interfaceAlias = [string]$route.InterfaceAlias; routeMetric = [int]$route.RouteMetric; interfaceMetric = $interfaceMetric; connectionState = $stateText; localIPv4Addresses = $localIPv4; localIPv6Addresses = $localIPv6 }
         }
+        $addresses6 = @()
+        $interfaceRoutes6 = @()
+        $dns6 = @()
+        $ipv6Defaults = @()
+        $ipv6Dhcp = ''
+        $ipv6Mtu = 0
+        if ($enableIpv6) {
+            $addresses6 = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object {
+                -not ([string]$_.IPAddress -match '^fe[89ab][0-9a-f]:')
+            } | ForEach-Object {
+                [ordered]@{ address = [string]$_.IPAddress; prefixLength = [int]$_.PrefixLength }
+            })
+            # A fresh Wintun adapter may have an automatic IPv6 link-local address and its
+            # link-local/multicast routes. Ignore only that automatic state during the clean check.
+            $interfaceRoutes6 = @(Get-NetRoute -InterfaceIndex $ifIndex -AddressFamily IPv6 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object {
+                -not ([string]$_.DestinationPrefix -match '^(fe[89ab][0-9a-f]:|ff[0-9a-f]{2}:)')
+            } | ForEach-Object { [string]$_.DestinationPrefix })
+            $dns6 = @((Get-DnsClientServerAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -ErrorAction SilentlyContinue).ServerAddresses | Where-Object { $_ })
+            $ipInterface6 = Get-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -ErrorAction Stop | Select-Object -First 1
+            if ($null -eq $ipInterface6) { throw 'IPv6 interface state is unavailable.' }
+            $ipv6Dhcp = [string]$ipInterface6.Dhcp
+            $ipv6Mtu = [int]$ipInterface6.NlMtu
+            foreach ($route in @(Get-NetRoute -DestinationPrefix '::/0' -AddressFamily IPv6 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)) {
+                if ([int]$route.InterfaceIndex -eq $ifIndex) { continue }
+                $other = Get-NetIPInterface -InterfaceIndex ([int]$route.InterfaceIndex) -AddressFamily IPv6 -ErrorAction SilentlyContinue | Select-Object -First 1
+                $stateText = ''
+                $interfaceMetric = 0
+                if ($null -ne $other) { $stateText = [string]$other.ConnectionState; $interfaceMetric = [int]$other.InterfaceMetric }
+                [string[]]$localIPv4 = @(Get-NetIPAddress -InterfaceIndex ([int]$route.InterfaceIndex) -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { [string]$_.AddressState -eq 'Preferred' } | ForEach-Object { [string]$_.IPAddress })
+                [string[]]$localIPv6 = @(Get-NetIPAddress -InterfaceIndex ([int]$route.InterfaceIndex) -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object { [string]$_.AddressState -eq 'Preferred' } | ForEach-Object { [string]$_.IPAddress })
+                $ipv6Defaults += [ordered]@{ gateway = [string]$route.NextHop; interfaceIndex = [int]$route.InterfaceIndex; interfaceAlias = [string]$route.InterfaceAlias; routeMetric = [int]$route.RouteMetric; interfaceMetric = $interfaceMetric; connectionState = $stateText; localIPv4Addresses = $localIPv4; localIPv6Addresses = $localIPv6 }
+            }
+        }
         $covered = @()
         foreach ($address in $bypass) {
-            $existing = @(Get-NetRoute -DestinationPrefix ([string]$address + '/32') -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
-            if ($existing.Count -gt 0) { $covered += [string]$address }
+            $text = [string]$address
+            if ($text.Contains(':')) {
+                $existing = @(Get-NetRoute -DestinationPrefix ($text + '/128') -AddressFamily IPv6 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+            } else {
+                $existing = @(Get-NetRoute -DestinationPrefix ($text + '/32') -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+            }
+            if ($existing.Count -gt 0) { $covered += $text }
         }
         $result = [ordered]@{
             interfaceName = $name
@@ -82,104 +121,18 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             interfaceRoutes = $interfaceRoutes
             dnsServers = $dns
             defaultRoutes = $defaults
+            ipv6Dhcp = $ipv6Dhcp
+            ipv6Mtu = $ipv6Mtu
+            ipv6Addresses = $addresses6
+            ipv6InterfaceRoutes = $interfaceRoutes6
+            ipv6DnsServers = $dns6
+            ipv6DefaultRoutes = $ipv6Defaults
             coveredBypass = $covered
         }
         ConvertTo-Json -InputObject $result -Depth 6 -Compress
         """;
 
-    private const string ApplyTemplate = """
-        $ErrorActionPreference = 'Stop'
-        $ProgressPreference = 'SilentlyContinue'
-        function Decode-B64([string]$value) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
-        function Decode-B64StringArray([string]$encoded) {
-            # Windows PowerShell 5.1 returns a JSON array as one non-enumerated object; foreach
-            # flattens it without treating two entries as one space-joined destination string.
-            $parsed = ConvertFrom-Json -InputObject (Decode-B64 $encoded)
-            $items = @()
-            if ($null -ne $parsed) { foreach ($item in $parsed) { $items += [string]$item } }
-            return ,$items
-        }
-        $name = Decode-B64 '__NAME_B64__'
-        $address = Decode-B64 '__ADDRESS_B64__'
-        $prefix = __PREFIX__
-        $mtu = __MTU__
-        $expectedIndex = __EXPECTED_INDEX__
-        $dns = Decode-B64StringArray '__DNS_B64__'
-        $addBypass = Decode-B64StringArray '__ADD_BYPASS_B64__'
-        $gateway = Decode-B64 '__GATEWAY_B64__'
-        $upIndex = __UP_INDEX__
-        $tunnelPrefix = '__TUNNEL_PREFIX__'
-        $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
-        if ($adapter.Count -eq 0) { throw ('TUN interface not found: ' + $name) }
-        $ifIndex = [int]$adapter[0].ifIndex
-        if ($ifIndex -ne $expectedIndex) { throw 'TUN interface index changed since capture.' }
-        Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
-        New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address -PrefixLength $prefix -AddressFamily IPv4 -ErrorAction Stop | Out-Null
-        # Wintun does not create the connected IPv4 subnet route itself. Without this explicit
-        # on-link route the DNS peer address leaves through the physical default gateway.
-        New-NetRoute -DestinationPrefix $tunnelPrefix -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
-        Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -NlMtuBytes $mtu -ErrorAction Stop
-        Set-DnsClientServerAddress -InterfaceIndex $ifIndex -ServerAddresses $dns -ErrorAction Stop
-        foreach ($entry in $addBypass) {
-            New-NetRoute -DestinationPrefix ([string]$entry + '/32') -InterfaceIndex $upIndex -NextHop $gateway -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
-        }
-        New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
-        New-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
-        '{"ok":true}'
-        """;
 
-    private const string RestoreTemplate = """
-        $ErrorActionPreference = 'Stop'
-        $ProgressPreference = 'SilentlyContinue'
-        function Decode-B64([string]$value) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
-        function Decode-B64StringArray([string]$encoded) {
-            # Windows PowerShell 5.1 returns a JSON array as one non-enumerated object; foreach
-            # flattens it without treating two entries as one space-joined destination string.
-            $parsed = ConvertFrom-Json -InputObject (Decode-B64 $encoded)
-            $items = @()
-            if ($null -ne $parsed) { foreach ($item in $parsed) { $items += [string]$item } }
-            return ,$items
-        }
-        $name = Decode-B64 '__NAME_B64__'
-        $tunnelPrefix = '__TUNNEL_PREFIX__'
-        $address = Decode-B64 '__ADDRESS_B64__'
-        $prefix = __PREFIX__
-        $gateway = Decode-B64 '__GATEWAY_B64__'
-        $removeBypass = Decode-B64StringArray '__REMOVE_BYPASS_B64__'
-        $dhcpOriginal = Decode-B64 '__DHCP_B64__'
-        $originalMtu = __ORIGINAL_MTU__
-        foreach ($entry in $removeBypass) {
-            $prefix32 = [string]$entry + '/32'
-            $routes = @(Get-NetRoute -DestinationPrefix $prefix32 -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { [string]$_.NextHop -eq $gateway })
-            foreach ($route in $routes) {
-                Remove-NetRoute -DestinationPrefix $prefix32 -InterfaceIndex ([int]$route.InterfaceIndex) -NextHop $gateway -AddressFamily IPv4 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
-            }
-        }
-        $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
-        if ($adapter.Count -eq 0) {
-            '{"ok":true,"interfacePresent":false}'
-            exit 0
-        }
-        $ifIndex = [int]$adapter[0].ifIndex
-        foreach ($destination in @('0.0.0.0/1', '128.0.0.0/1', $tunnelPrefix)) {
-            $routes = @(Get-NetRoute -DestinationPrefix $destination -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
-            foreach ($route in $routes) {
-                Remove-NetRoute -DestinationPrefix $destination -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
-            }
-        }
-        $addresses = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 -IPAddress $address -ErrorAction SilentlyContinue | Where-Object { [int]$_.PrefixLength -eq $prefix })
-        foreach ($entry in $addresses) {
-            Remove-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 -IPAddress $address -PrefixLength $prefix -Confirm:$false -ErrorAction Stop | Out-Null
-        }
-        Set-DnsClientServerAddress -InterfaceIndex $ifIndex -ResetServerAddresses -ErrorAction Stop
-        Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -NlMtuBytes $originalMtu -ErrorAction Stop
-        if ($dhcpOriginal -eq 'Enabled') {
-            Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -Dhcp Enabled -ErrorAction Stop
-        } else {
-            Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
-        }
-        '{"ok":true,"interfacePresent":true}'
-        """;
 
     private readonly ITunnelProcessRunner _runner;
     private readonly string _powerShellExecutable;
@@ -205,6 +158,18 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             return null;
         try
         {
+            if (request.EnableIpv6)
+            {
+                WindowsDefaultRouteState? ipv6Upstream = state.Ipv6DefaultRoutes?.FirstOrDefault(r =>
+                    r.InterfaceIndex == state.Ipv6UpstreamInterfaceIndex
+                    && IPAddress.TryParse(r.Gateway, out IPAddress? routeGateway)
+                    && routeGateway.Equals(IPAddress.Parse(state.Ipv6UpstreamGateway!)));
+                return new WindowsUpstreamSocketProtector(
+                    state.UpstreamInterfaceIndex,
+                    state.UpstreamLocalIPv4Addresses.Select(static value => IPAddress.Parse(value)).ToArray(),
+                    (ipv6Upstream?.LocalIPv6Addresses)?.Select(static value => IPAddress.Parse(value)).ToArray(),
+                    state.Ipv6UpstreamInterfaceIndex);
+            }
             return new WindowsUpstreamSocketProtector(
                 state.UpstreamInterfaceIndex,
                 state.UpstreamLocalIPv4Addresses.Select(static value => IPAddress.Parse(value)).ToArray(),
@@ -225,6 +190,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         string script = Fill(
             CaptureTemplate,
             ("__NAME_B64__", B64(request.InterfaceName)),
+            ("__ENABLE_IPV6__", request.EnableIpv6 ? "$true" : "$false"),
             ("__BYPASS_B64__", B64(JsonSerializer.Serialize(request.BypassAddresses.Select(static a => a.ToString()).ToArray(), TunnelHostJsonContext.Default.StringArray))));
         JsonElement root = await RunJsonScriptAsync(script, "capture", cancellationToken).ConfigureAwait(false);
         try
@@ -252,12 +218,41 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             if (dns.Length != 0)
                 throw Failure($"TUN interface '{iface}' already has DNS servers configured; choose a fresh adapter.");
 
-            WindowsDefaultRouteState[] defaultRoutes = ReadDefaultRoutes(root);
-            WindowsDefaultRouteState? upstream = defaultRoutes
-                .Where(static r => r.ConnectionState == "Connected" && !string.IsNullOrEmpty(r.Gateway) && r.Gateway != "0.0.0.0")
-                .OrderBy(static r => r.RouteMetric + r.InterfaceMetric)
-                .ThenBy(static r => r.InterfaceIndex)
-                .FirstOrDefault();
+            string? ipv6Dhcp = null;
+            int? ipv6Mtu = null;
+            WindowsDefaultRouteState[]? ipv6DefaultRoutes = null;
+            WindowsDefaultRouteState? upstream6 = null;
+            string[]? ipv6Addresses = null;
+            string[]? ipv6InterfaceRoutes = null;
+            string[]? ipv6DnsServers = null;
+            if (request.EnableIpv6)
+            {
+                ipv6Dhcp = RequiredString(root, "ipv6Dhcp");
+                if (ipv6Dhcp is not ("Enabled" or "Disabled"))
+                    throw Failure("capture returned an unsupported IPv6 DHCP state '" + ipv6Dhcp + "'.");
+                int capturedIpv6Mtu = RequiredInt(root, "ipv6Mtu");
+                if (capturedIpv6Mtu is < TunnelHostOptions.MinimumMtu or > 1_000_000)
+                    throw Failure("capture returned an invalid original IPv6 MTU.");
+                ipv6Mtu = capturedIpv6Mtu;
+                string[] addresses6 = ReadStringArray(root, "ipv6Addresses", allowObjectArray: true, "address");
+                string[] interfaceRoutes6 = ReadStringArray(root, "ipv6InterfaceRoutes", allowObjectArray: false, null);
+                string[] dns6 = ReadStringArray(root, "ipv6DnsServers", allowObjectArray: false, null);
+                ipv6Addresses = addresses6;
+                ipv6InterfaceRoutes = interfaceRoutes6;
+                ipv6DnsServers = dns6;
+                if (addresses6.Length != 0)
+                    throw Failure($"TUN interface '{iface}' already has IPv6 addresses; choose a fresh adapter.");
+                if (interfaceRoutes6.Length != 0)
+                    throw Failure($"TUN interface '{iface}' already has active IPv6 routes; choose a fresh adapter.");
+                if (dns6.Length != 0)
+                    throw Failure($"TUN interface '{iface}' already has IPv6 DNS servers configured; choose a fresh adapter.");
+                ipv6DefaultRoutes = ReadDefaultRoutes(root, "ipv6DefaultRoutes", AddressFamily.InterNetworkV6);
+                upstream6 = SelectUpstream(ipv6DefaultRoutes);
+                if (upstream6 is null)
+                    throw Failure("No connected IPv6 default route with an explicit gateway exists; cannot construct loop-free bypass routes.");
+            }
+            WindowsDefaultRouteState[] defaultRoutes = ReadDefaultRoutes(root, "defaultRoutes", AddressFamily.InterNetwork);
+            WindowsDefaultRouteState? upstream = SelectUpstream(defaultRoutes);
             if (upstream is null)
                 throw Failure("No connected IPv4 default route with an explicit gateway exists; cannot construct loop-free bypass routes.");
 
@@ -282,6 +277,14 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
                 UpstreamInterfaceIndex = upstream.InterfaceIndex,
                 UpstreamLocalIPv4Addresses = upstream.LocalIPv4Addresses,
                 UpstreamLocalIPv6Addresses = upstream.LocalIPv6Addresses,
+                Ipv6Dhcp = ipv6Dhcp,
+                Ipv6Mtu = ipv6Mtu,
+                Ipv6Addresses = ipv6Addresses,
+                Ipv6InterfaceRoutes = ipv6InterfaceRoutes,
+                Ipv6DnsServers = ipv6DnsServers,
+                Ipv6DefaultRoutes = ipv6DefaultRoutes,
+                Ipv6UpstreamGateway = upstream6?.Gateway,
+                Ipv6UpstreamInterfaceIndex = upstream6?.InterfaceIndex ?? 0,
                 CoveredBypass = bypass.Where(static b => b.Covered).Select(static b => b.Address).ToArray(),
                 BypassAddresses = bypass.Select(static b => b.Address).ToArray(),
             };
@@ -304,9 +307,11 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         ValidateStateAgainstRequest(state, request);
         cancellationToken.ThrowIfCancellationRequested();
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
-        string[] toAdd = GetBypassToMutate(state);
+        string[] toAdd = GetBypassToMutate(state, ipv6: false);
+        string[] toAdd6 = request.EnableIpv6 ? GetBypassToMutate(state, ipv6: true) : [];
         string dnsJson = JsonSerializer.Serialize(request.DnsServers.Select(static a => a.ToString()).ToArray(), TunnelHostJsonContext.Default.StringArray);
         string addJson = JsonSerializer.Serialize(toAdd, TunnelHostJsonContext.Default.StringArray);
+        string addJson6 = JsonSerializer.Serialize(toAdd6, TunnelHostJsonContext.Default.StringArray);
         string script = Fill(
             ApplyTemplate,
             ("__NAME_B64__", B64(request.InterfaceName)),
@@ -318,7 +323,14 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__DNS_B64__", B64(dnsJson)),
             ("__ADD_BYPASS_B64__", B64(addJson)),
             ("__GATEWAY_B64__", B64(gateway.ToString())),
-            ("__UP_INDEX__", state.UpstreamInterfaceIndex.ToString(CultureInfo.InvariantCulture)));
+            ("__UP_INDEX__", state.UpstreamInterfaceIndex.ToString(CultureInfo.InvariantCulture)),
+            ("__ENABLE_IPV6__", request.EnableIpv6 ? "$true" : "$false"),
+            ("__ADDRESS6_B64__", B64((request.Ipv6TunnelAddress ?? IPAddress.IPv6Any).ToString())),
+            ("__PREFIX6__", (request.EnableIpv6 ? request.Ipv6PrefixLength : 0).ToString(CultureInfo.InvariantCulture)),
+            ("__TUNNEL_PREFIX6__", request.EnableIpv6 ? GetIpv6TunnelNetworkPrefix(request) : "::/0"),
+            ("__ADD_BYPASS6_B64__", B64(addJson6)),
+            ("__GATEWAY6_B64__", B64(request.EnableIpv6 ? state.Ipv6UpstreamGateway! : "::")),
+            ("__UP_INDEX6__", (request.EnableIpv6 ? state.Ipv6UpstreamInterfaceIndex : 0).ToString(CultureInfo.InvariantCulture)));
         await RunJsonScriptAsync(script, "apply", cancellationToken).ConfigureAwait(false);
     }
 
@@ -329,8 +341,10 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         ValidateStateAgainstRequest(state, request);
         cancellationToken.ThrowIfCancellationRequested();
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
-        string[] toRemove = GetBypassToMutate(state);
+        string[] toRemove = GetBypassToMutate(state, ipv6: false);
+        string[] toRemove6 = request.EnableIpv6 ? GetBypassToMutate(state, ipv6: true) : [];
         string removeJson = JsonSerializer.Serialize(toRemove, TunnelHostJsonContext.Default.StringArray);
+        string removeJson6 = JsonSerializer.Serialize(toRemove6, TunnelHostJsonContext.Default.StringArray);
         string script = Fill(
             RestoreTemplate,
             ("__NAME_B64__", B64(request.InterfaceName)),
@@ -340,7 +354,15 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__GATEWAY_B64__", B64(gateway.ToString())),
             ("__REMOVE_BYPASS_B64__", B64(removeJson)),
             ("__DHCP_B64__", B64(state.Dhcp)),
-            ("__ORIGINAL_MTU__", state.Mtu.ToString(CultureInfo.InvariantCulture)));
+            ("__ORIGINAL_MTU__", state.Mtu.ToString(CultureInfo.InvariantCulture)),
+            ("__ENABLE_IPV6__", request.EnableIpv6 ? "$true" : "$false"),
+            ("__TUNNEL_PREFIX6__", request.EnableIpv6 ? GetIpv6TunnelNetworkPrefix(request) : "::/0"),
+            ("__ADDRESS6_B64__", B64((request.Ipv6TunnelAddress ?? IPAddress.IPv6Any).ToString())),
+            ("__PREFIX6__", (request.EnableIpv6 ? request.Ipv6PrefixLength : 0).ToString(CultureInfo.InvariantCulture)),
+            ("__GATEWAY6_B64__", B64(request.EnableIpv6 ? state.Ipv6UpstreamGateway! : "::")),
+            ("__REMOVE_BYPASS6_B64__", B64(removeJson6)),
+            ("__DHCP6_B64__", B64(request.EnableIpv6 ? state.Ipv6Dhcp! : "Disabled")),
+            ("__ORIGINAL_MTU6__", (request.EnableIpv6 ? state.Ipv6Mtu ?? state.Mtu : state.Mtu).ToString(CultureInfo.InvariantCulture)));
         await RunJsonScriptAsync(script, "restore", cancellationToken).ConfigureAwait(false);
     }
 
@@ -369,10 +391,24 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         return new IPAddress(bytes).ToString() + "/" + request.PrefixLength.ToString(CultureInfo.InvariantCulture);
     }
 
+    internal static string GetIpv6TunnelNetworkPrefix(TunnelPlatformRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!request.EnableIpv6 || request.Ipv6TunnelAddress is null || request.Ipv6TunnelAddress.AddressFamily != AddressFamily.InterNetworkV6 || request.Ipv6PrefixLength is < 0 or > 128)
+            throw new ArgumentException("A valid IPv6 tunnel address and prefix length are required.", nameof(request));
+        byte[] bytes = request.Ipv6TunnelAddress.GetAddressBytes();
+        if (bytes.Length != 16)
+            throw new ArgumentException("A valid IPv6 tunnel address is required.", nameof(request));
+        for (int bit = request.Ipv6PrefixLength; bit < 128; bit++)
+            bytes[bit / 8] &= (byte)~(1 << (7 - (bit % 8)));
+        return new IPAddress(bytes).ToString() + "/" + request.Ipv6PrefixLength.ToString(CultureInfo.InvariantCulture);
+    }
+
     internal static string BuildCaptureScriptForTest(TunnelPlatformRequest request) =>
         Fill(
             CaptureTemplate,
             ("__NAME_B64__", B64(request.InterfaceName)),
+            ("__ENABLE_IPV6__", request.EnableIpv6 ? "$true" : "$false"),
             ("__BYPASS_B64__", B64(JsonSerializer.Serialize(request.BypassAddresses.Select(static a => a.ToString()).ToArray(), TunnelHostJsonContext.Default.StringArray))));
 
     private TunnelPlatformSnapshot CreateSnapshot(WindowsPlatformState state)
@@ -439,6 +475,40 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
                 ValidateOptionalAddressArray(route.LocalIPv6Addresses, AddressFamily.InterNetworkV6, "localIPv6Addresses");
             }
         }
+        if (request.EnableIpv6)
+        {
+            if (state.Ipv6Dhcp is not ("Enabled" or "Disabled") || state.Ipv6Mtu is null || state.Ipv6Mtu <= 0 || state.Ipv6Mtu > 1_000_000)
+                throw Failure("snapshot state contains invalid IPv6 interface metadata.");
+            if (state.Ipv6Addresses is null || state.Ipv6InterfaceRoutes is null || state.Ipv6DnsServers is null)
+                throw Failure("snapshot state is missing required IPv6 clean-state arrays.");
+            if (state.Ipv6Addresses.Length != 0 || state.Ipv6InterfaceRoutes.Length != 0 || state.Ipv6DnsServers.Length != 0)
+                throw Failure("snapshot state is not a clean-adapter capture; refusing to apply or restore it.");
+            if (state.Ipv6DefaultRoutes is null || state.Ipv6DefaultRoutes.Length == 0)
+                throw Failure("snapshot state is missing IPv6 default routes.");
+            if (state.Ipv6UpstreamInterfaceIndex <= 0
+                || !IPAddress.TryParse(state.Ipv6UpstreamGateway, out IPAddress? gateway6)
+                || gateway6.AddressFamily != AddressFamily.InterNetworkV6
+                || gateway6.Equals(IPAddress.IPv6Any))
+                throw Failure("snapshot upstream IPv6 gateway is not a valid IPv6 address.");
+            bool upstreamPresent = false;
+            foreach (WindowsDefaultRouteState? route in state.Ipv6DefaultRoutes)
+            {
+                if (route is null)
+                    throw Failure("snapshot IPv6 default routes contain a null entry.");
+                if (!IPAddress.TryParse(route.Gateway, out IPAddress? routeGateway) || routeGateway.AddressFamily != AddressFamily.InterNetworkV6)
+                    throw Failure("snapshot IPv6 default routes contain an invalid gateway.");
+                ValidateOptionalAddressArray(route.LocalIPv4Addresses, AddressFamily.InterNetwork, "localIPv4Addresses");
+                ValidateOptionalAddressArray(route.LocalIPv6Addresses, AddressFamily.InterNetworkV6, "localIPv6Addresses");
+                if (route.InterfaceIndex == state.Ipv6UpstreamInterfaceIndex && routeGateway.Equals(gateway6))
+                    upstreamPresent = true;
+            }
+            if (!upstreamPresent)
+                throw Failure("snapshot IPv6 upstream route does not match the captured IPv6 default routes.");
+        }
+        else if (state.Ipv6Dhcp is not null || state.Ipv6Mtu is not null || state.Ipv6Addresses is not null || state.Ipv6InterfaceRoutes is not null || state.Ipv6DnsServers is not null || state.Ipv6DefaultRoutes is not null || state.Ipv6UpstreamGateway is not null || state.Ipv6UpstreamInterfaceIndex != 0)
+        {
+            throw Failure("snapshot contains IPv6 state but the request disables IPv6.");
+        }
         var expected = new HashSet<string>(request.BypassAddresses.Select(static a => a.ToString()), StringComparer.Ordinal);
         var captured = new HashSet<string>(state.BypassAddresses, StringComparer.Ordinal);
         if (!expected.SetEquals(captured))
@@ -448,21 +518,21 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             throw Failure("snapshot covered bypass routes are inconsistent.");
     }
 
-    private static string[] GetBypassToMutate(WindowsPlatformState state)
+    private static string[] GetBypassToMutate(WindowsPlatformState state, bool ipv6)
     {
         var covered = new HashSet<string>(state.CoveredBypass, StringComparer.Ordinal);
-        return state.BypassAddresses.Where(a => !covered.Contains(a)).ToArray();
+        return state.BypassAddresses.Where(a => a.Contains(':') == ipv6 && !covered.Contains(a)).ToArray();
     }
 
-    private static WindowsDefaultRouteState[] ReadDefaultRoutes(JsonElement root)
+    private static WindowsDefaultRouteState[] ReadDefaultRoutes(JsonElement root, string propertyName, AddressFamily family)
     {
-        if (!root.TryGetProperty("defaultRoutes", out JsonElement array) || array.ValueKind != JsonValueKind.Array)
-            throw Failure("capture response is missing defaultRoutes.");
+        if (!root.TryGetProperty(propertyName, out JsonElement array) || array.ValueKind != JsonValueKind.Array)
+            throw Failure($"capture response is missing {propertyName}.");
         var result = new List<WindowsDefaultRouteState>();
         foreach (JsonElement item in array.EnumerateArray())
         {
             string gateway = RequiredString(item, "gateway");
-            if (!IPAddress.TryParse(gateway, out IPAddress? gatewayAddress) || gatewayAddress.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            if (!IPAddress.TryParse(gateway, out IPAddress? gatewayAddress) || gatewayAddress.AddressFamily != family)
                 throw Failure("capture returned an invalid default gateway.");
             int interfaceIndex = RequiredInt(item, "interfaceIndex");
             string alias = OptionalString(item, "interfaceAlias") ?? string.Empty;
@@ -487,6 +557,13 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         }
         return result.ToArray();
     }
+
+    private static WindowsDefaultRouteState? SelectUpstream(WindowsDefaultRouteState[] routes) =>
+        routes
+            .Where(static r => r.ConnectionState == "Connected" && !string.IsNullOrEmpty(r.Gateway) && r.Gateway != "0.0.0.0" && r.Gateway != "::")
+            .OrderBy(static r => r.RouteMetric + r.InterfaceMetric)
+            .ThenBy(static r => r.InterfaceIndex)
+            .FirstOrDefault();
 
     private static string[] ReadStringArray(JsonElement root, string name, bool allowObjectArray, string? objectProperty)
     {
@@ -623,4 +700,152 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
 
     private static TunnelPlatformException Failure(string message, Exception? inner = null) =>
         new(PlatformName, message, inner);
+    private const string ApplyTemplate = """
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        function Decode-B64([string]$value) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
+        function Decode-B64StringArray([string]$encoded) {
+            # Windows PowerShell 5.1 returns a JSON array as one non-enumerated object; foreach
+            # flattens it without treating two entries as one space-joined destination string.
+            $parsed = ConvertFrom-Json -InputObject (Decode-B64 $encoded)
+            $items = @()
+            if ($null -ne $parsed) { foreach ($item in $parsed) { $items += [string]$item } }
+            return ,$items
+        }
+        $name = Decode-B64 '__NAME_B64__'
+        $address = Decode-B64 '__ADDRESS_B64__'
+        $prefix = __PREFIX__
+        $mtu = __MTU__
+        $expectedIndex = __EXPECTED_INDEX__
+        $dns = Decode-B64StringArray '__DNS_B64__'
+        $addBypass = Decode-B64StringArray '__ADD_BYPASS_B64__'
+        $gateway = Decode-B64 '__GATEWAY_B64__'
+        $upIndex = __UP_INDEX__
+        $tunnelPrefix = '__TUNNEL_PREFIX__'
+        $enableIpv6 = __ENABLE_IPV6__
+        $address6 = Decode-B64 '__ADDRESS6_B64__'
+        $prefix6 = __PREFIX6__
+        $tunnelPrefix6 = '__TUNNEL_PREFIX6__'
+        $addBypass6 = Decode-B64StringArray '__ADD_BYPASS6_B64__'
+        $gateway6 = Decode-B64 '__GATEWAY6_B64__'
+        $upIndex6 = __UP_INDEX6__
+        $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
+        if ($adapter.Count -eq 0) { throw ('TUN interface not found: ' + $name) }
+        $ifIndex = [int]$adapter[0].ifIndex
+        if ($ifIndex -ne $expectedIndex) { throw 'TUN interface index changed since capture.' }
+        Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
+        New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address -PrefixLength $prefix -AddressFamily IPv4 -ErrorAction Stop | Out-Null
+        # Wintun does not create the connected IPv4 subnet route itself. Without this explicit
+        # on-link route the DNS peer address leaves through the physical default gateway.
+        New-NetRoute -DestinationPrefix $tunnelPrefix -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+        Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -NlMtuBytes $mtu -ErrorAction Stop
+        if ($enableIpv6) {
+            Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -Dhcp Disabled -ErrorAction Stop
+            New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address6 -PrefixLength $prefix6 -AddressFamily IPv6 -ErrorAction Stop | Out-Null
+            # The Wintun adapter also needs its connected IPv6 subnet route for the DNS peer.
+            New-NetRoute -DestinationPrefix $tunnelPrefix6 -InterfaceIndex $ifIndex -NextHop '::' -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -NlMtuBytes $mtu -ErrorAction Stop
+        }
+        Set-DnsClientServerAddress -InterfaceIndex $ifIndex -ServerAddresses $dns -ErrorAction Stop
+        foreach ($entry in $addBypass) {
+            New-NetRoute -DestinationPrefix ([string]$entry + '/32') -InterfaceIndex $upIndex -NextHop $gateway -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+        }
+        foreach ($entry in $addBypass6) {
+            New-NetRoute -DestinationPrefix ([string]$entry + '/128') -InterfaceIndex $upIndex6 -NextHop $gateway6 -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+        }
+        New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+        New-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+        if ($enableIpv6) {
+            New-NetRoute -DestinationPrefix '::/1' -InterfaceIndex $ifIndex -NextHop '::' -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            New-NetRoute -DestinationPrefix '8000::/1' -InterfaceIndex $ifIndex -NextHop '::' -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+        }
+        '{"ok":true}'
+        """;
+    private const string RestoreTemplate = """
+        $ErrorActionPreference = 'Stop'
+        $ProgressPreference = 'SilentlyContinue'
+        function Decode-B64([string]$value) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
+        function Decode-B64StringArray([string]$encoded) {
+            # Windows PowerShell 5.1 returns a JSON array as one non-enumerated object; foreach
+            # flattens it without treating two entries as one space-joined destination string.
+            $parsed = ConvertFrom-Json -InputObject (Decode-B64 $encoded)
+            $items = @()
+            if ($null -ne $parsed) { foreach ($item in $parsed) { $items += [string]$item } }
+            return ,$items
+        }
+        $name = Decode-B64 '__NAME_B64__'
+        $tunnelPrefix = '__TUNNEL_PREFIX__'
+        $address = Decode-B64 '__ADDRESS_B64__'
+        $prefix = __PREFIX__
+        $gateway = Decode-B64 '__GATEWAY_B64__'
+        $removeBypass = Decode-B64StringArray '__REMOVE_BYPASS_B64__'
+        $dhcpOriginal = Decode-B64 '__DHCP_B64__'
+        $originalMtu = __ORIGINAL_MTU__
+        $enableIpv6 = __ENABLE_IPV6__
+        $tunnelPrefix6 = '__TUNNEL_PREFIX6__'
+        $address6 = Decode-B64 '__ADDRESS6_B64__'
+        $prefix6 = __PREFIX6__
+        $gateway6 = Decode-B64 '__GATEWAY6_B64__'
+        $removeBypass6 = Decode-B64StringArray '__REMOVE_BYPASS6_B64__'
+        $dhcp6Original = Decode-B64 '__DHCP6_B64__'
+        $originalMtu6 = __ORIGINAL_MTU6__
+        foreach ($entry in $removeBypass) {
+            $prefix32 = [string]$entry + '/32'
+            $routes = @(Get-NetRoute -DestinationPrefix $prefix32 -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { [string]$_.NextHop -eq $gateway })
+            foreach ($route in $routes) {
+                Remove-NetRoute -DestinationPrefix $prefix32 -InterfaceIndex ([int]$route.InterfaceIndex) -NextHop $gateway -AddressFamily IPv4 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
+            }
+        }
+        foreach ($entry in $removeBypass6) {
+            $prefix128 = [string]$entry + '/128'
+            $routes = @(Get-NetRoute -DestinationPrefix $prefix128 -AddressFamily IPv6 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { [string]$_.NextHop -eq $gateway6 })
+            foreach ($route in $routes) {
+                Remove-NetRoute -DestinationPrefix $prefix128 -InterfaceIndex ([int]$route.InterfaceIndex) -NextHop $gateway6 -AddressFamily IPv6 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
+            }
+        }
+        $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
+        if ($adapter.Count -eq 0) {
+            '{"ok":true,"interfacePresent":false}'
+            exit 0
+        }
+        $ifIndex = [int]$adapter[0].ifIndex
+        foreach ($destination in @('0.0.0.0/1', '128.0.0.0/1', $tunnelPrefix)) {
+            $routes = @(Get-NetRoute -DestinationPrefix $destination -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+            foreach ($route in $routes) {
+                Remove-NetRoute -DestinationPrefix $destination -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
+            }
+        }
+        $addresses = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 -IPAddress $address -ErrorAction SilentlyContinue | Where-Object { [int]$_.PrefixLength -eq $prefix })
+        foreach ($entry in $addresses) {
+            Remove-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 -IPAddress $address -PrefixLength $prefix -Confirm:$false -ErrorAction Stop | Out-Null
+        }
+        if ($enableIpv6) {
+            foreach ($destination6 in @('::/1', '8000::/1', $tunnelPrefix6)) {
+                $routes = @(Get-NetRoute -DestinationPrefix $destination6 -InterfaceIndex $ifIndex -AddressFamily IPv6 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+                foreach ($route in $routes) {
+                    Remove-NetRoute -DestinationPrefix $destination6 -InterfaceIndex $ifIndex -AddressFamily IPv6 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
+                }
+            }
+            $addresses6 = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -IPAddress $address6 -ErrorAction SilentlyContinue | Where-Object { [int]$_.PrefixLength -eq $prefix6 })
+            foreach ($entry in $addresses6) {
+                Remove-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -IPAddress $address6 -PrefixLength $prefix6 -Confirm:$false -ErrorAction Stop | Out-Null
+            }
+        }
+        Set-DnsClientServerAddress -InterfaceIndex $ifIndex -ResetServerAddresses -ErrorAction Stop
+        Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -NlMtuBytes $originalMtu -ErrorAction Stop
+        if ($dhcpOriginal -eq 'Enabled') {
+            Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -Dhcp Enabled -ErrorAction Stop
+        } else {
+            Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
+        }
+        if ($enableIpv6) {
+            Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -NlMtuBytes $originalMtu6 -ErrorAction Stop
+            if ($dhcp6Original -eq 'Enabled') {
+                Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -Dhcp Enabled -ErrorAction Stop
+            } else {
+                Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -Dhcp Disabled -ErrorAction Stop
+            }
+        }
+        '{"ok":true,"interfacePresent":true}'
+        """;
 }

@@ -485,7 +485,7 @@ public sealed class DnsResolverTests
         Assert.Equal(0, stats.ProxyAnswers);
         Assert.Equal(0, stats.Failures);
 
-        var v6Resolver = NewResolver(options with { Ipv6Enabled = true }, allocator: new FakeIpAllocator());
+        var v6Resolver = NewResolver(options with { Ipv6Enabled = true, FakeIpEnabled = false }, allocator: new FakeIpAllocator());
         DnsResolution aaaa = await v6Resolver.ResolveAsync(DnsTestData.Query("example.test", DnsType.AAAA, 0x4510));
         Assert.Equal(DnsQueryOutcome.Success, aaaa.Outcome);
         Assert.Equal(DnsQuerySource.Hosts, aaaa.Source);
@@ -554,37 +554,21 @@ public sealed class DnsResolverTests
     }
 
     [Fact]
-    public async Task Ipv6Enabled_FakeIpProxyAaaaStaysEmpty_WhileDirectAndRealProxyAaaaResolve()
+    public async Task Ipv6Enabled_CannotUseFakeIp_AndRealProxyAaaaResolves()
     {
         var direct = Direct("direct", q => DnsTestData.AaaaResponse(q, 120, "2001:db8::77"));
         var proxy = Proxy("proxy", q => DnsTestData.AaaaResponse(q, 60, "2001:db8::5"));
         var allocator = new FakeIpAllocator(new FakeIpOptions { Cidr = "198.18.0.0/16" });
-        var fakeResolver = NewResolver(new DnsResolverOptions
+        ArgumentException error = Assert.Throws<ArgumentException>(() => NewResolver(new DnsResolverOptions
         {
             Ipv6Enabled = true,
             FakeIpEnabled = true,
-            PolicyRules = [new DnsPolicyRule("direct.example.test", DnsPolicyAction.Direct)],
             DirectTransports = [direct],
             ProxyTransports = [proxy],
-        }, allocator: allocator);
-
-        DnsResolution proxyAaaa = await fakeResolver.ResolveAsync(DnsTestData.Query("proxy.example.test", DnsType.AAAA, 0x4700));
-        Assert.Equal(DnsQueryOutcome.Empty, proxyAaaa.Outcome);
-        Assert.Equal(DnsQuerySource.FakeIp, proxyAaaa.Source);
-        Assert.Equal(DnsRCode.NoError, proxyAaaa.RCode);
-        Assert.Empty(proxyAaaa.Response.Answers);
+        }, allocator: allocator));
+        Assert.Equal("options", error.ParamName);
+        Assert.Contains("FakeIpEnabled cannot be combined with Ipv6Enabled", error.Message);
         Assert.Equal(0, direct.CallCount);
-        Assert.Equal(0, proxy.CallCount);
-        Assert.Equal(0, allocator.Count);
-        Assert.Equal(0, fakeResolver.Cache.Count);
-        Assert.Equal(DnsQuerySource.FakeIp, Assert.Single(fakeResolver.GetQueryLog()).Source);
-
-        DnsResolution directAaaa = await fakeResolver.ResolveAsync(DnsTestData.Query("direct.example.test", DnsType.AAAA, 0x4701));
-        Assert.Equal(DnsQueryOutcome.Success, directAaaa.Outcome);
-        Assert.Equal(DnsQuerySource.Direct, directAaaa.Source);
-        Assert.Equal(IPAddress.Parse("2001:db8::77"), Assert.Single(directAaaa.Response.GetAddresses(DnsType.AAAA)));
-        Assert.Equal(120u, directAaaa.Response.FirstAnswer(DnsType.AAAA)!.Ttl);
-        Assert.Equal(1, direct.CallCount);
         Assert.Equal(0, proxy.CallCount);
         Assert.Equal(0, allocator.Count);
 
@@ -592,9 +576,19 @@ public sealed class DnsResolverTests
         {
             Ipv6Enabled = true,
             FakeIpEnabled = false,
+            PolicyRules = [new DnsPolicyRule("direct.example.test", DnsPolicyAction.Direct)],
             DirectTransports = [direct],
             ProxyTransports = [proxy],
         });
+        DnsResolution directAaaa = await realResolver.ResolveAsync(DnsTestData.Query("direct.example.test", DnsType.AAAA, 0x4701));
+        Assert.Equal(DnsQueryOutcome.Success, directAaaa.Outcome);
+        Assert.Equal(DnsQuerySource.Direct, directAaaa.Source);
+        Assert.Equal(IPAddress.Parse("2001:db8::77"), Assert.Single(directAaaa.Response.GetAddresses(DnsType.AAAA)));
+        Assert.Equal(120u, directAaaa.Response.FirstAnswer(DnsType.AAAA)!.Ttl);
+        Assert.Equal(1, direct.CallCount);
+        Assert.Equal(0, proxy.CallCount);
+        Assert.Equal(0, realResolver.Allocator.Count);
+
         DnsResolution realProxyAaaa = await realResolver.ResolveAsync(DnsTestData.Query("proxy.example.test", DnsType.AAAA, 0x4702));
         Assert.Equal(DnsQueryOutcome.Success, realProxyAaaa.Outcome);
         Assert.Equal(DnsQuerySource.Proxy, realProxyAaaa.Source);
@@ -603,7 +597,7 @@ public sealed class DnsResolverTests
         Assert.Equal(1, direct.CallCount);
         Assert.Equal(1, proxy.CallCount);
         Assert.Equal(1, realResolver.GetStatistics().ProxyAnswers);
-        Assert.Equal(0, realResolver.GetStatistics().DirectAnswers);
+        Assert.Equal(1, realResolver.GetStatistics().DirectAnswers);
     }
 
     [Fact]

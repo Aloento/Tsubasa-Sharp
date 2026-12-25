@@ -105,14 +105,12 @@ public sealed class ResolverDnsInterceptorTests
         Assert.Equal(0, resolver.Allocator.Count);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ProxyAaaaQuery_WithFakeIpEnabled_NeverUsesDirectTransport(bool ipv6Enabled)
+    [Fact]
+    public async Task ProxyAaaaQuery_WithFakeIpEnabled_ReturnsEmpty_WithoutCallingTransports()
     {
         var direct = new FakeDnsTransport("direct", DnsTransportTier.Direct, query => TestDns.AnswerAaaa(query, "2001:db8::50"));
         var proxy = new FakeDnsTransport("proxy", DnsTransportTier.Proxy, query => TestDns.AnswerAaaa(query, "2001:db8::51"));
-        DnsResolver resolver = CreateResolver(ipv6Enabled: ipv6Enabled, direct: [direct], proxy: [proxy]);
+        DnsResolver resolver = CreateResolver(ipv6Enabled: false, direct: [direct], proxy: [proxy]);
         var interceptor = new ResolverDnsInterceptor(resolver);
         DnsMessage query = TestDns.Query("unknown.example.test", DnsType.AAAA, id: 0xA66A);
 
@@ -126,6 +124,35 @@ public sealed class ResolverDnsInterceptorTests
         Assert.Equal(DnsType.AAAA, response.Questions[0].Type);
         Assert.Equal(0, direct.CallCount);
         Assert.Equal(0, proxy.CallCount);
+        Assert.Equal(0, resolver.Allocator.Count);
+    }
+
+    [Fact]
+    public void FakeIpEnabled_CannotBeCombinedWithIpv6Enabled()
+    {
+        ArgumentException error = Assert.Throws<ArgumentException>(() => CreateResolver(fakeIpEnabled: true, ipv6Enabled: true));
+        Assert.Equal("options", error.ParamName);
+        Assert.Contains("FakeIpEnabled cannot be combined with Ipv6Enabled", error.Message);
+    }
+
+    [Fact]
+    public async Task ProxyAaaaQuery_WithRealIpv6AndFakeIpDisabled_ReturnsRealAaaa()
+    {
+        var direct = new FakeDnsTransport("direct", DnsTransportTier.Direct, query => TestDns.AnswerAaaa(query, "2001:db8::50"));
+        var proxy = new FakeDnsTransport("proxy", DnsTransportTier.Proxy, query => TestDns.AnswerAaaa(query, "2001:db8::51"));
+        DnsResolver resolver = CreateResolver(fakeIpEnabled: false, ipv6Enabled: true, direct: [direct], proxy: [proxy]);
+        var interceptor = new ResolverDnsInterceptor(resolver);
+        DnsMessage query = TestDns.Query("unknown.example.test", DnsType.AAAA, id: 0xA66B);
+
+        DnsMessage response = TestDns.Response(await interceptor.InterceptAsync(TestDns.Request(query)));
+
+        Assert.Equal((ushort)0xA66B, response.Id);
+        Assert.True(response.IsResponse);
+        Assert.Equal(DnsRCode.NoError, response.RCode);
+        DnsResourceRecord answer = Assert.IsType<DnsResourceRecord>(response.FirstAnswer(DnsType.AAAA));
+        Assert.Equal(DnsIpAddress.Parse("2001:db8::51"), answer.Address);
+        Assert.Equal(1, proxy.CallCount);
+        Assert.Equal(0, direct.CallCount);
         Assert.Equal(0, resolver.Allocator.Count);
     }
 

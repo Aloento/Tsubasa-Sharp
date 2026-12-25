@@ -62,6 +62,8 @@ public sealed class MixedProxyServer : IAsyncDisposable
         _listener = new Socket(listen.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         try
         {
+            if (listen.AddressFamily == AddressFamily.InterNetworkV6 && listen.Address.Equals(IPAddress.IPv6Any))
+                _listener.DualMode = true;
             _listener.Bind(listen);
             _boundEndPoint = (IPEndPoint)_listener.LocalEndPoint!;
         }

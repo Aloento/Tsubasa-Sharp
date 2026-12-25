@@ -57,7 +57,7 @@ internal static class CommandLine
         writer.WriteLine("status reports stopped/running/unknown from a service state file with explicit evidence sources.");
         writer.WriteLine("doctor exit codes: 0 all executed checks pass, 1 any executed check fails, 2 usage error;");
         writer.WriteLine("status returns 0 for any reported state (including unknown) and 2 for usage. See command --help for schemas.");
-        writer.WriteLine("setup server generates a strict v1 server config; defaults are --listen 0.0.0.0:PORT and the first usable non-loopback IPv4 host (fallback 127.0.0.1);");
+        writer.WriteLine("setup server generates a strict v1 server config; defaults are --listen *:PORT (dual-stack IPv4/IPv6) and the first usable non-loopback IPv4 host, else IPv6 host (fallback 127.0.0.1);");
         writer.WriteLine("text mode prints the secret share URI and terminal QR; --uri-file/--qr-png write secret files; JSON is always secret-free (shareUri=null, containsSecret=false);");
         writer.WriteLine("setup server performs no service install/start and no look-site probe;");
         writer.WriteLine("serve runs the real UDP relay from that config and maintains a service state file consumed by status;");
@@ -451,7 +451,7 @@ internal static class CommandLine
         }
         if (!ushort.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out ushort port) || (port == 0 && !allowPortZero))
             throw new CommandLineException(allowPortZero ? $"{optionName}: port must be 0..65535" : $"{optionName}: port must be 1..65535");
-        if (host == "*") host = "0.0.0.0";
+        if (host == "*") return new IPEndPoint(IPAddress.IPv6Any, port);
         if (IPAddress.TryParse(host, out var address)) return new IPEndPoint(address, port);
         try
         {

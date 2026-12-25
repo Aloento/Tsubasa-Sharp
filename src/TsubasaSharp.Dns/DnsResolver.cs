@@ -9,10 +9,10 @@ public sealed record DnsHostEntry(string Name, IReadOnlyList<IPAddress> Addresse
 
 public sealed record DnsResolverOptions
 {
-    /// <summary>When true (default), policy-Proxy A questions are answered from the fake-IP allocator and other policy-Proxy types get an empty NODATA response without any upstream query.</summary>
+    /// <summary>When true (default), policy-Proxy A questions are answered from the IPv4 fake-IP allocator and other policy-Proxy types get an empty NODATA response without any upstream query. Cannot be combined with <see cref="Ipv6Enabled"/>.</summary>
     public bool FakeIpEnabled { get; init; } = true;
 
-    /// <summary>IPv6 is off by default: every AAAA question gets a non-affirmative empty response and no transport is called.</summary>
+    /// <summary>IPv6 is off by default: every AAAA question gets a non-affirmative empty response and no transport is called. Enabling it requires <see cref="FakeIpEnabled"/> to be false because fake-IP allocation is IPv4-only.</summary>
     public bool Ipv6Enabled { get; init; }
 
     /// <summary>Policy applied when no rule matches. Default Proxy (fail-closed).</summary>
@@ -112,7 +112,7 @@ public sealed record DnsResolverStatistics(
 /// 3. static hosts -> synthesized A/AAAA answer or NODATA;
 /// 4. DNS policy -> Block returns an explicit failure (default REFUSED, never affirmative);
 /// 5. fake-IP mode + policy Proxy + A -> fake-IP allocator answer, no upstream query;
-/// 6. fake-IP mode + policy Proxy + any other type (AAAA when IPv6 is enabled, HTTPS/SVCB/TXT/SRV, ...) -> NOERROR/NODATA (source FakeIp), no upstream query;
+/// 6. fake-IP mode + policy Proxy + any other type (HTTPS/SVCB/TXT/SRV, ...) -> NOERROR/NODATA (source FakeIp), no upstream query;
 /// 7. positive/negative TTL cache (key = normalized name + qtype + qclass);
 /// 8. upstream transports for the policy tier only (Direct -> DirectTransports, Proxy -> ProxyTransports).
 /// Within a tier transports are tried in listed order on timeout/transport errors/truncation/retryable
@@ -156,6 +156,8 @@ public sealed class DnsResolver
             throw new ArgumentOutOfRangeException(nameof(options), "MaxQueryLogEntries must be between 0 and 1000000.");
         if (options.MaxCnameHops is < 1 or > 64)
             throw new ArgumentOutOfRangeException(nameof(options), "MaxCnameHops must be between 1 and 64.");
+        if (options.FakeIpEnabled && options.Ipv6Enabled)
+            throw new ArgumentException("FakeIpEnabled cannot be combined with Ipv6Enabled: fake-IP allocation is IPv4-only. Disable fake IP before enabling IPv6.", nameof(options));
         if (options.BlockedRCode is not (DnsRCode.Refused or DnsRCode.NameError))
             throw new ArgumentOutOfRangeException(nameof(options), "BlockedRCode must be REFUSED or NXDOMAIN (never an affirmative RCODE).");
         _options = options;
@@ -311,9 +313,9 @@ public sealed class DnsResolver
 
         if (decision.Action == DnsPolicyAction.Proxy && _options.FakeIpEnabled)
         {
-            // Fake-IP mode allocates IPv4 only and has no proxy upstream transports. Proxy-domain AAAA
-            // (reachable when IPv6 is enabled) and non-address metadata queries (HTTPS/SVCB/TXT/SRV, ...)
-            // stay empty: never synthesize an address, taste a cached response or touch either transport tier.
+            // Fake-IP mode allocates IPv4 only and has no proxy upstream transports. Non-address metadata
+            // queries (HTTPS/SVCB/TXT/SRV, ...) stay empty: never synthesize an address, use a cached
+            // response or touch either transport tier. (AAAA with IPv6 enabled is rejected at construction.)
             DnsMessage filtered = DnsMessage.CreateResponse(query, DnsRCode.NoError);
             return Finish(now, domain, question.Type, DnsQueryOutcome.Empty, DnsQuerySource.FakeIp, filtered);
         }

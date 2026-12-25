@@ -206,7 +206,7 @@ public sealed class EncryptedDnsHostTests
 
         DnsNameserverConfig ipv6Bootstrap = Doh(IPAddress.Parse("2001:db8::53"));
         ArgumentException v6 = Assert.Throws<ArgumentException>(() => Valid(new DnsTransportStackConfig { Direct = [ipv6Bootstrap] }).Validate());
-        Assert.Contains("must be IPv4", v6.Message);
+        Assert.Contains("requires EnableIpv6", v6.Message);
 
         DnsNameserverConfig tunnelBootstrap = Doh(IPAddress.Parse("10.111.222.1"));
         ArgumentException tunnel = Assert.Throws<ArgumentException>(() => Valid(new DnsTransportStackConfig { Direct = [tunnelBootstrap] }).Validate());
@@ -217,7 +217,7 @@ public sealed class EncryptedDnsHostTests
             DnsNameserverConfig unsafeBootstrap = Doh(IPAddress.Parse(unsafeDial));
             ArgumentException invalidDial = Assert.Throws<ArgumentException>(() => Valid(new DnsTransportStackConfig { Direct = [unsafeBootstrap] }).Validate());
             Assert.Equal("DnsTransportConfig", invalidDial.ParamName);
-            Assert.Contains("usable IPv4 unicast", invalidDial.Message);
+            Assert.Contains("usable IPv4 or IPv6 unicast", invalidDial.Message);
         }
 
         TunnelHostOptions withResolver = CreateOptions(

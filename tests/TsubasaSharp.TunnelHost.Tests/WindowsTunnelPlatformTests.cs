@@ -325,4 +325,150 @@ public sealed class WindowsTunnelPlatformTests
         Assert.Contains("resolv.conf DNS backend cannot be used on Windows", restoreError.Message);
         Assert.Empty(runner.Calls);
     }
+
+    [Fact]
+    public async Task Ipv6_capture_reads_dual_stack_state_ignores_disconnected_route_and_builds_protector()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CaptureJsonWithIpv6()) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6();
+
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+
+        JsonElement original = snapshot.OriginalState;
+        Assert.Equal("Disabled", original.GetProperty("ipv6Dhcp").GetString());
+        Assert.Equal(1460, original.GetProperty("ipv6Mtu").GetInt32());
+        Assert.Equal(0, original.GetProperty("ipv6Addresses").GetArrayLength());
+        Assert.Equal(0, original.GetProperty("ipv6InterfaceRoutes").GetArrayLength());
+        Assert.Equal(0, original.GetProperty("ipv6DnsServers").GetArrayLength());
+        Assert.Equal(2, original.GetProperty("ipv6DefaultRoutes").GetArrayLength());
+        Assert.Equal("fe80::1", original.GetProperty("ipv6UpstreamGateway").GetString());
+        Assert.Equal(6, original.GetProperty("ipv6UpstreamInterfaceIndex").GetInt32());
+        Assert.Equal(new[] { "192.0.2.20" }, original.GetProperty("upstreamLocalIPv4Addresses").EnumerateArray().Select(static e => e.GetString()).ToArray());
+        Assert.Equal(new[] { "2001:db8:20::20" }, original.GetProperty("upstreamLocalIPv6Addresses").EnumerateArray().Select(static e => e.GetString()).ToArray());
+        Assert.Equal(new[] { "203.0.113.10", "2001:db8::53" }, original.GetProperty("coveredBypass").EnumerateArray().Select(static e => e.GetString()).ToArray());
+        Assert.Equal(new[] { "192.0.2.53", "203.0.113.10", "2001:db8::53", "2001:db8:1::10" }, original.GetProperty("bypassAddresses").EnumerateArray().Select(static e => e.GetString()).ToArray());
+
+        string script = DecodeScript(Assert.Single(runner.Calls));
+        Assert.Contains("$enableIpv6 = $true", script);
+        Assert.Contains("Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6", script);
+        Assert.Contains("Get-NetRoute -DestinationPrefix '::/0' -AddressFamily IPv6", script);
+        Assert.Contains(B64("""["192.0.2.53","203.0.113.10","2001:db8::53","2001:db8:1::10"]"""), script);
+        Assert.DoesNotContain("__", script);
+
+        Assert.True(platform.SupportsSocketProtection);
+        WindowsUpstreamSocketProtector protector = Assert.IsType<WindowsUpstreamSocketProtector>(platform.CreateSocketProtector(snapshot, request));
+        Assert.Equal(4, protector.UpstreamInterfaceIndex);
+        Assert.Equal(IPAddress.Parse("192.0.2.20"), protector.LocalIPv4Address);
+        Assert.Equal(6, protector.UpstreamIPv6InterfaceIndex);
+        Assert.Equal(IPAddress.Parse("2001:db8:6::10"), protector.LocalIPv6Address);
+        Assert.Single(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Ipv6_apply_and_restore_use_v6_prefix_gateway_index_half_routes_and_only_uncovered_bypass()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CaptureJsonWithIpv6()) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6();
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        string captureScript = DecodeScript(Assert.Single(runner.Calls));
+        runner.Calls.Clear();
+        runner.Handler = (_, arguments) =>
+        {
+            string script = Encoding.Unicode.GetString(Convert.FromBase64String(arguments[6]));
+            if (script.Contains("Remove-NetRoute", StringComparison.Ordinal))
+                return FakeTunnelProcessRunner.Ok("""{"ok":true,"interfacePresent":true}""");
+            return FakeTunnelProcessRunner.Ok("""{"ok":true}""");
+        };
+
+        await platform.ApplyAsync(snapshot, request);
+
+        string apply = DecodeScript(Assert.Single(runner.Calls));
+        string bypass6 = B64("""["2001:db8:1::10"]""");
+        Assert.NotEqual(captureScript, apply);
+        Assert.Contains("$enableIpv6 = $true", apply);
+        Assert.Contains("$address6 = Decode-B64 '" + B64("fd00:111:222::1") + "'", apply);
+        Assert.Contains("$prefix6 = 126", apply);
+        Assert.Contains("$tunnelPrefix6 = 'fd00:111:222::/126'", apply);
+        Assert.Contains("$gateway6 = Decode-B64 '" + B64("fe80::1") + "'", apply);
+        Assert.Contains("$upIndex6 = 6", apply);
+        Assert.Contains("$addBypass6 = Decode-B64StringArray '" + bypass6 + "'", apply);
+        Assert.Contains("New-NetRoute -DestinationPrefix $tunnelPrefix6", apply);
+        Assert.Contains("'::/1'", apply);
+        Assert.Contains("'8000::/1'", apply);
+        Assert.Contains("AddressFamily IPv6", apply);
+        Assert.DoesNotContain("__", apply);
+        Assert.DoesNotContain("fd00:111:222::1", apply);
+        Assert.DoesNotContain("2001:db8:1::10", apply);
+        Assert.DoesNotContain("fe80::1", apply);
+
+        runner.Calls.Clear();
+        await platform.RestoreAsync(snapshot, request);
+
+        string restore = DecodeScript(Assert.Single(runner.Calls));
+        Assert.Contains("$enableIpv6 = $true", restore);
+        Assert.Contains("$address6 = Decode-B64 '" + B64("fd00:111:222::1") + "'", restore);
+        Assert.Contains("$prefix6 = 126", restore);
+        Assert.Contains("$tunnelPrefix6 = 'fd00:111:222::/126'", restore);
+        Assert.Contains("$gateway6 = Decode-B64 '" + B64("fe80::1") + "'", restore);
+        Assert.Contains("$removeBypass6 = Decode-B64StringArray '" + bypass6 + "'", restore);
+        Assert.Contains("$dhcp6Original = Decode-B64 '" + B64("Disabled") + "'", restore);
+        Assert.Contains("$originalMtu6 = 1460", restore);
+        Assert.Contains("'::/1'", restore);
+        Assert.Contains("'8000::/1'", restore);
+        Assert.Contains("AddressFamily IPv6 -Dhcp Disabled", restore);
+        Assert.Contains("AddressFamily IPv6 -NlMtuBytes $originalMtu6", restore);
+        Assert.DoesNotContain("__", restore);
+        Assert.DoesNotContain("fd00:111:222::1", restore);
+        Assert.DoesNotContain("2001:db8:1::10", restore);
+        Assert.DoesNotContain("fe80::1", restore);
+    }
+
+    [Fact]
+    public async Task Ipv6_capture_rejects_dirty_adapter_and_missing_or_dirty_routes()
+    {
+        string dirty = CaptureJsonWithIpv6().Replace(
+            """ipv6Addresses":[]""",
+            """ipv6Addresses":[{"address":"fd00:111:222::1","prefixLength":126}]""",
+            StringComparison.Ordinal);
+        var dirtyRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(dirty) };
+        TunnelPlatformException addressesError = await Assert.ThrowsAsync<TunnelPlatformException>(async () =>
+            await new WindowsTunnelPlatform(dirtyRunner).CaptureAsync(TestPlatformRequests.CreateIpv6()));
+        Assert.Contains("already has IPv6 addresses", addressesError.Message);
+
+        string dirtyRoutes = CaptureJsonWithIpv6().Replace(
+            """ipv6InterfaceRoutes":[]""",
+            """ipv6InterfaceRoutes":["2001:db8::/64"]""",
+            StringComparison.Ordinal);
+        var routesRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(dirtyRoutes) };
+        TunnelPlatformException routesError = await Assert.ThrowsAsync<TunnelPlatformException>(async () =>
+            await new WindowsTunnelPlatform(routesRunner).CaptureAsync(TestPlatformRequests.CreateIpv6()));
+        Assert.Contains("already has active IPv6 routes", routesError.Message);
+
+        string missing = CaptureJsonWithIpv6().Replace(
+            """ipv6DefaultRoutes":[ """.TrimEnd(),
+            """ipv6DefaultRoutesX":[ """.TrimEnd(),
+            StringComparison.Ordinal);
+        var missingRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(missing) };
+        TunnelPlatformException missingError = await Assert.ThrowsAsync<TunnelPlatformException>(async () =>
+            await new WindowsTunnelPlatform(missingRunner).CaptureAsync(TestPlatformRequests.CreateIpv6()));
+        Assert.Contains("missing ipv6DefaultRoutes", missingError.Message);
+    }
+
+    private static string CaptureJsonWithIpv6()
+    {
+        string withLocal = CleanCaptureJson.Replace(
+            "\"connectionState\":\"Connected\"}",
+            "\"connectionState\":\"Connected\",\"localIPv4Addresses\":[\"192.0.2.20\"],\"localIPv6Addresses\":[\"2001:db8:20::20\"]}",
+            StringComparison.Ordinal);
+        Assert.NotEqual(CleanCaptureJson, withLocal);
+        const string ipv6 = "\"ipv6Dhcp\":\"Disabled\",\"ipv6Mtu\":1460,\"ipv6Addresses\":[],\"ipv6InterfaceRoutes\":[],\"ipv6DnsServers\":[],\"ipv6DefaultRoutes\":[{\"gateway\":\"fe80::1\",\"interfaceIndex\":6,\"interfaceAlias\":\"Ethernet6\",\"routeMetric\":5,\"interfaceMetric\":15,\"connectionState\":\"Connected\",\"localIPv4Addresses\":[],\"localIPv6Addresses\":[\"2001:db8:6::10\"]},{\"gateway\":\"fe80::2\",\"interfaceIndex\":7,\"interfaceAlias\":\"Other6\",\"routeMetric\":1,\"interfaceMetric\":1,\"connectionState\":\"Disconnected\",\"localIPv4Addresses\":[],\"localIPv6Addresses\":[]}],";
+        string withIpv6 = withLocal.Replace(
+            "\"coveredBypass\":[\"203.0.113.10\"]",
+            ipv6 + "\"coveredBypass\":[\"203.0.113.10\",\"2001:db8::53\"]",
+            StringComparison.Ordinal);
+        Assert.NotEqual(withLocal, withIpv6);
+        return withIpv6;
+    }
 }

@@ -20,7 +20,7 @@ public sealed partial class CliServerProductTests
     [Fact]
     public void SetupEndpoint_SelectsFirstUsableCandidate_SkipsUnusable_AndFallsBack()
     {
-        Assert.Equal("0.0.0.0:443", SetupEndpoint.DefaultListenText(443));
+        Assert.Equal("*:443", SetupEndpoint.DefaultListenText(443));
         var down = new SetupHostCandidate("down", false, false, false, IPAddress.Parse("192.0.2.10"));
         var loopbackInterface = new SetupHostCandidate("lo", true, true, false, IPAddress.Parse("192.0.2.11"));
         var tunnel = new SetupHostCandidate("tun", true, false, true, IPAddress.Parse("192.0.2.12"));
@@ -30,11 +30,31 @@ public sealed partial class CliServerProductTests
         var any = new SetupHostCandidate("eth-any", true, false, false, IPAddress.Any);
         var valid = new SetupHostCandidate("eth1", true, false, false, IPAddress.Parse("192.0.2.20"));
         var validSecond = new SetupHostCandidate("eth2", true, false, false, IPAddress.Parse("198.51.100.30"));
-        var invalid = new[] { down, loopbackInterface, tunnel, loopbackAddress, linkLocal, ipv6, any };
+        var invalid = new[] { down, loopbackInterface, tunnel, loopbackAddress, linkLocal, any };
+        var invalidV6 = new[]
+        {
+            down, tunnel, any,
+            new SetupHostCandidate("v6-lo", true, false, false, IPAddress.IPv6Loopback),
+            new SetupHostCandidate("v6-ll", true, false, false, IPAddress.Parse("fe80::1")),
+            new SetupHostCandidate("v6-site", true, false, false, IPAddress.Parse("fec0::1")),
+            new SetupHostCandidate("v6-multicast", true, false, false, IPAddress.Parse("ff02::1")),
+            new SetupHostCandidate("v6-mapped", true, false, false, IPAddress.Parse("::ffff:192.0.2.20")),
+            new SetupHostCandidate("v6-any", true, false, false, IPAddress.IPv6Any),
+        };
         var candidates = new[] { down, loopbackInterface, tunnel, loopbackAddress, linkLocal, ipv6, any, valid, validSecond };
 
         Assert.Null(SetupEndpoint.ChooseAutoHost(invalid));
+        Assert.Null(SetupEndpoint.ChooseAutoHost(invalidV6));
+        Assert.Equal("2001:db8::20", SetupEndpoint.ChooseAutoHost(new[] { down, loopbackInterface, tunnel, loopbackAddress, linkLocal, ipv6, any }));
         Assert.Equal("192.0.2.20", SetupEndpoint.ChooseAutoHost(candidates));
+        Assert.True(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.Parse("2001:db8::20")));
+        Assert.True(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.Parse("fd00::1")));
+        Assert.False(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.IPv6Loopback));
+        Assert.False(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.Parse("fe80::1")));
+        Assert.False(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.Parse("fec0::1")));
+        Assert.False(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.Parse("ff02::1")));
+        Assert.False(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.Parse("::ffff:192.0.2.20")));
+        Assert.False(SetupEndpoint.IsUsableIPv6Unicast(IPAddress.IPv6Any));
         Assert.Equal("127.0.0.1", SetupEndpoint.ResolveAdvertisedHost(null, () => Array.Empty<SetupHostCandidate>()));
         Assert.Equal("127.0.0.1", SetupEndpoint.ResolveAdvertisedHost(null, () => invalid));
         Assert.Equal("192.0.2.20", SetupEndpoint.ResolveAdvertisedHost(null, () => candidates));
@@ -65,9 +85,10 @@ public sealed partial class CliServerProductTests
         Assert.Equal(string.Empty, setup.Stderr);
         JsonElement root = ParseJson(setup.Stdout);
         string expectedHost = SetupEndpoint.ResolveAdvertisedHost(null);
-        string expectedListen = $"0.0.0.0:{port}";
+        string expectedListen = $"[::]:{port}";
+        string expectedAdvertise = expectedHost.Contains(':', StringComparison.Ordinal) ? $"[{expectedHost}]:{port}" : $"{expectedHost}:{port}";
         Assert.Equal(expectedListen, root.GetProperty("listen").GetString());
-        Assert.Equal($"{expectedHost}:{port}", root.GetProperty("advertise").GetString());
+        Assert.Equal(expectedAdvertise, root.GetProperty("advertise").GetString());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("shareUri").ValueKind);
         Assert.False(root.GetProperty("containsSecret").GetBoolean());
         Assert.Contains("secret", root.GetProperty("warning").GetString(), StringComparison.OrdinalIgnoreCase);
@@ -82,7 +103,7 @@ public sealed partial class CliServerProductTests
         string configText = await File.ReadAllTextAsync(configPath);
         using (JsonDocument config = JsonDocument.Parse(configText))
         {
-            Assert.Equal("0.0.0.0", config.RootElement.GetProperty("listen").GetProperty("host").GetString());
+            Assert.Equal("::", config.RootElement.GetProperty("listen").GetProperty("host").GetString());
             Assert.Equal(port, config.RootElement.GetProperty("listen").GetProperty("port").GetInt32());
             Assert.Equal(expectedHost, config.RootElement.GetProperty("advertise").GetProperty("host").GetString());
             Assert.Equal(port, config.RootElement.GetProperty("advertise").GetProperty("port").GetInt32());
