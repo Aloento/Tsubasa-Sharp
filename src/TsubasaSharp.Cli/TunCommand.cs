@@ -40,13 +40,15 @@ internal sealed record TunCliOptions(
     string? RuleManifestPath = null,
     TunNetstack Netstack = TunNetstack.Gvisor,
     string? GvisorHelperPath = null,
-    bool EnableIpv6 = false);
+    bool EnableIpv6 = false,
+    bool Control = false);
 
-internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs) : IDisposable
+internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs, int serverPort = 0) : IDisposable
 {
     public TunnelHostOptions Options { get; } = options;
     public byte[] Psk { get; } = psk;
     public ObfsCodec? Obfs { get; } = obfs;
+    public int ServerPort { get; } = serverPort;
 
     public void Dispose()
     {
@@ -76,6 +78,10 @@ internal static class TunCommand
         writer.WriteLine("      [--dns-protocol udp|tcp|doh|dot] [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]");
         writer.WriteLine("      [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]");
         writer.WriteLine("      [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]");
+        writer.WriteLine("      [--control]");
+        writer.WriteLine("--control writes newline-delimited JSON events on stdout instead of human status lines:");
+        writer.WriteLine("ready (command=tun, interface, netstack, ipv6, server), periodic stats (timestampMs,");
+        writer.WriteLine("activeConnections, totalConnections, bytesUp, bytesDown) and stopped. Logs and errors stay on stderr.");
         writer.WriteLine("");
         writer.WriteLine("Starts an elevated, foreground TUN session from a version-1 client profile.");
         writer.WriteLine("TCP is terminated by the gVisor netstack helper by default (--netstack gvisor); the helper");
@@ -153,11 +159,47 @@ internal static class TunCommand
         CancellationToken runToken = runCancellation?.Token ?? cancellationToken;
         await using var host = new TunnelHostClass(prepared.Options);
         int exitCode = 0;
+        using TunControlStream? control = parsed.Control ? new TunControlStream(stdout) : null;
         try
         {
             await host.StartAsync(runToken).ConfigureAwait(false);
-            stdout.WriteLine($"tun: running interface={prepared.Options.InterfaceName} state={host.State}");
-            await host.RunAsync(runToken).ConfigureAwait(false);
+            if (control is not null)
+            {
+                string server = prepared.Options.RelayBypassAddresses.Count > 0
+                    ? prepared.Options.RelayBypassAddresses[0] + ":" + prepared.ServerPort.ToString(CultureInfo.InvariantCulture)
+                    : string.Empty;
+                control.WriteReady(
+                    prepared.Options.InterfaceName,
+                    prepared.Options.Netstack == TunNetstack.Gvisor ? "gvisor" : "managed",
+                    prepared.Options.EnableIpv6,
+                    server);
+            }
+            else
+            {
+                stdout.WriteLine($"tun: running interface={prepared.Options.InterfaceName} state={host.State}");
+            }
+            using CancellationTokenSource? statsCancellation = control is null
+                ? null
+                : CancellationTokenSource.CreateLinkedTokenSource(runToken);
+            Task stats = control is null
+                ? Task.CompletedTask
+                : PumpControlStatsAsync(host, control, statsCancellation!.Token);
+            try
+            {
+                await host.RunAsync(runToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (statsCancellation is not null) await statsCancellation.CancelAsync().ConfigureAwait(false);
+                try
+                {
+                    await stats.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+            control?.WriteStopped();
         }
         catch (OperationCanceledException) when (runToken.IsCancellationRequested)
         {
@@ -192,11 +234,26 @@ internal static class TunCommand
             stderr.WriteLine($"tsubasa-sharp: E_TUN_RESTORE_PENDING: {snapshot.LastError ?? snapshot.LastErrorCode?.ToString() ?? "OS state restoration is pending."}");
             exitCode = 1;
         }
-        if (exitCode == 0)
+        if (exitCode == 0 && control is null)
         {
             stdout.WriteLine($"tun: stopped interface={parsed.InterfaceName}");
         }
         return exitCode;
+    }
+
+    private static async Task PumpControlStatsAsync(TunnelHostClass host, TunControlStream control, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+            TunDataPlaneSnapshot plane = host.GetSnapshot().DataPlane;
+            control.WriteStats(
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                plane.TcpFlow.Active,
+                plane.TcpFlow.Handled,
+                plane.Pipeline.BytesIn,
+                plane.Pipeline.BytesOut);
+        }
     }
 
     internal static CancellationTokenSource? CreateRunCancellation(CancellationToken cancellationToken, int? runSeconds)
@@ -445,7 +502,7 @@ internal static class TunCommand
             {
                 throw new CommandLineException("invalid tun options: " + ex.Message);
             }
-            return new TunPreparedHost(hostOptions, psk, obfs);
+            return new TunPreparedHost(hostOptions, psk, obfs, profile.ServerPort);
         }
         catch
         {
@@ -687,6 +744,7 @@ internal static class TunCommand
         string? netstackText = null;
         string? gvisorHelperPath = null;
         bool enableIpv6 = false;
+        bool control = false;
         for (int i = 0; i < args.Length; i++)
         {
             string raw = args[i];
@@ -780,6 +838,10 @@ internal static class TunCommand
                 case "--ipv6":
                     if (inline is not null) throw new CommandLineException("--ipv6 takes no value");
                     enableIpv6 = true;
+                    break;
+                case "--control":
+                    if (inline is not null) throw new CommandLineException("--control takes no value");
+                    control = true;
                     break;
                 default:
                     throw new CommandLineException($"unknown option '{name}'");
@@ -898,7 +960,7 @@ internal static class TunCommand
             linuxDnsBackend, systemDnsServers, runSeconds,
             DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
             DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified,
-            RuleManifestPath: ruleManifestPath, Netstack: netstack, GvisorHelperPath: gvisorHelperPath, EnableIpv6: enableIpv6);
+            RuleManifestPath: ruleManifestPath, Netstack: netstack, GvisorHelperPath: gvisorHelperPath, EnableIpv6: enableIpv6, Control: control);
     }
 
     private static IReadOnlyList<IPAddress> ParseIPv4List(string text, string optionName, int maxCount = 4)

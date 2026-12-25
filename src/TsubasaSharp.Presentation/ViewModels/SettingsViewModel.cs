@@ -41,6 +41,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly ISystemProxyService? _proxy;
     private readonly IClientSessionService _session;
     private readonly ISystemProxySessionControl? _sessionControl;
+    private readonly ICaptureModeSessionControl? _captureControl;
     private readonly AppInfo _appInfo;
 
     private ThemePreference _theme;
@@ -71,6 +72,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _proxy = proxy;
         _session = session;
         _sessionControl = sessionControl ?? session as ISystemProxySessionControl;
+        _captureControl = session as ICaptureModeSessionControl;
         _appInfo = appInfo;
 
         UiPreferences loaded;
@@ -96,6 +98,20 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         ToggleProxyCommand = new AsyncRelayCommand(ToggleProxyAsync, () => CanToggleProxy);
         RefreshProxyCommand = new AsyncRelayCommand(RefreshProxyStatusAsync, () => _proxy is not null && !_proxyBusy && !IsProxyTransitioning && !IsSessionTransitioning);
+        SelectTunCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.Tun), () => CanChangeCaptureMode);
+        SelectSystemProxyCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.SystemProxy), () => CanChangeCaptureMode);
+        SelectNoCaptureCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.None), () => CanChangeCaptureMode);
+        SaveCaptureOptionsCommand = new AsyncRelayCommand(SaveCaptureOptionsAsync, () => CanChangeCaptureOptions);
+        ElevationCommand = new AsyncRelayCommand(RequestElevationAsync, () => CanRequestElevation);
+
+        if (_captureControl is not null)
+        {
+            CapturePreferences capture = _captureControl.Preferences;
+            _useManagedNetstack = capture.UseManagedNetstack;
+            _enableIpv6 = capture.EnableIpv6;
+            _rulesPath = capture.RulesPath;
+            _dnsServers = capture.DnsServers;
+        }
 
         _session.Changed += OnSessionChanged;
         _loc.LanguageChanged += OnLanguageChanged;
@@ -106,6 +122,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand ToggleProxyCommand { get; }
     public AsyncRelayCommand RefreshProxyCommand { get; }
+    public AsyncRelayCommand SelectTunCommand { get; }
+    public AsyncRelayCommand SelectSystemProxyCommand { get; }
+    public AsyncRelayCommand SelectNoCaptureCommand { get; }
+    public AsyncRelayCommand SaveCaptureOptionsCommand { get; }
+    public AsyncRelayCommand ElevationCommand { get; }
 
     public LocaleOption SelectedLanguageOption
     {
@@ -184,6 +205,200 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         RaisePropertyChanged(nameof(PreferencesErrorText));
         RaisePropertyChanged(nameof(PreferencesErrorDetail));
         RaisePropertyChanged(nameof(HasPreferencesErrorDetail));
+    }
+
+
+    // ---- Capture method (TUN by default) ----
+
+    private bool _captureBusy;
+    private string? _captureError;
+    private string? _elevationError;
+    private bool _captureSaved;
+    private bool _useManagedNetstack;
+    private bool _enableIpv6;
+    private string _rulesPath = string.Empty;
+    private string _dnsServers = string.Empty;
+
+    public bool HasCaptureControl => _captureControl is not null;
+    public bool IsCaptureTun => _captureControl?.Preferences.Mode == ClientCaptureMode.Tun;
+    public bool IsCaptureSystemProxy => _captureControl?.Preferences.Mode == ClientCaptureMode.SystemProxy;
+    public bool IsCaptureNone => _captureControl?.Preferences.Mode == ClientCaptureMode.None;
+    public bool IsCaptureTunSelected => HasCaptureControl && IsCaptureTun;
+    public bool IsElevated => _captureControl?.IsElevated ?? false;
+    public bool NeedsElevation => IsCaptureTunSelected && !IsElevated;
+    public bool HasElevationError => !string.IsNullOrEmpty(_elevationError);
+    public string ElevationErrorText => _elevationError ?? string.Empty;
+    public bool IsCaptureBusy => _captureBusy;
+    public bool HasCaptureError => !string.IsNullOrEmpty(_captureError);
+    public string CaptureErrorText => _captureError ?? string.Empty;
+    public bool CaptureSaved => _captureSaved;
+
+    public bool UseManagedNetstack
+    {
+        get => _useManagedNetstack;
+        set
+        {
+            if (_useManagedNetstack == value) return;
+            _useManagedNetstack = value;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public bool EnableIpv6
+    {
+        get => _enableIpv6;
+        set
+        {
+            if (_enableIpv6 == value) return;
+            _enableIpv6 = value;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public string RulesPath
+    {
+        get => _rulesPath;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_rulesPath, next, StringComparison.Ordinal)) return;
+            _rulesPath = next;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public string DnsServers
+    {
+        get => _dnsServers;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_dnsServers, next, StringComparison.Ordinal)) return;
+            _dnsServers = next;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public bool CanChangeCaptureMode => _captureControl is not null && !_captureBusy && !IsCaptureLive;
+    public bool CanChangeCaptureOptions => CanChangeCaptureMode && IsCaptureTun;
+    public bool CanRequestElevation => HasCaptureControl && NeedsElevation && !_captureBusy;
+    private bool IsCaptureLive => _session.Snapshot.State is ClientConnectionState.Connecting or ClientConnectionState.Connected;
+
+    /// <summary>Selects TUN, system proxy, or no capture and persists the choice.</summary>
+    public async Task<bool> SelectCaptureModeAsync(ClientCaptureMode mode)
+    {
+        if (_captureControl is null || _captureBusy || !CanChangeCaptureMode)
+            return false;
+        _captureBusy = true;
+        _captureError = null;
+        _elevationError = null;
+        _captureSaved = false;
+        NotifyCapture();
+        try
+        {
+            ClientCaptureControlResult result = await _captureControl.SetCaptureModeAsync(mode).ConfigureAwait(true);
+            if (!result.Succeeded)
+                _captureError = result.ErrorMessage ?? _loc[LocKeys.SettingsCaptureErrorTitle];
+            return result.Succeeded;
+        }
+        catch (Exception ex)
+        {
+            _captureError = ex.Message;
+            return false;
+        }
+        finally
+        {
+            _captureBusy = false;
+            NotifyCapture();
+        }
+    }
+
+    /// <summary>Persists the TUN options shown in the capture card.</summary>
+    public async Task<bool> SaveCaptureOptionsAsync()
+    {
+        if (_captureControl is null || _captureBusy || !CanChangeCaptureOptions)
+            return false;
+        _captureBusy = true;
+        _captureError = null;
+        _captureSaved = false;
+        NotifyCapture();
+        try
+        {
+            CapturePreferences next = _captureControl.Preferences with
+            {
+                UseManagedNetstack = _useManagedNetstack,
+                EnableIpv6 = _enableIpv6,
+                RulesPath = _rulesPath.Trim(),
+                DnsServers = _dnsServers.Trim(),
+            };
+            ClientCaptureControlResult result = await _captureControl.UpdateCapturePreferencesAsync(next).ConfigureAwait(true);
+            if (!result.Succeeded)
+            {
+                _captureError = result.ErrorMessage ?? _loc[LocKeys.SettingsCaptureErrorTitle];
+                return false;
+            }
+            _captureSaved = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _captureError = ex.Message;
+            return false;
+        }
+        finally
+        {
+            _captureBusy = false;
+            NotifyCapture();
+        }
+    }
+
+    /// <summary>Asks the platform for an elevated instance (UAC / pkexec / osascript).</summary>
+    public async Task<bool> RequestElevationAsync()
+    {
+        if (_captureControl is null)
+            return false;
+        _elevationError = null;
+        RaisePropertyChanged(nameof(HasElevationError));
+        RaisePropertyChanged(nameof(ElevationErrorText));
+        try
+        {
+            ElevationRequestResult result = await _captureControl.RequestElevationAsync().ConfigureAwait(true);
+            if (!result.Succeeded)
+            {
+                _elevationError = string.IsNullOrEmpty(result.ErrorMessage)
+                    ? _loc[LocKeys.SettingsCaptureElevationButton]
+                    : result.ErrorMessage;
+                RaisePropertyChanged(nameof(HasElevationError));
+                RaisePropertyChanged(nameof(ElevationErrorText));
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _elevationError = ex.Message;
+            RaisePropertyChanged(nameof(HasElevationError));
+            RaisePropertyChanged(nameof(ElevationErrorText));
+            return false;
+        }
+    }
+
+    private void NotifyCapture()
+    {
+        RaiseAllPropertiesChanged();
+        SelectTunCommand.NotifyCanExecuteChanged();
+        SelectSystemProxyCommand.NotifyCanExecuteChanged();
+        SelectNoCaptureCommand.NotifyCanExecuteChanged();
+        SaveCaptureOptionsCommand.NotifyCanExecuteChanged();
+        ElevationCommand.NotifyCanExecuteChanged();
     }
 
     // ---- System proxy ----
@@ -516,6 +731,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         RaisePropertyChanged(nameof(IsProxyWorking));
         ToggleProxyCommand.NotifyCanExecuteChanged();
         RefreshProxyCommand.NotifyCanExecuteChanged();
+        NotifyCapture();
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)
