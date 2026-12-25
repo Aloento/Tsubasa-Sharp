@@ -28,7 +28,7 @@ public enum ClientLifecycleState
     Error = 8,
 }
 
-/// <summary>Requested capture method. TUN is not implemented by the coordinator.</summary>
+/// <summary>Requested capture method. The core coordinator handles None and SystemProxy; TUN is composed by the capture services.</summary>
 public enum ClientCaptureMode
 {
     None = 0,

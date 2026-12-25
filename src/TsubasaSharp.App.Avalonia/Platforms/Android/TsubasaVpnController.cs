@@ -8,7 +8,7 @@ using System.Threading;
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
 /// <summary>
-/// Static entry point for the future UI. Activity hosts forward OnActivityResult and OnRequestPermissionsResult
+/// Static entry point used by the Android activity hosts. They forward OnActivityResult and OnRequestPermissionsResult
 /// to <see cref="HandleActivityResult"/> and <see cref="HandleRequestPermissionsResult"/>.
 /// <see cref="StatusChanged"/> may be raised on any thread; UI code must marshal to its own thread.
 /// </summary>

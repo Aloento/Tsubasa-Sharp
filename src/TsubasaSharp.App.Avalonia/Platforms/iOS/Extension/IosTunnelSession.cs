@@ -167,7 +167,7 @@ internal sealed class IosTunnelSession : IAsyncDisposable
             EnableDirectUdpTransport = true,
             PipelineOptions = new TunPipelineOptions
             {
-                // IPv6 is not implemented by the shared pipeline yet; captured IPv6 is dropped fail-closed.
+                // This extension configures IPv4 only; captured IPv6 is dropped fail-closed.
                 AllowIpv6 = false,
                 InterceptDns = true,
             },

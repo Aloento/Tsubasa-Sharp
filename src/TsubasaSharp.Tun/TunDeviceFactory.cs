@@ -6,7 +6,7 @@ namespace TsubasaSharp.Tun;
 /// <summary>Chooses the TUN device implementation for the current operating system.</summary>
 public static class TunDeviceFactory
 {
-    /// <summary>True on Linux and Windows. macOS utun, Android VpnService and iOS Network Extension are not implemented.</summary>
+    /// <summary>True on Linux and Windows. macOS utun is not implemented; mobile apps use their own VpnService or Network Extension devices.</summary>
     public static bool IsSupported => OperatingSystem.IsLinux() || OperatingSystem.IsWindows();
 
     /// <summary>
@@ -38,6 +38,6 @@ public static class TunDeviceFactory
     {
         return $"TUN devices are not implemented for this platform ({RuntimeInformation.OSDescription}). " +
                "Implemented adapters: Linux (/dev/net/tun) and Windows (Wintun). " +
-               "macOS utun is not implemented (this is not a working macOS TUN); Android would need VpnService and iOS a Network Extension, neither of which is provided.";
+               "macOS utun is not implemented (this is not a working macOS TUN); Android and iOS use their app-level VpnService and Network Extension providers instead.";
     }
 }
