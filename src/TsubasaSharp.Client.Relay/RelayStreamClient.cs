@@ -1,0 +1,518 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using TsubasaSharp.Crypto;
+using TsubasaSharp.Obfs;
+using TsubasaSharp.Protocol;
+using TsubasaSharp.Streams;
+
+namespace TsubasaSharp.Client.Relay;
+
+/// <summary>
+/// Reusable relay stream client: v2 UDP handshake with the STREAM capability, provisional TSMS/1
+/// multiplexing over STREAM (0x0F) tunnel frames, and optional outer obfuscation.
+/// </summary>
+/// <remarks>
+/// The client owns the connected UDP socket, the <see cref="Session"/>, the <see cref="StreamMux"/>
+/// and its receive loop. The caller owns the <see cref="ObfsCodec"/> (which must outlive the client)
+/// and every <see cref="MuxStream"/> returned by <see cref="OpenTcpAsync"/>. Target host names are
+/// forwarded to the relay verbatim and are never resolved locally.
+/// </remarks>
+public sealed class RelayStreamClient : IAsyncDisposable
+{
+    private const int UdpBufferSize = 65535;
+    private const ulong RequiredCapabilities = ProtocolV2.CapStream;
+
+    private readonly Socket _socket;
+    private readonly Session _session;
+    private readonly IPEndPoint _remoteEndPoint;
+    private readonly ObfsCodec? _obfs;
+    private readonly StreamMux _mux;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object _sendGate = new();
+    private readonly object _stateGate = new();
+    private readonly object _disposeGate = new();
+    private Task _receiveTask = Task.CompletedTask;
+    private Task? _disposeTask;
+    private Exception? _fault;
+    private int _alive = 1;
+    private int _disposed;
+
+    private RelayStreamClient(Socket socket, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint)
+    {
+        _socket = socket;
+        _session = session;
+        _obfs = obfs;
+        _remoteEndPoint = new IPEndPoint(remoteEndPoint.Address, remoteEndPoint.Port);
+        SessionId = session.SessionId;
+        NegotiatedCapabilities = session.NegotiatedCapabilities;
+        _mux = new StreamMux(SendMuxPacket, muxOptions);
+    }
+
+    /// <summary>Session identifier assigned by the relay handshake.</summary>
+    public uint SessionId { get; }
+
+    /// <summary>Capabilities negotiated by both peers. Always includes <see cref="ProtocolV2.CapStream"/> on a live client.</summary>
+    public ulong NegotiatedCapabilities { get; }
+
+    /// <summary>The connected relay UDP endpoint. A copy is returned; mutating it does not affect the client.</summary>
+    public IPEndPoint RemoteEndPoint => new(_remoteEndPoint.Address, _remoteEndPoint.Port);
+
+    /// <summary>True until the client is disposed or the receive loop has stopped because of a fault.</summary>
+    public bool IsAlive
+    {
+        get
+        {
+            lock (_stateGate) return _alive == 1 && _fault is null && Volatile.Read(ref _disposed) == 0;
+        }
+    }
+
+    /// <summary>
+    /// Completes when the receive loop exits. It completes faulted with the terminal error when the
+    /// client faults, and successfully when the client is disposed. Observe this task (or subscribe to
+    /// <see cref="Faulted"/>) to detect a terminal fault.
+    /// </summary>
+    public Task Completion => _completion.Task;
+
+    /// <summary>The terminal receive/send fault, or null while alive or after a clean disposal.</summary>
+    public Exception? FaultException
+    {
+        get
+        {
+            lock (_stateGate) return _fault;
+        }
+    }
+
+    /// <summary>
+    /// Raised exactly once when the receive loop exits, on the loop task. The argument is the terminal
+    /// fault or null for a clean disposal. Handler exceptions are swallowed so shutdown cannot be blocked.
+    /// </summary>
+    public event Action<Exception?>? Faulted;
+
+    /// <summary>
+    /// Connects to a relay over UDP, completes the authenticated v2 handshake with the STREAM capability,
+    /// and starts the receive loop. The PSK is copied and never retained by the returned client.
+    /// </summary>
+    /// <param name="server">Relay UDP endpoint.</param>
+    /// <param name="psk">32-byte pre-shared key also used by the obfuscation codec when <paramref name="obfs"/> is supplied.</param>
+    /// <param name="obfs">Optional outer obfuscation codec. The caller retains ownership and must not dispose it before the client.</param>
+    /// <param name="options">Handshake retry/timeout, time source, and mux tuning.</param>
+    /// <param name="ct">Cancels connection attempts promptly. A timed-out overall handshake throws <see cref="TimeoutException"/>.</param>
+    /// <exception cref="ArgumentException">The endpoint family or PSK length is invalid.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">An option is outside its supported range.</exception>
+    /// <exception cref="InvalidOperationException">The relay refused the protocol version or did not negotiate the STREAM capability.</exception>
+    /// <exception cref="TimeoutException">The overall handshake deadline expired.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled the handshake.</exception>
+    public static async ValueTask<RelayStreamClient> ConnectAsync(IPEndPoint server, ReadOnlyMemory<byte> psk, ObfsCodec? obfs = null, RelayStreamClientOptions? options = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        if (server.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
+            throw new ArgumentException("Relay server endpoint must be an IPv4 or IPv6 endpoint.", nameof(server));
+        if (psk.Length != ProtocolConstants.KeySize)
+            throw new ArgumentException("PSK must be 32 bytes", nameof(psk));
+        options ??= new RelayStreamClientOptions();
+        ValidateOptions(options);
+        ct.ThrowIfCancellationRequested();
+
+        byte[] pskCopy = psk.ToArray();
+        Socket? socket = null;
+        Session? session = null;
+        try
+        {
+            var wire = new Socket(server.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            socket = wire;
+            wire.Connect(server);
+            session = await HandshakeAsync(wire, server, pskCopy, obfs, options, ct).ConfigureAwait(false);
+            if ((session.NegotiatedCapabilities & RequiredCapabilities) != RequiredCapabilities)
+                throw new InvalidOperationException($"relay did not negotiate the stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
+
+            StreamMuxOptions muxOptions = BuildMuxOptions(options);
+            var client = new RelayStreamClient(wire, session, obfs, muxOptions, server);
+            socket = null;
+            session = null;
+            client.StartReceiving();
+            return client;
+        }
+        finally
+        {
+            session?.Dispose();
+            socket?.Dispose();
+            CryptographicOperations.ZeroMemory(pskCopy);
+        }
+    }
+
+    private void StartReceiving()
+    {
+        _receiveTask = Task.Run(ReceiveLoopAsync);
+    }
+
+    /// <summary>
+    /// Opens a multiplexed TCP stream through the relay to <paramref name="host"/>:<paramref name="port"/>.
+    /// The host is transmitted verbatim for the relay to resolve; no local DNS lookup is performed.
+    /// The returned stream is owned by the caller and must be disposed.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="host"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="host"/> is empty, too long, or contains whitespace/control characters.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="port"/> is outside 1..65535.</exception>
+    /// <exception cref="ObjectDisposedException">The client has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">The client is faulted or its receive loop has stopped.</exception>
+    public async ValueTask<MuxStream> OpenTcpAsync(string host, int port, CancellationToken ct = default)
+    {
+        ValidateTarget(host, port);
+        ThrowIfUnavailable();
+        try
+        {
+            return await _mux.OpenAsync(host, port, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && IsUnavailable())
+        {
+            throw CreateUnavailableException(ex);
+        }
+    }
+
+    /// <summary>Stops the receive loop, fails live streams, and disposes the socket, session, and mux. Idempotent and safe to call concurrently.</summary>
+    public ValueTask DisposeAsync()
+    {
+        lock (_disposeGate)
+        {
+            if (_disposeTask is null)
+            {
+                lock (_stateGate) Volatile.Write(ref _disposed, 1);
+                _disposeTask = DisposeCoreAsync();
+            }
+            return new ValueTask(_disposeTask);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        try
+        {
+            // Local streams fail immediately and best-effort RESET frames notify the relay while the
+            // receive loop and socket are still usable. Only then is the socket torn down.
+            try { await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+            try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
+            try { _socket.Dispose(); } catch (ObjectDisposedException) { }
+            try { await _receiveTask.ConfigureAwait(false); } catch (Exception) { }
+            _session.Dispose();
+        }
+        finally
+        {
+            _stop.Dispose();
+        }
+    }
+
+    private bool IsUnavailable()
+    {
+        lock (_stateGate) return _alive == 0 || _fault is not null || Volatile.Read(ref _disposed) != 0;
+    }
+
+    private void ThrowIfUnavailable()
+    {
+        ObjectDisposedException? disposed = null;
+        InvalidOperationException? unavailable = null;
+        lock (_stateGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                disposed = new ObjectDisposedException(nameof(RelayStreamClient));
+            else if (_fault is { } fault)
+                unavailable = new InvalidOperationException($"The relay stream client is faulted: {fault.Message}", fault);
+            else if (_alive == 0)
+                unavailable = new InvalidOperationException("The relay stream client is no longer running.");
+        }
+        if (disposed is not null) throw disposed;
+        if (unavailable is not null) throw unavailable;
+    }
+
+    private Exception CreateUnavailableException(Exception original)
+    {
+        lock (_stateGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0) return new ObjectDisposedException(nameof(RelayStreamClient));
+            if (_fault is { } fault) return new InvalidOperationException($"The relay stream client is faulted: {fault.Message}", fault);
+            return new InvalidOperationException("The relay stream client is no longer running.", original);
+        }
+    }
+
+    private void SendMuxPacket(ReadOnlyMemory<byte> packet)
+    {
+        // Sends are still allowed while DisposeAsync is stopping the mux (RESET frames), but not
+        // after the receive loop has retired the state/socket.
+        try
+        {
+            byte[] frame = RelayStreamFrameCodec.BuildStreamFrame(packet.Span);
+            lock (_sendGate)
+            {
+                lock (_stateGate) { if (_alive == 0) return; }
+                byte[] sealedFrame = _session.Send(frame);
+                byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
+                try
+                {
+                    _socket.Send(wireData, SocketFlags.None);
+                }
+                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
+                {
+                    // A stale ICMP unreachable indication is not a stream failure; TSMS retransmits.
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalFault(ex);
+            throw;
+        }
+    }
+
+    private void SignalFault(Exception fault)
+    {
+        lock (_stateGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _alive == 0 || _fault is not null) return;
+            _fault = fault;
+        }
+        try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
+        try { _socket.Dispose(); } catch (ObjectDisposedException) { }
+    }
+
+    private async Task ReceiveLoopAsync()
+    {
+        Exception? loopFault = null;
+        var buffer = new byte[UdpBufferSize];
+        try
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                int n;
+                try
+                {
+                    n = await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, _stop.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException) when (_stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException) when (_stop.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
+                {
+                    continue;
+                }
+                if (n <= 0) continue;
+
+                ReadOnlySpan<byte> wirePayload = buffer.AsSpan(0, n);
+                if (_obfs is not null)
+                {
+                    if (!_obfs.TryUnwrap(wirePayload, out byte[] unwrapped)) continue;
+                    wirePayload = unwrapped;
+                }
+
+                SessionOpenResult opened = _session.Open(wirePayload);
+                if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) continue;
+                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
+                if (!parsed.Success || parsed.Split is null) continue;
+                if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
+                    _mux.ReceivePacket(payload);
+            }
+        }
+        catch (Exception) when (_stop.IsCancellationRequested)
+        {
+            // Shutdown won the race with a socket/codec error. A send-path fault is recorded in _fault.
+        }
+        catch (Exception ex)
+        {
+            loopFault = ex;
+        }
+
+        Exception? terminal;
+        lock (_stateGate)
+        {
+            terminal = _fault ?? loopFault;
+            if (terminal is not null) _fault = terminal;
+            _alive = 0;
+        }
+
+        try { await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+        try { _socket.Dispose(); } catch (ObjectDisposedException) { }
+        _session.Dispose();
+        if (terminal is null) _completion.TrySetResult();
+        else _completion.TrySetException(terminal);
+        RaiseFaulted(terminal);
+    }
+
+    private void RaiseFaulted(Exception? fault)
+    {
+        Action<Exception?>? handlers = Faulted;
+        if (handlers is null) return;
+        foreach (Action<Exception?> handler in handlers.GetInvocationList())
+        {
+            try { handler(fault); } catch (Exception) { }
+        }
+    }
+
+    private static void ValidateTarget(string? host, int port)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        bool valid = host.Length is > 0 and <= 255;
+        if (valid)
+        {
+            foreach (char c in host)
+            {
+                if (char.IsControl(c) || char.IsWhiteSpace(c)) { valid = false; break; }
+            }
+        }
+        if (valid)
+        {
+            try
+            {
+                int byteCount = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetByteCount(host);
+                valid = byteCount is > 0 and <= 255;
+            }
+            catch (System.Text.EncoderFallbackException)
+            {
+                valid = false;
+            }
+        }
+        if (!valid)
+            throw new ArgumentException("Host must be 1..255 UTF-8 bytes of valid text without control or whitespace characters.", nameof(host));
+        if (port is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(port), port, "Port must be between 1 and 65535.");
+    }
+
+    private static void ValidateOptions(RelayStreamClientOptions options)
+    {
+        if (options.TimeProvider is null) throw new ArgumentException("TimeProvider must not be null.", nameof(options));
+        if (options.HandshakeInitialTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(options), "HandshakeInitialTimeout must be positive.");
+        if (options.HandshakeMaxTimeout < options.HandshakeInitialTimeout) throw new ArgumentOutOfRangeException(nameof(options), "HandshakeMaxTimeout must be at least HandshakeInitialTimeout.");
+        if (options.HandshakeTimeout != Timeout.InfiniteTimeSpan && options.HandshakeTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(options), "HandshakeTimeout must be positive or Timeout.InfiniteTimeSpan.");
+    }
+
+    private static StreamMuxOptions BuildMuxOptions(RelayStreamClientOptions options)
+    {
+        StreamMuxOptions source = options.MuxOptions ?? new StreamMuxOptions();
+        return new StreamMuxOptions
+        {
+            Role = StreamMuxRole.Client,
+            MaxPacketBytes = source.MaxPacketBytes,
+            WindowChunks = source.WindowChunks,
+            MaxSendBufferBytes = source.MaxSendBufferBytes,
+            MaxStreams = source.MaxStreams,
+            MaxPendingAccepts = source.MaxPendingAccepts,
+            RetransmitTimeout = source.RetransmitTimeout,
+            MaxRetransmitTimeout = source.MaxRetransmitTimeout,
+            TickInterval = source.TickInterval,
+            OpenTimeout = source.OpenTimeout,
+            TimeProvider = options.TimeProvider,
+        };
+    }
+
+    private static async ValueTask<Session> HandshakeAsync(Socket wire, IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, CancellationToken ct)
+    {
+        TimeProvider time = options.TimeProvider;
+        var receiveBuffer = new byte[UdpBufferSize];
+        TimeSpan interval = options.HandshakeInitialTimeout;
+        using var overallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var deadline = new DeadlineState(overallCts);
+        using ITimer? overallTimer = options.HandshakeTimeout == Timeout.InfiniteTimeSpan
+            ? null
+            : time.CreateTimer(static state => ((DeadlineState)state!).Fire(), deadline, options.HandshakeTimeout, Timeout.InfiniteTimeSpan);
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                overallCts.Token.ThrowIfCancellationRequested();
+                var initiator = new HandshakeInitiator(psk, ProtocolConstants.Version, ProtocolConstants.Version, RequiredCapabilities, time);
+                byte[] init = initiator.CreateInit();
+                try
+                {
+                    wire.Send(obfs is null ? init : obfs.Wrap(init), SocketFlags.None);
+                }
+                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
+                {
+                }
+
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(overallCts.Token);
+                using ITimer? attemptTimer = time.CreateTimer(CancelTimerCallback, attemptCts, interval, Timeout.InfiniteTimeSpan);
+                try
+                {
+                    while (true)
+                    {
+                        int n = await wire.ReceiveAsync(receiveBuffer.AsMemory(), SocketFlags.None, attemptCts.Token).ConfigureAwait(false);
+                        ReadOnlySpan<byte> response = receiveBuffer.AsSpan(0, n);
+                        if (obfs is not null)
+                        {
+                            if (!obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
+                            response = unwrapped;
+                        }
+                        HandshakeInitiatorResult result = initiator.Finish(response);
+                        if (result.Succeeded && result.Session is not null) return result.Session;
+                        if (result.IsRefusal)
+                        {
+                            throw new InvalidOperationException(
+                                $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, local {result.LocalMinVersion}..{result.LocalMaxVersion}");
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
+                {
+                }
+                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode) && !ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
+                {
+                    // A stale ICMP unreachable error (for example before a UDP relay has bound) is
+                    // consumed by this receive. Keep waiting within the current attempt.
+                    continue;
+                }
+                catch (SocketException) when (!ct.IsCancellationRequested && attemptCts.IsCancellationRequested)
+                {
+                }
+
+                ct.ThrowIfCancellationRequested();
+                overallCts.Token.ThrowIfCancellationRequested();
+                long doubled = interval.Ticks > options.HandshakeMaxTimeout.Ticks / 2
+                    ? options.HandshakeMaxTimeout.Ticks
+                    : interval.Ticks * 2;
+                interval = TimeSpan.FromTicks(Math.Min(doubled, options.HandshakeMaxTimeout.Ticks));
+            }
+        }
+        catch (OperationCanceledException) when (deadline.Fired && !ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Timed out after {options.HandshakeTimeout} waiting for a v2 relay handshake response from {server}.");
+        }
+        finally
+        {
+            overallTimer?.Dispose();
+        }
+    }
+
+    private static void CancelTimerCallback(object? state)
+    {
+        try { ((CancellationTokenSource)state!).Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private static bool IsTransientUdpError(SocketError error) =>
+        error is SocketError.ConnectionReset or SocketError.ConnectionRefused;
+
+    private sealed class DeadlineState
+    {
+        private int _fired;
+
+        public DeadlineState(CancellationTokenSource cts) => Cts = cts;
+
+        public CancellationTokenSource Cts { get; }
+        public bool Fired => Volatile.Read(ref _fired) != 0;
+
+        public void Fire()
+        {
+            Volatile.Write(ref _fired, 1);
+            try { Cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+}

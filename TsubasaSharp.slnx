@@ -46,4 +46,6 @@
   <Project Path="tests/TsubasaSharp.Routing.Tests/TsubasaSharp.Routing.Tests.csproj" />
   <Project Path="src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj" />
   <Project Path="tests/TsubasaSharp.TcpStack.Tests/TsubasaSharp.TcpStack.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
+  <Project Path="tests/TsubasaSharp.Client.Relay.Tests/TsubasaSharp.Client.Relay.Tests.csproj" />
 </Solution>

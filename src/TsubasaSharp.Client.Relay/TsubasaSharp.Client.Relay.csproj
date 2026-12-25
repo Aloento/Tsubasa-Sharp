@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Protocol/TsubasaSharp.Protocol.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Streams/TsubasaSharp.Streams.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Obfs/TsubasaSharp.Obfs.csproj" />
+  </ItemGroup>
+</Project>
