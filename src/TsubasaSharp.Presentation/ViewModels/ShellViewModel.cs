@@ -78,6 +78,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         Nodes = new ProfilesViewModel(catalog, loc, probe, latencyTimeout, Passwords);
         ShareImport = new ShareImportViewModel(catalog, loc, Passwords, OnShareImportedAsync);
         Dashboard = new DashboardViewModel(session, loc, Nodes, Passwords);
+        Dashboard.SetFirstRunReady(false);
         Connections = new ConnectionsViewModel(session, loc);
         Logs = new LogsViewModel(session, loc);
 
@@ -138,6 +139,20 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             _ = Settings.RefreshProxyStatusAsync();
     }
 
+    /// <summary>
+    /// First-run manual setup handoff: opens the profile list and starts the new-profile editor without
+    /// touching an editor that already contains unsaved input. Never starts a session or selects a profile.
+    /// </summary>
+    public void BeginFirstRunProfileSetup()
+    {
+        if (!Dashboard.IsFirstRunReady)
+            return;
+        Navigate(ShellPage.Nodes);
+        if (Nodes.IsEditorOpen || Nodes.IsLoading || Nodes.IsSaving)
+            return;
+        Nodes.BeginCreate();
+    }
+
     /// <summary>Loads profiles and system proxy status. Individual failures stay inside their pages.</summary>
     public async Task InitializeAsync()
     {
@@ -152,6 +167,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         finally
         {
             _initializing = false;
+            Dashboard.SetFirstRunReady(true);
         }
     }
 

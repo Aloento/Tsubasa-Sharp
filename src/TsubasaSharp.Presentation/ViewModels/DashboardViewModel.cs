@@ -31,6 +31,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     private bool _pendingStartAfterPassword;
     private string? _passwordPromptMessageKey;
     private string? _passwordPromptErrorKey;
+    private bool _firstRunReady = true;
     private bool _disposed;
 
     public DashboardViewModel(IClientSessionService session, LocalizationService loc, IActiveProfileSource profiles, ProfilePasswordStore? passwords = null)
@@ -108,8 +109,22 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     public string CopyFeedback => _copyResultKey is null ? string.Empty : _loc[_copyResultKey];
     public bool HasCopyFeedback => _copyResultKey is not null;
 
-    /// <summary>True when there is no active profile, so the first-run import action should be offered.</summary>
-    public bool ShowFirstRunImport => !HasActiveProfile;
+    /// <summary>
+    /// True only after the shell has finished its initial profile load and there is still no active profile.
+    /// Directly constructed dashboard tests keep the historical ready-by-default state until the shell gates them.
+    /// </summary>
+    public bool ShowFirstRunImport => _firstRunReady && !HasActiveProfile;
+
+    internal bool IsFirstRunReady => _firstRunReady;
+
+    /// <summary>Shell-owned loading gate; hides onboarding actions until the first catalog load has settled.</summary>
+    internal void SetFirstRunReady(bool ready)
+    {
+        if (_firstRunReady == ready)
+            return;
+        _firstRunReady = ready;
+        RaisePropertyChanged(nameof(ShowFirstRunImport));
+    }
 
     /// <summary>True only when the active profile plus this run's in-memory password can be encoded as a share URI.</summary>
     public bool CanExportShare => _profiles.ActiveProfile is not null && _passwords is not null

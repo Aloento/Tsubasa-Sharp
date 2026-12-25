@@ -454,7 +454,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     /// <summary>Opens the editor pre-filled with the candidate defaults for a new profile.</summary>
     public void BeginCreate()
     {
-        if (_isSaving)
+        if (_isSaving || _isLoading)
             return;
         ClearEditorErrors();
         _editorIsNew = true;

@@ -50,8 +50,12 @@
                         <TextBlock Classes="caption" Text="{Binding ActiveProfileSummary}" IsVisible="{Binding HasActiveProfile}" />
                         <TextBlock Classes="body" Text="{Binding ActiveProfileHint}" IsVisible="{Binding !HasActiveProfile}" />
                         <StackPanel Spacing="6" IsVisible="{Binding ShowFirstRunImport}" Margin="0,6,0,0">
-                            <Button Classes="primary" HorizontalAlignment="Left" Content="{ui:Loc Share.Open}"
-                                    Click="OnOpenShareImportClick" AutomationProperties.Name="{ui:Loc Share.Open}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Classes="primary" Content="{ui:Loc Share.Open}"
+                                        Click="OnOpenShareImportClick" AutomationProperties.Name="{ui:Loc Share.Open}" />
+                                <Button Classes="ghost" Content="{ui:Loc Nodes.Add}"
+                                        Click="OnCreateFirstProfileClick" AutomationProperties.Name="{ui:Loc Nodes.Add}" />
+                            </StackPanel>
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Dashboard.ImportHint}" />
                         </StackPanel>
                     </StackPanel>

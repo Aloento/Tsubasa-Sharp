@@ -333,7 +333,7 @@ public static class LocalizationCatalog
         (LocKeys.DashboardShareExportHintInvalid, "当前口令或档案信息不符合分享链接格式（口令需为 32–1024 字节），无法生成分享链接。", "This password or profile cannot be represented in a share link (the password must be 32–1024 bytes)."),
         (LocKeys.DashboardShareCopySuccess, "已复制分享 URI。", "Share URI copied."),
         (LocKeys.DashboardShareCopyFailure, "无法生成或复制分享 URI。请确认口令符合分享链接要求，并检查剪贴板权限。", "The share URI could not be created or copied. Check that the password meets the share-link requirements and that clipboard access is allowed."),
-        (LocKeys.DashboardImportHint, "也可以前往“节点与档案”手动新建档案。", "You can also create a profile manually on Nodes & profiles."),
+        (LocKeys.DashboardImportHint, "也可以手动新建档案。导入后请先设置连接口令；再在设置页开启系统代理（或仅启动本地引擎），最后回到这里点击开始。", "You can also create a profile manually. After importing, set its connection password, turn on the system proxy in Settings if you want it, then return here and press Start."),
     ];
 
     public static readonly IReadOnlyDictionary<string, string> ChineseSimplified = Build(useEnglish: false);

@@ -93,6 +93,8 @@ public partial class MainShellView : UserControl
 
     private void OnOpenShareImportClick(object? sender, RoutedEventArgs e) => _shell?.ShareImport.Open();
 
+    private void OnCreateFirstProfileClick(object? sender, RoutedEventArgs e) => _shell?.BeginFirstRunProfileSetup();
+
     private async void OnPickShareFileClick(object? sender, RoutedEventArgs e)
     {
         ShareImportViewModel? share = _shell?.ShareImport;

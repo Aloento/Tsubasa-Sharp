@@ -790,4 +790,43 @@ public sealed class ShareUiTests : IDisposable
             dir.Dispose();
         }
     }
+
+    [Fact]
+    public async Task Shell_FirstRun_IsHiddenBeforeInitialization_AndManualSetupOpensEditorWithoutClobbering()
+    {
+        using var dir = new TempDirectory();
+        var catalog = new ClientProfileCatalog(Path.Combine(dir.Path, "profiles"));
+        var hooked = new HookedProfileCatalog(new ProfileCatalogService(catalog));
+        var loc = TestData.Loc(LocalizationService.English);
+        var session = new FakeSession();
+        var shell = new ShellViewModel(loc, session, hooked, null, new FakeProxyService(), new InMemoryPreferences(),
+            new AppInfo("1.0.0", ".NET 11", "Avalonia", "Test"));
+        try
+        {
+            Assert.False(shell.Dashboard.ShowFirstRunImport);
+            shell.BeginFirstRunProfileSetup();
+            Assert.Equal(ShellPage.Dashboard, shell.CurrentPage);
+            Assert.False(shell.Nodes.IsEditorOpen);
+
+            await shell.InitializeAsync();
+            Assert.True(shell.Dashboard.ShowFirstRunImport);
+            shell.BeginFirstRunProfileSetup();
+            Assert.Equal(ShellPage.Nodes, shell.CurrentPage);
+            Assert.True(shell.Nodes.IsEditorOpen);
+            Assert.True(shell.Nodes.IsEditorNew);
+            Assert.Equal(ClientProfile.DefaultLossy.Name, shell.Nodes.EditorName);
+
+            shell.Nodes.EditorName = "my-manual-profile";
+            shell.Navigate(ShellPage.Dashboard);
+            shell.BeginFirstRunProfileSetup();
+            Assert.Equal("my-manual-profile", shell.Nodes.EditorName);
+            Assert.Empty(shell.Nodes.Profiles);
+            Assert.False(shell.Dashboard.HasActiveProfile);
+            Assert.Equal(0, session.StartCalls);
+        }
+        finally
+        {
+            shell.Dispose();
+        }
+    }
 }
