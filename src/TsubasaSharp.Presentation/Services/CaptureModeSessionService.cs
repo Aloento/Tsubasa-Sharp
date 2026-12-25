@@ -118,7 +118,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             if (_activeMode == mode && result.State == ClientConnectionState.Disconnected && result.CaptureState != ClientCaptureState.Failed)
             {
                 _activeMode = null;
-                _idle = CreateIdle(_preferences.Mode, ++_revision);
+                _idle = CreateIdle(_preferences.Mode, NextIdleRevision());
             }
         }
         RaiseChanged();
@@ -190,7 +190,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             {
                 _preferences = next;
                 _activeMode = null;
-                _idle = CreateIdle(mode, ++_revision);
+                _idle = CreateIdle(mode, NextIdleRevision());
             }
             RaiseChanged();
             return new ClientCaptureControlResult(true, ClientCaptureState.Inactive, null, SystemProxyCaptureFailure.None);
@@ -231,7 +231,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             lock (_stateLock)
             {
                 _preferences = normalized;
-                if (_activeMode is null) _idle = CreateIdle(normalized.Mode, ++_revision);
+                if (_activeMode is null) _idle = CreateIdle(normalized.Mode, NextIdleRevision());
             }
             RaiseChanged();
             return new ClientCaptureControlResult(true, ClientCaptureState.Inactive, null, SystemProxyCaptureFailure.None);
@@ -281,6 +281,16 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
 
     private IClientSessionService ServiceFor(ClientCaptureMode mode) =>
         mode == ClientCaptureMode.Tun ? _tunSession : _proxySession;
+
+    // Idle snapshots must sort after every snapshot either backend has published, otherwise
+    // consumers that ignore lower revisions would keep showing a stale capture mode.
+    private long NextIdleRevision()
+    {
+        long observed = Math.Max(_proxySession.Snapshot.Revision, _tunSession.Snapshot.Revision);
+        long next = Math.Max(_revision + 1, observed + 1);
+        _revision = next;
+        return next;
+    }
 
     private ClientSessionSnapshot CreateIdle(ClientCaptureMode mode, long revision)
     {

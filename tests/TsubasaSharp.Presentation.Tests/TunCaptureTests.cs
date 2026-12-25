@@ -332,6 +332,76 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.False(settings.ElevationCommand.CanExecute(null));
         await service.DisposeAsync();
     }
+
+    [Fact]
+    public async Task Dashboard_OffersElevation_WhenTunSelectedAndNotElevated()
+    {
+        var (service, _, _, _, elevation, _) = Create();
+        using var dashboard = new DashboardViewModel(service, LocalizationService.Shared, new FakeActiveProfile());
+        Assert.True(dashboard.NeedsElevation);
+        Assert.True(dashboard.RequestElevationCommand.CanExecute(null));
+        Assert.False(dashboard.HasElevationError);
+
+        await dashboard.RequestElevationAsync();
+        Assert.True(dashboard.HasElevationError);
+        Assert.Contains("denied", dashboard.ElevationErrorText);
+
+        elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Success);
+        await dashboard.RequestElevationAsync();
+        Assert.False(dashboard.HasElevationError);
+        Assert.Equal(string.Empty, dashboard.ElevationErrorText);
+
+        elevation.IsElevated = true;
+        Assert.False(dashboard.NeedsElevation);
+        Assert.False(dashboard.RequestElevationCommand.CanExecute(null));
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task IdleSnapshotAfterModeSwitch_AdvancesPastBackendRevisions()
+    {
+        var (service, _, tun, _, _, _) = Create();
+        tun.OnStart = (_, _) =>
+        {
+            ClientSessionSnapshot snapshot = TunRunning(41);
+            tun.SetSnapshot(snapshot);
+            return Task.FromResult(snapshot);
+        };
+        await service.StartAsync(ClientProfile.Basic);
+        tun.SetSnapshot(FakeSession.MakeSnapshot(50, ClientConnectionState.Disconnected));
+        ClientCaptureControlResult result = await service.SetCaptureModeAsync(ClientCaptureMode.SystemProxy);
+        Assert.True(result.Succeeded);
+        Assert.Equal(ClientCaptureMode.SystemProxy, service.Snapshot.CaptureMode);
+        Assert.True(service.Snapshot.Revision > 50);
+        await service.DisposeAsync();
+    }
+}
+
+public sealed class ProfilePersistenceAcrossRestartTests : IDisposable
+{
+    private readonly TempDirectory _dir = new();
+    public void Dispose() => _dir.Dispose();
+
+    [Fact]
+    public async Task MultipleProfilesAndActiveSelection_SurviveNewCatalogInstance()
+    {
+        string profilesDirectory = Path.Combine(_dir.Path, "profiles");
+        var first = new ProfileCatalogService(new ClientProfileCatalog(profilesDirectory));
+        await first.SaveAsync("alpha", ClientProfile.Basic with { Name = "Alpha" });
+        await first.SaveAsync("beta", ClientProfile.Basic with { Name = "Beta" });
+        await first.SaveAsync("gamma", ClientProfile.Basic with { Name = "Gamma" });
+        await first.SetActiveIdAsync("beta");
+
+        // A fresh catalog service over the same directory simulates a GUI restart.
+        var restarted = new ProfileCatalogService(new ClientProfileCatalog(profilesDirectory));
+        ClientProfileCatalogSnapshot snapshot = await restarted.LoadAsync();
+        Assert.Equal(3, snapshot.ValidEntries.Count);
+        Assert.Equal(new[] { "Alpha", "Beta", "Gamma" }, snapshot.ValidEntries.Select(e => e.Profile!.Name).OrderBy(n => n, StringComparer.Ordinal));
+        Assert.Equal("beta", snapshot.ActiveId);
+        ClientProfileActiveState active = await restarted.GetActiveAsync();
+        Assert.True(active.IsActive);
+        Assert.Equal("Beta", active.Profile!.Name);
+    }
 }
 
 internal sealed class ScriptedEngineProcess : IClientEngineProcess

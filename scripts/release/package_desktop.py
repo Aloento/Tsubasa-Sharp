@@ -243,6 +243,12 @@ def package_desktop(
         raise PackagingError(f"publish directory does not contain {main_name}")
     verify_binary_magic(main_binary, rid)
     verify_self_contained_publish(publish)
+    helper_name = "gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper"
+    if not (publish / helper_name).is_file():
+        raise PackagingError(
+            f"desktop publish output is missing the gVisor netstack helper ({helper_name}); "
+            f"the app build must copy native/{rid}/{helper_name} next to the app"
+        )
     cli_path: Path | None = None
     if cli_archive is not None:
         cli_path = Path(cli_archive)

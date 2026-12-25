@@ -24,9 +24,15 @@ internal static class BundledCliLocator
         string? directory = start;
         for (int depth = 0; depth < 4 && !string.IsNullOrEmpty(directory); depth++)
         {
-            string candidate = depth == 0
-                ? Path.Combine(directory, executable)
-                : Path.Combine(directory, "cli", executable);
+            if (depth == 0)
+            {
+                string beside = Path.Combine(directory, executable);
+                if (File.Exists(beside))
+                    return beside;
+            }
+            // Linux archive root: <root>/cli/tsubasa-sharp; Windows: <stage>/app next to <stage>/cli;
+            // macOS: TsubasaSharp.app/Contents/MacOS three levels below <stage>/cli.
+            string candidate = Path.Combine(directory, "cli", executable);
             if (File.Exists(candidate))
                 return candidate;
             directory = Path.GetDirectoryName(directory);
