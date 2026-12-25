@@ -16,6 +16,27 @@ internal static class CliSecureFile
     public static void WriteAtomic(string path, string content, bool overwrite, string? displayPath = null)
     {
         string shown = displayPath ?? path;
+        byte[] bytes;
+        try
+        {
+            bytes = StrictUtf8.GetBytes(content);
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new CliOperationException("E_FILE_WRITE_FAILED", $"could not encode '{shown}' as UTF-8");
+        }
+
+        WriteBytesAtomic(path, bytes, overwrite, shown);
+    }
+
+    /// <summary>Same atomic owner-only write as <see cref="WriteAtomic"/>, for binary content such as QR PNG bytes.</summary>
+    public static void WriteAtomicBytes(string path, ReadOnlySpan<byte> content, bool overwrite, string? displayPath = null)
+    {
+        WriteBytesAtomic(path, content, overwrite, displayPath ?? path);
+    }
+
+    private static void WriteBytesAtomic(string path, ReadOnlySpan<byte> bytes, bool overwrite, string shown)
+    {
         string? directory = Path.GetDirectoryName(path);
         if (string.IsNullOrEmpty(directory))
             throw new CliOperationException("E_FILE_WRITE_FAILED", $"could not write '{shown}': path has no parent directory");
@@ -33,16 +54,6 @@ internal static class CliSecureFile
             throw new CliOperationException("E_FILE_EXISTS", $"file already exists: '{shown}'");
         if (Directory.Exists(path))
             throw new CliOperationException("E_FILE_WRITE_FAILED", $"target is a directory: '{shown}'");
-
-        byte[] bytes;
-        try
-        {
-            bytes = StrictUtf8.GetBytes(content);
-        }
-        catch (EncoderFallbackException)
-        {
-            throw new CliOperationException("E_FILE_WRITE_FAILED", $"could not encode '{shown}' as UTF-8");
-        }
 
         string temp = Path.Combine(directory, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         try

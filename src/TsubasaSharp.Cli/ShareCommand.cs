@@ -98,6 +98,7 @@ internal static class ShareCommand
     {
         writer.WriteLine("Usage: tsubasa-sharp share inspect (--uri TEXT | --file PATH) [--json]");
         writer.WriteLine("       tsubasa-sharp share export  (--uri TEXT | --file PATH) [--json]   (same secret-free output)");
+        writer.WriteLine("       tsubasa-sharp share qr      (--uri TEXT | --file PATH) [--png PATH] [--terminal] [--json] [--force]   (SECRET OUTPUT)");
         writer.WriteLine("");
         writer.WriteLine("Validates exactly one share URI using ShareImport/ShareUriCodec and prints a secret-free profile description.");
         writer.WriteLine("Text output comes from ShareExport.ToText (Password: <redacted>). --json outputs the secret-free");
@@ -106,10 +107,19 @@ internal static class ShareCommand
         writer.WriteLine("Input errors exit 1: non-JSON prints 'tsubasa-sharp: CODE: message' to stderr; --json prints");
         writer.WriteLine("schema tsubasa-sharp.share.error, v=1, ok=false, code, importError, uriError, message to stdout.");
         writer.WriteLine("Codes: E_SHARE_URI_<ShareUriError> or E_SHARE_IMPORT_<ImportError>. Usage errors exit 2.");
-        writer.WriteLine("No QR code, profile saving, environment mutation, network access, or secret output is performed.");
+        writer.WriteLine("inspect/export never print the URI or password and perform no QR generation, profile saving, environment mutation, or network access.");
+        writer.WriteLine("");
+        writer.WriteLine("SECRET OUTPUT: share qr validates the same inputs and renders the full share URI as a QR code. In text mode it prints");
+        writer.WriteLine("a warning and, by default, a terminal QR containing the password: do not screenshot, paste, or log it. --png PATH writes");
+        writer.WriteLine("an owner-only atomic PNG instead of the terminal QR; add --terminal to print both. Existing PNG files are refused unless");
+        writer.WriteLine("--force. --png must differ from --file. Render failures use stable codes such as E_SHARE_QR_TOO_LARGE (maximum 2331");
+        writer.WriteLine("UTF-8 payload bytes), E_SHARE_QR_PNG_EXISTS, and E_SHARE_QR_PNG_WRITE_FAILED without echoing the input secret.");
+        writer.WriteLine("--json never prints the terminal QR, share URI, password, or payload bytes; it takes precedence if --terminal is also given.");
+        writer.WriteLine("JSON success: schema tsubasa-sharp.share.qr, v=1, ok=true, containsSecret=true (the operation handles a secret),");
+        writer.WriteLine("jsonContainsSecret=false, terminalQr=false, pngWritten, pngPath, pngContainsSecret, warning. Errors use the share.error schema.");
     }
 
-    private static void WriteFailure(TextWriter stdout, TextWriter stderr, bool json, string code, string message,
+    internal static void WriteFailure(TextWriter stdout, TextWriter stderr, bool json, string code, string message,
         string? importError, string? uriError)
     {
         if (json)

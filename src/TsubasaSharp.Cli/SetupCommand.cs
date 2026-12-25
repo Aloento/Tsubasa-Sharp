@@ -6,11 +6,12 @@ namespace TsubasaSharp.Cli;
 
 internal sealed record SetupServerOptions(
     int Port,
-    string Host,
+    string? Host,
     string? Listen,
     string Name,
     string? ConfigPath,
     string? UriFile,
+    string? QrPng,
     bool Force,
     bool Json);
 
@@ -24,7 +25,8 @@ internal static class SetupCommand
     {
         SetupServerOptions options = Parse(args.ToArray());
         string configPath = options.ConfigPath ?? FullPath(CliPaths.DefaultServerConfigPath(), "--config");
-        string listenText = options.Listen ?? $"127.0.0.1:{options.Port.ToString(CultureInfo.InvariantCulture)}";
+        string listenText = options.Listen ?? SetupEndpoint.DefaultListenText(options.Port);
+        string advertisedHost = SetupEndpoint.ResolveAdvertisedHost(options.Host);
 
         System.Net.IPEndPoint listen;
         try
@@ -40,7 +42,7 @@ internal static class SetupCommand
         var profile = new ShareProfile
         {
             Name = options.Name,
-            ServerHost = options.Host,
+            ServerHost = advertisedHost,
             ServerPort = options.Port,
             FecGeneration = 16,
             FecRepairs = 0,
@@ -61,8 +63,13 @@ internal static class SetupCommand
         }
 
         string? uriFile = options.UriFile is null ? null : FullPath(options.UriFile, "--uri-file");
+        string? qrPng = options.QrPng is null ? null : FullPath(options.QrPng, "--qr-png");
         if (uriFile is not null && SamePath(configPath, uriFile))
             throw new CliOperationException("E_SETUP_PATH_CONFLICT", "--config and --uri-file must name different files.");
+        if (qrPng is not null && SamePath(configPath, qrPng))
+            throw new CliOperationException("E_SETUP_PATH_CONFLICT", "--config and --qr-png must name different files.");
+        if (qrPng is not null && uriFile is not null && SamePath(qrPng, uriFile))
+            throw new CliOperationException("E_SETUP_PATH_CONFLICT", "--uri-file and --qr-png must name different files.");
 
         if (Directory.Exists(configPath))
             throw new CliOperationException("E_SETUP_CONFIG_IS_DIRECTORY", $"--config target is a directory: '{configPath}'.");
@@ -72,6 +79,10 @@ internal static class SetupCommand
             throw new CliOperationException("E_SETUP_URI_FILE_IS_DIRECTORY", $"--uri-file target is a directory: '{uriFile}'.");
         if (uriFile is not null && !options.Force && File.Exists(uriFile))
             throw new CliOperationException("E_SETUP_URI_FILE_EXISTS", $"share URI file already exists: '{uriFile}'; pass --force to replace it.");
+        if (qrPng is not null && Directory.Exists(qrPng))
+            throw new CliOperationException("E_SETUP_QR_PNG_IS_DIRECTORY", $"--qr-png target is a directory: '{qrPng}'.");
+        if (qrPng is not null && !options.Force && File.Exists(qrPng))
+            throw new CliOperationException("E_SETUP_QR_PNG_EXISTS", $"QR PNG file already exists: '{qrPng}'; pass --force to replace it.");
 
         string uri;
         try
@@ -83,13 +94,80 @@ internal static class SetupCommand
             throw new CliOperationException("E_SETUP_URI_FAILED", $"could not encode the generated share URI ({ex.Error}).");
         }
 
+        // Validate and render every QR in memory before touching any destination files.
+        // Text mode prints the URI unless --uri-file suppresses it. The terminal QR is the default text form,
+        // but an explicit --qr-png selects PNG-only QR output and suppresses the terminal QR.
+        bool printUri = !options.Json && uriFile is null;
+        bool terminalQr = printUri && qrPng is null;
+        byte[]? qrPngBytes = qrPng is null ? null : CliQr.RenderPng(uri, "E_SETUP_QR_TOO_LARGE", "share URI");
+        string? terminalQrText = terminalQr ? CliQr.RenderTerminal(uri, "E_SETUP_QR_TOO_LARGE", "share URI") : null;
+
+        bool containsSecret = printUri;
+        bool qrPngContainsSecret = qrPng is not null;
+        bool hostLoopback = SetupEndpoint.IsLoopbackHost(profile.ServerHost);
+        bool listenLoopback = System.Net.IPAddress.IsLoopback(config.ListenAddress);
+        string secretWarning = containsSecret
+            ? ShareUriCodec.SecretWarning
+            : "WARNING: This server configuration contains a secret connection password" +
+              (qrPng is not null ? " and the QR PNG contains that secret" : string.Empty) + ". Keep secret files private; do not log or share them.";
+        string endpointWarning = string.Empty;
+        if (hostLoopback)
+            endpointWarning += $" WARNING: advertised host '{profile.ServerHost}' is a loopback address, so this share URI is usable only on this machine. Pass --host <reachable-IPv4-or-DNS-name> to advertise a remote endpoint.";
+        if (listenLoopback)
+            endpointWarning += $" WARNING: listen endpoint '{config.ListenText}' is loopback-only and cannot accept remote clients; use --listen 0.0.0.0:{options.Port.ToString(CultureInfo.InvariantCulture)} (or omit --listen) to accept remote IPv4 clients.";
+        if (hostLoopback || listenLoopback)
+            endpointWarning += " Re-running setup to fix endpoints needs --force to replace existing files.";
+        string qrPngWarning = qrPng is not null
+            ? $" WARNING: The QR PNG '{qrPng}' contains the share URI and password; keep it owner-only and delete it after import."
+            : string.Empty;
+        string warning = secretWarning + endpointWarning + qrPngWarning + " No firewall rules were changed.";
+
+        var steps = new List<string>
+        {
+            $"Start the relay: tsubasa-sharp serve --config \"{configPath}\"",
+        };
+        if (hostLoopback)
+            steps.Add("For remote clients, re-run setup with --host <reachable-IPv4-or-DNS-name> (use --force when replacing existing files); the current share URI is loopback-only.");
+        if (listenLoopback)
+            steps.Add($"For remote clients, use --listen 0.0.0.0:{options.Port.ToString(CultureInfo.InvariantCulture)} or omit --listen; the current listener is loopback-only.");
+        steps.Add($"If remote clients should connect, allow UDP port {options.Port.ToString(CultureInfo.InvariantCulture)} in the host firewall and any NAT/router. No firewall rules were changed.");
+        if (options.Json)
+            steps.Add("JSON output never includes the share URI, password, or QR code. Use --uri-file PATH to write the URI privately for automation, or omit --json to print the URI and terminal QR.");
+        else if (containsSecret)
+            steps.Add("Import the share URI or terminal QR privately; never post, screenshot, or log the secret URI/QR.");
+        else
+            steps.Add("Import the share URI from the written file over a private channel, then delete it once it is no longer needed.");
+        if (uriFile is not null)
+            steps.Add($"The share URI file at '{uriFile}' contains a secret password; keep it owner-only and delete it after import.");
+        if (qrPng is not null)
+            steps.Add($"The QR PNG at '{qrPng}' contains the share URI and password; keep it owner-only and delete it after import.");
+        steps.Add("No service was installed or started and no look-site probe was run; service installation and upgrade/rollback commands remain planned follow-up work.");
+        string[] nextSteps = steps.ToArray();
+
+        // Write the secret PNG first so a QR write failure leaves a new config/URI file untouched.
+        bool qrExisted = qrPng is not null && File.Exists(qrPng);
         bool configExisted = File.Exists(configPath);
+        if (qrPngBytes is not null)
+        {
+            try
+            {
+                CliSecureFile.WriteAtomicBytes(qrPng!, qrPngBytes, overwrite: options.Force, displayPath: qrPng);
+            }
+            catch (CliOperationException ex)
+            {
+                if (!options.Force && ex.Code == "E_FILE_EXISTS")
+                    throw new CliOperationException("E_SETUP_QR_PNG_EXISTS", $"QR PNG file already exists: '{qrPng}'; pass --force to replace it.");
+                throw new CliOperationException("E_SETUP_QR_PNG_WRITE_FAILED", $"could not write QR PNG '{qrPng}': {ex.Message}");
+            }
+        }
+
         try
         {
             CliSecureFile.WriteAtomic(configPath, config.Serialize() + "\n", overwrite: options.Force);
         }
         catch (CliOperationException ex)
         {
+            if (qrPng is not null && !qrExisted) TryDeleteNewFile(qrPng);
             if (!options.Force && ex.Code == "E_FILE_EXISTS")
                 throw new CliOperationException("E_SETUP_CONFIG_EXISTS", $"server config already exists: '{configPath}'; pass --force to replace it.");
             throw new CliOperationException("E_SETUP_WRITE_FAILED", $"could not write server config '{configPath}': {ex.Message}");
@@ -103,28 +181,13 @@ internal static class SetupCommand
             }
             catch (CliOperationException ex)
             {
-                if (!configExisted)
-                {
-                    try { File.Delete(configPath); } catch (Exception) { }
-                }
+                if (!configExisted) TryDeleteNewFile(configPath);
+                if (qrPng is not null && !qrExisted) TryDeleteNewFile(qrPng);
                 if (!options.Force && ex.Code == "E_FILE_EXISTS")
                     throw new CliOperationException("E_SETUP_URI_FILE_EXISTS", $"share URI file already exists: '{uriFile}'; pass --force to replace it.");
                 throw new CliOperationException("E_SETUP_URI_WRITE_FAILED", $"could not write share URI file '{uriFile}': {ex.Message}");
             }
         }
-
-        bool containsSecret = uriFile is null;
-        string warning = containsSecret
-            ? ShareUriCodec.SecretWarning
-            : "WARNING: The server configuration contains a secret password, and the share URI was written to a separate file. Keep both files private; do not log or share their contents.";
-        string[] nextSteps =
-        [
-            $"Start the relay: tsubasa-sharp serve --config \"{configPath}\"",
-            containsSecret
-                ? "Import the share URI privately; do not post it publicly, log it, or include it in bug reports."
-                : "Import the share URI from the written file over a private channel, then delete the file once it is no longer needed.",
-            "No service was installed or started, no look-site probe was run, and no QR code was generated; service installation and upgrade commands remain planned follow-up work.",
-        ];
 
         if (options.Json)
         {
@@ -137,11 +200,11 @@ internal static class SetupCommand
                 writer.WriteBoolean("started", false);
                 writer.WriteBoolean("serviceManaged", false);
                 writer.WriteBoolean("lookSiteChecked", false);
-                writer.WriteBoolean("containsSecret", containsSecret);
+                // JSON is always secret-free: containsSecret describes this output stream.
+                writer.WriteBoolean("containsSecret", false);
                 writer.WriteBoolean("configContainsSecret", true);
                 writer.WriteString("configPath", configPath);
-                if (containsSecret) writer.WriteString("shareUri", uri);
-                else writer.WriteNull("shareUri");
+                writer.WriteNull("shareUri");
                 if (uriFile is not null) writer.WriteString("uriFile", uriFile);
                 else writer.WriteNull("uriFile");
                 writer.WriteString("name", profile.Name);
@@ -152,6 +215,10 @@ internal static class SetupCommand
                 writer.WriteBoolean("harq", profile.Harq);
                 writer.WriteBoolean("reorder", profile.Reorder);
                 writer.WriteString("obfsPrefix", ServerConfigFile.ObfsPrefixToText(profile.ObfsPrefix));
+                writer.WriteBoolean("terminalQr", false);
+                if (qrPng is not null) writer.WriteString("qrPng", qrPng);
+                else writer.WriteNull("qrPng");
+                writer.WriteBoolean("qrPngContainsSecret", qrPngContainsSecret);
                 writer.WriteString("warning", warning);
                 writer.WriteStartArray("nextSteps");
                 foreach (string step in nextSteps) writer.WriteStringValue(step);
@@ -182,8 +249,16 @@ internal static class SetupCommand
             stdout.WriteLine("harq: false");
             stdout.WriteLine("reorder: false");
             stdout.WriteLine("obfsPrefix: off");
+            stdout.WriteLine($"terminalQr: {(terminalQr ? "true" : "false")}");
+            stdout.WriteLine("qrPng: " + (qrPng ?? "<none>"));
+            stdout.WriteLine($"qrPngContainsSecret: {(qrPngContainsSecret ? "true" : "false")}");
             stdout.WriteLine("nextSteps:");
             foreach (string step in nextSteps) stdout.WriteLine("  - " + step);
+            if (terminalQr)
+            {
+                stdout.WriteLine("warning: The terminal QR code below contains the share URI and connection password. Do not screenshot, paste, or log it; share it only over a private channel.");
+                stdout.WriteLine(terminalQrText);
+            }
         }
         return 0;
     }
@@ -194,11 +269,12 @@ internal static class SetupCommand
             throw new CommandLineException("setup requires the 'server' subcommand");
 
         int? port = null;
-        string host = "127.0.0.1";
+        string? host = null;
         string? listen = null;
         string name = "basic-v1";
         string? configPath = null;
         string? uriFile = null;
+        string? qrPng = null;
         bool force = false;
         bool json = false;
         for (int i = 1; i < args.Length; i++)
@@ -248,6 +324,11 @@ internal static class SetupCommand
                     if (uriValue.Length == 0) throw new CommandLineException("--uri-file requires a non-empty path");
                     uriFile = FullPath(uriValue, "--uri-file");
                     break;
+                case "--qr-png":
+                    string qrValue = TakeValue();
+                    if (qrValue.Length == 0) throw new CommandLineException("--qr-png requires a non-empty path");
+                    qrPng = FullPath(qrValue, "--qr-png");
+                    break;
                 case "--force":
                     if (inline is not null) throw new CommandLineException("--force takes no value");
                     force = true;
@@ -264,27 +345,55 @@ internal static class SetupCommand
         }
 
         if (port is null) throw new CommandLineException("missing required option --port PORT");
-        return new SetupServerOptions(port.Value, host, listen, name, configPath, uriFile, force, json);
+        return new SetupServerOptions(port.Value, host, listen, name, configPath, uriFile, qrPng, force, json);
     }
 
     public static void WriteHelp(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME] [--config PATH] [--force] [--json] [--uri-file PATH]");
+        writer.WriteLine("Usage: tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]");
+        writer.WriteLine("                                    [--config PATH] [--uri-file PATH] [--qr-png PATH] [--force] [--json]");
         writer.WriteLine("");
         writer.WriteLine("Generates a 32-byte random share password and a strict v1 server configuration (schema tsubasa-sharp.server.config).");
-        writer.WriteLine("Defaults: --host 127.0.0.1 (advertised host in the share URI), --listen 127.0.0.1:PORT, --name basic-v1,");
-        writer.WriteLine("FEC generation=16 repairs=0, harq=false, reorder=false, obfsPrefix=off, --config = platform default.");
-        writer.WriteLine("Linux default config: /etc/tsubasa-sharp/server.json. Windows and macOS use a per-user configuration directory.");
-        writer.WriteLine("--host must be a valid share host; --listen accepts an IP literal, '*' or 'localhost' with a port.");
+        writer.WriteLine("Defaults: --listen 0.0.0.0:PORT (all IPv4 interfaces), --host = first usable advertised IPv4 address from an up,");
+        writer.WriteLine("non-loopback, non-tunnel network interface (excluding loopback and 169.254.0.0/16), falling back to 127.0.0.1.");
+        writer.WriteLine("Explicit --host and --listen values are preserved. When the advertised host is loopback, text and JSON output");
+        writer.WriteLine("include a warning that the share URI is local-only and suggest --host <reachable-IPv4-or-DNS-name>.");
+        writer.WriteLine("Other defaults: --name basic-v1, FEC generation=16 repairs=0, harq=false, reorder=false, obfsPrefix=off,");
+        writer.WriteLine("--config = platform default (Linux: /etc/tsubasa-sharp/server.json; Windows and macOS use a per-user directory).");
+        writer.WriteLine("--host must be a valid share host; --listen accepts an IP literal, '*' or 'localhost' with a port. No firewall rules are changed.");
         writer.WriteLine("Existing config or URI files are refused unless --force is given. Files are written atomically with owner-only permissions (0600 on Unix).");
         writer.WriteLine("");
-        writer.WriteLine("Text output prints a warning and then the secret share URI. --uri-file writes the URI to a separate owner-only file instead");
-        writer.WriteLine("and keeps the URI out of stdout/stderr; --json then reports shareUri=null and containsSecret=false.");
+        writer.WriteLine("Text output (default) prints a warning, the secret share URI, and a terminal QR code encoding the same secret URI.");
+        writer.WriteLine("The terminal QR contains the connection password: do not screenshot, paste, or log it. --uri-file PATH writes the URI");
+        writer.WriteLine("to an owner-only file and suppresses both the URI and terminal QR from text output. --qr-png PATH writes the full");
+        writer.WriteLine("share URI as an owner-only QR PNG and selects PNG-only QR output (no terminal QR); text output still prints the");
+        writer.WriteLine("share URI unless --uri-file is also supplied (then both secret URI and terminal QR are suppressed).");
+        writer.WriteLine("Existing URI/QR files are refused unless --force. --config, --uri-file, and --qr-png must name different files.");
+        writer.WriteLine("A share URI larger than the QR maximum of 2331 UTF-8 bytes fails with E_SETUP_QR_TOO_LARGE before any files are written.");
+        writer.WriteLine("");
+        writer.WriteLine("SECURITY CONTRACT: JSON success/error output NEVER contains the share URI, password, QR payload, or terminal QR.");
+        writer.WriteLine("In JSON, shareUri is always null, containsSecret is always false, terminalQr is false, and configContainsSecret is true.");
+        writer.WriteLine("qrPngContainsSecret is true when --qr-png was requested. Automation must use --uri-file to obtain the secret URI.");
         writer.WriteLine("JSON success schema: tsubasa-sharp.setup.server, v=1, fields: ok, started, serviceManaged, lookSiteChecked, containsSecret,");
         writer.WriteLine("configContainsSecret, configPath, shareUri, uriFile, name, advertise, listen, fecGeneration, fecRepairs, harq, reorder,");
-        writer.WriteLine("obfsPrefix, warning, nextSteps. JSON errors use schema tsubasa-sharp.setup.server.error with code and message.");
-        writer.WriteLine("This command never starts or installs a service, does not probe look-site connectivity, and does not generate a QR code.");
+        writer.WriteLine("obfsPrefix, terminalQr, qrPng, qrPngContainsSecret, warning, nextSteps.");
+        writer.WriteLine("JSON errors use schema tsubasa-sharp.setup.server.error, v=1, ok=false, started=false, code, message (secret-free).");
+        writer.WriteLine("Text output reports the same contract fields plus shareUri and terminalQr unless --uri-file suppresses them.");
+        writer.WriteLine("This command never starts or installs a service and does not probe look-site connectivity; firewall/next steps are advisory only.");
         writer.WriteLine("Exit codes: 0 created, 1 operational/config failure, 2 usage error.");
+    }
+
+    // Only used for a file whose absence was confirmed before this run created it.
+    private static void TryDeleteNewFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception)
+        {
+            // Best-effort cleanup after a failed multi-file write; keep the original safe error.
+        }
     }
 
     private static string FullPath(string value, string option)

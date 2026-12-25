@@ -128,6 +128,8 @@ internal static class Program
                 }
                 try
                 {
+                    if (args.Length > 1 && args[1] == "qr")
+                        return ShareQrCommand.Run(args.AsSpan(2), Console.Out, Console.Error);
                     return ShareCommand.Run(args.AsSpan(1), Console.Out, Console.Error);
                 }
                 catch (CommandLineException ex)

@@ -10,7 +10,7 @@ using TsubasaSharp.Share;
 
 namespace TsubasaSharp.Protocol.Tests;
 
-public sealed class CliServerProductTests
+public sealed partial class CliServerProductTests
 {
     private static readonly TimeSpan CliTimeout = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(15);
@@ -23,12 +23,13 @@ public sealed class CliServerProductTests
         using var dir = new TempDir();
         int port = GetFreeUdpPort();
         string configPath = Path.Combine(dir.Path, "server.json");
+        string uriPath = Path.Combine(dir.Path, "share.txt");
         string listen = $"127.0.0.1:{port}";
 
         CliResult result = await RunCliAsync(new[]
         {
             "setup", "server", "--port", port.ToString(), "--host", "127.0.0.1", "--listen", listen,
-            "--name", "ops-test", "--config", configPath, "--json",
+            "--name", "ops-test", "--config", configPath, "--uri-file", uriPath, "--json",
         });
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(string.Empty, result.Stderr);
@@ -36,17 +37,22 @@ public sealed class CliServerProductTests
         AssertJsonPropertyNames(root,
             "schema", "v", "ok", "started", "serviceManaged", "lookSiteChecked", "containsSecret",
             "configContainsSecret", "configPath", "shareUri", "uriFile", "name", "advertise", "listen",
-            "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "warning", "nextSteps");
+            "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "terminalQr", "qrPng",
+            "qrPngContainsSecret", "warning", "nextSteps");
         Assert.Equal("tsubasa-sharp.setup.server", root.GetProperty("schema").GetString());
         Assert.Equal(1, root.GetProperty("v").GetInt32());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.False(root.GetProperty("started").GetBoolean());
         Assert.False(root.GetProperty("serviceManaged").GetBoolean());
         Assert.False(root.GetProperty("lookSiteChecked").GetBoolean());
-        Assert.True(root.GetProperty("containsSecret").GetBoolean());
+        Assert.False(root.GetProperty("containsSecret").GetBoolean());
         Assert.True(root.GetProperty("configContainsSecret").GetBoolean());
         Assert.Equal(Path.GetFullPath(configPath), root.GetProperty("configPath").GetString());
-        Assert.Equal(JsonValueKind.Null, root.GetProperty("uriFile").ValueKind);
+        Assert.Equal(Path.GetFullPath(uriPath), root.GetProperty("uriFile").GetString());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("shareUri").ValueKind);
+        Assert.False(root.GetProperty("terminalQr").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("qrPng").ValueKind);
+        Assert.False(root.GetProperty("qrPngContainsSecret").GetBoolean());
         Assert.Equal("ops-test", root.GetProperty("name").GetString());
         Assert.Equal(listen, root.GetProperty("advertise").GetString());
         Assert.Equal(listen, root.GetProperty("listen").GetString());
@@ -56,10 +62,14 @@ public sealed class CliServerProductTests
         Assert.False(root.GetProperty("reorder").GetBoolean());
         Assert.Equal("off", root.GetProperty("obfsPrefix").GetString());
         Assert.Contains("secret", root.GetProperty("warning").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("loopback", root.GetProperty("warning").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("--host", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
         Assert.True(root.GetProperty("nextSteps").GetArrayLength() >= 2);
 
-        string uri = root.GetProperty("shareUri").GetString()!;
+        string uri = (await File.ReadAllTextAsync(uriPath)).Trim();
         Assert.StartsWith("tsubasa-sharp://v1/share?", uri, StringComparison.Ordinal);
+        Assert.DoesNotContain(uri, result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(uri, result.Stderr, StringComparison.Ordinal);
         ShareImportResult imported = ShareImport.ImportText(uri);
         Assert.True(imported.Success, imported.Message);
         ShareProfile profile = imported.Profile!;
@@ -73,6 +83,8 @@ public sealed class CliServerProductTests
         Assert.False(profile.Reorder);
         Assert.Equal(ObfsPrefix.Off, profile.ObfsPrefix);
         Assert.Equal(ShareProfile.DefaultPasswordEnvironmentVariable, profile.PasswordEnvironmentVariable);
+        Assert.DoesNotContain(profile.Password, result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain(profile.Password, result.Stderr, StringComparison.Ordinal);
 
         string configText = File.ReadAllText(configPath);
         using (JsonDocument config = JsonDocument.Parse(configText))
@@ -99,6 +111,7 @@ public sealed class CliServerProductTests
         Assert.DoesNotContain("tsubasa-sharp://", result.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(profile.Password, result.Stderr, StringComparison.Ordinal);
         AssertOwnerOnly(configPath);
+        AssertOwnerOnly(uriPath);
     }
 
     [Fact]
@@ -642,6 +655,7 @@ public sealed class CliServerProductTests
         Assert.Contains("tsubasa-sharp serve --config PATH", general.Stdout, StringComparison.Ordinal);
         Assert.Contains("tsubasa-sharp share inspect", general.Stdout, StringComparison.Ordinal);
         Assert.Contains("tsubasa-sharp share export", general.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tsubasa-sharp share qr", general.Stdout, StringComparison.Ordinal);
         Assert.Contains("tsubasa-sharp client ", general.Stdout, StringComparison.Ordinal);
         Assert.Contains("tsubasa-sharp server ", general.Stdout, StringComparison.Ordinal);
         Assert.Contains("tsubasa-sharp relay ", general.Stdout, StringComparison.Ordinal);
@@ -652,6 +666,8 @@ public sealed class CliServerProductTests
         Assert.Equal(string.Empty, setupHelp.Stderr);
         Assert.Contains("tsubasa-sharp.setup.server", setupHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("--uri-file", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--qr-png", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("shareUri is always null", setupHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("--force", setupHelp.Stdout, StringComparison.Ordinal);
 
         CliResult serveHelp = await RunCliAsync(new[] { "serve", "--help" });
@@ -664,6 +680,8 @@ public sealed class CliServerProductTests
         Assert.Equal(0, shareHelp.ExitCode);
         Assert.Contains("tsubasa-sharp.share.export", shareHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("tsubasa-sharp.share.error", shareHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tsubasa-sharp.share.qr", shareHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("SECRET OUTPUT", shareHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("--uri", shareHelp.Stdout, StringComparison.Ordinal);
     }
 
