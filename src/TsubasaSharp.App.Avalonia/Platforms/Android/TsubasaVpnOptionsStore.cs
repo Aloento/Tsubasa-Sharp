@@ -19,6 +19,7 @@ public static class TsubasaVpnOptionsStore
     public const string DisallowedPackagesKey = "disallowed_packages";
     public const string MtuKey = "mtu";
     public const string BlockingIoKey = "blocking_io";
+    public const string RoutingRulesKey = "routing_rules";
 
     /// <summary>Loads and validates the configuration. Throws <see cref="TsubasaVpnConfigurationException"/> on invalid data.</summary>
     public static TsubasaVpnOptions Load(Context context)
@@ -49,6 +50,9 @@ public static class TsubasaVpnOptionsStore
             var disallowedPackages = ReadPackageSet(preferences, DisallowedPackagesKey);
             var mtu = preferences.GetInt(MtuKey, TsubasaVpnOptions.DefaultMtu);
             var blockingIo = preferences.GetBoolean(BlockingIoKey, TsubasaVpnOptions.DefaultBlockingIo);
+            var routingRules = TsubasaVpnRoutingRules.Normalize(preferences.Contains(RoutingRulesKey)
+                ? preferences.GetString(RoutingRulesKey, string.Empty)
+                : TsubasaVpnOptions.DefaultRoutingRules);
             var options = new TsubasaVpnOptions
             {
                 SessionName = sessionName.Trim(),
@@ -60,6 +64,7 @@ public static class TsubasaVpnOptionsStore
                 DisallowedPackages = disallowedPackages,
                 Mtu = mtu,
                 BlockingIo = blockingIo,
+                RoutingRules = routingRules,
             };
             options.Validate();
             return options;
@@ -94,6 +99,7 @@ public static class TsubasaVpnOptionsStore
         editor.PutStringSet(DisallowedPackagesKey, new List<string>(options.DisallowedPackages));
         editor.PutInt(MtuKey, options.Mtu);
         editor.PutBoolean(BlockingIoKey, options.BlockingIo);
+        editor.PutString(RoutingRulesKey, TsubasaVpnRoutingRules.Normalize(options.RoutingRules));
         editor.Apply();
     }
 

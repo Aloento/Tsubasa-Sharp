@@ -119,10 +119,6 @@ public sealed class TsubasaVpnAndroidEngineFactory : ITsubasaVpnEngineFactory
 
 internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
 {
-    // Same all-proxy shape used by the CLI tun defaults. No domain-dependent DIRECT rule is compiled
-    // here, so every app flow goes through the authenticated relay and never leaks to a direct socket.
-    private const string DefaultRulesText = "GROUP g type=manual nodes=relay selected=relay\nRULE MATCH,PROXY(g)";
-
     private readonly TsubasaVpnEngineContext _context;
     private byte[]? _psk;
     private ObfsCodec? _obfs;
@@ -161,13 +157,11 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
         ObfsCodec? obfs = obfsStyle is { } style ? new ObfsCodec(psk, style) : null;
         _obfs = obfs;
 
-        RuleCompileResult compiled = RuleEngine.Compile(DefaultRulesText);
-        if (!compiled.Success || compiled.Engine is null)
-            throw new TsubasaVpnConfigurationException("The built-in Android routing rules could not be compiled.");
-        RuleEngine ruleEngine = compiled.Engine;
-        DnsPolicyBridgeResult bridge = DnsPolicyRoutingBridge.Build(ruleEngine);
-        if (bridge.StopGap is not null)
-            throw new TsubasaVpnConfigurationException("The built-in Android routing rules are not supported by the DNS policy bridge.");
+        // Compile and guard once. The same RuleEngine drives the flow router (RuleEngine option)
+        // and the DNS policy below; TunDataPlane wraps our single resolver in ResolverDnsInterceptor.
+        TsubasaVpnRoutingPlan routing = TsubasaVpnRoutingRules.Compile(options.RoutingRules);
+        RuleEngine ruleEngine = routing.Engine;
+        DnsPolicyBridgeResult bridge = routing.Bridge;
         _ruleEngine = ruleEngine;
 
         var protector = new TsubasaVpnAndroidSocketProtector(_context);

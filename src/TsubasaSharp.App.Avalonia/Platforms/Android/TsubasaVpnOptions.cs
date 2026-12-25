@@ -102,6 +102,9 @@ public sealed class TsubasaVpnOptions
     public const string DefaultRoutes = "0.0.0.0/0";
     public const string DefaultDnsServers = "1.1.1.1,9.9.9.9";
     public const bool DefaultBlockingIo = false;
+    public const int MaximumRoutingRulesBytes = 1_048_576;
+    /// <summary>The all-proxy default used when no routing rules are supplied.</summary>
+    public const string DefaultRoutingRules = "GROUP g type=manual nodes=relay selected=relay\nRULE MATCH,PROXY(g)";
 
     public required string SessionName { get; init; }
 
@@ -126,6 +129,14 @@ public sealed class TsubasaVpnOptions
     /// descriptor through android.system.Os, so it requires false (non-blocking).
     /// </summary>
     public required bool BlockingIo { get; init; }
+
+    /// <summary>
+    /// Optional rule-language text. Null or whitespace means <see cref="DefaultRoutingRules"/> (all proxy).
+    /// Supported rules are MATCH, DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, regex-free GEOSITE sites and
+    /// domain-only RULE-SET datasets with PROXY(group) or REJECT actions; DIRECT and IP/port/process rules
+    /// are refused fail-closed by <see cref="Validate"/>.
+    /// </summary>
+    public string RoutingRules { get; init; } = DefaultRoutingRules;
 
     /// <summary>
     /// Computes the other usable IPv4 address in this narrow tunnel subnet. It is the DNS sink pushed to
@@ -266,6 +277,9 @@ internal static class TsubasaVpnOptionsValidator
         ValidatePackages(options.DisallowedPackages, "disallowed");
         if (options.AllowedPackages.Count > 0 && options.DisallowedPackages.Count > 0)
             throw new TsubasaVpnConfigurationException("Per-app allow and disallow lists are mutually exclusive; configure only one of them.");
+
+        // Compiles the user rules and rejects unsupported actions/types before any service start.
+        _ = TsubasaVpnRoutingRules.Compile(options.RoutingRules);
     }
 
     private static void ValidatePackages(IReadOnlyList<string> packages, string listName)
