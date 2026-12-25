@@ -25,7 +25,11 @@ Install (no sudo):
   --no-desktop-entry, --skip-verify (development only).
 
   Run it from the application menu or with: ~/.local/bin/tsubasa-sharp-client
-  Uninstall: bash ${XDG_DATA_HOME:-$HOME/.local/share}/tsubasa-sharp/client/uninstall.sh
+  Uninstall (default paths):
+    bash ${XDG_DATA_HOME:-$HOME/.local/share}/tsubasa-sharp/client/uninstall.sh
+  If you installed with --prefix or --bin-dir, pass the same options to the
+  installed uninstaller:
+    bash <PREFIX>/client/uninstall.sh --prefix <PREFIX> --bin-dir <BIN_DIR>
 
 Direct run (without installing):
 

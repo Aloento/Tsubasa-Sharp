@@ -86,7 +86,7 @@ if ($hasMarker) {
     Remove-Item -LiteralPath $target -Recurse -Force
     Write-Host "Removed $target"
 } else {
-    foreach ($owned in @('cli', 'app', 'uninstall.ps1', 'VERSION', 'README.txt', 'SHA256SUMS', $MarkerName)) {
+    foreach ($owned in @('cli', 'app', 'install.ps1', 'uninstall.ps1', 'VERSION', 'README.txt', 'BUILD-INFO.txt', 'SHA256SUMS', $MarkerName)) {
         $candidate = Join-Path $target $owned
         if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Recurse -Force }
     }

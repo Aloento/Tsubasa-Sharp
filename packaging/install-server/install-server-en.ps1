@@ -143,6 +143,7 @@ try {
     $installArgs = @{ InstallDir = $InstallDir; Port = $Port; NoTask = $NoTask; NoStart = $NoStart }
     if ($Listen) { $installArgs['Listen'] = $Listen }
     if ($HostName) { $installArgs['HostName'] = $HostName }
+    if ($SkipVerify) { $installArgs['SkipVerify'] = $true }
     & $installer @installArgs
     if (-not $?) { throw 'The bundled install-server.ps1 reported a failure' }
 } finally {

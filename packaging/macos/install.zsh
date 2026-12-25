@@ -85,8 +85,9 @@ share_dir="$prefix/share/tsubasa-sharp"
 bin_dir="$prefix/bin"
 cli_link="$bin_dir/tsubasa-sharp"
 marker=".tsubasa-install-marker"
+app_src="$bundle/TsubasaSharp.app"
+app_dest="$app_dir/TsubasaSharp.app"
 
-mkdir -p "$bin_dir" "$prefix/share"
 if [ -e "$share_dir" ] && [ ! -d "$share_dir" ]; then
   echo "install.zsh: $share_dir exists and is not a directory" >&2; exit 1
 fi
@@ -97,17 +98,9 @@ if [ -e "$cli_link" ] && [ ! -L "$cli_link" ]; then
   echo "install.zsh: $cli_link already exists and is not a symlink; remove it or choose a different --prefix" >&2; exit 1
 fi
 
-rm -rf "$share_dir"
-mkdir -p "$share_dir"
-cp -R "$bundle/cli/." "$share_dir/"
-chmod +x "$share_dir/tsubasa-sharp"
-printf "%s\n" "tsubasa-sharp-install v1 (cli)" > "$share_dir/$marker"
-ln -sfn "$share_dir/tsubasa-sharp" "$cli_link"
-echo "Installed CLI: $cli_link -> $share_dir/tsubasa-sharp"
-
+# Validate the bundled app and any existing destination before changing
+# anything under share_dir, bin_dir or app_dest.
 if [ "$install_app" -eq 1 ]; then
-  app_src="$bundle/TsubasaSharp.app"
-  app_dest="$app_dir/TsubasaSharp.app"
   source_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app_src/Contents/Info.plist")"
   if [ "$source_id" != "io.github.aloento.tsubasharp" ]; then
     echo "install.zsh: unexpected bundle identifier in the bundled app: $source_id" >&2; exit 1
@@ -120,13 +113,119 @@ if [ "$install_app" -eq 1 ]; then
     if [ "$dest_id" != "io.github.aloento.tsubasharp" ]; then
       echo "install.zsh: $app_dest belongs to a different app; choose another --app-dir" >&2; exit 1
     fi
-    rm -rf "$app_dest"
   fi
-  mkdir -p "$app_dir"
-  ditto "$app_src" "$app_dest"
+  if ! command -v ditto >/dev/null 2>&1; then
+    echo "install.zsh: ditto is required to install the desktop app" >&2; exit 1
+  fi
+fi
+
+# Stage and verify everything first; any failure during the swaps below
+# restores the previous CLI directory, launcher symlink and app bundle.
+stage_cli=""
+stage_app_root=""
+stage_app=""
+backup_cli_root=""
+backup_cli=""
+backup_app_root=""
+backup_app=""
+old_cli_exists=0
+old_cli_target=""
+cli_touched=0
+link_touched=0
+app_touched=0
+committed=0
+
+rollback() {
+  local exit_status=$?
+  set +e
+  trap - EXIT
+  if [ "$committed" -ne 1 ]; then
+    if [ "$app_touched" -eq 1 ]; then
+      rm -rf "$app_dest"
+      if [ -n "$backup_app" ] && [ -e "$backup_app" ]; then
+        mv "$backup_app" "$app_dest"
+      fi
+    fi
+    if [ "$link_touched" -eq 1 ]; then
+      rm -f "$cli_link"
+      if [ "$old_cli_exists" -eq 1 ]; then
+        ln -s "$old_cli_target" "$cli_link"
+      fi
+    fi
+    if [ "$cli_touched" -eq 1 ]; then
+      rm -rf "$share_dir"
+      if [ -n "$backup_cli" ] && [ -e "$backup_cli" ]; then
+        mv "$backup_cli" "$share_dir"
+      fi
+    fi
+  fi
+  [ -n "$stage_cli" ] && rm -rf "$stage_cli"
+  [ -n "$stage_app_root" ] && rm -rf "$stage_app_root"
+  [ -n "$backup_cli_root" ] && rm -rf "$backup_cli_root"
+  [ -n "$backup_app_root" ] && rm -rf "$backup_app_root"
+  exit "$exit_status"
+}
+trap rollback EXIT
+
+mkdir -p "$bin_dir" "$prefix/share"
+if [ "$install_app" -eq 1 ]; then mkdir -p "$app_dir"; fi
+
+stage_cli="$(mktemp -d "$prefix/share/.tsubasa-cli-install.XXXXXX")"
+chmod 0755 "$stage_cli"
+cp -R "$bundle/cli/." "$stage_cli/"
+chmod +x "$stage_cli/tsubasa-sharp"
+printf "%s\n" "tsubasa-sharp-install v1 (cli)" > "$stage_cli/$marker"
+
+if [ "$install_app" -eq 1 ]; then
+  stage_app_root="$(mktemp -d "$app_dir/.tsubasa-app-install.XXXXXX")"
+  stage_app="$stage_app_root/TsubasaSharp.app"
+  ditto "$app_src" "$stage_app"
+  staged_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$stage_app/Contents/Info.plist")"
+  if [ "$staged_id" != "io.github.aloento.tsubasharp" ]; then
+    echo "install.zsh: staged app has unexpected bundle identifier: $staged_id" >&2
+    exit 1
+  fi
   if command -v codesign >/dev/null 2>&1; then
-    codesign --verify --deep --strict --verbose=2 "$app_dest"
+    codesign --verify --deep --strict --verbose=2 "$stage_app"
   fi
+fi
+
+if [ -L "$cli_link" ]; then
+  old_cli_exists=1
+  old_cli_target="$(readlink "$cli_link")"
+fi
+
+# Swap the CLI into place, keeping the previous directory for rollback.
+cli_touched=1
+if [ -d "$share_dir" ]; then
+  backup_cli_root="$(mktemp -d "$prefix/share/.tsubasa-cli-backup.XXXXXX")"
+  backup_cli="$backup_cli_root/old"
+  mv "$share_dir" "$backup_cli"
+fi
+mv "$stage_cli" "$share_dir"
+stage_cli=""
+
+# Replace the launcher symlink only after the new CLI target is in place.
+link_touched=1
+rm -f "$cli_link"
+ln -s "$share_dir/tsubasa-sharp" "$cli_link"
+
+# Swap the verified app bundle into place, keeping the previous bundle for rollback.
+if [ "$install_app" -eq 1 ]; then
+  app_touched=1
+  if [ -e "$app_dest" ]; then
+    backup_app_root="$(mktemp -d "$app_dir/.tsubasa-app-backup.XXXXXX")"
+    backup_app="$backup_app_root/TsubasaSharp.app"
+    mv "$app_dest" "$backup_app"
+  fi
+  mv "$stage_app" "$app_dest"
+  stage_app=""
+fi
+
+committed=1
+
+echo "Installed CLI: $cli_link -> $share_dir/tsubasa-sharp"
+if [ "$install_app" -eq 1 ]; then
   echo "Installed app: $app_dest"
 fi
 

@@ -85,11 +85,10 @@ if [ -e "$dest" ] && [ ! -d "$dest" ]; then
   exit 1
 fi
 mkdir -p "$dest"
-for item in "$SCRIPT_DIR"/*; do
-  [ -f "$item" ] || continue
-  base=${item##*/}
-  case "$base" in install.sh|uninstall.sh) ;; *) cp -p "$item" "$dest/$base" ;; esac
-done
+# Copy the complete staged payload tree (nested directories, assets and
+# dotfiles included) so nested runtime files and every SHA256SUMS entry are
+# present in the installed version directory.
+cp -Rp "$SCRIPT_DIR"/. "$dest"/
 chmod 0755 "$dest/$APP_BIN"
 cp -p "$SCRIPT_DIR/uninstall.sh" "$client_root/uninstall.sh"
 chmod 0755 "$client_root/uninstall.sh"
@@ -99,18 +98,55 @@ ln -sfn "$version" "$current"
 
 wrapper="$BIN_DIR/$WRAPPER_NAME"
 mkdir -p "$BIN_DIR"
-cat > "$wrapper" <<EOF
-#!/usr/bin/env bash
-exec "$current/$APP_BIN" "\$@"
-EOF
+printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$current/$APP_BIN" > "$wrapper"
 chmod 0755 "$wrapper"
+
+# Escape a value for the desktop-entry string layer (general escapes).
+desktop_string_escape() {
+  local value=$1 out='' i ch
+  for ((i = 0; i < ${#value}; i++)); do
+    ch=${value:i:1}
+    case "$ch" in
+      $'\\') out+='\\' ;;
+      $'\n') out+='\n' ;;
+      $'\r') out+='\r' ;;
+      $'\t') out+='\t' ;;
+      *) out+=$ch ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+# Quote one Exec argument per the Desktop Entry Specification: double-quote
+# it, escape double quote/backtick/dollar/backslash for the Exec parser, then
+# apply the general string escape layer (so e.g. a literal backslash becomes
+# four backslashes in the file). Literal percent signs are doubled.
+desktop_exec_arg() {
+  local value=$1 out='' i ch
+  for ((i = 0; i < ${#value}; i++)); do
+    ch=${value:i:1}
+    case "$ch" in
+      $'\\') out+='\\\\' ;;
+      '"') out+='\\"' ;;
+      '`') out+='\\`' ;;
+      '$') out+='\\$' ;;
+      '%') out+='%%' ;;
+      $'\n') out+='\n' ;;
+      $'\r') out+='\r' ;;
+      $'\t') out+='\t' ;;
+      *) out+=$ch ;;
+    esac
+  done
+  printf '"%s"' "$out"
+}
 
 if [ "$desktop_entry" -eq 1 ]; then
   mkdir -p "$APPS_DIR"
-  icon="$current/Assets/logo.png"
+  icon="$dest/Assets/logo.png"
+  exec_arg=$(desktop_exec_arg "$wrapper")
   {
-    printf "%s\n" "[Desktop Entry]" "Type=Application" "Name=Tsubasa-Sharp" "Comment=Tsubasa-Sharp desktop client" "Exec=$wrapper" "Terminal=false" "Categories=Network;Utility;"
-    if [ -f "$icon" ]; then printf "%s\n" "Icon=$icon"; fi
+    printf "%s\n" "[Desktop Entry]" "Type=Application" "Name=Tsubasa-Sharp" "Comment=Tsubasa-Sharp desktop client" "Exec=$exec_arg" "Terminal=false" "Categories=Network;Utility;"
+    if [ -f "$icon" ]; then printf 'Icon=%s\n' "$(desktop_string_escape "$icon")"; fi
   } > "$DESKTOP_FILE"
   chmod 0644 "$DESKTOP_FILE"
   echo "Desktop entry: $DESKTOP_FILE"
@@ -120,7 +156,7 @@ echo "Installed Tsubasa-Sharp desktop client $version"
 echo "  payload: $dest"
 echo "  launcher: $wrapper"
 echo "Next steps:"
-echo "  1. Run: $wrapper   (or start Tsubasa-Sharp from the application menu)"
-echo "  2. Ensure $BIN_DIR is on PATH for the command line launcher."
-echo "  3. Uninstall: bash $client_root/uninstall.sh"
+printf '  1. Run: %q   (or start Tsubasa-Sharp from the application menu)\n' "$wrapper"
+printf '  2. Ensure %q is on PATH for the command line launcher.\n' "$BIN_DIR"
+printf '  3. Uninstall: bash %q --prefix %q --bin-dir %q\n' "$client_root/uninstall.sh" "$PREFIX" "$BIN_DIR"
 echo "The server is installed separately from the server archive; this script never starts the app."

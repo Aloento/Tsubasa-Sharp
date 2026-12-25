@@ -19,6 +19,7 @@ import os
 import plistlib
 import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -76,6 +77,86 @@ def assert_raises(exc_type, function, *args, **kwargs):
         return exc
     names = " or ".join(item.__name__ for item in exc_type) if isinstance(exc_type, tuple) else exc_type.__name__
     raise AssertionError(f"expected {names} from {getattr(function, '__name__', function)}")
+
+
+def _run_command(command, *, env=None, cwd=None):
+    return subprocess.run(
+        command, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace", timeout=240,
+    )
+
+
+def _powershell_prefix():
+    executable = shutil.which("pwsh") or shutil.which("powershell")
+    if not executable:
+        return None
+    command = [executable, "-NoProfile", "-NonInteractive"]
+    if os.name == "nt":
+        command += ["-ExecutionPolicy", "Bypass"]
+    return command
+
+
+def _desktop_string_unescape(value):
+    output = []
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == "\\":
+            assert i + 1 < len(value), value
+            escaped = value[i + 1]
+            mapping = {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
+            assert escaped in mapping, value
+            output.append(mapping[escaped])
+            i += 2
+        else:
+            output.append(ch)
+            i += 1
+    return "".join(output)
+
+
+def _desktop_exec_arguments(value):
+    value = _desktop_string_unescape(value)
+    arguments = []
+    current = []
+    active = False
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == " ":
+            if active:
+                arguments.append("".join(current))
+                current = []
+                active = False
+            i += 1
+        elif ch == '"':
+            active = True
+            i += 1
+            while i < len(value) and value[i] != '"':
+                if value[i] == "\\":
+                    assert i + 1 < len(value), value
+                    escaped = value[i + 1]
+                    assert escaped in ('"', chr(96), "$", "\\"), value
+                    current.append(escaped)
+                    i += 2
+                elif value.startswith("%%", i):
+                    current.append("%")
+                    i += 2
+                else:
+                    current.append(value[i])
+                    i += 1
+            assert i < len(value), value
+            i += 1
+        else:
+            active = True
+            if value.startswith("%%", i):
+                current.append("%")
+                i += 2
+            else:
+                current.append(ch)
+                i += 1
+    if active:
+        arguments.append("".join(current))
+    return arguments
 
 
 VERSION = "1.2.3-rc.1"
@@ -723,6 +804,386 @@ def build_release_provided_key_and_env_validation():
         # An invalid provided key must fail rather than silently fall back.
         with env_overrides(RELEASE_SIGNING_KEY_PEM="not a key", RELEASE_SIGNING_KEY_ID="bad-key"):
             assert_raises(build_release.ReleaseError, build_release.build_release, version=VERSION, commit=COMMIT, channel="stable", release_input=inputs, output_dir=bad_out, published_at=PUBLISHED, generated_at=GENERATED)
+
+
+@test
+def install_server_wrappers_forward_skip_verify():
+    packaging = package_desktop.PACKAGING_DIR
+    for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
+        text = (packaging / "install-server" / name).read_text(encoding="utf-8")
+        assert "if ($SkipVerify) { $installArgs['SkipVerify'] = $true }" in text, name
+    for name in ("install-server-en.sh", "install-server-zh-CN.sh"):
+        text = (packaging / "install-server" / name).read_text(encoding="utf-8")
+        assert 'if [ "$SKIP_VERIFY" -eq 1 ]; then' in text, name
+        assert "bash ./install.sh --skip-verify" in text, name
+        assert "&& $SUDO bash ./install.sh )" in text, name
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        powershell = _powershell_prefix()
+        if powershell:
+            for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
+                case_dir = root / ("ps-" + name)
+                case_dir.mkdir()
+                archive_name = "tsubasa-sharp-9.9.9-win-x64.zip"
+                archive = case_dir / archive_name
+                inner = "\n".join([
+                    "param([string]$InstallDir = '', [int]$Port = 443, [switch]$NoTask, [switch]$NoStart, [string]$Listen = '', [string]$HostName = '', [switch]$SkipVerify)",
+                    "$value = [ordered]@{ SkipVerify = [bool]$SkipVerify; Port = $Port }",
+                    "if ($env:TSB_TEST_RECORD) { $value | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:TSB_TEST_RECORD -Encoding UTF8 }",
+                ])
+                with zipfile.ZipFile(archive, "w") as client:
+                    client.writestr("install-server.ps1", inner)
+                sums_path = case_dir / "SHA256SUMS"
+                sums_path.write_text(archive_utils.sha256_file(archive) + "  " + archive_name + "\n", encoding="utf-8")
+                record = case_dir / "record.json"
+                env = os.environ.copy()
+                env["TSB_TEST_RECORD"] = str(record)
+                base = powershell + [
+                    "-File", str(packaging / "install-server" / name),
+                    "-ArchivePath", str(archive), "-Rid", "win-x64",
+                    "-InstallDir", str(case_dir / "installed"), "-NoTask", "-NoStart",
+                ]
+                good = _run_command(base, env=env)
+                assert good.returncode == 0, f"{name}: {good.stdout}\n{good.stderr}"
+                seen = json.loads(record.read_text(encoding="utf-8-sig"))
+                assert seen["SkipVerify"] is False and seen["Port"] == 443, (name, seen)
+                sums_path.unlink()
+                record.unlink()
+                bad = _run_command(base, env=env)
+                assert bad.returncode != 0, f"{name}: missing SHA256SUMS must fail by default"
+                assert not record.exists(), f"{name}: inner installer ran without verification"
+                skipped = _run_command(base + ["-SkipVerify"], env=env)
+                assert skipped.returncode == 0, f"{name}: {skipped.stdout}\n{skipped.stderr}"
+                seen = json.loads(record.read_text(encoding="utf-8-sig"))
+                assert seen["SkipVerify"] is True, (name, seen)
+
+        if os.name == "posix":
+            bash = shutil.which("bash")
+            if bash:
+                for name in ("install-server-en.sh", "install-server-zh-CN.sh"):
+                    case_dir = root / ("sh-" + name)
+                    fake_bin = case_dir / "fakebin"
+                    fake_bin.mkdir(parents=True)
+                    for stub, body in (
+                        ("uname", "#!/bin/sh\necho x86_64\n"),
+                        ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
+                    ):
+                        path = fake_bin / stub
+                        path.write_text(body, encoding="utf-8")
+                        path.chmod(0o755)
+                    archive_name = "tsubasa-sharp-9.9.9-linux-x64.tar.gz"
+                    archive = case_dir / archive_name
+                    fake_install = case_dir / "fake-install.sh"
+                    fake_install.write_text("#!/bin/sh\nprintf '%s' \"$*\" > \"$TSB_TEST_RECORD\"\n", encoding="utf-8")
+                    with tarfile.open(archive, "w:gz") as server:
+                        server.add(fake_install, arcname="install.sh")
+                    sums_path = case_dir / "SHA256SUMS"
+                    sums_path.write_text(archive_utils.sha256_file(archive) + "  " + archive_name + "\n", encoding="utf-8")
+                    record = case_dir / "record.txt"
+                    env = os.environ.copy()
+                    env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
+                    env["TSB_TEST_RECORD"] = str(record)
+                    base = [
+                        bash, str(packaging / "install-server" / name),
+                        "--version", "9.9.9", "--rid", "linux-x64", "--archive", str(archive), "--no-service",
+                    ]
+                    good = _run_command(base, env=env)
+                    assert good.returncode == 0, f"{name}: {good.stdout}\n{good.stderr}"
+                    assert record.read_text(encoding="utf-8") == "", name
+                    sums_path.unlink()
+                    record.unlink()
+                    bad = _run_command(base, env=env)
+                    assert bad.returncode != 0, f"{name}: missing SHA256SUMS must fail by default"
+                    assert not record.exists(), f"{name}: inner installer ran without verification"
+                    skipped = _run_command(base + ["--skip-verify"], env=env)
+                    assert skipped.returncode == 0, f"{name}: {skipped.stdout}\n{skipped.stderr}"
+                    assert record.read_text(encoding="utf-8") == "--skip-verify", name
+
+
+@test
+def linux_desktop_installer_roundtrip_manifest_and_quoting():
+    packaging = package_desktop.PACKAGING_DIR
+    bash = shutil.which("bash")
+    if os.name != "posix" or not bash or not shutil.which("sha256sum"):
+        return
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        evil = 'bundle with spaces "' + chr(96) + '$\\' + ' 100%'
+        bundle = root / evil
+        bundle.mkdir()
+        (bundle / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
+        (bundle / "Assets").mkdir()
+        (bundle / "Assets" / "logo.png").write_bytes(b"PNG")
+        (bundle / "runtimes" / "linux-x64" / "native").mkdir(parents=True)
+        (bundle / "runtimes" / "linux-x64" / "native" / "runtime.so").write_bytes(b"native")
+        (bundle / ".hidden-file").write_text("hidden\n", encoding="utf-8")
+        app = bundle / "TsubasaSharp.App.Avalonia"
+        app.write_text("#!/bin/sh\necho desktop-app-ok\n", encoding="utf-8")
+        app.chmod(0o755)
+        for dest_name, source_name in (("install.sh", "install-desktop.sh"), ("uninstall.sh", "uninstall-desktop.sh")):
+            target = bundle / dest_name
+            shutil.copyfile(packaging / "linux" / source_name, target)
+            target.chmod(0o755)
+        archive_utils.write_sha256sums(bundle)
+
+        prefix = root / "prefix with spaces"
+        bin_dir = root / "bin with spaces"
+        env = os.environ.copy()
+        env["HOME"] = str(root / "home")
+        env["XDG_DATA_HOME"] = str(root / "data")
+        result = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(prefix), "--bin-dir", str(bin_dir)], env=env)
+        assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+        dest = prefix / "client" / VERSION
+        verified = archive_utils.verify_sha256sums(dest)
+        assert {"Assets/logo.png", "runtimes/linux-x64/native/runtime.so", ".hidden-file", "install.sh", "uninstall.sh"} <= set(verified)
+        assert (dest / "Assets" / "logo.png").is_file() and (dest / "runtimes" / "linux-x64" / "native" / "runtime.so").is_file()
+        assert (dest / ".hidden-file").read_text(encoding="utf-8") == "hidden\n"
+        assert (prefix / "client" / "current").resolve() == dest.resolve()
+        wrapper = bin_dir / "tsubasa-sharp-client"
+        launched = _run_command([bash, str(wrapper)], env=env)
+        assert launched.returncode == 0 and "desktop-app-ok" in launched.stdout, launched
+
+        desktop = root / "data" / "applications" / "tsubasa-sharp.desktop"
+        entries = {}
+        for line in desktop.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.startswith("["):
+                key, value = line.split("=", 1)
+                entries[key] = value
+        assert entries.get("Exec"), entries
+        assert _desktop_exec_arguments(entries["Exec"]) == [str(wrapper)], entries["Exec"]
+        assert "Icon" in entries, entries
+        icon = Path(_desktop_string_unescape(entries["Icon"]))
+        assert icon.is_file() and icon.resolve() == (dest / "Assets" / "logo.png").resolve(), entries["Icon"]
+
+        uninstall_line = next(line for line in result.stdout.splitlines() if "Uninstall:" in line)
+        uninstall_command = uninstall_line.split("Uninstall:", 1)[1].strip()
+        assert "--prefix" in uninstall_command and "--bin-dir" in uninstall_command, uninstall_command
+        uninstalled = _run_command([bash, "-c", uninstall_command], env=env)
+        assert uninstalled.returncode == 0, f"{uninstalled.stdout}\n{uninstalled.stderr}"
+        assert not dest.exists() and not wrapper.exists() and not desktop.exists()
+
+        no_icon = root / "bundle without icon"
+        shutil.copytree(bundle, no_icon)
+        shutil.rmtree(no_icon / "Assets")
+        archive_utils.write_sha256sums(no_icon)
+        second = _run_command([
+            bash, str(no_icon / "install.sh"),
+            "--prefix", str(root / "prefix two"), "--bin-dir", str(root / "bin two"),
+        ], env=env)
+        assert second.returncode == 0, f"{second.stdout}\n{second.stderr}"
+        entries = {}
+        for line in desktop.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.startswith("["):
+                key, value = line.split("=", 1)
+                entries[key] = value
+        assert "Icon" not in entries, entries
+
+
+@test
+def windows_installer_copies_build_info_and_manifest():
+    packaging = package_desktop.PACKAGING_DIR
+    install_src = (packaging / "windows" / "install.ps1").read_text(encoding="utf-8")
+    uninstall_src = (packaging / "windows" / "uninstall.ps1").read_text(encoding="utf-8")
+    for text in (install_src, uninstall_src):
+        assert "'BUILD-INFO.txt', 'SHA256SUMS'" in text
+    assert "foreach ($fileName in @('install.ps1', 'uninstall.ps1', 'VERSION', 'README.txt', 'BUILD-INFO.txt', 'SHA256SUMS'))" in install_src
+
+    powershell = _powershell_prefix()
+    if not powershell:
+        return
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        bundle = root / "bundle with spaces"
+        (bundle / "app").mkdir(parents=True)
+        (bundle / "cli").mkdir()
+        (bundle / "app" / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (bundle / "cli" / "tsubasa-sharp.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (bundle / "README.txt").write_text("readme\n", encoding="utf-8")
+        (bundle / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
+        build_info = "kind=desktop\nruntime=CoreCLR self-contained\nrid=win-x64\n"
+        (bundle / "BUILD-INFO.txt").write_text(build_info, encoding="utf-8")
+        shutil.copyfile(packaging / "windows" / "install.ps1", bundle / "install.ps1")
+        shutil.copyfile(packaging / "windows" / "uninstall.ps1", bundle / "uninstall.ps1")
+        archive_utils.write_sha256sums(bundle)
+        target = root / "target with spaces"
+        result = _run_command(powershell + [
+            "-File", str(bundle / "install.ps1"), "-InstallDir", str(target),
+            "-NoPath", "-NoShortcuts", "-NoRegistry",
+        ])
+        assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+        assert (target / "BUILD-INFO.txt").read_text(encoding="utf-8") == build_info
+        verified = archive_utils.verify_sha256sums(target)
+        assert "BUILD-INFO.txt" in verified
+        assert "install.ps1" in verified
+        for relative in verified:
+            assert (target / relative).is_file(), relative
+
+        forced_target = root / "force target"
+        forced_target.mkdir()
+        (forced_target / "keep.txt").write_text("keep\n", encoding="utf-8")
+        (forced_target / "BUILD-INFO.txt").write_text("stale\n", encoding="utf-8")
+        forced = _run_command(powershell + [
+            "-File", str(bundle / "install.ps1"), "-InstallDir", str(forced_target),
+            "-NoPath", "-NoShortcuts", "-NoRegistry", "-Force", "-SkipVerify",
+        ])
+        assert forced.returncode == 0, f"{forced.stdout}\n{forced.stderr}"
+        assert (forced_target / "keep.txt").is_file()
+        assert (forced_target / "BUILD-INFO.txt").read_text(encoding="utf-8") == build_info
+
+        if sys.platform != "win32":
+            (target / ".tsubasa-install-marker").unlink()
+            (target / "keep.txt").write_text("keep\n", encoding="utf-8")
+            uninstall = _run_command(powershell + [
+                "-File", str(target / "uninstall.ps1"), "-InstallDir", str(target), "-Force",
+            ])
+            assert uninstall.returncode == 0, f"{uninstall.stdout}\n{uninstall.stderr}"
+            assert not (target / "BUILD-INFO.txt").exists()
+            assert not (target / "install.ps1").exists()
+            assert not (target / "README.txt").exists()
+            assert (target / "keep.txt").is_file()
+
+
+@test
+def macos_installer_validates_stages_and_rolls_back():
+    packaging = package_desktop.PACKAGING_DIR
+    installer = packaging / "macos" / "install.zsh"
+    source = installer.read_text(encoding="utf-8")
+    index_validate = source.index('source_id="$(/usr/libexec/PlistBuddy')
+    index_stage_app = source.index('ditto "$app_src" "$stage_app"')
+    index_swap_cli = source.index("# Swap the CLI into place")
+    index_swap_app = source.index("# Swap the verified app bundle into place")
+    assert index_validate < index_stage_app < index_swap_cli < index_swap_app
+    assert "trap rollback EXIT" in source and "trap - EXIT" in source
+    assert 'mv "$backup_cli" "$share_dir"' in source
+    assert 'mv "$backup_app" "$app_dest"' in source
+
+    runner = shutil.which("zsh")
+    if not runner and sys.platform == "linux":
+        runner = shutil.which("bash")
+    if not runner:
+        return
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        tools = root / "tools"
+        tools.mkdir()
+
+        def write_stub(name, body):
+            path = tools / name
+            path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+            path.chmod(0o755)
+
+        write_stub("PlistBuddy", "\n".join([
+            'for last in "$@"; do :; done',
+            'id_file="$(dirname "$last")/bundle-id"',
+            'if [ -f "$id_file" ]; then cat "$id_file"; else exit 1; fi',
+        ]) + "\n")
+        write_stub("uname", "\n".join([
+            'case "$1" in',
+            '  -s) echo Darwin ;;',
+            '  -m) echo arm64 ;;',
+            '  *) echo Darwin ;;',
+            'esac',
+        ]) + "\n")
+        write_stub("ditto", "\n".join([
+            'if [ "$TSB_DITTO_FAIL" = "1" ]; then echo "ditto failed" >&2; exit 1; fi',
+            'mkdir -p "$(dirname "$2")"',
+            'cp -R "$1" "$2"',
+        ]) + "\n")
+        write_stub("codesign", "\n".join([
+            'if [ "$TSB_CODESIGN_FAIL" = "1" ]; then echo "codesign failed" >&2; exit 1; fi',
+            'exit 0',
+        ]) + "\n")
+        write_stub("ln", "\n".join([
+            'if [ -n "$TSB_LN_FAIL_MARKER" ] && [ ! -e "$TSB_LN_FAIL_MARKER" ]; then',
+            '  : > "$TSB_LN_FAIL_MARKER"',
+            '  echo "ln failed" >&2',
+            '  exit 1',
+            'fi',
+            'exec /bin/ln "$@"',
+        ]) + "\n")
+
+        script = root / "install.zsh"
+        script.write_text(source.replace("/usr/libexec/PlistBuddy", str(tools / "PlistBuddy")), encoding="utf-8")
+        script.chmod(0o755)
+
+        def make_bundle(case_root, app_id="io.github.aloento.tsubasharp", cli_text="new-cli", app_text="new-app"):
+            bundle = case_root / "bundle"
+            (bundle / "cli").mkdir(parents=True)
+            (bundle / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
+            cli = bundle / "cli" / "tsubasa-sharp"
+            cli.write_text("#!/bin/sh\necho " + cli_text + "\n", encoding="utf-8")
+            cli.chmod(0o755)
+            contents = bundle / "TsubasaSharp.app" / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            (contents / "Info.plist").write_text("<plist/>\n", encoding="utf-8")
+            (contents / "bundle-id").write_text(app_id + "\n", encoding="utf-8")
+            executable = contents / "MacOS" / "TsubasaSharp.App.Avalonia"
+            executable.write_text("#!/bin/sh\necho app\n", encoding="utf-8")
+            executable.chmod(0o755)
+            (contents / "app-marker").write_text(app_text, encoding="utf-8")
+            return bundle
+
+        def seed(case_root):
+            prefix = case_root / "prefix dir"
+            app_dir = case_root / "app dir"
+            share = prefix / "share" / "tsubasa-sharp"
+            share.mkdir(parents=True)
+            (share / "tsubasa-sharp").write_text("#!/bin/sh\necho old-cli\n", encoding="utf-8")
+            (share / ".tsubasa-install-marker").write_text("tsubasa-sharp-install v1 (cli)\n", encoding="utf-8")
+            (prefix / "bin").mkdir(parents=True)
+            link = prefix / "bin" / "tsubasa-sharp"
+            os.symlink(str(share / "tsubasa-sharp"), str(link))
+            contents = app_dir / "TsubasaSharp.app" / "Contents"
+            contents.mkdir(parents=True)
+            (contents / "Info.plist").write_text("<plist/>\n", encoding="utf-8")
+            (contents / "bundle-id").write_text("io.github.aloento.tsubasharp\n", encoding="utf-8")
+            (contents / "app-marker").write_text("old-app", encoding="utf-8")
+            return prefix, app_dir, share, link
+
+        def run_install(bundle, prefix, app_dir, **extra_env):
+            env = os.environ.copy()
+            env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
+            env.update(extra_env)
+            return _run_command([
+                runner, str(script), "--skip-verify", "--prefix", str(prefix), "--app-dir", str(app_dir),
+            ], env=env)
+
+        def assert_old_state(prefix, app_dir, share, link):
+            assert (share / "tsubasa-sharp").is_file()
+            assert "old-cli" in (share / "tsubasa-sharp").read_text(encoding="utf-8")
+            assert os.path.islink(link)
+            assert os.readlink(link) == str(share / "tsubasa-sharp")
+            assert (app_dir / "TsubasaSharp.app" / "Contents" / "app-marker").read_text(encoding="utf-8") == "old-app"
+            assert not list((prefix / "share").glob(".tsubasa-*"))
+            assert not list(app_dir.glob(".tsubasa-*"))
+
+        success_root = root / "success"
+        bundle = make_bundle(success_root)
+        prefix, app_dir, share, link = seed(success_root)
+        result = run_install(bundle, prefix, app_dir)
+        assert result.returncode == 0, f"{result.stdout}\n{result.stderr}"
+        assert "new-cli" in (share / "tsubasa-sharp").read_text(encoding="utf-8")
+        assert os.readlink(link) == str(share / "tsubasa-sharp")
+        assert (app_dir / "TsubasaSharp.app" / "Contents" / "app-marker").read_text(encoding="utf-8") == "new-app"
+        assert not list((prefix / "share").glob(".tsubasa-*"))
+        assert not list(app_dir.glob(".tsubasa-*"))
+
+        def assert_failure_preserves_old(label, bundle_factory, seed_app_id="io.github.aloento.tsubasharp", **extra_env):
+            case_root = root / label
+            bundle = bundle_factory(case_root)
+            prefix, app_dir, share, link = seed(case_root)
+            if seed_app_id != "io.github.aloento.tsubasharp":
+                (app_dir / "TsubasaSharp.app" / "Contents" / "bundle-id").write_text(seed_app_id + "\n", encoding="utf-8")
+            failed = run_install(bundle, prefix, app_dir, **extra_env)
+            assert failed.returncode != 0, f"{label}: unexpectedly succeeded: {failed.stdout}\n{failed.stderr}"
+            assert_old_state(prefix, app_dir, share, link)
+
+        assert_failure_preserves_old("source-id", lambda case: make_bundle(case, app_id="com.example.wrong"))
+        assert_failure_preserves_old("dest-id", lambda case: make_bundle(case), seed_app_id="com.example.other")
+        assert_failure_preserves_old("ditto", lambda case: make_bundle(case), TSB_DITTO_FAIL="1")
+        assert_failure_preserves_old("codesign", lambda case: make_bundle(case), TSB_CODESIGN_FAIL="1")
+        assert_failure_preserves_old("link-swap", lambda case: make_bundle(case), TSB_LN_FAIL_MARKER=str(root / "ln-failed"))
 
 
 def main() -> int:

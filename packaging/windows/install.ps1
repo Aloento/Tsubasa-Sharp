@@ -132,7 +132,7 @@ if (Test-Path -LiteralPath $target) {
     $hasEntries = @(Get-ChildItem -LiteralPath $target -Force).Count -gt 0
     if (-not $existing -and $hasEntries) {
         if (-not $Force) { throw "InstallDir is not empty and is not a Tsubasa-Sharp install: $target (use -InstallDir or -Force)" }
-        foreach ($owned in @('cli', 'app', 'uninstall.ps1', 'VERSION', 'README.txt', 'SHA256SUMS', $MarkerName)) {
+        foreach ($owned in @('cli', 'app', 'install.ps1', 'uninstall.ps1', 'VERSION', 'README.txt', 'BUILD-INFO.txt', 'SHA256SUMS', $MarkerName)) {
             $candidate = Join-Path $target $owned
             if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Recurse -Force }
         }
@@ -146,7 +146,7 @@ foreach ($dirName in @('cli', 'app')) {
     if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
     Copy-Item -LiteralPath (Join-Path $Bundle $dirName) -Destination $dest -Recurse -Force
 }
-foreach ($fileName in @('uninstall.ps1', 'VERSION', 'README.txt', 'SHA256SUMS')) {
+foreach ($fileName in @('install.ps1', 'uninstall.ps1', 'VERSION', 'README.txt', 'BUILD-INFO.txt', 'SHA256SUMS')) {
     Copy-Item -LiteralPath (Join-Path $Bundle $fileName) -Destination (Join-Path $target $fileName) -Force
 }
 [IO.File]::WriteAllText((Join-Path $target $MarkerName), "$MarkerText`n", (New-Object System.Text.UTF8Encoding($false)))

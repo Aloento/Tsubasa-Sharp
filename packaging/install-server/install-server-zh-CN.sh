@@ -167,7 +167,11 @@ tar -xzf "$ARCHIVE" -C "$WORK/payload"
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif command -v sudo >/dev/null 2>&1; then SUDO=sudo; else die "需要 root 权限，但找不到 sudo"; fi
 
 say "正在安装 $VERSION 的文件（install.sh 不会启动服务）... "
-( cd "$WORK/payload" && $SUDO bash ./install.sh )
+if [ "$SKIP_VERIFY" -eq 1 ]; then
+  ( cd "$WORK/payload" && $SUDO bash ./install.sh --skip-verify )
+else
+  ( cd "$WORK/payload" && $SUDO bash ./install.sh )
+fi
 
 if [ "$NO_SERVICE" -eq 1 ]; then
   cat <<EOF
