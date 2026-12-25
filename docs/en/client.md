@@ -24,6 +24,8 @@ Each installer has its own help text for install location, PATH, shortcut, and v
 
 Desktop profiles are local files. They contain no password. The Dashboard can export a share URI only when the password is present in memory; the exported URI is a secret. QR images can be generated in the CLI, but the desktop UI does not scan QR codes or save QR images.
 
+The **Logs** page shows the current session's bounded controller logs with level and text filters. **Copy filtered logs** copies only the rows you currently see to the clipboard as plain text with invariant timestamps and fixed uppercase levels. The clipboard text stays in the clipboard until you replace or clear it; this action does not write a log file.
+
 ### Capture and system proxy boundaries
 
 - **No system proxy (default):** the engine runs and listens locally, but the GUI does not change OS traffic routing by itself. You can point an app at its local port if a profile flow exposes one, or use the CLI proxy.
