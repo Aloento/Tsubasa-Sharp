@@ -35,12 +35,16 @@ internal sealed class Socks5ControlOutput : IAsyncDisposable
 
     public void WriteReady(IPEndPoint listen, IPEndPoint server)
     {
+        // JsonEncodedText is AOT-safe and returns a JSON string body without surrounding quotes.
+        string listenJson = JsonEncodedText.Encode(listen.ToString()).ToString();
+        string serverJson = JsonEncodedText.Encode(server.ToString()).ToString();
         WriteLine(string.Concat(
             "{\"v\":1,\"event\":\"ready\",\"command\":\"socks5\",\"listen\":",
-            JsonSerializer.Serialize(listen.ToString()),
-            ",\"server\":",
-            JsonSerializer.Serialize(server.ToString()),
-            "}"));
+            "\"",
+            listenJson,
+            "\",\"server\":\"",
+            serverJson,
+            "\"}"));
     }
 
     public void WriteStats(Socks5Statistics statistics)
