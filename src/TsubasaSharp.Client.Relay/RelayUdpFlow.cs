@@ -190,8 +190,16 @@ public sealed class RelayUdpFlow : IAsyncDisposable
     internal void OnData(byte[] payload)
     {
         if (IsClosed) return;
-        if (_received.Writer.TryWrite(payload)) Interlocked.Increment(ref _receivedDatagrams);
-        else Interlocked.Increment(ref _dropped);
+        // Account for the datagram before it can become visible to a reader. Incrementing after
+        // TryWrite leaves a race where ReceiveAsync has already returned the payload while
+        // ReceivedDatagrams still reports the previous count. Roll the count back if the bounded
+        // queue rejects the write; after the writer returns the final counters are exact.
+        Interlocked.Increment(ref _receivedDatagrams);
+        if (!_received.Writer.TryWrite(payload))
+        {
+            Interlocked.Decrement(ref _receivedDatagrams);
+            Interlocked.Increment(ref _dropped);
+        }
     }
 
     internal void OnRemoteClose(RelayDatagramCloseReason reason)
