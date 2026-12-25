@@ -38,4 +38,6 @@
   <Project Path="tests/TsubasaSharp.Presentation.Tests/TsubasaSharp.Presentation.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Share/TsubasaSharp.Share.csproj" />
   <Project Path="tests/TsubasaSharp.Share.Tests/TsubasaSharp.Share.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Qr/TsubasaSharp.Qr.csproj" />
+  <Project Path="tests/TsubasaSharp.Qr.Tests/TsubasaSharp.Qr.Tests.csproj" />
 </Solution>
