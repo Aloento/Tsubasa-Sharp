@@ -118,9 +118,9 @@ public interface ISystemProxyCapture
     bool IsSupported { get; }
 
     /// <summary>
-    /// Roles this capture can program correctly for the current engine. Current desktop backends write
-    /// HTTP, HTTPS, and SOCKS to one endpoint while the engine only serves SOCKS, so the honest value
-    /// is <see cref="SystemProxyEndpointRole.Socks"/> only and full protection is not claimed.
+    /// Roles this capture can program correctly for the current engine. Desktop backends program
+    /// all three roles against the mixed HTTP/SOCKS5 engine listener; adapters that can only serve
+    /// a subset must report that subset so incomplete capture is never presented as protection.
     /// </summary>
     SystemProxyEndpointRole SupportedRoles { get; }
 

@@ -24,12 +24,12 @@ public sealed class AvaloniaSystemProxyService : ISystemProxyService, ISystemPro
         _manager = manager;
     }
 
-    // The OS backends currently write HTTP, HTTPS, and SOCKS to the same engine endpoint while the
-    // client engine only serves SOCKS. Until the bridge and per-role endpoints exist, only the SOCKS
-    // role can be claimed; the coordinator will therefore report Degraded rather than Running.
+    // The local engine listener is a mixed proxy: it accepts HTTP proxy requests (including CONNECT)
+    // and SOCKS5 CONNECT on the same loopback endpoint. All desktop backends point HTTP, HTTPS and
+    // SOCKS at that endpoint, so every programmed role is genuinely served by the engine.
     public bool IsSupported => _manager.Current.Supported;
 
-    public SystemProxyEndpointRole SupportedRoles => SystemProxyEndpointRole.Socks;
+    public SystemProxyEndpointRole SupportedRoles => IsSupported ? SystemProxyEndpointRole.All : SystemProxyEndpointRole.None;
 
     /// <summary>Applies this app's system proxy with a ledger written before the OS is modified.</summary>
     public async Task<SystemProxyCaptureResult> ApplyAsync(string host, int port, CancellationToken ct = default)
