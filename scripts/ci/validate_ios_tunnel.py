@@ -316,8 +316,9 @@ def check_extension_csproj(checker: Checker, supported_os: str) -> None:
                   "extension SupportedOSPlatformVersion must equal the app's")
     entitlements_props = property_elements(csproj, "CodesignEntitlements")
     checker.check(any((prop.text or "").strip() == "Entitlements.plist" and "EnableCodeSigning" in condition(prop)
-                      for prop in entitlements_props),
-                  "extension csproj must set CodesignEntitlements to Entitlements.plist when EnableCodeSigning is not false")
+                      for prop in entitlements_props)
+                  and property_value(csproj, "EnableDefaultCodesignEntitlements") == "false",
+                  "extension csproj must select Entitlements.plist only when EnableCodeSigning is not false and disable the SDK's default root Entitlements.plist detection")
 
     compile_includes = {item.attrib.get("Include", "").replace("\\", "/") for item in items(csproj, "Compile")}
     for shared in ("IosTunnelConstants.cs", "IosTunnelConfiguration.cs", "IosTunnelSecretStore.cs"):

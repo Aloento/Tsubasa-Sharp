@@ -13,6 +13,9 @@
     <!-- Network Extension and App Groups entitlements are applied only when code signing is enabled.
          An ad-hoc build has no provisioning profile that grants Network Extension, so it cannot start a tunnel. -->
     <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false'">Entitlements.plist</CodesignEntitlements>
+    <!-- Entitlements.plist sits at the project root, so the Apple SDK would otherwise select it
+         automatically even for an ad-hoc build whose signing has no provisioning profile. -->
+    <EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
   </PropertyGroup>
 
   <ItemGroup>
