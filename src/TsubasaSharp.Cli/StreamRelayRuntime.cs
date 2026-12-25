@@ -21,6 +21,12 @@ internal static class StreamRelayRuntime
     private const ulong StreamCapabilities = ProtocolV2.CapStream;
     private const int StreamHeaderSize = 7;
     private const int MaxStreamPacket = 1000;
+    // Reserved .invalid name: the relay rejects this target without dialing anything. A rejection
+    // (or acceptance by a nonstandard peer) still proves that the authenticated peer answered.
+    private const string HealthProbeHost = "health.tsubasa.invalid";
+    private const int HealthProbePort = 1;
+    private static readonly TimeSpan HealthProbeInterval = TimeSpan.FromMilliseconds(800);
+    private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
     public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null)
     {
@@ -33,6 +39,7 @@ internal static class StreamRelayRuntime
         var counters = new Socks5Counters();
         Socks5ControlOutput? controlOutput = null;
         Task? statsLoop = null;
+        Task? probeLoop = null;
         try
         {
             CliLog.Info("socks5", $"connecting relay={server} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
@@ -58,6 +65,10 @@ internal static class StreamRelayRuntime
                 controlOutput.WriteReady(listener.BoundEndPoint, server);
                 controlOutput.WriteStats(counters.Snapshot());
                 statsLoop = RunStatsLoopAsync(counters, controlOutput, link.Token);
+                Socks5ControlOutput healthOutput = controlOutput;
+                probeLoop = Task.Run(
+                    () => RunHealthProbeLoopAsync(activeMux, healthOutput.WriteHealth, link.Token),
+                    CancellationToken.None);
             }
             CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} proxy=socks5+http caps=0x{session.NegotiatedCapabilities:x} stream=TSMS/1");
             // MixedProxyServer.StartAsync returns once its accept loop is started; the
@@ -77,6 +88,11 @@ internal static class StreamRelayRuntime
             {
                 try { await statsLoop.ConfigureAwait(false); }
                 catch (Exception ex) { CliLog.Error("socks5", $"stats loop cleanup: {ex.Message}"); }
+            }
+            if (probeLoop != null)
+            {
+                try { await probeLoop.ConfigureAwait(false); }
+                catch (Exception ex) { CliLog.Error("socks5", $"health probe cleanup: {ex.Message}"); }
             }
             if (listener != null)
             {
@@ -117,6 +133,51 @@ internal static class StreamRelayRuntime
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+        }
+    }
+
+    /// <summary>
+    /// Periodically opens a stream to a reserved sentinel target. The relay rejects it locally, so a
+    /// rejection is a successful liveness check; a timeout or transport failure means the peer is not
+    /// answering even if the local listener can still emit activity counters.
+    /// </summary>
+    private static async Task RunHealthProbeLoopAsync(StreamMux mux, Action<bool> report, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            bool reachable;
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                timeout.CancelAfter(HealthProbeTimeout);
+                try
+                {
+                    await using MuxStream stream = await mux.OpenAsync(HealthProbeHost, HealthProbePort, timeout.Token).ConfigureAwait(false);
+                    reachable = true;
+                }
+                catch (StreamOpenRejectedException)
+                {
+                    reachable = true;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (StreamLimitException)
+                {
+                    // Stream pressure is not evidence of a dead peer; leave health unresolved.
+                    try { await Task.Delay(HealthProbeInterval, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
+                    continue;
+                }
+                catch (Exception)
+                {
+                    reachable = false;
+                }
+            }
+            if (ct.IsCancellationRequested) break;
+            report(reachable);
+            try { await Task.Delay(HealthProbeInterval, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { break; }
         }
     }
 
@@ -514,6 +575,14 @@ internal static class StreamRelayRuntime
 
         private async Task ServeAcceptedAsync(MuxStream stream, CancellationToken ct)
         {
+            if (string.Equals(stream.TargetHost, HealthProbeHost, StringComparison.Ordinal) && stream.TargetPort == HealthProbePort)
+            {
+                // Liveness probes are answered by the relay itself; they must never dial or touch DNS.
+                TryReject(stream, StreamRejectReason.Refused);
+                try { await stream.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or StreamResetException) { }
+                return;
+            }
             ISocks5Connection? exit = null;
             MuxConnection? local = null;
             bool accepted = false;

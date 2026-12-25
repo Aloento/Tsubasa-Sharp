@@ -136,6 +136,47 @@ public sealed class ClientSessionCoordinatorTests
     }
 
     [Fact]
+    public async Task UnreachablePeerHealth_BlocksRunningEvenWhileActivityStatsStayFresh()
+    {
+        using var temp = new TempTestDirectory();
+        var host = new FakeEngineHost();
+        var time = new ManualTimeProvider();
+        var proxy = new FakeSystemProxyCapture { SupportedRoles = SystemProxyEndpointRole.All };
+        string cliPath = temp.CreateFakeCli();
+        await using var coordinator = new ClientSessionCoordinator(
+            MakeOptions(host, temp, cliPath, time),
+            proxy,
+            ClientCaptureMode.SystemProxy);
+
+        Task<ClientSessionSnapshot> start = coordinator.StartAsync(MakeProfile());
+        FakeEngineProcess process = await host.NextProcessAsync();
+        process.EmitReady("127.0.0.1:43116");
+        await start;
+
+        process.EmitHealth(reachable: false);
+        process.EmitStats(1, 1, 10, 20);
+        await ClientSessionTestKit.WaitUntilAsync(
+            () => coordinator.Snapshot.Health == ClientSessionHealth.Unhealthy &&
+                  coordinator.Snapshot.Lifecycle == ClientLifecycleState.Blocked,
+            "An unreachable relay did not block the captured session.");
+        Assert.False(coordinator.Snapshot.IsProtected);
+        Assert.Equal(ClientCaptureState.Active, coordinator.Snapshot.CaptureState);
+        Assert.Equal(1, proxy.ApplyCount);
+
+        process.EmitStats(2, 2, 30, 40);
+        await ClientSessionTestKit.WaitUntilAsync(
+            () => coordinator.Snapshot.TotalConnections == 2,
+            "The fresh stats never reached the coordinator.");
+        Assert.Equal(ClientSessionHealth.Unhealthy, coordinator.Snapshot.Health);
+        Assert.Equal(ClientLifecycleState.Blocked, coordinator.Snapshot.Lifecycle);
+
+        process.EmitHealth(reachable: true);
+        await ClientSessionTestKit.WaitUntilAsync(
+            () => coordinator.Snapshot.Lifecycle == ClientLifecycleState.Running && coordinator.Snapshot.IsProtected,
+            "Recovered peer health did not restore Running.");
+    }
+
+    [Fact]
     public async Task ApplyFailure_FailsClosed_RestoresProxyStopsEngine_AndNeverReportsRunning()
     {
         using var temp = new TempTestDirectory();

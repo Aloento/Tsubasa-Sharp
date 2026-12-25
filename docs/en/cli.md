@@ -175,12 +175,14 @@ With `socks5 --control`, after bind stdout emits one JSON object per line (flush
 ```json
 {"v":1,"event":"ready","command":"socks5","listen":"127.0.0.1:1080","server":"198.51.100.20:8443"}
 {"v":1,"event":"stats","timestampMs":1740000000000,"activeConnections":0,"totalConnections":0,"bytesUp":0,"bytesDown":0}
+{"v":1,"event":"health","peerReachable":true}
 {"v":1,"event":"stopped"}
 ```
 
 - `ready`: actual bound `listen` (important with port 0), resolved relay `server`; ready logs also mark `proxy=socks5+http`.
 - `stats`: immediately after ready, then about every 500 ms. `timestampMs` is Unix ms. Fields cover all clients on the shared listener; `activeConnections` counts still-open accepted client connections, `totalConnections` accepted since start. `bytesUp`/`bytesDown` are shared totals: tunnel payload bytes for SOCKS5/HTTP CONNECT; for plain HTTP, rewritten request-head plus forwarded client bytes versus response bytes written. Totals only, no per-connection detail.
-- `stopped`: best-effort shutdown after final stats, not a success guarantee. No other events; without `--control`, stdout is unused.
+- `health`: emitted periodically while running. `peerReachable` says whether the authenticated relay answered a reserved probe stream (a rejection counts as an answer). Local `stats` may keep arriving when the relay is unreachable, so they are not evidence of peer liveness.
+- `stopped`: best-effort shutdown after final stats, not a success guarantee. These are the only events; without `--control`, stdout is unused.
 
 ## Examples (reserved documentation values only)
 

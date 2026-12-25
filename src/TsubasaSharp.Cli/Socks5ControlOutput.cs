@@ -11,6 +11,8 @@ namespace TsubasaSharp.Cli;
 /// The version 1 event contract is:
 ///   ready:  v=1, event=ready, command=socks5, listen=actual bound endpoint (mixed SOCKS5 + HTTP proxy), server=relay endpoint
 ///   stats:  v=1, event=stats, timestampMs, activeConnections, totalConnections, bytesUp, bytesDown
+///   health: v=1, event=health, peerReachable (true|false) — a control peer answered a reserved probe stream;
+///           stats alone do not prove that the relay is still responding
 ///   stopped: v=1, event=stopped (sent once after the best-effort final stats when shutdown follows ready)
 /// Every object is written as one line and flushed immediately. The wire format is unchanged by the
 /// mixed SOCKS5/HTTP listener: connection and byte counters cover both protocols.
@@ -53,6 +55,13 @@ internal sealed class Socks5ControlOutput : IAsyncDisposable
         long timestampMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         WriteLine(FormattableString.Invariant(
             $"{{\"v\":1,\"event\":\"stats\",\"timestampMs\":{timestampMs},\"activeConnections\":{statistics.ActiveConnections},\"totalConnections\":{statistics.TotalConnections},\"bytesUp\":{statistics.BytesUp},\"bytesDown\":{statistics.BytesDown}}}"));
+    }
+
+    public void WriteHealth(bool peerReachable)
+    {
+        WriteLine(peerReachable
+            ? "{\"v\":1,\"event\":\"health\",\"peerReachable\":true}"
+            : "{\"v\":1,\"event\":\"health\",\"peerReachable\":false}");
     }
 
     public void WriteStopped() => WriteLine("{\"v\":1,\"event\":\"stopped\"}");

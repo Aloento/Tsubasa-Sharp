@@ -148,6 +148,35 @@ public sealed class ClientSessionControllerTests
     }
 
     [Fact]
+    public async Task UnreachablePeerHealth_IsNotRevivedByFreshActivityStats()
+    {
+        using var temp = new TempTestDirectory();
+        var host = new FakeEngineHost();
+        await using var controller = new ClientSessionController(MakeOptions(host, temp, temp.CreateFakeCli()));
+
+        Task<ClientSessionSnapshot> start = controller.StartAsync(MakeProfile());
+        FakeEngineProcess process = await host.NextProcessAsync();
+        process.EmitReady("127.0.0.1:41021");
+        await start;
+
+        process.EmitStats(active: 1, total: 1, up: 10, down: 20);
+        await WaitUntilAsync(() => controller.Snapshot.Health == ClientSessionHealth.Healthy);
+
+        process.EmitHealth(reachable: false);
+        await WaitUntilAsync(() => controller.Snapshot.Health == ClientSessionHealth.Unhealthy);
+
+        process.EmitStats(active: 0, total: 2, up: 30, down: 40);
+        await WaitUntilAsync(() => controller.Snapshot.TotalConnections == 2);
+        Assert.Equal(ClientSessionHealth.Unhealthy, controller.Snapshot.Health);
+        Assert.Equal(ClientConnectionState.Connected, controller.Snapshot.State);
+
+        process.EmitHealth(reachable: true);
+        await WaitUntilAsync(() => controller.Snapshot.Health == ClientSessionHealth.Healthy);
+
+        await controller.StopAsync();
+    }
+
+    [Fact]
     public async Task Revision_IsMonotonicAcrossLifecycleStatsLogsAndStop()
     {
         using var temp = new TempTestDirectory();

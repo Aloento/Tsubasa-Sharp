@@ -524,6 +524,52 @@ public sealed class CliSocks5ControlTests
         }
     }
 
+    [Fact]
+    public async Task InjectedControl_ReportsUnreachableRelayWhileLocalStatsContinue()
+    {
+        int relayPort = GetFreeUdpPort();
+        byte[] testPsk = PasswordKeyDerivation.DerivePsk("m6-health-probe-test-value-01");
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), testPsk, relayCts.Token));
+        await Task.Delay(250);
+        using var proxyCts = new CancellationTokenSource();
+        var capture = new CaptureStream();
+        Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
+            new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), testPsk,
+            proxyCts.Token, obfs: null, control: true, controlStream: capture));
+        try
+        {
+            await WaitUntilAsync(
+                () => ParseControlEvents(capture.Text).Any(root => EventName(root) == "health" && root.GetProperty("peerReachable").GetBoolean()),
+                EventTimeout, () => $"no reachable health event on the injected control stream: '{capture.Text}' proxyStatus={proxyTask.Status} proxyError={proxyTask.Exception}");
+
+            relayCts.Cancel();
+            Assert.Equal(0, await relayTask.WaitAsync(TimeSpan.FromSeconds(20)));
+            await WaitUntilAsync(
+                () => ParseControlEvents(capture.Text).Any(root => EventName(root) == "health" && !root.GetProperty("peerReachable").GetBoolean()),
+                TimeSpan.FromSeconds(15), () => $"relay loss was never reported as unreachable: {capture.Text}");
+            Assert.False(proxyTask.IsCompleted, "The local engine must remain up so its counters and health can be observed.");
+
+            proxyCts.Cancel();
+            Assert.Equal(0, await proxyTask.WaitAsync(TimeSpan.FromSeconds(20)));
+            List<JsonElement> events = ParseControlEvents(capture.Text);
+            int lastHealth = events.FindLastIndex(root => EventName(root) == "health");
+            int lastStatsBeforeStop = events.FindLastIndex(root => EventName(root) == "stats");
+            Assert.True(lastHealth >= 0 && !events[lastHealth].GetProperty("peerReachable").GetBoolean());
+            Assert.True(lastStatsBeforeStop > lastHealth, "Local stats must keep flowing after the relay becomes unreachable.");
+            Assert.Equal("stopped", EventName(events[^1]));
+            Assert.Equal("stats", EventName(events[^2]));
+        }
+        finally
+        {
+            proxyCts.Cancel();
+            await WaitQuietlyAsync(proxyTask);
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
     private sealed class TempDir : IDisposable
     {
         public TempDir()
@@ -892,6 +938,10 @@ public sealed class CliSocks5ControlTests
                         break;
                     case "stats":
                         AssertJsonPropertyNames(root, "v", "event", "timestampMs", "activeConnections", "totalConnections", "bytesUp", "bytesDown");
+                        break;
+                    case "health":
+                        AssertJsonPropertyNames(root, "v", "event", "peerReachable");
+                        Assert.True(root.GetProperty("peerReachable").ValueKind is JsonValueKind.True or JsonValueKind.False);
                         break;
                     case "stopped":
                         AssertJsonPropertyNames(root, "v", "event");

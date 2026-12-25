@@ -186,8 +186,12 @@ internal static class CommandLine
         writer.WriteLine("    listen is the actual bound endpoint; server is the resolved relay endpoint.");
         writer.WriteLine("  immediately after ready and then every 500 ms:");
         writer.WriteLine("    {\"v\":1,\"event\":\"stats\",\"timestampMs\":1740000000000,\"activeConnections\":0,\"totalConnections\":0,\"bytesUp\":0,\"bytesDown\":0}");
+        writer.WriteLine("  after each relay liveness probe (periodically while the session is running):");
+        writer.WriteLine("    {\"v\":1,\"event\":\"health\",\"peerReachable\":true}");
+        writer.WriteLine("  peerReachable is true when the authenticated relay answered a reserved probe stream (a rejection counts).");
+        writer.WriteLine("  Activity counters keep arriving when the relay is unreachable; only health reports peer liveness.");
         writer.WriteLine("  best effort at shutdown after the final stats: {\"v\":1,\"event\":\"stopped\"}");
-        writer.WriteLine("  timestampMs is Unix epoch milliseconds. No other events are emitted.");
+        writer.WriteLine("  timestampMs is Unix epoch milliseconds. These are the only events emitted.");
         writer.WriteLine("  activeConnections = accepted SOCKS5/HTTP proxy connections still open; totalConnections = accepted since start.");
         writer.WriteLine("  bytesUp = payload bytes read from local SOCKS5/HTTP proxy clients and accepted for the tunnel (SOCKS5: after the");
         writer.WriteLine("            handshake; HTTP: rewritten request-head bytes and forwarded client bytes; CONNECT: tunnel bytes after 200).");

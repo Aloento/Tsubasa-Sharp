@@ -175,12 +175,14 @@ share qr (--uri TEXT | --file PATH) [--png PATH] [--terminal] [--json] [--force]
 ```json
 {"v":1,"event":"ready","command":"socks5","listen":"127.0.0.1:1080","server":"198.51.100.20:8443"}
 {"v":1,"event":"stats","timestampMs":1740000000000,"activeConnections":0,"totalConnections":0,"bytesUp":0,"bytesDown":0}
+{"v":1,"event":"health","peerReachable":true}
 {"v":1,"event":"stopped"}
 ```
 
 - `ready`：实际绑定 `listen`（端口 0 时很重要）、解析后的 relay `server`；就绪日志也标出 `proxy=socks5+http`。
 - `stats`：ready 后立即一次，此后约每 500 ms。`timestampMs` 为 Unix 毫秒。字段覆盖共享监听器上的全部客户端；`activeConnections` 是仍打开的已接受连接，`totalConnections` 为启动以来的接受总数。`bytesUp`/`bytesDown` 是共享总量：SOCKS5/HTTP CONNECT 为隧道载荷字节；明文 HTTP 为改写后的请求头加转发客户端字节，对比写回响应字节。只有总量，无单连接明细。
-- `stopped`：最终 stats 后尽力报告的关闭，不是成功保证。没有其他事件；不加 `--control` 时 stdout 不使用。
+- `health`：运行期间周期性出现。`peerReachable` 表示已认证 relay 是否答复了保留的探针流（拒绝也算答复）；relay 不可达时本地 `stats` 可能仍继续出现，因此不能把 `stats` 当作对端存活证据。
+- `stopped`：最终 stats 后尽力报告的关闭，不是成功保证。只有以上事件；不加 `--control` 时 stdout 不使用。
 
 ## 示例（仅保留文档值）
 

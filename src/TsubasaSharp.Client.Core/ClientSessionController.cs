@@ -839,6 +839,9 @@ public sealed class ClientSessionController : IAsyncDisposable
                 case "stats":
                     HandleStatsEvent(session, root);
                     break;
+                case "health":
+                    HandleHealthEvent(session, root);
+                    break;
                 default:
                     break;
             }
@@ -935,9 +938,48 @@ public sealed class ClientSessionController : IAsyncDisposable
                 BytesDown = bytesDown,
                 LastStatsAt = now,
                 UpdatedAt = now,
-                Health = ClientSessionHealth.Healthy,
-                HealthEvidenceAt = now,
+                // Older engines only emit activity counters. Once an engine reports dedicated peer
+                // health, counters keep flowing even when the relay is gone, so they must not revive
+                // a healthy verdict.
+                Health = session.PeerHealthReported ? _snapshot.Health : ClientSessionHealth.Healthy,
+                HealthEvidenceAt = session.PeerHealthReported ? _snapshot.HealthEvidenceAt : now,
                 Lifecycle = ClientLifecycleState.EngineReady,
+            };
+            changed = true;
+        }
+
+        if (changed)
+        {
+            RaiseChanged();
+        }
+    }
+
+    private void HandleHealthEvent(EngineSession session, JsonElement root)
+    {
+        if (!root.TryGetProperty("peerReachable", out JsonElement reachable) ||
+            reachable.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            AddSessionLog(session, ClientSessionLogLevel.Warning, "Ignored malformed health event.");
+            return;
+        }
+
+        bool healthy = reachable.GetBoolean();
+        bool changed = false;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_engine, session) || _snapshot.State != ClientConnectionState.Connected)
+            {
+                return;
+            }
+
+            var now = _time.GetUtcNow();
+            session.PeerHealthReported = true;
+            _snapshot = _snapshot with
+            {
+                Revision = checked(_snapshot.Revision + 1),
+                UpdatedAt = now,
+                Health = healthy ? ClientSessionHealth.Healthy : ClientSessionHealth.Unhealthy,
+                HealthEvidenceAt = now,
             };
             changed = true;
         }
@@ -1570,6 +1612,8 @@ public sealed class ClientSessionController : IAsyncDisposable
             get => Volatile.Read(ref _passwordValue);
             set => Volatile.Write(ref _passwordValue, value);
         }
+
+        internal bool PeerHealthReported { get; set; }
 
         internal void Cancel()
         {

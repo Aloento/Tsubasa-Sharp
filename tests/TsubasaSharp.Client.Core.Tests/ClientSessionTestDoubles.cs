@@ -125,6 +125,11 @@ internal sealed class FakeEngineProcess : IClientEngineProcess
     internal void EmitStats(long active = 0, long total = 0, long up = 0, long down = 0, long timestampMs = 0) =>
         EmitStdout($$"""{"v":1,"event":"stats","timestampMs":{{timestampMs}},"activeConnections":{{active}},"totalConnections":{{total}},"bytesUp":{{up}},"bytesDown":{{down}}}""");
 
+    internal void EmitHealth(bool reachable) =>
+        EmitStdout(reachable
+            ? """{"v":1,"event":"health","peerReachable":true}"""
+            : """{"v":1,"event":"health","peerReachable":false}""");
+
     internal void EmitStderr(string line) => _stderr.Writer.TryWrite(line);
 
     internal void Exit(int exitCode)
