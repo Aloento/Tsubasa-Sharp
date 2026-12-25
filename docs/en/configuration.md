@@ -50,7 +50,7 @@ The desktop GUI stores capture settings in `capture.json` in the same `TsubasaSh
 | JSON field | Default | Meaning |
 | --- | --- | --- |
 | `version` | `1` | Store format version |
-| `mode` | `tun` | `tun`, `systemProxy`, or `none`; fresh installations default to TUN |
+| `mode` | `tun` on Windows/Linux; `systemProxy` on macOS | `tun`, `systemProxy`, or `none`; fresh installations default to TUN on Windows/Linux and System proxy on macOS. On macOS a stored `tun` is normalized to `systemProxy`, the TUN option is hidden, and other fields are preserved. |
 | `useManagedNetstack` | `false` | `false` uses the bundled gVisor helper; `true` explicitly selects the managed .NET netstack |
 | `enableIpv6` | `false` | Passes `--ipv6` to the TUN child; turns off fake-IP DNS and installs IPv6 host state on Windows/Linux |
 | `rulesPath` | empty | Optional `--rules` path; empty means the default policy |
@@ -102,10 +102,10 @@ The recovery journal defaults to `<LocalAppData>/TsubasaSharp/tunnel-host.journa
 | --- | --- | --- |
 | `TSUBASA_PASSWORD` | client tunnels, profile default | Default password when a profile does not name another variable; `--password` overrides it |
 | `TSUBASA_UPDATE_FEED` | `update check`/`download`; desktop Settings | Feed URL when `--feed` is omitted. The CLI has no default; desktop Settings defaults to the latest official GitHub Release feed |
-| `TSUBASA_UPDATE_CHANNEL` | `update check`/`download`; desktop Settings | Channel when `--channel` is omitted (default `stable`); also overrides the desktop Settings channel |
+| `TSUBASA_UPDATE_CHANNEL` | `update check`/`download`; desktop Settings | Channel when `--channel` is omitted (default `stable`); also overrides the desktop Settings channel. A non-stable desktop channel requires an explicit `TSUBASA_UPDATE_FEED`. |
 | `TSUBASA_UPDATE_PUBLIC_KEY`, `TSUBASA_UPDATE_KEY_ID` | `update check`/`download` (CLI only) | Trusted public-key file path and key id; must be supplied together and both selected by the CLI or both from the environment |
 | `TSUBASA_GVISOR_HELPER` | `tun` | Alternative helper path (the `--gvisor-helper` flag overrides it) |
 
 Command-line options take precedence over these variables. No variable is required for startup, and no update request runs at startup. Desktop Settings reads `TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` for its update card, but never reads the CLI-only public-key pair. Never place a secret in a variable name that the CLI logs; password values are never printed.
 
-Desktop **Settings → Updates** is separate from the CLI options above: when the user clicks **Check for updates**, it checks the latest official signed feed by default (stable channel, desktop asset) using only the repository's built-in `UpdateTrustStore.Default` demo key. It has no custom trust-key field. `TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` override the default feed and channel. Desktop **Download update** and CLI `update download` both verify size and SHA-256 and only stage a downloadable file; both can be cancelled and neither unpacks, launches, or installs it. The CLI requires an explicit feed and supports custom public-key flags or the paired environment variables.
+Desktop **Settings → Updates** is separate from the CLI options above: when the user clicks **Check for updates**, it checks the latest official signed feed by default (stable channel, desktop asset) using only the repository's built-in `UpdateTrustStore.Default` demo key. It has no custom trust-key field. `TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` override the default feed and channel. Desktop **Download and stage** and CLI `update download` both verify size and SHA-256 and only stage a downloadable file; both can be cancelled and neither unpacks, launches, or installs it. After a verified stage, the desktop card shows the archive's local path and an **Open folder** action. The desktop card resolves asset files from the configured logical feed URL even when that URL redirects; a non-stable desktop channel requires an explicit `TSUBASA_UPDATE_FEED`. The CLI requires an explicit feed and supports custom public-key flags or the paired environment variables.

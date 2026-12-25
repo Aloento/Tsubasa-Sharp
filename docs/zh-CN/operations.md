@@ -50,7 +50,7 @@ Tsubasa-Sharp 把防火墙、DNS 与操作系统服务管理留给您和您的�
 | 代理忽略 FEC/HARQ/重排设置 | `socks5` 流路径不使用外层 FEC/HARQ/重排，会警告并忽略配置档案中的这些字段；它们只作用于直连 `client`/`server` UDP 隧道，`serve` 只接受基线中继调优 |
 | 客户端报密码缺失 | 客户端只读取配置档案指定的环境变量（默认 `TSUBASA_PASSWORD`）或显式 `--password`，不会回退到默认变量。请在进程所在环境导出；`profile import` 不保存密码 |
 | `fake-tcp` 不可用 | 只支持 Linux x64/arm64，需要 raw socket 与 RST 抑制权限；其它平台或 IPv6 端点保持 UDP（`auto`）或返回 `PlatformNotSupportedException`/`E_TRANSPORT_UNSUPPORTED`（显式要求）。`doctor --json` 说明探测结果；连接建立后不会在载体间迁移 |
-| CLI `update check` 失败 | CLI 没有内置更新源 URL：传入 `--feed` 或设置 `TSUBASA_UPDATE_FEED`，必须是 HTTPS。未提供信任选项时使用内置演示公钥；自定义密钥须同时提供 `--public-key FILE --key-id ID`（或成对的环境变量）。`update download` 只暂存校验过的文件，不安装。桌面设置默认使用最新官方已签名更新源与内置演示信任库；可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖默认更新源与通道，其错误只显示本地化固定文本，不包含更新源内容 |
+| CLI `update check` 失败 | CLI 没有内置更新源 URL：传入 `--feed` 或设置 `TSUBASA_UPDATE_FEED`，必须是 HTTPS。未提供信任选项时使用内置演示公钥；自定义密钥须同时提供 `--public-key FILE --key-id ID`（或成对的环境变量）。`update download` 只暂存校验过的文件，不安装。桌面设置默认使用最新官方已签名更新源与内置演示信任库；可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖默认更新源与通道，非 `stable` 通道必须显式提供更新源 URL，其错误只显示本地化固定文本，不包含更新源内容；验证并暂存后显示归档本机路径与打开所在文件夹操作 |
 | Linux `upgrade` 被拒绝 | 在 `/etc/tsubasa-sharp/release-public.pem` 或 `--public-key` 提供受信任的 ECDSA P-256 公钥与匹配的 `--key-id`；清单须为更新的 SemVer 且产物哈希匹配。被中断时先 `rollout status`，再用 `rollout recover`，不要删除状态 |
 | 卸载后仍有残留数据 | 见下文；配置、分享导出文件、恢复日志与暂存更新不会自动清除 |
 
@@ -62,7 +62,7 @@ Tsubasa-Sharp 把防火墙、DNS 与操作系统服务管理留给您和您的�
 
 **有 Windows 服务吗？** 没有。Windows 服务端是登录时启动的按用户计划任务，不是 Windows SCM 服务。Linux 是 systemd 服务。macOS 只有 CLI 归档。
 
-**桌面 GUI 支持 TUN 吗？** 支持，但仅 Windows 与 Linux，且需要管理员/root 权限。全新安装默认捕获方式为 TUN（需要 Wintun 于 Windows）；可在设置改为系统代理或无。GUI 只暴露常用 TUN 选项（受管 netstack、IPv6、规则文件、DNS 服务器），DoH/DoT、规则清单、Wintun 路径、MTU 等高级项仅在 CLI。macOS 没有 TUN 宿主实现。
+**桌面 GUI 支持 TUN 吗？** 在 Windows 与 Linux 上支持，且需要管理员/root 权限。那里全新安装默认捕获方式为 TUN（需要 Wintun 于 Windows），可在设置改为系统代理或无。GUI 只暴露常用 TUN 选项（受管 netstack、IPv6、规则文件、DNS 服务器），DoH/DoT、规则清单、Wintun 路径、MTU 等高级项仅在 CLI。macOS 没有 TUN 宿主实现：全新安装默认系统代理，设置页隐藏 TUN 选项并给出说明，旧的 TUN 存储值会归一化为系统代理。
 
 **本地代理支持 UDP 吗？** 本地混合监听器只支持 TCP 的 SOCKS5 `CONNECT` 与有限的 HTTP 代理模式；UDP 只能通过中继的经认证数据报扩展供 TUN 使用。
 
