@@ -570,6 +570,31 @@ public sealed class CliSocks5ControlTests
         }
     }
 
+    [Theory]
+    [InlineData(SocketError.ConnectionReset)]
+    [InlineData(SocketError.ConnectionRefused)]
+    [InlineData(SocketError.HostDown)]
+    [InlineData(SocketError.HostUnreachable)]
+    [InlineData(SocketError.NetworkDown)]
+    [InlineData(SocketError.NetworkReset)]
+    [InlineData(SocketError.NetworkUnreachable)]
+    public void TransientUdpReceiveErrorsDoNotStopTheLocalProxy(SocketError error)
+    {
+        Assert.True(StreamRelayRuntime.IsTransientTunnelReceiveError(error));
+    }
+
+    [Theory]
+    [InlineData(SocketError.OperationAborted)]
+    [InlineData(SocketError.NotSocket)]
+    [InlineData(SocketError.AccessDenied)]
+    [InlineData(SocketError.InvalidArgument)]
+    [InlineData(SocketError.TimedOut)]
+    [InlineData(SocketError.MessageSize)]
+    public void FatalUdpReceiveErrorsStillFailTheTunnelLoop(SocketError error)
+    {
+        Assert.False(StreamRelayRuntime.IsTransientTunnelReceiveError(error));
+    }
+
     private sealed class TempDir : IDisposable
     {
         public TempDir()

@@ -347,6 +347,19 @@ internal static class StreamRelayRuntime
         return new MuxConnection(stream);
     }
 
+    // A connected UDP socket reports an ICMP port-unreachable (for example after a relay restart) on a
+    // later receive: ECONNREFUSED on Unix and WSAECONNRESET on Windows. Those indications describe the
+    // last datagram, not the socket, so the tunnel must keep receiving and let the health probe report
+    // the lost peer instead of tearing down the local proxy.
+    internal static bool IsTransientTunnelReceiveError(SocketError error) =>
+        error is SocketError.ConnectionReset
+            or SocketError.ConnectionRefused
+            or SocketError.HostDown
+            or SocketError.HostUnreachable
+            or SocketError.NetworkDown
+            or SocketError.NetworkReset
+            or SocketError.NetworkUnreachable;
+
     private static async Task ReceiveLoopAsync(Socket wire, Session session, StreamMux mux, string scope, CancellationToken ct, ObfsCodec? obfs = null)
     {
         var buffer = new byte[65535];
@@ -363,9 +376,9 @@ internal static class StreamRelayRuntime
                 {
                     break;
                 }
-                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+                catch (SocketException ex) when (IsTransientTunnelReceiveError(ex.SocketErrorCode))
                 {
-                    CliLog.Info(scope, "ignored UDP connection-reset indication on tunnel socket");
+                    CliLog.Info(scope, $"ignored transient UDP error on tunnel socket: {ex.SocketErrorCode}");
                     continue;
                 }
                 catch (SocketException) when (ct.IsCancellationRequested)
