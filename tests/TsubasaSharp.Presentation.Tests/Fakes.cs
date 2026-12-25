@@ -1,3 +1,4 @@
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 
@@ -312,7 +313,8 @@ internal static class TestData
         int repairs = 8,
         bool harq = false,
         bool reorder = false,
-        ObfsPrefix obfs = ObfsPrefix.Off) => new()
+        ObfsPrefix obfs = ObfsPrefix.Off,
+        CarrierSelectionMode carrier = CarrierSelectionMode.Auto) => new()
     {
         Name = name,
         ServerHost = host,
@@ -323,6 +325,7 @@ internal static class TestData
         Harq = harq,
         Reorder = reorder,
         ObfsPrefix = obfs,
+        Carrier = carrier,
     };
 
     public static ClientSessionLogEntry Log(ClientSessionLogLevel level, string message, int second = 0) =>

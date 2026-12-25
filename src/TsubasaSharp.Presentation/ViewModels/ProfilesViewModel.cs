@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 
@@ -19,6 +20,23 @@ public sealed class ObfsOptionViewModel : ObservableObject
 
     public ObfsPrefix Value { get; }
     public string Label => _loc[DisplayText.ObfsKey(Value)];
+    internal void RefreshLocalized() => RaisePropertyChanged(nameof(Label));
+    public override string ToString() => Label;
+}
+
+/// <summary>One selectable relay carrier policy in the profile editor.</summary>
+public sealed class CarrierOptionViewModel : ObservableObject
+{
+    private readonly LocalizationService _loc;
+
+    public CarrierOptionViewModel(LocalizationService loc, CarrierSelectionMode value)
+    {
+        _loc = loc;
+        Value = value;
+    }
+
+    public CarrierSelectionMode Value { get; }
+    public string Label => _loc[DisplayText.CarrierKey(Value)];
     internal void RefreshLocalized() => RaisePropertyChanged(nameof(Label));
     public override string ToString() => Label;
 }
@@ -57,6 +75,9 @@ public sealed class ProfileItemViewModel : ObservableObject
     /// <summary>HARQ, reorder and obfs state in the same order as the details label.</summary>
     public string FlagsDetail => DisplayText.OnOff(_loc, Profile.Harq) + " / " + DisplayText.OnOff(_loc, Profile.Reorder) + " / " +
                                  DisplayText.ObfsLabel(_loc, Profile.ObfsPrefix);
+
+    /// <summary>Localized relay carrier policy shown in the profile details panel.</summary>
+    public string CarrierDetail => DisplayText.CarrierLabel(_loc, Profile.Carrier);
 
     public bool IsActive
     {
@@ -145,6 +166,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     private bool _editorHarq;
     private bool _editorReorder;
     private ObfsOptionViewModel _selectedObfs;
+    private CarrierOptionViewModel _selectedCarrier;
 
     private string? _idErrorKey;
     private string? _nameErrorKey;
@@ -175,6 +197,13 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             new(loc, ObfsPrefix.Random),
         ];
         _selectedObfs = ObfsOptions[0];
+        CarrierOptions =
+        [
+            new(loc, CarrierSelectionMode.Auto),
+            new(loc, CarrierSelectionMode.Udp),
+            new(loc, CarrierSelectionMode.FakeTcp),
+        ];
+        _selectedCarrier = CarrierOptions[0];
 
         ReloadCommand = new AsyncRelayCommand(LoadAsync, () => !_isLoading && !_isSaving);
         BeginCreateCommand = new RelayCommand(BeginCreate, () => !_isSaving && !_isLoading);
@@ -196,6 +225,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public ObservableCollection<ProfileItemViewModel> Profiles { get; } = new();
     public ObservableCollection<InvalidProfileItemViewModel> InvalidProfiles { get; } = new();
     public IReadOnlyList<ObfsOptionViewModel> ObfsOptions { get; }
+    public IReadOnlyList<CarrierOptionViewModel> CarrierOptions { get; }
 
     public AsyncRelayCommand ReloadCommand { get; }
     public RelayCommand BeginCreateCommand { get; }
@@ -302,6 +332,18 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             if (value is null || ReferenceEquals(_selectedObfs, value))
                 return;
             _selectedObfs = value;
+            RaisePropertyChanged();
+        }
+    }
+
+    public CarrierOptionViewModel SelectedCarrier
+    {
+        get => _selectedCarrier;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedCarrier, value))
+                return;
+            _selectedCarrier = value;
             RaisePropertyChanged();
         }
     }
@@ -471,6 +513,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorHarq = defaults.Harq;
         _editorReorder = defaults.Reorder;
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == defaults.ObfsPrefix) ?? ObfsOptions[0];
+        _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == defaults.Carrier) ?? CarrierOptions[0];
         _pendingDelete = null;
         _editorOpen = true;
         RaiseAllPropertiesChanged();
@@ -497,6 +540,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorHarq = profile.Harq;
         _editorReorder = profile.Reorder;
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == profile.ObfsPrefix) ?? ObfsOptions[0];
+        _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == profile.Carrier) ?? CarrierOptions[0];
         _pendingDelete = null;
         _editorOpen = true;
         RaiseAllPropertiesChanged();
@@ -659,6 +703,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             Harq = _editorHarq,
             Reorder = _editorReorder,
             ObfsPrefix = _selectedObfs?.Value ?? ObfsPrefix.Off,
+            Carrier = _selectedCarrier?.Value ?? CarrierSelectionMode.Auto,
         };
 
         try
@@ -828,6 +873,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             item.RefreshPasswordStatus();
         }
         foreach (ObfsOptionViewModel option in ObfsOptions)
+            option.RefreshLocalized();
+        foreach (CarrierOptionViewModel option in CarrierOptions)
             option.RefreshLocalized();
         RebuildInvalidProfiles();
         RaiseAllPropertiesChanged();

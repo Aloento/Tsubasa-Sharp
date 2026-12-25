@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 using Xunit;
@@ -180,6 +181,7 @@ public sealed class ProfilesTests
         Assert.False(f.Vm.EditorHarq);
         Assert.False(f.Vm.EditorReorder);
         Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
         Assert.True(f.Vm.SaveEditorCommand.CanExecute(null));
 
         f.Vm.EditorId = "work";
@@ -192,6 +194,7 @@ public sealed class ProfilesTests
         f.Vm.EditorHarq = true;
         f.Vm.EditorReorder = true;
         f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Tls);
+        f.Vm.SelectedCarrier = f.Vm.CarrierOptions.Single(o => o.Value == CarrierSelectionMode.FakeTcp);
 
         await f.Vm.SaveEditorAsync();
 
@@ -207,7 +210,7 @@ public sealed class ProfilesTests
         Assert.Equal("work", f.Vm.ActiveId);
         Assert.Equal("work", await f.Catalog.GetActiveIdAsync());
         ClientProfile saved = await f.Catalog.ReadAsync("work");
-        Assert.Equal(ClientProfile.DefaultLossy with { Name = "Work node", ServerHost = "node.example", ServerPort = 8443, PasswordEnvironmentVariable = "WORK_PASSWORD", FecGeneration = 12, FecRepairs = 4, Harq = true, Reorder = true, ObfsPrefix = ObfsPrefix.Tls }, saved);
+        Assert.Equal(ClientProfile.DefaultLossy with { Name = "Work node", ServerHost = "node.example", ServerPort = 8443, PasswordEnvironmentVariable = "WORK_PASSWORD", FecGeneration = 12, FecRepairs = 4, Harq = true, Reorder = true, ObfsPrefix = ObfsPrefix.Tls, Carrier = CarrierSelectionMode.FakeTcp }, saved);
         Assert.Equal(defaults, ClientProfile.DefaultLossy);
     }
 
@@ -337,7 +340,7 @@ public sealed class ProfilesTests
     public async Task Edit_LoadsFieldsPreservesIdAndSavesChanges()
     {
         using var f = new Fixture();
-        await SeedAsync(f, ("work", TestData.Profile(name: "Work", host: "old.example", port: 8443)));
+        await SeedAsync(f, ("work", TestData.Profile(name: "Work", host: "old.example", port: 8443, carrier: CarrierSelectionMode.FakeTcp)));
         await f.Catalog.SetActiveIdAsync("work");
         await f.Vm.LoadAsync();
 
@@ -354,6 +357,7 @@ public sealed class ProfilesTests
         Assert.Equal("16", f.Vm.EditorFecGeneration);
         Assert.Equal("8", f.Vm.EditorFecRepairs);
         Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.FakeTcp, f.Vm.SelectedCarrier.Value);
 
         f.Vm.EditorName = "Renamed";
         f.Vm.EditorId = "ignored-change";
@@ -361,6 +365,7 @@ public sealed class ProfilesTests
         f.Vm.EditorFecRepairs = "6";
         f.Vm.EditorHarq = true;
         f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Random);
+        f.Vm.SelectedCarrier = f.Vm.CarrierOptions.Single(o => o.Value == CarrierSelectionMode.Udp);
         await f.Vm.SaveEditorAsync();
 
         Assert.False(f.Vm.IsEditorOpen);
@@ -371,6 +376,7 @@ public sealed class ProfilesTests
         Assert.Equal(6, saved.FecRepairs);
         Assert.True(saved.Harq);
         Assert.Equal(ObfsPrefix.Random, saved.ObfsPrefix);
+        Assert.Equal(CarrierSelectionMode.Udp, saved.Carrier);
         Assert.Equal("work", f.Vm.SelectedProfile!.Id);
         Assert.Equal("Renamed", f.Vm.SelectedProfile.Name);
         Assert.Equal("work", f.Vm.ActiveId);
@@ -641,6 +647,8 @@ public sealed class ProfilesTests
         Assert.Equal(DisplayText.ProfileSummary(f.Loc, item.Profile), item.Summary);
         Assert.Equal(LocalizationCatalog.English[LocKeys.NodesProbe], f.Vm.ProbeLabel);
         Assert.Equal(LocalizationCatalog.English[LocKeys.ObfsTls], f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Tls).Label);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.NodesCarrierFakeTcp], f.Vm.CarrierOptions.Single(o => o.Value == CarrierSelectionMode.FakeTcp).Label);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.NodesCarrierAuto], item.CarrierDetail);
         Assert.Equal(LocalizationCatalog.English[LocKeys.NodesLatencyNotTested], item.LatencyText);
         Assert.Contains("on", item.Summary);
     }

@@ -452,6 +452,11 @@ public static class LocKeys
     public const string NodesEditorHarq = "Nodes.Editor.Harq";
     public const string NodesEditorReorder = "Nodes.Editor.Reorder";
     public const string NodesEditorObfs = "Nodes.Editor.Obfs";
+    public const string NodesCarrierLabel = "Nodes.Carrier.Label";
+    public const string NodesCarrierAuto = "Nodes.Carrier.Auto";
+    public const string NodesCarrierUdp = "Nodes.Carrier.Udp";
+    public const string NodesCarrierFakeTcp = "Nodes.Carrier.FakeTcp";
+    public const string NodesEditorCarrierHint = "Nodes.Editor.CarrierHint";
     public const string NodesEditorSave = "Nodes.Editor.Save";
     public const string NodesEditorValidationSummary = "Nodes.Editor.ValidationSummary";
     public const string NodesErrorId = "Nodes.Error.Id";

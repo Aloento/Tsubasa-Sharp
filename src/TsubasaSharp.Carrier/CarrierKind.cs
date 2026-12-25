@@ -1,6 +1,6 @@
 namespace TsubasaSharp.Carrier;
 
-/// <summary>The two high-speed carriers the coordinator may select. No fallback carrier exists.</summary>
+/// <summary>Low-level carrier identifiers used by the experimental coordinator library.</summary>
 public enum CarrierKind
 {
     /// <summary>UDP datagram carrier; auto mode starts here.</summary>
@@ -10,15 +10,15 @@ public enum CarrierKind
     FakeTcp = 1,
 }
 
-/// <summary>Operator-selected carrier policy.</summary>
+/// <summary>Operator-selected carrier policy for relay client connections.</summary>
 public enum CarrierSelectionMode
 {
-    /// <summary>Use only UDP. Lossy UDP is kept; silent UDP enters Blocked.</summary>
+    /// <summary>Use only UDP for relay connections; there is no automatic carrier fallback.</summary>
     Udp = 0,
 
-    /// <summary>Use only fake-TCP. Silent fake-TCP enters Blocked; unsupported platforms start Blocked.</summary>
+    /// <summary>Use only fake-TCP for relay connections; an unsupported platform or failed capability probe fails at start.</summary>
     FakeTcp = 1,
 
-    /// <summary>Start on UDP and use AutoWire measured decisions to probe, trial, switch, fall back and block.</summary>
+    /// <summary>Try UDP first, then fake-TCP when the platform supports it, within the relay handshake deadline. An established carrier is not migrated live.</summary>
     Auto = 2,
 }

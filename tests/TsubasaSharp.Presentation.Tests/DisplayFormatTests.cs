@@ -1,3 +1,4 @@
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 using Xunit;
@@ -96,7 +97,7 @@ public sealed class DisplayFormatTests
     {
         var zh = TestData.Loc();
         var en = TestData.Loc("en-US");
-        var profile = TestData.Profile(harq: true, reorder: false, obfs: ObfsPrefix.Tls, generation: 12, repairs: 4);
+        var profile = TestData.Profile(harq: true, reorder: false, obfs: ObfsPrefix.Tls, generation: 12, repairs: 4, carrier: CarrierSelectionMode.FakeTcp);
         string chinese = DisplayText.ProfileSummary(zh, profile);
         string english = DisplayText.ProfileSummary(en, profile);
         Assert.Contains("12", chinese);
@@ -106,6 +107,21 @@ public sealed class DisplayFormatTests
         Assert.Contains("on", english);
         Assert.Contains("off", english);
         Assert.NotEqual(chinese, english);
+    }
+
+    [Fact]
+    public void CarrierLabels_CoverEveryPolicyInBothLanguages()
+    {
+        foreach (string language in new[] { LocalizationService.ChineseSimplified, "en-US" })
+        {
+            LocalizationService loc = TestData.Loc(language);
+            string[] labels = Enum.GetValues<CarrierSelectionMode>()
+                .Select(carrier => DisplayText.CarrierLabel(loc, carrier))
+                .ToArray();
+            Assert.Equal(Enum.GetValues<CarrierSelectionMode>().Length, labels.Distinct(StringComparer.Ordinal).Count());
+            Assert.DoesNotContain(labels, string.IsNullOrWhiteSpace);
+            Assert.All(labels, label => Assert.DoesNotContain("Nodes.Carrier", label, StringComparison.Ordinal));
+        }
     }
 
     [Fact]

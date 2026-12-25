@@ -1,3 +1,4 @@
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 
@@ -61,12 +62,22 @@ public static class DisplayText
 
     public static string ObfsLabel(LocalizationService loc, ObfsPrefix prefix) => loc[ObfsKey(prefix)];
 
+    public static string CarrierKey(CarrierSelectionMode carrier) => carrier switch
+    {
+        CarrierSelectionMode.Udp => LocKeys.NodesCarrierUdp,
+        CarrierSelectionMode.FakeTcp => LocKeys.NodesCarrierFakeTcp,
+        _ => LocKeys.NodesCarrierAuto,
+    };
+
+    public static string CarrierLabel(LocalizationService loc, CarrierSelectionMode carrier) => loc[CarrierKey(carrier)];
+
     public static string OnOff(LocalizationService loc, bool value) =>
         loc[value ? LocKeys.CommonOn : LocKeys.CommonOff];
 
     public static string ProfileSummary(LocalizationService loc, ClientProfile profile) =>
         loc.Format(
             LocKeys.ProfileSummaryFormat,
+            CarrierLabel(loc, profile.Carrier),
             profile.FecGeneration,
             profile.FecRepairs,
             OnOff(loc, profile.Harq),
