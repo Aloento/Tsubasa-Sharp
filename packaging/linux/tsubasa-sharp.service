@@ -4,11 +4,21 @@
 #   `setup server` creates /etc/tsubasa-sharp/server.json as an owner-only (0600)
 #   file, normally owned by root because setup is run through sudo. The service
 #   therefore runs with the default (root) UID so it can read that file. It is
-#   not a general-purpose root service: CapabilityBoundingSet and
-#   AmbientCapabilities contain only CAP_NET_BIND_SERVICE (needed for ports
-#   below 1024, e.g. 443), NoNewPrivileges=yes prevents gaining more, and
+#   not a general-purpose root service. CapabilityBoundingSet and
+#   AmbientCapabilities retain the capabilities the two relay carriers need:
+#   CAP_NET_BIND_SERVICE for ports below 1024 (for example 443), CAP_NET_RAW
+#   for the opt-in fake-TCP raw IPv4 socket, and CAP_NET_ADMIN for its scoped
+#   RST-suppression rule. NoNewPrivileges=yes prevents gaining more, and
 #   ProtectSystem=strict keeps /etc and the rest of the filesystem read-only.
 #   Do not add User= here unless the config's owner and mode are changed too.
+#
+#   CAP_NET_ADMIN is required only so `serve --transport auto` can probe and
+#   own the fake-TCP carrier. A failed probe still leaves the UDP relay
+#   running; the relay removes only the RST rule it inserted. iptables or nft
+#   reaches the kernel through AF_NETLINK, so that family is allowed alongside
+#   the two IP families. The unit does not grant CAP_NET_ADMIN for routing or
+#   firewall administration, and its filesystem and namespace restrictions
+#   remain in force.
 #
 #   The relay writes only its heartbeat state file. /run/tsubasa-sharp is
 #   created by systemd (RuntimeDirectory=) with mode 0700 and is the only
@@ -25,12 +35,11 @@
 #
 #   This unit targets the packaged NativeAOT binary. MemoryDenyWriteExecute=yes
 #   is safe for NativeAOT (no JIT) but would break a CoreCLR/JIT development
-#   build. RestrictAddressFamilies allows only the IP families used by serve;
-#   add AF_UNIX explicitly only if a future control socket needs it. A syscall
-#   filter is intentionally not set in this first slice because it has not yet
-#   been runtime-tested against the AOT runtime. install.sh never enables or
-#   starts this unit; starting it through `rollout bootstrap` is a manual step
-#   after `setup server`.
+#   build. RestrictAddressFamilies allows the two IP families and AF_NETLINK
+#   for the fake-TCP RST-suppression helper; AF_UNIX is not needed. A syscall
+#   filter is not set because it has not been runtime-tested against the AOT
+#   runtime. install.sh never enables or starts this unit; starting it through
+#   `rollout bootstrap` is a manual step after `setup server`.
 
 [Unit]
 Description=Tsubasa-Sharp relay server
@@ -59,9 +68,9 @@ StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=tsubasa-sharp
 
-# Capability-minimized root: only binding ports below 1024 is retained.
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-AmbientCapabilities=CAP_NET_BIND_SERVICE
+# Capability-minimized root: port binding and the two fake-TCP carrier needs.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_BIND_SERVICE CAP_NET_RAW CAP_NET_ADMIN
 NoNewPrivileges=yes
 
 # Filesystem, device, kernel and process hardening.
@@ -82,8 +91,8 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 SystemCallArchitectures=native
 
-# serve only uses AF_INET/AF_INET6 (UDP relay); no local Unix socket is needed.
-RestrictAddressFamilies=AF_INET AF_INET6
+# serve uses IPv4/IPv6 sockets; fake-TCP's iptables/nft child also needs netlink.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target

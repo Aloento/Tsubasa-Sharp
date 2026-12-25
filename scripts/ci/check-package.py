@@ -556,13 +556,25 @@ def check_unit(text: str, chk: Findings) -> str | None:
         if LINK_REL in exec_tokens or LEGACY_BIN_REL in exec_tokens or "/usr/local/bin/tsubasa-sharp/" in execs[0]:
             chk.error(f"{UNIT_FILE_NAME}: ExecStart must invoke {EXEC_REL}, not the /usr/local/bin command symlink")
 
+    # `serve` can run the opt-in fake-TCP carrier alongside UDP. Its carrier
+    # probe needs a raw IPv4 socket and a scoped netfilter RST rule, while the
+    # installed unit must still be able to bind a low port. Keep this exact set
+    # so unrelated capabilities cannot silently enter the service.
+    required_capabilities = {
+        "CAP_NET_BIND_SERVICE",
+        "CAP_NET_RAW",
+        "CAP_NET_ADMIN",
+    }
     for key in ("CapabilityBoundingSet", "AmbientCapabilities"):
         found = values(key)
         tokens = list_tokens(key)
         if not found or any(value == "" for value in found):
-            chk.error(f"{UNIT_FILE_NAME}: Service must set {key}=CAP_NET_BIND_SERVICE (empty values reset the restriction)")
-        elif set(tokens) != {"CAP_NET_BIND_SERVICE"}:
-            chk.error(f"{UNIT_FILE_NAME}: {key} must contain only CAP_NET_BIND_SERVICE (found {' '.join(tokens) or 'nothing'})")
+            chk.error(f"{UNIT_FILE_NAME}: Service must set {key} to the relay carrier capabilities (empty values reset the restriction)")
+        elif set(tokens) != required_capabilities:
+            chk.error(
+                f"{UNIT_FILE_NAME}: {key} must contain only "
+                f"{' '.join(sorted(required_capabilities))} (found {' '.join(tokens) or 'nothing'})"
+            )
 
     found = values("ReadWritePaths")
     tokens = list_tokens("ReadWritePaths")
@@ -574,9 +586,14 @@ def check_unit(text: str, chk: Findings) -> str | None:
     found = values("RestrictAddressFamilies")
     families = set(list_tokens("RestrictAddressFamilies"))
     required_families = {"AF_INET", "AF_INET6"}
-    allowed_families = required_families | {"AF_UNIX"}
+    # iptables and nft communicate with the kernel over netlink when the
+    # fake-TCP carrier installs or removes its scoped RST-suppression rule.
+    allowed_families = required_families | {"AF_UNIX", "AF_NETLINK"}
     if not found or any(value == "" for value in found):
-        chk.error(f"{UNIT_FILE_NAME}: RestrictAddressFamilies must allow only AF_INET and AF_INET6")
+        chk.error(
+            f"{UNIT_FILE_NAME}: RestrictAddressFamilies must not be empty "
+            "(it must allow AF_INET and AF_INET6, and may allow AF_UNIX or AF_NETLINK)"
+        )
     elif not required_families <= families:
         chk.error(f"{UNIT_FILE_NAME}: RestrictAddressFamilies must include AF_INET and AF_INET6")
     elif not families <= allowed_families:
