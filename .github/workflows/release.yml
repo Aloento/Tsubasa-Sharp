@@ -476,10 +476,22 @@ jobs:
             -p:ApplicationDisplayVersion="$VERSION" \
             -p:ApplicationVersion="${{ github.run_number }}" \
             -o "$out" --nologo
-          app="$(find "$out" -maxdepth 2 -type d -name '*.app' | head -n 1)"
-          if [ -z "$app" ] || [ ! -d "$app" ]; then
-            echo "iOS publish produced no .app bundle under $out" >&2
+          # The iOS publish target writes its device bundle as an IPA. Extract it,
+          # adjust the bundle metadata, sign the .app, and package our release IPA.
+          published_ipa="$(find "$out" -maxdepth 1 -type f -name '*.ipa' | head -n 1)"
+          if [ -z "$published_ipa" ] || [ ! -f "$published_ipa" ]; then
+            echo "iOS publish produced no .ipa package under $out" >&2
             find "$out" -maxdepth 3 -print >&2 || true
+            exit 1
+          fi
+          extract="artifacts/release/ios-extract"
+          rm -rf "$extract"
+          mkdir -p "$extract"
+          ditto -x -k "$published_ipa" "$extract"
+          app="$(find "$extract/Payload" -maxdepth 1 -type d -name '*.app' | head -n 1)"
+          if [ -z "$app" ] || [ ! -d "$app" ]; then
+            echo "iOS publish package has no Payload/*.app bundle" >&2
+            find "$extract" -maxdepth 3 -print >&2 || true
             exit 1
           fi
           echo "Built app bundle: $app"
@@ -489,6 +501,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$plist" || \
             /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" "$plist"
           echo "Ad-hoc signing (self-signed, no Apple identity)"
+          xattr -cr "$app"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
           python3 scripts/release/package_ios.py \
