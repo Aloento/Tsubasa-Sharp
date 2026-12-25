@@ -36,7 +36,8 @@ internal sealed record TunCliOptions(
     int? DotPort = null,
     IReadOnlyList<IPAddress>? DnsBootstrapAddresses = null,
     string? DnsServerName = null,
-    bool DnsSpecified = false);
+    bool DnsSpecified = false,
+    string? RuleManifestPath = null);
 
 internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs) : IDisposable
 {
@@ -66,7 +67,7 @@ internal static class TunCommand
     public static void WriteHelp(TextWriter writer)
     {
         writer.WriteLine("Usage:");
-        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]]");
+        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest PATH] [--dns IP[,IP]]");
         writer.WriteLine("      [--relay-ip IP] [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("      [--linux-dns-backend resolvectl|resolvconf] [--system-dns IP[,IP]] [--run-seconds N]");
         writer.WriteLine("      [--dns-protocol udp|tcp|doh|dot] [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]");
@@ -74,15 +75,24 @@ internal static class TunCommand
         writer.WriteLine("");
         writer.WriteLine("Starts an elevated, foreground IPv4 TUN session from a version-1 client profile.");
         writer.WriteLine("The default rules are GROUP g type=manual nodes=relay selected=relay + RULE MATCH,PROXY(g).");
-        writer.WriteLine("--rules reads a rule file (max 1 MiB); the current command accepts GROUP lines, DOMAIN and");
-        writer.WriteLine("DOMAIN-SUFFIX rules with PROXY or REJECT actions plus a final MATCH,PROXY(group), MATCH,REJECT or");
-        writer.WriteLine("MATCH,DIRECT. Non-MATCH DIRECT is refused: domain-dependent DIRECT is not yet represented end to end");
+        writer.WriteLine("--rules reads a rule file (max 1 MiB). The command accepts GROUP lines; DOMAIN, DOMAIN-SUFFIX and");
+        writer.WriteLine("DOMAIN-KEYWORD rules; GEOSITE sites whose entries are DOMAIN, DOMAIN-SUFFIX or DOMAIN-KEYWORD (no");
+        writer.WriteLine("DOMAIN-REGEX entry); and domain-only RULE-SET datasets (only those three domain entry kinds). Those");
+        writer.WriteLine("rules accept PROXY or REJECT. Add a final MATCH,PROXY(group), MATCH,REJECT or MATCH,DIRECT.");
+        writer.WriteLine("Non-MATCH DIRECT is refused: domain-dependent DIRECT is not yet represented end to end");
         writer.WriteLine("by the DNS bridge and flow router. MATCH,DIRECT is accepted only when the selected OS platform can");
         writer.WriteLine("construct captured-upstream socket protection for direct TCP and UDP sockets (SO_BINDTODEVICE on");
         writer.WriteLine("Linux; IP_UNICAST_IF or IPV6_UNICAST_IF plus an upstream bind on Windows); otherwise it is refused");
         writer.WriteLine("before tunnel start. With MATCH,DIRECT the resolver default is direct real-IP DNS, so unmatched");
         writer.WriteLine("names resolve without fake-IP and connections use protected direct sockets.");
-        writer.WriteLine("Other rule types remain rejected.");
+        writer.WriteLine("Mixed or IP-only RULE-SETs, GEOSITE sites containing DOMAIN-REGEX entries, and IP/process rules");
+        writer.WriteLine("(IP-CIDR, IP-CIDR6, DST-PORT, GEOIP, PROCESS-NAME) are refused because the DNS bridge and flow");
+        writer.WriteLine("router cannot apply them consistently to fake-IP connections. Other rule types remain rejected.");
+        writer.WriteLine("--rule-manifest PATH loads and hash-verifies a local rule-data bundle manifest (no downloads) and adds");
+        writer.WriteLine("its GEOSITE and RULE-SET datasets to the built-in example datasets for --rules. A missing or unreadable");
+        writer.WriteLine("manifest is E_TUN_RULES_UNREADABLE; invalid,");
+        writer.WriteLine("tampered or unsupported bundle data is E_TUN_RULE_DATA_INVALID. Rule data is validated before any");
+        writer.WriteLine("device or OS state mutation.");
         writer.WriteLine("TCP and UDP are forwarded. PROXY UDP uses the authenticated, capability-negotiated relay");
         writer.WriteLine("datagram extension and fails that flow closed if the relay does not negotiate or rejects it;");
         writer.WriteLine("proxy flows never fall back to direct. DIRECT TCP and UDP both require an active socket protector.");
@@ -114,7 +124,7 @@ internal static class TunCommand
         writer.WriteLine("--run-seconds N (1..86400) links a timeout into the session cancellation and stops cleanly, restoring");
         writer.WriteLine("routes, DNS and the journal; it is meant for automated validation. Without it tun runs until");
         writer.WriteLine("Ctrl+C; Stop restores routes, DNS and the proxy journal state.");
-        writer.WriteLine("Errors: E_TUN_RULES_UNREADABLE, E_TUN_RULES_INVALID, E_TUN_RULES_UNSUPPORTED, E_TUN_RELAY_ADDRESS,");
+        writer.WriteLine("Errors: E_TUN_RULES_UNREADABLE, E_TUN_RULE_DATA_INVALID, E_TUN_RULES_INVALID, E_TUN_RULES_UNSUPPORTED, E_TUN_RELAY_ADDRESS,");
         writer.WriteLine("E_TUN_OPTIONS_INVALID, E_TUN_RUN_FAILED, E_TUN_STOP_FAILED, E_TUN_RESTORE_PENDING.");
         writer.WriteLine("Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error. TUN is not wired into the desktop UI yet.");
     }
@@ -258,7 +268,47 @@ internal static class TunCommand
             }
         }
 
-        RuleCompileResult compiled = RuleEngine.Compile(rulesText);
+        RuleEngineOptions? ruleOptions = null;
+        if (parsed.RuleManifestPath is not null)
+        {
+            string manifestPath = parsed.RuleManifestPath;
+            try
+            {
+                if (!File.Exists(manifestPath))
+                    throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rule-manifest file does not exist or is not a file: {manifestPath}. No tunnel was started.");
+                RuleDataBundle bundle = RuleDataLoader.LoadBundle(manifestPath);
+                ruleOptions = bundle.ToRuleEngineOptions(RuleEngineOptions.Default);
+            }
+            catch (CliOperationException)
+            {
+                throw;
+            }
+            catch (RuleDatasetException ex) when (ex.InnerException is IOException or UnauthorizedAccessException)
+            {
+                throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rule-manifest file could not be read: {manifestPath}: {ex.Message}");
+            }
+            catch (Exception ex) when (ex is RuleDatasetException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                throw new CliOperationException("E_TUN_RULE_DATA_INVALID", $"--rule-manifest: rule data is invalid: {ex.Message} No tunnel was started.");
+            }
+        }
+
+        RuleCompileResult compiled;
+        if (ruleOptions is null)
+        {
+            compiled = RuleEngine.Compile(rulesText);
+        }
+        else
+        {
+            try
+            {
+                compiled = RuleEngine.Compile(rulesText, ruleOptions);
+            }
+            catch (Exception ex) when (ex is ArgumentException or RuleDatasetException)
+            {
+                throw new CliOperationException("E_TUN_RULE_DATA_INVALID", "--rule-manifest: rule data is invalid: " + ex.Message + " No tunnel was started.");
+            }
+        }
         if (!compiled.Success || compiled.Engine is null)
         {
             string detail = string.Join("; ", compiled.Diagnostics.Take(5).Select(static d => d.ToString()));
@@ -273,25 +323,42 @@ internal static class TunCommand
                     "E_TUN_RULES_UNSUPPORTED",
                     $"rule {rule.Index} ({rule.Type},DIRECT) is refused: domain-dependent DIRECT is not supported end to end by the current DNS bridge and flow router (direct DNS returns a real address, so a domain rule cannot be matched at flow time and traffic could fall through to PROXY). Use PROXY or REJECT for domain rules. Only the final MATCH,DIRECT form is accepted, and only with an active socket protector. No tunnel was started.");
             }
-            if (rule.Action.Kind == RuleActionKind.Direct && platform?.SupportsSocketProtection != true)
+            if (rule.Type == RuleType.Match)
             {
-                throw new CliOperationException(
-                    "E_TUN_RULES_UNSUPPORTED",
-                    $"rule {rule.Index} (MATCH,DIRECT) is refused: the selected OS platform cannot construct captured-upstream socket protection for direct TCP and UDP sockets, so DIRECT traffic could loop back into the TUN. Use MATCH,PROXY or MATCH,REJECT, or run on Linux/Windows where a protector is available. No tunnel was started.");
+                if (rule.Action.Kind == RuleActionKind.Direct && platform?.SupportsSocketProtection != true)
+                {
+                    throw new CliOperationException(
+                        "E_TUN_RULES_UNSUPPORTED",
+                        $"rule {rule.Index} (MATCH,DIRECT) is refused: the selected OS platform cannot construct captured-upstream socket protection for direct TCP and UDP sockets, so DIRECT traffic could loop back into the TUN. Use MATCH,PROXY or MATCH,REJECT, or run on Linux/Windows where a protector is available. No tunnel was started.");
+                }
+                if (rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject or RuleActionKind.Direct)
+                    continue;
+                throw UnsupportedRule(rule);
             }
-            bool supported = rule.Type is RuleType.Domain or RuleType.DomainSuffix ||
-                (rule.Type == RuleType.Match && rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject or RuleActionKind.Direct);
-            if (!supported)
+            if (rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject)
             {
-                throw new CliOperationException(
-                    "E_TUN_RULES_UNSUPPORTED",
-                    $"rule {rule.Index} ({rule.Type},{rule.Action.Kind}) is not representable by the current DNS-policy bridge; tun accepts DOMAIN and DOMAIN-SUFFIX rules with PROXY or REJECT plus a final MATCH,PROXY, MATCH,REJECT or MATCH,DIRECT (MATCH,DIRECT needs active socket protection; non-MATCH DIRECT is refused). No tunnel was started.");
+                switch (rule.Type)
+                {
+                    case RuleType.Domain:
+                    case RuleType.DomainSuffix:
+                    case RuleType.DomainKeyword:
+                        continue;
+                    case RuleType.GeoSite:
+                        ValidateGeoSiteRule(engine, rule);
+                        continue;
+                    case RuleType.RuleSet:
+                        ValidateRuleSetRule(engine, rule);
+                        continue;
+                }
             }
+            throw UnsupportedRule(rule);
         }
         DnsPolicyBridgeResult bridge = DnsPolicyRoutingBridge.Build(engine);
         // MATCH becomes the bridge's default action; pass it to the resolver so MATCH,DIRECT resolves
         // real addresses (and MATCH,REJECT blocks) instead of remaining at the Proxy fake-IP default.
         // Domain-scoped DIRECT is refused above until the flow router can recover a domain for it.
+        // GEOSITE/RULE-SET shapes are prevalidated below so the bridge and flow router agree;
+        // the StopGap check remains as a fail-closed backstop.
         if (bridge.StopGap is { } gap &&
             !(gap.RuleType == RuleType.Match && engine.Rules[gap.RuleIndex].Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject or RuleActionKind.Direct))
         {
@@ -365,6 +432,61 @@ internal static class TunCommand
             obfs?.Dispose();
             CryptographicOperations.ZeroMemory(psk);
             throw;
+        }
+    }
+
+    private static CliOperationException UnsupportedRule(CompiledRule rule) => new(
+        "E_TUN_RULES_UNSUPPORTED",
+        $"rule {rule.Index} ({rule.Type},{rule.Action.Kind}) is not representable by the current DNS-policy bridge for fake-IP connections; tun accepts DOMAIN, DOMAIN-SUFFIX and DOMAIN-KEYWORD rules, GEOSITE sites with only DOMAIN, DOMAIN-SUFFIX or DOMAIN-KEYWORD entries, and domain-only RULE-SETs (all with PROXY or REJECT), plus a final MATCH,PROXY, MATCH,REJECT or protected MATCH,DIRECT. GEOIP, IP-CIDR, IP-CIDR6, DST-PORT, PROCESS-NAME, regex-bearing GEOSITE sites and mixed or IP RULE-SETs are refused. Non-MATCH DIRECT is refused. No tunnel was started.");
+
+    private static void ValidateGeoSiteRule(RuleEngine engine, CompiledRule rule)
+    {
+        bool found = false;
+        foreach (GeoSiteDataset dataset in engine.GeoSiteDatasets)
+        {
+            foreach (GeoSiteEntry entry in dataset.Entries)
+            {
+                if (!string.Equals(entry.Site, rule.Value, StringComparison.Ordinal))
+                    continue;
+                found = true;
+                if (entry.MatchKind == GeoSiteMatchKind.DomainRegex)
+                {
+                    throw new CliOperationException(
+                        "E_TUN_RULES_UNSUPPORTED",
+                        $"rule {rule.Index} (GEOSITE,{rule.Action.Kind}) is refused: GEOSITE site '{rule.Value}' contains a DOMAIN-REGEX entry. Regex entries are intentionally refused because they are not supported consistently by the DNS-policy bridge and flow router. Use a regex-free GEOSITE site or explicit domain rules. No tunnel was started.");
+                }
+                if (entry.MatchKind is not (GeoSiteMatchKind.Domain or GeoSiteMatchKind.DomainSuffix or GeoSiteMatchKind.DomainKeyword))
+                {
+                    throw new CliOperationException(
+                        "E_TUN_RULES_UNSUPPORTED",
+                        $"rule {rule.Index} (GEOSITE,{rule.Action.Kind}) is refused: GEOSITE site '{rule.Value}' contains an unsupported match kind. No tunnel was started.");
+                }
+            }
+        }
+        if (!found)
+        {
+            throw new CliOperationException(
+                "E_TUN_RULES_UNSUPPORTED",
+                $"rule {rule.Index} (GEOSITE,{rule.Action.Kind}) is refused: GEOSITE site '{rule.Value}' is not present in the configured datasets. No tunnel was started.");
+        }
+    }
+
+    private static void ValidateRuleSetRule(RuleEngine engine, CompiledRule rule)
+    {
+        if (!engine.TryGetRuleSet(rule.Value, out RuleSetDataset? dataset) || dataset is null)
+        {
+            throw new CliOperationException(
+                "E_TUN_RULES_UNSUPPORTED",
+                $"rule {rule.Index} (RULE-SET,{rule.Action.Kind}) is refused: RULE-SET dataset '{rule.Value}' is not present in the configured datasets. No tunnel was started.");
+        }
+        foreach (RuleSetEntry entry in dataset.Entries)
+        {
+            if (entry.Type is not (RuleType.Domain or RuleType.DomainSuffix or RuleType.DomainKeyword))
+            {
+                throw new CliOperationException(
+                    "E_TUN_RULES_UNSUPPORTED",
+                    $"rule {rule.Index} (RULE-SET,{rule.Action.Kind}) is refused: RULE-SET '{rule.Value}' contains a non-domain {entry.Type} entry. Only domain-only RULE-SETs (DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD) are supported end to end; mixed and IP RULE-SETs are refused because the DNS-policy bridge would skip that entry while the flow router evaluates it. No tunnel was started.");
+            }
         }
     }
 
@@ -524,6 +646,7 @@ internal static class TunCommand
         string? profilePath = null;
         string? password = null;
         string? rulesPath = null;
+        string? ruleManifestPath = null;
         string dnsText = DefaultDnsText;
         bool dnsSpecified = false;
         string? dnsProtocolText = null;
@@ -563,6 +686,9 @@ internal static class TunCommand
                     break;
                 case "--rules":
                     rulesPath = TakeValue();
+                    break;
+                case "--rule-manifest":
+                    ruleManifestPath = TakeValue();
                     break;
                 case "--dns":
                     dnsText = TakeValue();
@@ -628,6 +754,7 @@ internal static class TunCommand
         }
         if (string.IsNullOrEmpty(profilePath)) throw new CommandLineException("missing required option --profile PATH");
         if (rulesPath is not null && rulesPath.Length == 0) throw new CommandLineException("--rules requires a non-empty path");
+        if (ruleManifestPath is not null && string.IsNullOrWhiteSpace(ruleManifestPath)) throw new CommandLineException("--rule-manifest requires a non-empty path. No tunnel was started.");
         if (journalPath is not null && journalPath.Length == 0) throw new CommandLineException("--journal requires a non-empty path");
         if (wintunDll is not null && wintunDll.Length == 0) throw new CommandLineException("--wintun-dll requires a non-empty path");
         if (password is not null && password.Length == 0) throw new CommandLineException("--password: value must not be empty");
@@ -723,7 +850,8 @@ internal static class TunCommand
             profilePath, password, rulesPath, dnsServers, relayAddress, interfaceName, mtu, journalPath, createAdapter, wintunDll,
             linuxDnsBackend, systemDnsServers, runSeconds,
             DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
-            DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified);
+            DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified,
+            RuleManifestPath: ruleManifestPath);
     }
 
     private static IReadOnlyList<IPAddress> ParseIPv4List(string text, string optionName, int maxCount = 4)
