@@ -1124,6 +1124,7 @@ def macos_installer_validates_stages_and_rolls_back():
             executable.write_text("#!/bin/sh\necho app\n", encoding="utf-8")
             executable.chmod(0o755)
             (contents / "app-marker").write_text(app_text, encoding="utf-8")
+            archive_utils.write_sha256sums(bundle)
             return bundle
 
         def seed(case_root):
