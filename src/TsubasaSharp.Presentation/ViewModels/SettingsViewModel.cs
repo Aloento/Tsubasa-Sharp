@@ -124,7 +124,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         ToggleProxyCommand = new AsyncRelayCommand(ToggleProxyAsync, () => CanToggleProxy);
         RefreshProxyCommand = new AsyncRelayCommand(RefreshProxyStatusAsync, () => _proxy is not null && !_proxyBusy && !IsProxyTransitioning && !IsSessionTransitioning);
-        SelectTunCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.Tun), () => CanChangeCaptureMode);
+        SelectTunCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.Tun), () => CanChangeCaptureMode && IsTunAvailable);
         SelectSystemProxyCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.SystemProxy), () => CanChangeCaptureMode);
         SelectNoCaptureCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.None), () => CanChangeCaptureMode);
         SaveCaptureOptionsCommand = new AsyncRelayCommand(SaveCaptureOptionsAsync, () => CanChangeCaptureOptions);
@@ -255,6 +255,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string _dnsServers = string.Empty;
 
     public bool HasCaptureControl => _captureControl is not null;
+    /// <summary>Whether this desktop platform has a TUN host; macOS offers system proxy or no capture only.</summary>
+    public bool IsTunAvailable => _captureControl?.IsTunSupported ?? false;
     public bool IsCaptureTun => _captureControl?.Preferences.Mode == ClientCaptureMode.Tun;
     public bool IsCaptureSystemProxy => _captureControl?.Preferences.Mode == ClientCaptureMode.SystemProxy;
     public bool IsCaptureNone => _captureControl?.Preferences.Mode == ClientCaptureMode.None;
@@ -331,6 +333,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public async Task<bool> SelectCaptureModeAsync(ClientCaptureMode mode)
     {
         if (_captureControl is null || _captureBusy || !CanChangeCaptureMode)
+            return false;
+        if (mode == ClientCaptureMode.Tun && !IsTunAvailable)
             return false;
         _captureBusy = true;
         _captureError = null;

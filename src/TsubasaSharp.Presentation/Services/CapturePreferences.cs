@@ -1,11 +1,13 @@
 using System.Text;
 using System.Text.Json;
+using System.Runtime.InteropServices;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Presentation;
 
 /// <summary>
-/// Persisted capture preferences. <see cref="Mode"/> defaults to TUN, the desktop default capture method;
+/// Persisted capture preferences. <see cref="Mode"/> defaults to TUN where a TUN host exists (Windows/Linux)
+/// and to system proxy on macOS;
 /// the remaining fields configure that TUN session (gVisor netstack or the explicit managed fallback,
 /// IPv6, an optional rules file and optional DNS servers). No credential, token or password is ever stored here.
 /// </summary>
@@ -25,7 +27,35 @@ public sealed record CapturePreferences
     /// <summary>Optional comma/whitespace separated DNS server addresses passed to the CLI as <c>--dns</c>.</summary>
     public string DnsServers { get; init; } = string.Empty;
 
-    public static CapturePreferences Default { get; } = new();
+    /// <summary>Default fresh-install preferences for this desktop OS. TUN is offered only on Windows and Linux.</summary>
+    public static CapturePreferences Default { get; } = DefaultForPlatform(CurrentPlatform);
+
+    /// <summary>The desktop platform used to decide capture capabilities; tests may also supply a platform explicitly.</summary>
+    public static OSPlatform CurrentPlatform =>
+        OperatingSystem.IsWindows() ? OSPlatform.Windows :
+        OperatingSystem.IsMacOS() ? OSPlatform.OSX :
+        OperatingSystem.IsLinux() ? OSPlatform.Linux :
+        OSPlatform.Create("Unknown");
+
+    /// <summary>Whether the platform has a TUN capture host. The macOS desktop client supports system proxy or no capture only.</summary>
+    public static bool IsModeSupported(ClientCaptureMode mode, OSPlatform platform)
+    {
+        if (!Enum.IsDefined(mode)) return false;
+        return mode != ClientCaptureMode.Tun || platform == OSPlatform.Windows || platform == OSPlatform.Linux;
+    }
+
+    /// <summary>Fresh-install default for a specific platform: TUN on Windows/Linux, system proxy on macOS.</summary>
+    public static CapturePreferences DefaultForPlatform(OSPlatform platform) =>
+        new() { Mode = IsModeSupported(ClientCaptureMode.Tun, platform) ? ClientCaptureMode.Tun : ClientCaptureMode.SystemProxy };
+
+    /// <summary>Validates and normalizes stored preferences, replacing an unsupported mode with the platform default.</summary>
+    public CapturePreferences NormalizeForPlatform(OSPlatform platform)
+    {
+        CapturePreferences normalized = Normalize();
+        return IsModeSupported(normalized.Mode, platform)
+            ? normalized
+            : normalized with { Mode = DefaultForPlatform(platform).Mode };
+    }
 
     /// <summary>Returns a trimmed copy with empty strings for missing text and validates the enum values.</summary>
     public CapturePreferences Normalize()
@@ -57,7 +87,7 @@ public interface ICapturePreferencesStore
 
 /// <summary>
 /// File-backed capture preferences (JSON, version 1). <see cref="Load"/> is forgiving: a missing,
-/// oversized, unreadable or malformed file yields <see cref="CapturePreferences.Default"/> (TUN).
+/// oversized, unreadable or malformed file yields <see cref="CapturePreferences.Default"/> for this platform.
 /// <see cref="Save"/> validates input and writes the file atomically through a sibling temporary file.
 /// </summary>
 public sealed class FileCapturePreferencesStore : ICapturePreferencesStore
@@ -244,6 +274,8 @@ public interface ICaptureModeSessionControl
 {
     CapturePreferences Preferences { get; }
     bool IsElevated { get; }
+    /// <summary>Whether this desktop platform has a TUN host; macOS offers only system proxy or no capture.</summary>
+    bool IsTunSupported { get; }
     Task<ClientCaptureControlResult> SetCaptureModeAsync(ClientCaptureMode mode, CancellationToken ct = default);
     Task<ClientCaptureControlResult> UpdateCapturePreferencesAsync(CapturePreferences preferences, CancellationToken ct = default);
     Task<ElevationRequestResult> RequestElevationAsync(CancellationToken ct = default);

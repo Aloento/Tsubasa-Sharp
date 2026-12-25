@@ -344,7 +344,7 @@ public static class LocalizationCatalog
         (LocKeys.SharePanelImportFile, "选择分享 URI 文件…", "Choose share URI file…"),
         (LocKeys.SharePanelFileHint, "选择仅包含一条分享 URI 的 UTF-8 文本文件（最大 64 KiB）。", "Choose a UTF-8 text file containing one share URI (up to 64 KiB)."),
         (LocKeys.SharePanelPrivacyNote, "分享 URI 包含连接口令，请勿公开。导入的口令只保存在本次运行的内存中，不会写入档案、设置或日志；导入成功后输入的 URI 会被清除。", "The share URI contains the connection password; keep it private. The imported password stays in memory for this run only and is never written to profiles, settings, or logs. The pasted URI is cleared after a successful import."),
-        (LocKeys.SharePanelCaptureNote, "当前版本支持本地 SOCKS5 与可选的系统代理捕获，尚未接入 TUN。", "This build supports local SOCKS5 and optional system-proxy capture; TUN capture is not available yet."),
+        (LocKeys.SharePanelCaptureNote, "桌面版捕获方式在设置页选择：Windows/Linux 可用 TUN（需管理员权限），也可以使用系统代理或仅本地引擎；macOS 支持系统代理或仅本地引擎。", "Choose desktop capture in Settings: TUN (with administrator rights) is available on Windows and Linux, alongside System proxy or local-only. macOS supports System proxy or local-only."),
         (LocKeys.SharePanelBusy, "正在导入…", "Importing…"),
         (LocKeys.SharePanelClose, "关闭", "Close"),
         (LocKeys.ShareOverwriteTitle, "替换现有档案？", "Replace the existing profile?"),
@@ -383,9 +383,10 @@ public static class LocalizationCatalog
 
         // Capture method and TUN options
         (LocKeys.SettingsCaptureTitle, "捕获方式", "Capture method"),
-        (LocKeys.SettingsCaptureHint, "TUN（gVisor）是默认方式；更改前请先停止当前会话。", "TUN with gVisor is the default; stop the current session before changing the capture method."),
+        (LocKeys.SettingsCaptureHint, "Windows 与 Linux 默认使用 TUN（gVisor），macOS 默认使用系统代理；更改前请先停止当前会话。", "TUN with gVisor is the default on Windows and Linux; macOS defaults to System proxy. Stop the current session before changing the capture method."),
         (LocKeys.SettingsCaptureTun, "TUN（gVisor）", "TUN (gVisor)"),
-        (LocKeys.SettingsCaptureTunHint, "通过 gVisor netstack 接管全局流量。Windows 需要管理员权限，Linux/macOS 需要 root。", "Routes all system traffic through the gVisor netstack. Requires administrator rights on Windows or root on Linux/macOS."),
+        (LocKeys.SettingsCaptureTunHint, "通过 gVisor netstack 接管全局流量。Windows 需要管理员权限，Linux 需要 root。", "Routes all system traffic through the gVisor netstack. Requires administrator rights on Windows or root on Linux."),
+        (LocKeys.SettingsCaptureTunUnavailable, "此平台没有 TUN 捕获实现；请选择系统代理或仅本地引擎。", "TUN capture is not implemented on this platform; choose System proxy or local-only."),
         (LocKeys.SettingsCaptureSystemProxy, "系统代理", "System proxy"),
         (LocKeys.SettingsCaptureSystemProxyHint, "仅配置系统代理设置，不接管不识别代理的流量。", "Only configures the system proxy settings and does not capture apps that ignore them."),
         (LocKeys.SettingsCaptureNone, "无（仅本地引擎）", "None (local engine only)"),
