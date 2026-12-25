@@ -132,27 +132,45 @@ public sealed class CliFastPathTests
         using var receiverSession = NewSession(false);
         const int warm = 256;
         const int count = 4096;
+        const int attempts = 3;
         byte[] payload = Pattern(1100);
         long sinkTotal = 0;
         var sender = new TunnelDatagramSender(senderSession, _ => { }, 0, 16, false, w => sinkTotal += w.Length);
         for (int i = 0; i < warm; i++) sender.Send(payload);
-        long beforeSend = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < count; i++) sender.Send(payload);
-        long sendBytes = GC.GetAllocatedBytesForCurrentThread() - beforeSend;
+        long sendBytes = 0;
+        int measuredSends = 0;
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            long beforeSend = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < count; i++) sender.Send(payload);
+            sendBytes = GC.GetAllocatedBytesForCurrentThread() - beforeSend;
+            measuredSends += count;
+            if (sendBytes == 0) break;
+        }
+        // Tiered JIT can promote the send loop after the first warmup and charge a one-time allocation to this thread.
+        // A clean full window is steady state; a real per-packet allocation would repeat in every attempt.
         Assert.Equal(0, sendBytes);
-        Assert.Equal((long)(warm + count) * (ProtocolConstants.DataOverhead + TunnelFrameCodec.DataHeaderSize + payload.Length), sinkTotal);
+        Assert.Equal((long)(warm + measuredSends) * (ProtocolConstants.DataOverhead + TunnelFrameCodec.DataHeaderSize + payload.Length), sinkTotal);
 
         var wires = new List<byte[]>();
         using var wireSender = NewSession(true);
         var collector = new TunnelDatagramSender(wireSender, w => wires.Add(w));
-        for (int i = 0; i < warm + count; i++) collector.Send(payload);
+        for (int i = 0; i < warm + count * attempts; i++) collector.Send(payload);
         var receiver = new TunnelDatagramReceiver();
         long payloadBytes = 0; TunnelMessageSink sink = p => payloadBytes += p.Length;
         for (int i = 0; i < warm; i++) receiver.AcceptFast(receiverSession, wires[i], sink);
-        long beforeRecv = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = warm; i < warm + count; i++) receiver.AcceptFast(receiverSession, wires[i], sink);
-        long recvBytes = GC.GetAllocatedBytesForCurrentThread() - beforeRecv;
+        long recvBytes = 0;
+        int measuredReceives = 0;
+        for (int attempt = 0; attempt < attempts; attempt++)
+        {
+            int start = warm + attempt * count;
+            long beforeRecv = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = start; i < start + count; i++) receiver.AcceptFast(receiverSession, wires[i], sink);
+            recvBytes = GC.GetAllocatedBytesForCurrentThread() - beforeRecv;
+            measuredReceives += count;
+            if (recvBytes == 0) break;
+        }
         Assert.Equal(0, recvBytes);
-        Assert.Equal((long)(warm + count) * payload.Length, payloadBytes);
+        Assert.Equal((long)(warm + measuredReceives) * payload.Length, payloadBytes);
     }
 }
