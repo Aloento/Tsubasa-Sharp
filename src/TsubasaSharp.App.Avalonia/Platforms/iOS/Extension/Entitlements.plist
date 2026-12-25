@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Both of these capabilities must be authorized by the provisioning profile of this bundle.
+     They are granted by Apple (Network Extension approval and an App Group) and are not available to
+     ad-hoc or self-signed builds. The App Group is shared with the TsubasaSharp app / PacketTunnel extension. -->
+<dict>
+    <key>com.apple.developer.networking.networkextension</key>
+    <array>
+        <string>packet-tunnel-provider</string>
+    </array>
+    <key>com.apple.security.application-groups</key>
+    <array>
+        <string>group.io.github.aloento.tsubasharp</string>
+    </array>
+</dict>
+</plist>

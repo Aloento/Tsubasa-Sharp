@@ -56,4 +56,5 @@
   <Project Path="tests/TsubasaSharp.TunnelHost.Tests/TsubasaSharp.TunnelHost.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Update/TsubasaSharp.Update.csproj" />
   <Project Path="tests/TsubasaSharp.Update.Tests/TsubasaSharp.Update.Tests.csproj" />
+  <Project Path="tests/TsubasaSharp.App.iOS.Tests/TsubasaSharp.App.iOS.Tests.csproj" />
 </Solution>

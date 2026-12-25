@@ -38,6 +38,9 @@
     <ApplicationVersion>1</ApplicationVersion>
     <AppBundleManifest>Platforms/iOS/Info.plist</AppBundleManifest>
     <DefineConstants>$(DefineConstants);IOS</DefineConstants>
+    <!-- Network Extension and App Groups entitlements are applied only when code signing is enabled.
+         An ad-hoc build has no provisioning profile that grants Network Extension, so it cannot start a tunnel. -->
+    <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false'">Platforms/iOS/Entitlements.plist</CodesignEntitlements>
   </PropertyGroup>
 
   <ItemGroup>
@@ -53,6 +56,12 @@
     <!-- Real Android data plane: shared TUN pipeline, DNS/rules/routing and relay client. Kept Android-only
          so the desktop head keeps using its existing project references. -->
     <ProjectReference Include="..\TsubasaSharp.Tun.Runtime\TsubasaSharp.Tun.Runtime.csproj" Condition="'$(IsAndroidTarget)' == 'true'" />
+    <!-- Packet-tunnel Network Extension. The iOS SDK builds this app extension and embeds its .appex in PlugIns.
+         It references Tun.Runtime itself, so the host app does not need a direct reference on iOS. -->
+    <ProjectReference Include="Platforms\iOS\Extension\TsubasaSharp.App.iOS.Extension.csproj"
+                      IsAppExtension="true"
+                      ReferenceOutputAssembly="false"
+                      Condition="'$(IsIosTarget)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup>
@@ -86,6 +95,7 @@
              Exclude="..\TsubasaSharp.Presentation\bin\**;..\TsubasaSharp.Presentation\obj\**"
              Link="Presentation\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Remove="Program.cs" />
-    <Compile Include="Platforms/iOS/**/*.cs" />
+    <!-- The packet-tunnel extension is a separate project; only the host app sources belong here. -->
+    <Compile Include="Platforms/iOS/**/*.cs" Exclude="Platforms/iOS/Extension/**/*.cs" />
   </ItemGroup>
 </Project>

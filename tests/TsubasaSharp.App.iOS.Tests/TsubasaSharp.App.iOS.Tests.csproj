@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>TsubasaSharp.App.iOS.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The app assembly targets iOS and cannot be referenced from a plain net11.0 test project. The
+         platform-neutral tunnel configuration, shared constants and session mapping are compiled in as
+         source, exactly as the iOS host and its extension compile them. -->
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs" Link="Linked/IosTunnelConstants.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConfiguration.cs" Link="Linked/IosTunnelConfiguration.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosTunnelSessionMapping.cs" Link="Linked/IosTunnelSessionMapping.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
+  </ItemGroup>
+</Project>

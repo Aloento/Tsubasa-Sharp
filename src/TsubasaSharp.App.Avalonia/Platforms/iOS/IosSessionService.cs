@@ -1,23 +1,65 @@
+using Foundation;
+using NetworkExtension;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation;
+using UIKit;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.iOS;
 
 /// <summary>
-/// Presentation session adapter for the iOS head. Settings, profile import and the shared shell work,
-/// but this build ships no packet tunnel (that needs a separately entitled Network Extension).
-/// Start therefore fails closed with a stable message instead of spawning the desktop CLI host.
+/// Presentation session service for the iOS head. It owns the app-side NETunnelProviderManager and
+/// NETunnelProviderSession: starting a profile saves its non-secret tunnel configuration in
+/// NETunnelProviderProtocol.ProviderConfiguration and its password in the shared App Group keychain, then
+/// starts the TsubasaPacketTunnelProvider extension. Status notifications from the system VPN connection
+/// drive the shared session snapshot; when the app relaunches while its extension is already connected the
+/// service adopts the existing manager so the running tunnel can still be observed and stopped.
 /// </summary>
+/// <remarks>
+/// Starting a packet tunnel requires an Apple-granted Network Extension entitlement and an App Groups
+/// provisioning profile on both the app and the extension bundle; an ad-hoc or self-signed IPA cannot
+/// start one. The session model carries only generic failure text and never exposes raw platform errors.
+/// </remarks>
 internal sealed class IosSessionService : IClientSessionService, IAsyncDisposable
 {
-    internal const string UnavailableMessage =
-        "Tunnel sessions are not available in this iOS build. Import and inspect profiles here, or run the desktop client to connect.";
+    private static readonly TimeSpan StopObservationTimeout = TimeSpan.FromSeconds(10);
 
     private readonly object _gate = new();
     private readonly List<ClientSessionLogEntry> _logs = new();
-    private ClientSessionSnapshot _snapshot = NewSnapshot(1, ClientConnectionState.Disconnected, null, null);
+    private readonly Action<Action> _dispatch;
+    private readonly ProfilePasswordStore _passwords;
+    private readonly SemaphoreSlim _operations = new(1, 1);
+    private ClientSessionSnapshot _snapshot;
     private long _revision = 1;
+    private long _operation;
+    private IosTunnelPhase _phase = IosTunnelPhase.Stopped;
+    private ClientProfile? _profile;
+    private NETunnelProviderManager? _manager;
+    private NETunnelProviderSession? _session;
+    private NSObject? _statusObserver;
+    private NSObject? _foregroundObserver;
+    private DateTimeOffset? _connectedSince;
+    private List<TaskCompletionSource<bool>>? _terminalWaiters;
     private bool _disposed;
+
+    internal IosSessionService(Action<Action> dispatch, ProfilePasswordStore passwords)
+    {
+        _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
+        _passwords = passwords ?? throw new ArgumentNullException(nameof(passwords));
+        _snapshot = IosTunnelSessionMapping.Map(IosTunnelPhase.Stopped, _revision, null, DateTimeOffset.UtcNow, null);
+
+        try
+        {
+            // The extension is a separate process: on returning to the foreground the VPN connection may have
+            // changed while the app was suspended, so re-read its status (or adopt it after an early launch).
+            _foregroundObserver = UIApplication.Notifications.ObserveDidBecomeActive((_, _) => OnForeground());
+        }
+        catch (Exception)
+        {
+            _foregroundObserver = null;
+        }
+
+        _ = Task.Run(InitializeAsync);
+    }
 
     public event EventHandler? Changed;
 
@@ -43,9 +85,67 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     {
         ArgumentNullException.ThrowIfNull(profile);
         ThrowIfDisposed();
-        ct.ThrowIfCancellationRequested();
+        if (ct.IsCancellationRequested)
+            return Task.FromCanceled<ClientSessionSnapshot>(ct);
         profile.Validate();
-        return Task.FromResult(Fail(profile, UnavailableMessage));
+
+        ClientSessionSnapshot snapshot;
+        List<TaskCompletionSource<bool>>? waiters = null;
+        bool notify = false;
+        bool schedule = false;
+        long operation = 0;
+        string? profileId = null;
+        string? password = null;
+        lock (_gate)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(IosSessionService));
+
+            if (_phase is IosTunnelPhase.Stopped or IosTunnelPhase.Failed)
+            {
+                profileId = _passwords.FindProfileId(profile);
+                password = _passwords.ResolveFor(profile);
+                if (profileId is null)
+                {
+                    _connectedSince = null;
+                    waiters = PublishLocked(profile, IosTunnelPhase.Failed, IosTunnelFailure.ProfileUnavailable);
+                    notify = true;
+                }
+                else if (string.IsNullOrEmpty(password))
+                {
+                    _connectedSince = null;
+                    waiters = PublishLocked(profile, IosTunnelPhase.Failed, IosTunnelFailure.PasswordMissing);
+                    notify = true;
+                }
+                else
+                {
+                    _connectedSince = null;
+                    operation = ++_operation;
+                    waiters = PublishLocked(profile, IosTunnelPhase.Starting, IosTunnelFailure.None);
+                    notify = true;
+                    schedule = true;
+                }
+                snapshot = _snapshot;
+            }
+            else if (_phase == IosTunnelPhase.Connected)
+            {
+                if (Equals(_profile, profile))
+                    return Task.FromResult(_snapshot);
+                throw new ClientSessionConflictException(_profile!, profile);
+            }
+            else
+            {
+                // Starting, reasserting or stopping: the in-flight transition already owns the session.
+                return Task.FromResult(_snapshot);
+            }
+        }
+
+        if (schedule)
+            _ = Task.Run(() => StartCoreAsync(operation, profile, profileId!, password!));
+        if (notify)
+            NotifyChanged();
+        SignalWaiters(waiters);
+        return Task.FromResult(snapshot);
     }
 
     public Task<ClientSessionSnapshot> StopAsync(CancellationToken ct = default)
@@ -53,78 +153,682 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         ThrowIfDisposed();
         if (ct.IsCancellationRequested)
             return Task.FromCanceled<ClientSessionSnapshot>(ct);
-        return Task.FromResult(Reset());
+        RequestStop();
+        return Task.FromResult(Snapshot);
     }
 
-    public Task<ClientSessionSnapshot> RestartAsync(ClientProfile profile, CancellationToken ct = default) =>
-        StartAsync(profile, ct);
+    public async Task<ClientSessionSnapshot> RestartAsync(ClientProfile profile, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        ThrowIfDisposed();
+        ct.ThrowIfCancellationRequested();
+        profile.Validate();
+
+        TaskCompletionSource<bool>? waiter = null;
+        lock (_gate)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(IosSessionService));
+            if (!IsTerminal(_phase))
+            {
+                waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                (_terminalWaiters ??= new List<TaskCompletionSource<bool>>()).Add(waiter);
+            }
+        }
+
+        if (waiter is not null)
+        {
+            RequestStop();
+            try
+            {
+                await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (_gate)
+                    _terminalWaiters?.Remove(waiter);
+            }
+        }
+
+        ThrowIfDisposed();
+        ct.ThrowIfCancellationRequested();
+        return await StartAsync(profile, ct).ConfigureAwait(false);
+    }
 
     public ClientSessionSnapshot ClearLogs()
     {
         ThrowIfDisposed();
+        ClientSessionSnapshot snapshot;
+        bool cleared;
         lock (_gate)
         {
+            cleared = _logs.Count != 0;
             _logs.Clear();
-            _snapshot = _snapshot with { Revision = ++_revision, UpdatedAt = DateTimeOffset.UtcNow };
-            return _snapshot;
-        }
-    }
-
-    private ClientSessionSnapshot Fail(ClientProfile profile, string message)
-    {
-        ClientSessionSnapshot snapshot;
-        lock (_gate)
-        {
-            snapshot = NewSnapshot(++_revision, ClientConnectionState.Error, profile, message);
-            _logs.Add(new ClientSessionLogEntry(DateTimeOffset.UtcNow, ClientSessionLogLevel.Error, message));
-            _snapshot = snapshot;
+            if (cleared)
+                _snapshot = _snapshot with { Revision = ++_revision, UpdatedAt = DateTimeOffset.UtcNow };
+            snapshot = _snapshot;
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (cleared)
+            NotifyChanged();
         return snapshot;
     }
-
-    private ClientSessionSnapshot Reset()
-    {
-        ClientSessionSnapshot snapshot;
-        lock (_gate)
-        {
-            snapshot = NewSnapshot(++_revision, ClientConnectionState.Disconnected, null, null);
-            _snapshot = snapshot;
-        }
-
-        Changed?.Invoke(this, EventArgs.Empty);
-        return snapshot;
-    }
-
-    private static ClientSessionSnapshot NewSnapshot(long revision, ClientConnectionState state, ClientProfile? profile, string? errorMessage) =>
-        new(
-            revision,
-            state,
-            profile,
-            null,
-            null,
-            errorMessage,
-            0,
-            0,
-            0,
-            0,
-            null,
-            null,
-            DateTimeOffset.UtcNow);
-
-    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
 
     public ValueTask DisposeAsync()
     {
+        NSObject? foreground;
+        NSObject? observer;
+        NETunnelProviderSession? session;
+        NETunnelProviderManager? manager;
+        List<TaskCompletionSource<bool>>? waiters;
         lock (_gate)
         {
             if (_disposed)
                 return ValueTask.CompletedTask;
             _disposed = true;
+            _operation++;
+            Changed = null;
+            foreground = _foregroundObserver;
+            observer = _statusObserver;
+            session = _session;
+            manager = _manager;
+            waiters = _terminalWaiters;
+            _foregroundObserver = null;
+            _statusObserver = null;
+            _session = null;
+            _manager = null;
+            _terminalWaiters = null;
         }
 
-        Changed = null;
+        if (foreground is not null)
+        {
+            try { foreground.Dispose(); } catch (Exception) { }
+        }
+        DisposeQuietly(observer, session, manager, stop: true);
+        if (waiters is not null)
+        {
+            foreach (TaskCompletionSource<bool> waiter in waiters)
+                waiter.TrySetException(new ObjectDisposedException(nameof(IosSessionService)));
+        }
         return ValueTask.CompletedTask;
+    }
+
+    private ClientSessionSnapshot RequestStop()
+    {
+        ClientSessionSnapshot snapshot;
+        List<TaskCompletionSource<bool>>? waiters = null;
+        bool notify = false;
+        bool scheduleStop = false;
+        long operation = 0;
+        lock (_gate)
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(IosSessionService));
+            if (_phase == IosTunnelPhase.Stopped)
+                return _snapshot;
+            if (_phase == IosTunnelPhase.Stopping && _session is null)
+                return _snapshot;
+
+            operation = ++_operation;
+            if (_session is null)
+            {
+                // The start has not attached a VPN session yet (or it already failed): bumping _operation makes
+                // the in-flight work stale; there is nothing platform-side to stop.
+                _connectedSince = null;
+                waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
+                notify = true;
+            }
+            else
+            {
+                if (_phase != IosTunnelPhase.Stopping)
+                {
+                    waiters = PublishLocked(_profile, IosTunnelPhase.Stopping, IosTunnelFailure.None);
+                    notify = true;
+                }
+                scheduleStop = true;
+            }
+            snapshot = _snapshot;
+        }
+
+        if (notify)
+            NotifyChanged();
+        SignalWaiters(waiters);
+        if (scheduleStop)
+            _ = Task.Run(() => StopCoreAsync(operation));
+        return snapshot;
+    }
+
+    private async Task InitializeAsync()
+    {
+        try
+        {
+            NSArray loaded = await NETunnelProviderManager.LoadAllFromPreferencesAsync().ConfigureAwait(false);
+            foreach (NSObject item in loaded)
+            {
+                if (item is not NETunnelProviderManager manager)
+                    continue;
+                if (manager.ProtocolConfiguration is not NETunnelProviderProtocol protocol)
+                    continue;
+                if (!string.Equals(protocol.ProviderBundleIdentifier, IosTunnelConstants.ExtensionBundleId, StringComparison.Ordinal))
+                    continue;
+                if (ReadConfiguration(protocol) is not { } configuration)
+                    continue;
+                if (manager.Connection is not NETunnelProviderSession session)
+                    continue;
+
+                NEVpnStatus status = session.Status;
+                if (status is not (NEVpnStatus.Connecting or NEVpnStatus.Connected or NEVpnStatus.Reasserting or NEVpnStatus.Disconnecting))
+                    continue;
+
+                List<TaskCompletionSource<bool>>? waiters = null;
+                lock (_gate)
+                {
+                    if (_disposed || _phase != IosTunnelPhase.Stopped || _session is not null || _operation != 0)
+                        return;
+                    _manager = manager;
+                    _session = session;
+                    _profile = IosTunnelSessionMapping.CreateDisplayProfile(configuration);
+                    try
+                    {
+                        _statusObserver = NEVpnConnection.Notifications.ObserveStatusDidChange(session, (_, _) => OnSessionStatusChanged(session));
+                    }
+                    catch (Exception)
+                    {
+                        _statusObserver = null;
+                    }
+                    _connectedSince = status == NEVpnStatus.Connected ? DateTimeOffset.UtcNow : null;
+                    IosTunnelPhase phase = status switch
+                    {
+                        NEVpnStatus.Connected => IosTunnelPhase.Connected,
+                        NEVpnStatus.Reasserting => IosTunnelPhase.Reasserting,
+                        NEVpnStatus.Disconnecting => IosTunnelPhase.Stopping,
+                        _ => IosTunnelPhase.Starting,
+                    };
+                    waiters = PublishLocked(_profile, phase, IosTunnelFailure.None);
+                }
+                NotifyChanged();
+                SignalWaiters(waiters);
+                return;
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void OnForeground()
+    {
+        NETunnelProviderSession? session;
+        bool retry = false;
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+            session = _session;
+            retry = session is null && _phase == IosTunnelPhase.Stopped && _operation == 0;
+        }
+
+        if (session is not null)
+            OnSessionStatusChanged(session);
+        else if (retry)
+            _ = Task.Run(InitializeAsync);
+    }
+
+    private async Task StartCoreAsync(long operation, ClientProfile profile, string profileId, string password)
+    {
+        await _operations.WaitAsync().ConfigureAwait(false);
+        NETunnelProviderManager? manager = null;
+        NETunnelProviderSession? session = null;
+        NSObject? observer = null;
+        bool attached = false;
+        try
+        {
+            if (!IsCurrent(operation))
+                return;
+
+            try
+            {
+                IosTunnelSecretStore.Save(profileId, password);
+            }
+            catch (Exception)
+            {
+                FailStart(operation, profile, IosTunnelFailure.SecretStorageFailed);
+                return;
+            }
+
+            if (!IsCurrent(operation))
+                return;
+
+            try
+            {
+                IosTunnelConfiguration configuration = IosTunnelSessionMapping.CreateConfiguration(profile, profileId);
+                if (!configuration.Validate(out _))
+                {
+                    FailStart(operation, profile, IosTunnelFailure.ConfigurationInvalid);
+                    return;
+                }
+
+                NSArray loaded = await NETunnelProviderManager.LoadAllFromPreferencesAsync().ConfigureAwait(false);
+                if (!IsCurrent(operation))
+                    return;
+
+                manager = FindManager(loaded, profileId) ?? new NETunnelProviderManager();
+                var protocol = new NETunnelProviderProtocol
+                {
+                    ProviderBundleIdentifier = IosTunnelConstants.ExtensionBundleId,
+                    ServerAddress = profile.ServerHost,
+                    // Only the non-secret profile settings are stored here; the password stays in the keychain.
+                    ProviderConfiguration = new NSDictionary<NSString, NSObject>(
+                        new[] { new NSString(IosTunnelConstants.ProviderConfigurationKey) },
+                        new NSObject[] { new NSString(configuration.ToJson()) }),
+                };
+                manager.LocalizedDescription = "Tsubasa-Sharp - " + profile.Name;
+                manager.OnDemandEnabled = false;
+                manager.Enabled = true;
+                manager.ProtocolConfiguration = protocol;
+
+                await manager.SaveToPreferencesAsync().ConfigureAwait(false);
+                if (!IsCurrent(operation))
+                    return;
+                await manager.LoadFromPreferencesAsync().ConfigureAwait(false);
+                if (!IsCurrent(operation))
+                    return;
+
+                session = manager.Connection as NETunnelProviderSession;
+                if (session is null)
+                {
+                    FailStart(operation, profile, IosTunnelFailure.VpnConfigurationInvalid);
+                    return;
+                }
+
+                observer = NEVpnConnection.Notifications.ObserveStatusDidChange(session, (_, _) => OnSessionStatusChanged(session));
+                lock (_gate)
+                {
+                    if (_disposed || _operation != operation)
+                        return;
+                    _manager = manager;
+                    _session = session;
+                    _statusObserver = observer;
+                    attached = true;
+                }
+
+                bool started;
+                NSError? error = null;
+                try
+                {
+                    started = session.StartTunnel(null, out error);
+                }
+                catch (NSErrorException ex)
+                {
+                    FailStart(operation, profile, ClassifyVpnError(ex.Error));
+                    return;
+                }
+                catch (Exception)
+                {
+                    FailStart(operation, profile, IosTunnelFailure.TunnelStartFailed);
+                    return;
+                }
+
+                if (!started)
+                    FailStart(operation, profile, ClassifyVpnError(error));
+                // Success: the attached session stays owned by this service; VPN status notifications drive
+                // Connecting -> Connected -> Reasserting/Disconnecting -> Stopped or Failed.
+            }
+            catch (NSErrorException ex)
+            {
+                FailStart(operation, profile, ClassifyVpnError(ex.Error));
+            }
+            catch (Exception)
+            {
+                FailStart(operation, profile, IosTunnelFailure.TunnelStartFailed);
+            }
+        }
+        finally
+        {
+            if (!attached)
+            {
+                if (observer is not null)
+                {
+                    try { observer.Dispose(); } catch (Exception) { }
+                }
+                if (session is not null)
+                {
+                    try { session.Dispose(); } catch (Exception) { }
+                }
+                if (manager is not null)
+                {
+                    try { manager.Dispose(); } catch (Exception) { }
+                }
+            }
+            _operations.Release();
+        }
+    }
+
+    private async Task StopCoreAsync(long operation)
+    {
+        await _operations.WaitAsync().ConfigureAwait(false);
+        NETunnelProviderSession? session = null;
+        NSObject? observer = null;
+        NETunnelProviderSession? toDisposeSession = null;
+        NETunnelProviderManager? toDisposeManager = null;
+        List<TaskCompletionSource<bool>>? waiters = null;
+        bool notify = false;
+        try
+        {
+            lock (_gate)
+            {
+                if (_disposed || _operation != operation || _phase != IosTunnelPhase.Stopping)
+                    return;
+                session = _session;
+                observer = _statusObserver;
+                _statusObserver = null;
+                if (session is null)
+                    return;
+            }
+
+            if (observer is not null)
+            {
+                try { observer.Dispose(); } catch (Exception) { }
+                observer = null;
+            }
+
+            try { session.StopTunnel(); } catch (Exception) { }
+
+            // StopTunnel has no completion callback; observe the connection status until iOS reports it ended,
+            // bounded so a slow or unreachable system VPN daemon cannot keep the UI in Stopping.
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (elapsed.Elapsed < StopObservationTimeout)
+            {
+                NEVpnStatus status;
+                try { status = session.Status; } catch (Exception) { break; }
+                if (status is NEVpnStatus.Disconnected or NEVpnStatus.Invalid)
+                    break;
+                await Task.Delay(50).ConfigureAwait(false);
+            }
+
+            lock (_gate)
+            {
+                if (_disposed || _operation != operation || _phase != IosTunnelPhase.Stopping)
+                    return;
+                toDisposeSession = _session;
+                toDisposeManager = _manager;
+                _session = null;
+                _manager = null;
+                _statusObserver = null;
+                _connectedSince = null;
+                waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
+                notify = true;
+            }
+        }
+        finally
+        {
+            if (observer is not null)
+            {
+                try { observer.Dispose(); } catch (Exception) { }
+            }
+            DisposeQuietly(null, toDisposeSession, toDisposeManager, stop: false);
+            _operations.Release();
+            if (notify)
+                NotifyChanged();
+            SignalWaiters(waiters);
+        }
+    }
+
+    private void FailStart(long operation, ClientProfile profile, IosTunnelFailure failure)
+    {
+        NETunnelProviderSession? session;
+        NSObject? observer;
+        NETunnelProviderManager? manager;
+        List<TaskCompletionSource<bool>>? waiters;
+        lock (_gate)
+        {
+            if (_disposed || _operation != operation)
+                return;
+            session = _session;
+            observer = _statusObserver;
+            manager = _manager;
+            _session = null;
+            _statusObserver = null;
+            _manager = null;
+            _connectedSince = null;
+            waiters = PublishLocked(_profile ?? profile, IosTunnelPhase.Failed, failure);
+        }
+
+        DisposeQuietly(observer, session, manager, stop: true);
+        NotifyChanged();
+        SignalWaiters(waiters);
+    }
+
+    private void OnSessionStatusChanged(NETunnelProviderSession session)
+    {
+        NEVpnStatus status;
+        try
+        {
+            status = session.Status;
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        NSObject? observerToDispose = null;
+        NETunnelProviderSession? sessionToDispose = null;
+        NETunnelProviderManager? managerToDispose = null;
+        List<TaskCompletionSource<bool>>? waiters = null;
+        bool notify = false;
+
+        lock (_gate)
+        {
+            if (_disposed || !ReferenceEquals(_session, session))
+                return;
+
+            IosTunnelPhase phase = _phase;
+            switch (status)
+            {
+                case NEVpnStatus.Connected:
+                    if (phase is IosTunnelPhase.Starting or IosTunnelPhase.Reasserting)
+                    {
+                        _connectedSince = DateTimeOffset.UtcNow;
+                        waiters = PublishLocked(_profile, IosTunnelPhase.Connected, IosTunnelFailure.None);
+                        notify = true;
+                    }
+                    break;
+                case NEVpnStatus.Connecting:
+                    if (phase == IosTunnelPhase.Connected)
+                    {
+                        _connectedSince = null;
+                        waiters = PublishLocked(_profile, IosTunnelPhase.Starting, IosTunnelFailure.None);
+                        notify = true;
+                    }
+                    break;
+                case NEVpnStatus.Reasserting:
+                    if (phase is IosTunnelPhase.Connected or IosTunnelPhase.Starting)
+                    {
+                        waiters = PublishLocked(_profile, IosTunnelPhase.Reasserting, IosTunnelFailure.None);
+                        notify = true;
+                    }
+                    break;
+                case NEVpnStatus.Disconnecting:
+                    if (phase is IosTunnelPhase.Starting or IosTunnelPhase.Connected or IosTunnelPhase.Reasserting)
+                    {
+                        waiters = PublishLocked(_profile, IosTunnelPhase.Stopping, IosTunnelFailure.None);
+                        notify = true;
+                    }
+                    break;
+                case NEVpnStatus.Disconnected:
+                case NEVpnStatus.Invalid:
+                    if (phase is IosTunnelPhase.Starting or IosTunnelPhase.Connected or IosTunnelPhase.Reasserting)
+                    {
+                        // iOS ended the tunnel while the user still expected it to be up.
+                        observerToDispose = _statusObserver;
+                        sessionToDispose = _session;
+                        managerToDispose = _manager;
+                        _statusObserver = null;
+                        _session = null;
+                        _manager = null;
+                        _connectedSince = null;
+                        waiters = PublishLocked(_profile, IosTunnelPhase.Failed, IosTunnelFailure.TunnelStoppedUnexpectedly);
+                        notify = true;
+                    }
+                    else if (phase == IosTunnelPhase.Stopping)
+                    {
+                        // Finish a stop that began from a status transition (for example a system disconnect):
+                        // detach everything here so the service returns to Stopped even without a StopCore poll.
+                        observerToDispose = _statusObserver;
+                        sessionToDispose = _session;
+                        managerToDispose = _manager;
+                        _statusObserver = null;
+                        _session = null;
+                        _manager = null;
+                        _connectedSince = null;
+                        waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
+                        notify = true;
+                    }
+                    break;
+            }
+        }
+
+        if (observerToDispose is not null || sessionToDispose is not null || managerToDispose is not null)
+            DisposeQuietly(observerToDispose, sessionToDispose, managerToDispose, stop: false);
+        if (notify)
+            NotifyChanged();
+        SignalWaiters(waiters);
+    }
+
+    private List<TaskCompletionSource<bool>>? PublishLocked(ClientProfile? profile, IosTunnelPhase phase, IosTunnelFailure failure)
+    {
+        if (_disposed)
+            return null;
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        _phase = phase;
+        _profile = profile;
+        _revision++;
+        _snapshot = IosTunnelSessionMapping.Map(phase, _revision, profile, now, _connectedSince, failure);
+        _logs.Add(new ClientSessionLogEntry(now, IosTunnelSessionMapping.DescribeLogLevel(phase), IosTunnelSessionMapping.DescribeLog(phase, failure)));
+        while (_logs.Count > IosTunnelSessionMapping.LogCapacity)
+            _logs.RemoveAt(0);
+
+        if (!IsTerminal(phase))
+            return null;
+        List<TaskCompletionSource<bool>>? waiters = _terminalWaiters;
+        _terminalWaiters = null;
+        return waiters;
+    }
+
+    private void NotifyChanged()
+    {
+        try
+        {
+            _dispatch(() =>
+            {
+                EventHandler? handler;
+                lock (_gate)
+                {
+                    if (_disposed)
+                        return;
+                    handler = Changed;
+                }
+                if (handler is null)
+                    return;
+                foreach (Delegate target in handler.GetInvocationList())
+                {
+                    try
+                    {
+                        ((EventHandler)target)(this, EventArgs.Empty);
+                    }
+                    catch (Exception)
+                    {
+                    }
+                }
+            });
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private static void SignalWaiters(List<TaskCompletionSource<bool>>? waiters)
+    {
+        if (waiters is null)
+            return;
+        foreach (TaskCompletionSource<bool> waiter in waiters)
+            waiter.TrySetResult(true);
+    }
+
+    private static bool IsTerminal(IosTunnelPhase phase) => phase is IosTunnelPhase.Stopped or IosTunnelPhase.Failed;
+
+    private bool IsCurrent(long operation)
+    {
+        lock (_gate)
+            return !_disposed && _operation == operation;
+    }
+
+    private void ThrowIfDisposed()
+    {
+        lock (_gate)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+    }
+
+    private static NETunnelProviderManager? FindManager(NSArray loaded, string profileId)
+    {
+        foreach (NSObject item in loaded)
+        {
+            if (item is not NETunnelProviderManager manager)
+                continue;
+            if (manager.ProtocolConfiguration is not NETunnelProviderProtocol protocol)
+                continue;
+            if (!string.Equals(protocol.ProviderBundleIdentifier, IosTunnelConstants.ExtensionBundleId, StringComparison.Ordinal))
+                continue;
+            if (ReadConfiguration(protocol) is not { } configuration)
+                continue;
+            if (string.Equals(configuration.ProfileId, profileId, StringComparison.Ordinal))
+                return manager;
+        }
+        return null;
+    }
+
+    private static IosTunnelConfiguration? ReadConfiguration(NETunnelProviderProtocol protocol)
+    {
+        NSDictionary<NSString, NSObject>? providerConfiguration = protocol.ProviderConfiguration;
+        if (providerConfiguration is null)
+            return null;
+        NSObject? value = providerConfiguration[new NSString(IosTunnelConstants.ProviderConfigurationKey)];
+        string? json = (value as NSString)?.ToString();
+        return IosTunnelConfiguration.TryParse(json, out IosTunnelConfiguration? configuration, out _) ? configuration : null;
+    }
+
+    private static IosTunnelFailure ClassifyVpnError(NSError? error)
+    {
+        if (error is not null && string.Equals(error.Domain, "NEVPNErrorDomain", StringComparison.Ordinal))
+        {
+            return (NEVpnError)(long)error.Code switch
+            {
+                NEVpnError.ConfigurationInvalid => IosTunnelFailure.VpnConfigurationInvalid,
+                NEVpnError.ConfigurationDisabled => IosTunnelFailure.VpnConfigurationDisabled,
+                NEVpnError.ConfigurationReadWriteFailed => IosTunnelFailure.VpnConfigurationReadWriteFailed,
+                _ => IosTunnelFailure.TunnelStartFailed,
+            };
+        }
+        return IosTunnelFailure.TunnelStartFailed;
+    }
+
+    private static void DisposeQuietly(NSObject? observer, NETunnelProviderSession? session, NETunnelProviderManager? manager, bool stop)
+    {
+        if (observer is not null)
+        {
+            try { observer.Dispose(); } catch (Exception) { }
+        }
+        if (session is not null)
+        {
+            if (stop)
+            {
+                try { session.StopTunnel(); } catch (Exception) { }
+            }
+            try { session.Dispose(); } catch (Exception) { }
+        }
+        if (manager is not null)
+        {
+            try { manager.Dispose(); } catch (Exception) { }
+        }
     }
 }
