@@ -19,9 +19,10 @@ namespace TsubasaSharp.App.Avalonia;
 
 /// <summary>
 /// Wires the Avalonia shell to the real client controller, profile catalog, latency probe and
-/// (on desktop) the system proxy manager. Android instead projects the VpnService lifecycle through
-/// the Android session adapter, while the iOS head exposes the shared shell without a tunnel.
-/// One instance lives for the lifetime of the application.
+/// (on desktop) the system proxy manager. Android projects the VpnService lifecycle through the
+/// Android session adapter, and iOS drives the packet-tunnel Network Extension (its separate extension
+/// process carries the data plane) through the iOS session adapter. One instance lives for the
+/// lifetime of the application.
 /// </summary>
 public sealed class AppComposition : IDisposable
 {
@@ -92,9 +93,18 @@ public sealed class AppComposition : IDisposable
             static () => MainActivity.Current,
             static () => MainActivity.Current?.ApplicationContext ?? global::Android.App.Application.Context);
 #elif IOS
-        // The iOS head has no packet tunnel (a Network Extension is a separately entitled target), so the
-        // session reports a stable unavailable error instead of launching the desktop CLI child process.
-        session = new IosSessionService();
+        // iOS starts its own packet-tunnel Network Extension through NETunnelProviderManager; the adapter
+        // keeps the shared UI session model in sync with the system VPN status. Like Android it never
+        // launches the desktop CLI child process.
+        session = new IosSessionService(
+            action =>
+            {
+                if (Dispatcher.UIThread.CheckAccess())
+                    action();
+                else
+                    Dispatcher.UIThread.Post(action);
+            },
+            passwords);
 #else
         // Prefer the CLI bundled with the desktop payload (app/../cli, cli/, or the macOS bundle sibling)
         // so TUN and the engine work in packaged installs; an explicit TSUBASA_CLI_PATH still wins.

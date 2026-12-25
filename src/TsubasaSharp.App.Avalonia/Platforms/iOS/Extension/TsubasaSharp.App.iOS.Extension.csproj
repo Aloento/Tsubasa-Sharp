@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Packet-tunnel Network Extension. It is built only as an iOS app extension (target framework supplied by
+       the iOS app build) and embedded into the host app under PlugIns by the iOS SDK's app-extension support. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <IsAppExtension>true</IsAppExtension>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>TsubasaSharp.App.iOS.Extension</AssemblyName>
+    <RootNamespace>TsubasaSharp.App.iOS.Extension</RootNamespace>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <AppBundleManifest>Info.plist</AppBundleManifest>
+    <!-- Network Extension and App Groups entitlements are applied only when code signing is enabled.
+         An ad-hoc build has no provisioning profile that grants Network Extension, so it cannot start a tunnel. -->
+    <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false'">Entitlements.plist</CodesignEntitlements>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\IosTunnelConstants.cs" Link="Shared\IosTunnelConstants.cs" />
+    <Compile Include="..\Shared\IosTunnelConfiguration.cs" Link="Shared\IosTunnelConfiguration.cs" />
+    <Compile Include="..\Shared\IosTunnelSecretStore.cs" Link="Shared\IosTunnelSecretStore.cs" />
+  </ItemGroup>
+
+  <!-- The extension reuses the shared TUN data plane, DNS/rules/routing and relay client instead of a copy. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\..\TsubasaSharp.Tun.Runtime\TsubasaSharp.Tun.Runtime.csproj" />
+  </ItemGroup>
+</Project>

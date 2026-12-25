@@ -57,4 +57,5 @@
   <Project Path="src/TsubasaSharp.Update/TsubasaSharp.Update.csproj" />
   <Project Path="tests/TsubasaSharp.Update.Tests/TsubasaSharp.Update.Tests.csproj" />
   <Project Path="tests/TsubasaSharp.Android.Rules.Tests/TsubasaSharp.Android.Rules.Tests.csproj" />
+  <Project Path="tests/TsubasaSharp.App.iOS.Tests/TsubasaSharp.App.iOS.Tests.csproj" />
 </Solution>
