@@ -443,7 +443,7 @@ def run_stage(args, spec: dict, base_cmd: list[str], log_dir: Path, ports: PortA
             socks_cmd += ["--obfs", "--obfs-prefix", spec["obfsPrefix"]]
 
         relay_markers = [f"relay: ready listen=127.0.0.1:{relay_port} capabilities=0x8 stream=TSMS/1 provisional obfs={obfs_log}"]
-        socks_ready_markers = [f"socks5: ready listen=127.0.0.1:{socks_port} relay=127.0.0.1:{relay_port} caps=0x8 stream=TSMS/1"]
+        socks_ready_markers = [f"socks5: ready listen=127.0.0.1:{socks_port} relay=127.0.0.1:{relay_port} proxy=socks5+http caps=0x8 stream=TSMS/1"]
         socks_connect_marker = f"socks5: connecting relay=127.0.0.1:{relay_port} capabilities=0x8 stream=TSMS/1 provisional obfs={obfs_log}"
 
         relay = ChildProcess(f"{key}-relay", relay_cmd, log_dir, env)
