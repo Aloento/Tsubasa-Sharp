@@ -414,13 +414,20 @@ jobs:
   ios:
     name: iOS self-signed IPA
     needs: meta
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Select Xcode 27.3 for the .NET 11 iOS SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch /Applications/Xcode_27.3.app
+          xcodebuild -version
 
       - name: Setup .NET (global.json)
         uses: actions/setup-dotnet@v4

@@ -313,7 +313,9 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
 
     ios_runs = run_text(ios)
     ios_full = job_text(ios)
-    report.check(str(ios.get("runs-on", "")).startswith("macos-"), "iOS job runs on a macOS runner", "runs-on=%r" % (ios.get("runs-on"),))
+    ios_runner = str(ios.get("runs-on", ""))
+    report.check(ios_runner.startswith(("macos-", "xcode-27")), "iOS job runs on a macOS runner", "runs-on=%r" % (ios.get("runs-on"),))
+    report.check("xcode-select --switch /Applications/Xcode_27.3.app" in ios_runs, "iOS job selects Xcode 27.3 for the .NET 11 iOS SDK")
     report.check("dotnet workload install ios" in ios_runs, "iOS job installs the .NET iOS workload")
     report.check("net11.0-ios" in ios_runs and "ios-arm64" in ios_runs, "iOS job publishes for net11.0-ios / ios-arm64")
     report.check("EnableCodeSigning=false" in ios_runs and "codesign --force --deep --sign -" in ios_runs, "iOS job builds unsigned and ad-hoc signs locally without Apple credentials")
