@@ -1,0 +1,80 @@
+# Tsubasa-Sharp Linux server relay unit.
+#
+# Runtime model and privilege tradeoff:
+#   `setup server` creates /etc/tsubasa-sharp/server.json as an owner-only (0600)
+#   file, normally owned by root because setup is run through sudo. The service
+#   therefore runs with the default (root) UID so it can read that file. It is
+#   not a general-purpose root service: CapabilityBoundingSet and
+#   AmbientCapabilities contain only CAP_NET_BIND_SERVICE (needed for ports
+#   below 1024, e.g. 443), NoNewPrivileges=yes prevents gaining more, and
+#   ProtectSystem=strict keeps /etc and the rest of the filesystem read-only.
+#   Do not add User= here unless the config's owner and mode are changed too.
+#
+#   The relay writes only its heartbeat state file. /run/tsubasa-sharp is
+#   created by systemd (RuntimeDirectory=) with mode 0700 and is the only
+#   product path made writable via ReadWritePaths=; no writable working
+#   directory or home is needed. Logs go to the journal on stdout/stderr.
+#
+#   This unit targets the packaged NativeAOT binary. MemoryDenyWriteExecute=yes
+#   is safe for NativeAOT (no JIT) but would break a CoreCLR/JIT development
+#   build. RestrictAddressFamilies allows only the IP families used by serve;
+#   add AF_UNIX explicitly only if a future control socket needs it. A syscall
+#   filter is intentionally not set in this first slice because it has not yet
+#   been runtime-tested against the AOT runtime. install.sh never enables or
+#   starts this unit; enabling it is a manual step after `setup server`.
+
+[Unit]
+Description=Tsubasa-Sharp relay server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/
+ExecStart=/usr/local/bin/tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json
+
+# Restart only after an unclean exit; an explicit `systemctl stop` stays stopped.
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+KillSignal=SIGTERM
+FinalKillSignal=SIGKILL
+
+# serve writes status.json here (atomically, every 5 seconds).
+RuntimeDirectory=tsubasa-sharp
+RuntimeDirectoryMode=0700
+UMask=0077
+ReadWritePaths=/run/tsubasa-sharp
+
+# Journal only; no log files or extra directories are created.
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tsubasa-sharp
+
+# Capability-minimized root: only binding ports below 1024 is retained.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+# Filesystem, device, kernel and process hardening.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+
+# serve only uses AF_INET/AF_INET6 (UDP relay); no local Unix socket is needed.
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
