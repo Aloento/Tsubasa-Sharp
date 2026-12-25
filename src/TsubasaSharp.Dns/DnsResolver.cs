@@ -159,9 +159,11 @@ public sealed class DnsResolver
         if (options.BlockedRCode is not (DnsRCode.Refused or DnsRCode.NameError))
             throw new ArgumentOutOfRangeException(nameof(options), "BlockedRCode must be REFUSED or NXDOMAIN (never an affirmative RCODE).");
         _options = options;
-        _cache = cache ?? new DnsCache();
-        _allocator = allocator ?? new FakeIpAllocator();
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        // The cache must use the same time source as the resolver: otherwise an injected clock
+        // would produce a deterministic query timeline while TTL decrements followed real time.
+        _cache = cache ?? new DnsCache(clock: () => _utcNow().ToUnixTimeMilliseconds());
+        _allocator = allocator ?? new FakeIpAllocator();
         _policy = new DnsPolicy(options.PolicyRules ?? Array.Empty<DnsPolicyRule>(), options.DefaultPolicyAction);
         _direct = ValidateTransports(options.DirectTransports, DnsTransportTier.Direct);
         _proxy = ValidateTransports(options.ProxyTransports, DnsTransportTier.Proxy);
