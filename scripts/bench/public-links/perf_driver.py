@@ -38,12 +38,12 @@ def start_serve(label,impl,config,port,echo):
     # Mesh SSH can occasionally timeout even though the remote shell accepted the
     # command. Retry the complete launch after clearing a possibly orphaned agent;
     # never publish a row until the selected server is confirmed alive.
-    for launch in range(3):
+    for launch in range(6):
         try:
             r=ssh(label,rs,timeout=30)
             if r.returncode==0:
                 pid=int(r.stdout.decode().strip().splitlines()[-1]); time.sleep(.6)
-                for _ in range(6):
+                for _ in range(10):
                     try:
                         c=ssh(label,'kill -0 %d'%pid,timeout=30)
                         if c.returncode==0: return pid
@@ -59,7 +59,7 @@ def start_serve(label,impl,config,port,echo):
             ssh(label,"pkill -f '^python3 /tmp/tsubasa-perf/perf_agent.py serve' 2>/dev/null || true",timeout=15)
         except Exception:
             pass
-        time.sleep(1.0)
+        time.sleep(2.0)
     raise RuntimeError('serve died on %s %s (%s); log: %s'%(label,impl,last,tail_log(label,'serve-%s-%s.log'%(impl,config))))
 def tail_log(label,name):
     r=ssh(label,'tail -c 1800 /tmp/tsubasa-perf/logs/'+name,timeout=20); return r.stdout.decode(errors='replace')
