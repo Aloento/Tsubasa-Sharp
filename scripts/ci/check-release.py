@@ -426,6 +426,13 @@ def check_release_tooling(report: Report, root: Path) -> None:
     report.check(package_ios.IPA_PREFIX == "Payload/TsubasaSharp.App.app/", "iOS IPA uses a single Payload/TsubasaSharp.App.app prefix", "got %r" % package_ios.IPA_PREFIX)
     report.check(build_release.IOS_BUNDLE_ID == "io.github.aloento.tsubasharp" and package_desktop.BUNDLE_ID == "io.github.aloento.tsubasharp" and package_ios.BUNDLE_ID == "io.github.aloento.tsubasharp", "bundle id is consistent across iOS, macOS and release metadata")
     report.check(build_release.NOTES_FILE == "RELEASE-NOTES.md", "release notes file is RELEASE-NOTES.md")
+    notes = build_release._notes_markdown(
+        version="1.2.3", commit="0" * 40, channel="stable", mode=build_release.MODE_PROVIDED, android_mode=build_release.MODE_DEMO,
+    )
+    report.check(
+        "Android client includes a VPN-service tunnel engine" in notes and "no production tunnel engine" not in notes and "without a Network Extension or packet-tunnel engine" in notes,
+        "release notes distinguish the Android VpnService client from the UI-only iOS build",
+    )
     cli_help = package_cli.build_parser().format_help() if hasattr(package_cli, "build_parser") else ""
     report.check("--extra-file" in cli_help or "--extra-file" in read_text(release_dir / "package_cli.py"), "package_cli exposes --extra-file")
     android_src = read_text(release_dir / "android_sign.py")

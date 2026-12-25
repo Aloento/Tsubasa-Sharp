@@ -462,7 +462,7 @@ def _notes_markdown(*, version: str, commit: str, channel: str, mode: str, andro
         f"- Release signing key mode: `{mode}`. With `RELEASE_SIGNING_KEY_PEM`/`RELEASE_SIGNING_KEY_ID` set the signed documents use the provided key; otherwise an ephemeral demo key is only a consistency proof for this run.",
         f"- Android signing mode: `{android_mode}`. Without `ANDROID_KEYSTORE_*` secrets the APK uses an ephemeral self-signed demo key; later builds will not update it in place.",
         "- Windows executables are unsigned; SmartScreen may warn. The macOS app is ad-hoc signed only, not notarized; Gatekeeper may block it.",
-        "- The iOS head is a UI preview without a packet-tunnel engine. Android has no production tunnel engine.",
+        "- The Android client includes a VPN-service tunnel engine but has not been validated on physical hardware here. The iOS head is a shared-UI preview without a Network Extension or packet-tunnel engine.",
         "- The update feed and release manifest are informational; no app-side automatic installer is included.",
         "",
         "Full signing scope is in SIGNING.txt; installation details are in README.txt.",

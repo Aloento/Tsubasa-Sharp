@@ -607,7 +607,8 @@ jobs:
             fi
             gh "${args[@]}"
           else
-            echo "GitHub Release ${tag} already exists; re-uploading assets"
+            echo "GitHub Release ${tag} already exists; updating its notes and assets"
+            gh release edit "$tag" --notes-file "${out}/RELEASE-NOTES.md"
           fi
           (cd "$out" && gh release upload "$tag" ./* --clobber)
           gh release view "$tag" --json url,isDraft,assets --jq ' "Release: \(.url) draft=\(.isDraft) assets=\(.assets | length)"' >> "$GITHUB_STEP_SUMMARY"
