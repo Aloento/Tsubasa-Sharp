@@ -1,0 +1,92 @@
+{
+  "kind": "csharp-benchtool",
+  "mode": "hotloop",
+  "runtimeKind": "coreclr",
+  "commit": "caf2e57783fd5190df4cfbf77f47d210a340f9be",
+  "framework": ".NET 11.0.1",
+  "runtimeVersion": "11.0.1",
+  "os": "Microsoft Windows 10.0.19045",
+  "osArchitecture": "X64",
+  "processArchitecture": "X64",
+  "rid": "win-x64",
+  "dynamicCodeSupported": true,
+  "processorCount": 1,
+  "processAffinity": "0x8",
+  "gcMode": "workstation",
+  "concurrentGc": true,
+  "tieredCompilation": true,
+  "cpuFeatures": {
+    "aes": true,
+    "pclmulqdq": true,
+    "avx2": true,
+    "avx512f": true,
+    "avx512bw": true,
+    "avx512vl": true,
+    "gfni": true,
+    "gfni512": true
+  },
+  "fecPath": "gfni512",
+  "aead": "AWS-LC EVP AEAD 5.19.0 (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+  "aeadStatus": "AWS-LC 5.19.0 loaded from <repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\libtsubasa_awslc.dll (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+  "workload": {
+    "sources": 16,
+    "repairs": 4,
+    "payloadBytes": 1200,
+    "sealedBytes": 1216,
+    "aadBytes": 16,
+    "nonceBytes": 12,
+    "symbolBytes": 1218,
+    "warmupMs": 1500,
+    "measureMs": 3000,
+    "warmupIterations": 213664,
+    "encryptEverySource": true
+  },
+  "samples": [
+    {
+      "index": 0,
+      "seconds": 3.0000898,
+      "iterations": 432384,
+      "logicalGBps": 2.767174769235241,
+      "sealedGBps": 2.804070432825044,
+      "nsPerIteration": 6938.484772794553
+    },
+    {
+      "index": 1,
+      "seconds": 3.0000673,
+      "iterations": 477312,
+      "logicalGBps": 3.0547282722624254,
+      "sealedGBps": 3.095457982559258,
+      "nsPerIteration": 6285.33810170287
+    },
+    {
+      "index": 2,
+      "seconds": 3.0000852,
+      "iterations": 480032,
+      "logicalGBps": 3.072117551861527,
+      "sealedGBps": 3.1130791192196807,
+      "nsPerIteration": 6249.760849276715
+    },
+    {
+      "index": 3,
+      "seconds": 3.0000979,
+      "iterations": 465296,
+      "logicalGBps": 2.9777972245505717,
+      "sealedGBps": 3.0175011875445796,
+      "nsPerIteration": 6447.719086345036
+    },
+    {
+      "index": 4,
+      "seconds": 3.0000335,
+      "iterations": 472848,
+      "logicalGBps": 3.02619340750695,
+      "sealedGBps": 3.0665426529403756,
+      "nsPerIteration": 6344.604397184719
+    }
+  ],
+  "digest": "4c5946ad20ec737b",
+  "medianLogicalGBps": 3.02619340750695,
+  "minLogicalGBps": 2.767174769235241,
+  "maxLogicalGBps": 3.072117551861527,
+  "medianSealedGBps": 3.0665426529403756,
+  "medianNsPerIteration": 6344.604397184719
+}

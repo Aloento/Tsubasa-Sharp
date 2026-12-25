@@ -1,0 +1,76 @@
+capturedAt=2026-12-25T04:51:04+01:00
+head:
+29561687ba8929dc46c1a6e5d1917198ec7146ff
+status (bench/crypto dirs):
+commits touching bench/crypto since build baseline caf2e577:
+source+output hashes:
+fae7e73506b633612acaa55d02f0009e61b8eeb055de7821c00b6878aa75fa68  src/TsubasaSharp.Benchmarks/Program.cs
+3e86fd1353106676a9d097bb024a1436a45c658cf7598c9914e2fa497d770a35  src/TsubasaSharp.Benchmarks/TsubasaSharp.Benchmarks.csproj
+a6cd575129cdbb4722a82dd47c99f520e5231ddd419d6d62742e137931186522  src/TsubasaSharp.Crypto/AesGcmAwsLc.cs
+61412843afe8a92c211b564f269f6e57413a26d9f477f159a39a1066e98f7718  src/TsubasaSharp.Crypto/Aes256GcmKey.cs
+9b0d6a94e45172aefcbefdabf09699a8d67c855b5f93f1ab0d8949fad287d754  src/TsubasaSharp.Crypto/Fec/FecStripeEncoder.cs
+d9b53301eca3a8e103575c15d8efb2ccf9192edd1e330347e04d27a3d8f28d92  src/TsubasaSharp.Benchmarks/bin/Release/net11.0/TsubasaSharp.Benchmarks.dll
+a8757e96ef530c56ff8a6631f8c54aeeda00d7d39792b993c2abb3df98c36e9e  src/TsubasaSharp.Benchmarks/bin/Release/net11.0/TsubasaSharp.Crypto.dll
+505434175eea318cab06ea934a1e85f483fa908c09656dcf024d1134de13899c  src/TsubasaSharp.Benchmarks/bin/Release/net11.0/libtsubasa_awslc.dll
+full status snapshot:
+ M src/TsubasaSharp.App.Avalonia/AppComposition.cs
+ M src/TsubasaSharp.App.Avalonia/AvaloniaSystemProxyService.cs
+ M src/TsubasaSharp.App.Avalonia/MainShellView.axaml
+ M src/TsubasaSharp.App.Avalonia/Platforms/Android/AndroidManifest.xml
+ M src/TsubasaSharp.App.Avalonia/Platforms/Android/MainActivity.cs
+ M src/TsubasaSharp.App.Avalonia/Platforms/Android/Resources/values-night/colors.xml
+ M src/TsubasaSharp.App.Avalonia/Platforms/Android/Resources/values/colors.xml
+ M src/TsubasaSharp.Carrier/AutoWire.cs
+ M src/TsubasaSharp.Client.Core/ClientSessionController.cs
+ M src/TsubasaSharp.Client.Core/ClientSessionOptions.cs
+ M src/TsubasaSharp.Client.Core/ClientSessionSnapshot.cs
+ D src/TsubasaSharp.FakeTcp/Endpoint.cs
+ M src/TsubasaSharp.FakeTcp/FakeTcpConnection.cs
+ M src/TsubasaSharp.FakeTcp/FakeTcpListener.cs
+ M src/TsubasaSharp.FakeTcp/FakeTcpPlatform.cs
+ M src/TsubasaSharp.FakeTcp/PeerTable.cs
+ M src/TsubasaSharp.Presentation/Formatting/DisplayText.cs
+ M src/TsubasaSharp.Presentation/Localization/LocKeys.g.cs
+ M src/TsubasaSharp.Presentation/Localization/LocalizationCatalog.g.cs
+ M src/TsubasaSharp.Presentation/Services/ISystemProxyService.cs
+ M src/TsubasaSharp.Presentation/ViewModels/ConnectionsViewModel.cs
+ M src/TsubasaSharp.Presentation/ViewModels/DashboardViewModel.cs
+ M src/TsubasaSharp.Presentation/ViewModels/SettingsViewModel.cs
+ D tests/TsubasaSharp.FakeTcp.Tests/EndpointTests.cs
+ M tests/TsubasaSharp.FakeTcp.Tests/KatTests.cs
+ M tests/TsubasaSharp.FakeTcp.Tests/LinuxSupportTests.cs
+ M tests/TsubasaSharp.FakeTcp.Tests/ReliableTcpTests.cs
+ M tests/TsubasaSharp.FakeTcp.Tests/TestHelpers.cs
+ M tests/TsubasaSharp.Presentation.Tests/ConnectionsTests.cs
+ M tests/TsubasaSharp.Presentation.Tests/DashboardTests.cs
+ M tests/TsubasaSharp.Presentation.Tests/PasswordTests.cs
+ M tests/TsubasaSharp.Presentation.Tests/ShellTests.cs
+?? PROJECT-CARDS.md
+?? docs/dev/evidence/aws-lc-refresh-2026-12-25/
+?? docs/en/
+?? docs/zh-CN/
+?? scripts/ci/check-docs.py
+?? src/TsubasaSharp.App.Avalonia/Platforms/Android/Resources/drawable/ic_vpn_notification.xml
+?? src/TsubasaSharp.App.Avalonia/Platforms/Android/Resources/values/strings.xml
+?? src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnController.cs
+?? src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnEngine.cs
+?? src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptions.cs
+?? src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptionsStore.cs
+?? src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnService.cs
+?? src/TsubasaSharp.Carrier/CarrierCoordinator.cs
+?? src/TsubasaSharp.Carrier/CarrierCoordinatorOptions.cs
+?? src/TsubasaSharp.Carrier/CarrierKind.cs
+?? src/TsubasaSharp.Carrier/CarrierPorts.cs
+?? src/TsubasaSharp.Carrier/CarrierSnapshot.cs
+?? src/TsubasaSharp.Client.Core/ClientSessionCoordinator.cs
+?? src/TsubasaSharp.Client.Core/ClientSessionLifecycle.cs
+?? src/TsubasaSharp.FakeTcp/FakeTcpDefaults.cs
+?? src/TsubasaSharp.FakeTcp/ReliableTcpChannel.cs
+?? src/TsubasaSharp.Presentation/Services/ClientSessionCoordinatorService.cs
+?? tests/TsubasaSharp.Carrier.Tests/CarrierCoordinatorAutoTests.cs
+?? tests/TsubasaSharp.Carrier.Tests/CarrierCoordinatorFixedModeTests.cs
+?? tests/TsubasaSharp.Carrier.Tests/CarrierCoordinatorLifecycleTests.cs
+?? tests/TsubasaSharp.Carrier.Tests/CarrierRuntimeTestSupport.cs
+?? tests/TsubasaSharp.Client.Core.Tests/ClientSessionCoordinatorTests.cs
+?? tests/TsubasaSharp.FakeTcp.Tests/ReliableTcpChannelIntegrationTests.cs
+?? tests/TsubasaSharp.FakeTcp.Tests/ReliableTcpWireTests.cs

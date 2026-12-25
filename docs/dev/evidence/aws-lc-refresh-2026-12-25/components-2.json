@@ -1,0 +1,54 @@
+{
+  "kind": "csharp-benchtool",
+  "mode": "components",
+  "runtimeKind": "coreclr",
+  "commit": "29561687ba8929dc46c1a6e5d1917198ec7146ff",
+  "framework": ".NET 11.0.1",
+  "runtimeVersion": "11.0.1",
+  "os": "Microsoft Windows 10.0.19045",
+  "osArchitecture": "X64",
+  "processArchitecture": "X64",
+  "rid": "win-x64",
+  "dynamicCodeSupported": true,
+  "processorCount": 1,
+  "processAffinity": "0x8",
+  "gcMode": "workstation",
+  "concurrentGc": true,
+  "tieredCompilation": true,
+  "cpuFeatures": {
+    "aes": true,
+    "pclmulqdq": true,
+    "avx2": true,
+    "avx512f": true,
+    "avx512bw": true,
+    "avx512vl": true,
+    "gfni": true,
+    "gfni512": true
+  },
+  "fecPath": "gfni512",
+  "aead": "AWS-LC EVP AEAD 5.19.0 (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+  "aeadStatus": "AWS-LC 5.19.0 loaded from <repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\libtsubasa_awslc.dll (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+  "components": [
+    {
+      "name": "aead-only",
+      "iterations": 585808,
+      "medianLogicalGBps": 3.749117087743367,
+      "minNsPerIteration": 5107.608754869113,
+      "maxNsPerIteration": 5169.359457708425
+    },
+    {
+      "name": "fec-only",
+      "iterations": 1771280,
+      "medianLogicalGBps": 11.303444261638367,
+      "minNsPerIteration": 1680.3202238632086,
+      "maxNsPerIteration": 1881.975747766737
+    },
+    {
+      "name": "combined",
+      "iterations": 464176,
+      "medianLogicalGBps": 2.956847599757818,
+      "minNsPerIteration": 6463.218692909586,
+      "maxNsPerIteration": 6576.895454067137
+    }
+  ]
+}

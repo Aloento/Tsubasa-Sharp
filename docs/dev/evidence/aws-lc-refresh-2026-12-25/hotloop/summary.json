@@ -1,0 +1,785 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-25T04:36:46.9329065+01:00",
+  "startedAt": "2026-12-25T04:34:59.9711790+01:00",
+  "durationSeconds": 106.962,
+  "commit": "caf2e57783fd5190df4cfbf77f47d210a340f9be",
+  "gitDirty": true,
+  "host": {
+    "machineName": "SOAR-ECS",
+    "cpuModel": "General Purpose Processor",
+    "physicalCores": 16,
+    "logicalProcessors": 32,
+    "processorCount": 32,
+    "os": "Microsoft Windows 10.0.19045",
+    "osCaption": "Microsoft Windows 10 企业版",
+    "osVersion": "10.0.19045",
+    "osBuild": "19045",
+    "osArchitecture": "X64",
+    "processArchitecture": "X64",
+    "powerShell": "7.6.9"
+  },
+  "versions": {
+    "dotnetSdk": "11.0.101",
+    "dotnetRuntime": "11.0.1",
+    "dotnetFramework": ".NET 11.0.1",
+    "goOracleReported": "go1.27.3",
+    "goCli": "go version go1.27.3 windows/amd64"
+  },
+  "workload": {
+    "mode": "hotloop",
+    "sources": 16,
+    "repairs": 4,
+    "payloadBytes": 1200,
+    "sealedBytes": 1216,
+    "aadBytes": 16,
+    "nonceBytes": 12,
+    "symbolBytes": 1218,
+    "warmupMs": 1500,
+    "measureMs": 3000,
+    "samples": 5,
+    "runs": 3
+  },
+  "pinning": {
+    "cpu": 3,
+    "affinityMask": "0x8",
+    "allowedMask": "0xFFFFFFFF",
+    "processorCount": 32,
+    "note": "fixed logical CPU 3 for comparability with historical M0 runs"
+  },
+  "csharp": {
+    "project": "src/TsubasaSharp.Benchmarks/TsubasaSharp.Benchmarks.csproj",
+    "dll": "<repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\TsubasaSharp.Benchmarks.dll",
+    "buildSkipped": false,
+    "buildCommand": [
+      "<user-home>\\.dotnet\\dotnet.exe",
+      "build",
+      "<repo>\\src\\TsubasaSharp.Benchmarks\\TsubasaSharp.Benchmarks.csproj",
+      "-c",
+      "Release",
+      "--nologo",
+      "-v",
+      "minimal"
+    ],
+    "buildLogs": [
+      "raw/build-csharp.stdout.log",
+      "raw/build-csharp.stderr.log"
+    ]
+  },
+  "oracle": {
+    "source": "built",
+    "executable": "<user-home>\\AppData\\Local\\Temp\\tsubasa-m0-bench-e1a2207450204da6a4af1c5bc3431516\\go-m0hot.exe",
+    "sha256": "34e5a762526ed11bf59d273c378eb8cb4f99d416e4d76df6e4efea7012b9aee4",
+    "sizeBytes": 4652544,
+    "sourceDir": "<upstream-checkout>",
+    "templateMain": "<repo>\\benchmarks\\oracle-upstream\\m0hot\\main.go",
+    "templateVaesWidth": "<repo>\\benchmarks\\oracle-upstream\\vaes_width.go",
+    "buildCommand": [
+      "<user-home>\\scoop\\shims\\go.exe",
+      "build",
+      "-o",
+      "<user-home>\\AppData\\Local\\Temp\\tsubasa-m0-bench-e1a2207450204da6a4af1c5bc3431516\\go-m0hot.exe",
+      "./cmd/m0hot"
+    ],
+    "buildLogs": [
+      "raw/go-build.stdout.log",
+      "raw/go-build.stderr.log"
+    ]
+  },
+  "commands": {
+    "csharpBuild": [
+      "<user-home>\\.dotnet\\dotnet.exe",
+      "build",
+      "<repo>\\src\\TsubasaSharp.Benchmarks\\TsubasaSharp.Benchmarks.csproj",
+      "-c",
+      "Release",
+      "--nologo",
+      "-v",
+      "minimal"
+    ],
+    "csharpRunTemplate": [
+      "<user-home>\\.dotnet\\dotnet.exe",
+      "<repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\TsubasaSharp.Benchmarks.dll",
+      "--mode",
+      "hotloop",
+      "--sources",
+      "16",
+      "--repairs",
+      "4",
+      "--payload",
+      "1200",
+      "--warmup-ms",
+      "1500",
+      "--measure-ms",
+      "3000",
+      "--samples",
+      "5",
+      "--json",
+      "<json>",
+      "--commit",
+      "caf2e57783fd5190df4cfbf77f47d210a340f9be",
+      "--runtime-kind",
+      "coreclr"
+    ],
+    "goRunTemplate": [
+      "<go-oracle>",
+      "--mode",
+      "hotloop",
+      "--sources",
+      "16",
+      "--repairs",
+      "4",
+      "--payload",
+      "1200",
+      "--warmup-ms",
+      "1500",
+      "--measure-ms",
+      "3000",
+      "--samples",
+      "5",
+      "--json",
+      "<json>",
+      "--commit",
+      "caf2e57783fd5190df4cfbf77f47d210a340f9be"
+    ],
+    "goBuildTemplate": [
+      "<user-home>\\scoop\\shims\\go.exe",
+      "build",
+      "-o",
+      "<stage>/go-m0hot.exe",
+      "./cmd/m0hot"
+    ],
+    "goBuildActual": [
+      "<user-home>\\scoop\\shims\\go.exe",
+      "build",
+      "-o",
+      "<user-home>\\AppData\\Local\\Temp\\tsubasa-m0-bench-e1a2207450204da6a4af1c5bc3431516\\go-m0hot.exe",
+      "./cmd/m0hot"
+    ],
+    "reproduce": "pwsh -NoProfile -File scripts/bench/run-m0-bench.ps1 -OutDir '<repo>\\docs\\dev\\evidence\\aws-lc-refresh-2026-12-25\\hotloop' -Runs 3 -Cpu 3 -CpuNote 'fixed logical CPU 3 for comparability with historical M0 runs' -Sources 16 -Repairs 4 -Payload 1200 -WarmupMs 1500 -MeasureMs 3000 -Samples 5 -GoSourceDir '<upstream-checkout>' -Commit 'caf2e57783fd5190df4cfbf77f47d210a340f9be' -Force"
+  },
+  "rounds": [
+    {
+      "round": 1,
+      "order": [
+        "csharp",
+        "go"
+      ],
+      "csharp": {
+        "rawJson": "raw/round-01-csharp.json",
+        "stdoutLog": "raw/round-01-csharp.stdout.log",
+        "stderrLog": "raw/round-01-csharp.stderr.log",
+        "exitCode": 0,
+        "command": [
+          "<user-home>\\.dotnet\\dotnet.exe",
+          "<repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\TsubasaSharp.Benchmarks.dll",
+          "--mode",
+          "hotloop",
+          "--sources",
+          "16",
+          "--repairs",
+          "4",
+          "--payload",
+          "1200",
+          "--warmup-ms",
+          "1500",
+          "--measure-ms",
+          "3000",
+          "--samples",
+          "5",
+          "--json",
+          "<repo>\\docs\\dev\\evidence\\aws-lc-refresh-2026-12-25\\hotloop\\raw\\round-01-csharp.json",
+          "--commit",
+          "caf2e57783fd5190df4cfbf77f47d210a340f9be",
+          "--runtime-kind",
+          "coreclr"
+        ],
+        "affinityMask": "0x8",
+        "medianLogicalGBps": 3.0284683908711685,
+        "minLogicalGBps": 2.7915758531113193,
+        "maxLogicalGBps": 3.095094116531782,
+        "medianSealedGBps": 3.068847969416117,
+        "medianNsPerIteration": 6339.83833474218,
+        "digest": "4c5946ad20ec737b",
+        "sampleCount": 5,
+        "samples": [
+          {
+            "index": 0,
+            "seconds": 3.0000569,
+            "iterations": 436192,
+            "logicalGBps": 2.7915758531113193,
+            "sealedGBps": 2.828796864486137,
+            "nsPerIteration": 6877.8356778666275
+          },
+          {
+            "index": 1,
+            "seconds": 3.0000115,
+            "iterations": 473200,
+            "logicalGBps": 3.0284683908711685,
+            "sealedGBps": 3.068847969416117,
+            "nsPerIteration": 6339.83833474218
+          },
+          {
+            "index": 2,
+            "seconds": 3.0000937,
+            "iterations": 466560,
+            "logicalGBps": 2.9858907406791997,
+            "sealedGBps": 3.0257026172215893,
+            "nsPerIteration": 6430.241983882031
+          },
+          {
+            "index": 3,
+            "seconds": 3.0000664,
+            "iterations": 474000,
+            "logicalGBps": 3.0335328578060805,
+            "sealedGBps": 3.073979962576828,
+            "nsPerIteration": 6329.254008438818
+          },
+          {
+            "index": 4,
+            "seconds": 3.0000468,
+            "iterations": 483616,
+            "logicalGBps": 3.095094116531782,
+            "sealedGBps": 3.1363620380855393,
+            "nsPerIteration": 6203.365480050288
+          }
+        ],
+        "reportedProcessAffinity": "0x8",
+        "runtimeKind": "coreclr",
+        "runtimeVersion": "11.0.1",
+        "framework": ".NET 11.0.1",
+        "tieredCompilation": true,
+        "gcMode": "workstation",
+        "aead": "AWS-LC EVP AEAD 5.19.0 (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+        "aeadStatus": "AWS-LC 5.19.0 loaded from <repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\libtsubasa_awslc.dll (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+        "fecPath": "gfni512",
+        "cpuFeatures": {
+          "aes": true,
+          "pclmulqdq": true,
+          "avx2": true,
+          "avx512f": true,
+          "avx512bw": true,
+          "avx512vl": true,
+          "gfni": true,
+          "gfni512": true
+        }
+      },
+      "go": {
+        "rawJson": "raw/round-01-go.json",
+        "stdoutLog": "raw/round-01-go.stdout.log",
+        "stderrLog": "raw/round-01-go.stderr.log",
+        "exitCode": 0,
+        "command": [
+          "<user-home>\\AppData\\Local\\Temp\\tsubasa-m0-bench-e1a2207450204da6a4af1c5bc3431516\\go-m0hot.exe",
+          "--mode",
+          "hotloop",
+          "--sources",
+          "16",
+          "--repairs",
+          "4",
+          "--payload",
+          "1200",
+          "--warmup-ms",
+          "1500",
+          "--measure-ms",
+          "3000",
+          "--samples",
+          "5",
+          "--json",
+          "<repo>\\docs\\dev\\evidence\\aws-lc-refresh-2026-12-25\\hotloop\\raw\\round-01-go.json",
+          "--commit",
+          "caf2e57783fd5190df4cfbf77f47d210a340f9be"
+        ],
+        "affinityMask": "0x8",
+        "medianLogicalGBps": 4.715576259347831,
+        "minLogicalGBps": 4.302510398623336,
+        "maxLogicalGBps": 4.820994499699093,
+        "medianSealedGBps": 4.778450609472468,
+        "medianNsPerIteration": 4071.612660687918,
+        "digest": "4c5946ad20ec737b",
+        "sampleCount": 5,
+        "samples": [
+          {
+            "index": 0,
+            "seconds": 3.000878,
+            "iterations": 672464,
+            "logicalGBps": 4.302510398623336,
+            "sealedGBps": 4.359877203938313,
+            "nsPerIteration": 4462.511004306551
+          },
+          {
+            "index": 1,
+            "seconds": 3.0007889,
+            "iterations": 742624,
+            "logicalGBps": 4.751544102285902,
+            "sealedGBps": 4.8148980236497145,
+            "nsPerIteration": 4040.791706166243
+          },
+          {
+            "index": 2,
+            "seconds": 3.0000945,
+            "iterations": 736832,
+            "logicalGBps": 4.715576259347831,
+            "sealedGBps": 4.778450609472468,
+            "nsPerIteration": 4071.612660687918
+          },
+          {
+            "index": 3,
+            "seconds": 3.0007631,
+            "iterations": 753472,
+            "logicalGBps": 4.820994499699093,
+            "sealedGBps": 4.885274426361748,
+            "nsPerIteration": 3982.5807727427164
+          },
+          {
+            "index": 4,
+            "seconds": 3.0001229,
+            "iterations": 675680,
+            "logicalGBps": 4.32417485297019,
+            "sealedGBps": 4.381830517676459,
+            "nsPerIteration": 4440.15347501776
+          }
+        ],
+        "gomaxprocs": 1,
+        "vaesWidth": 512,
+        "fecKernel": "gfni512",
+        "goVersion": "go1.27.3",
+        "os": "windows",
+        "arch": "amd64"
+      }
+    },
+    {
+      "round": 2,
+      "order": [
+        "go",
+        "csharp"
+      ],
+      "csharp": {
+        "rawJson": "raw/round-02-csharp.json",
+        "stdoutLog": "raw/round-02-csharp.stdout.log",
+        "stderrLog": "raw/round-02-csharp.stderr.log",
+        "exitCode": 0,
+        "command": [
+          "<user-home>\\.dotnet\\dotnet.exe",
+          "<repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\TsubasaSharp.Benchmarks.dll",
+          "--mode",
+          "hotloop",
+          "--sources",
+          "16",
+          "--repairs",
+          "4",
+          "--payload",
+          "1200",
+          "--warmup-ms",
+          "1500",
+          "--measure-ms",
+          "3000",
+          "--samples",
+          "5",
+          "--json",
+          "<repo>\\docs\\dev\\evidence\\aws-lc-refresh-2026-12-25\\hotloop\\raw\\round-02-csharp.json",
+          "--commit",
+          "caf2e57783fd5190df4cfbf77f47d210a340f9be",
+          "--runtime-kind",
+          "coreclr"
+        ],
+        "affinityMask": "0x8",
+        "medianLogicalGBps": 3.02619340750695,
+        "minLogicalGBps": 2.767174769235241,
+        "maxLogicalGBps": 3.072117551861527,
+        "medianSealedGBps": 3.0665426529403756,
+        "medianNsPerIteration": 6344.604397184719,
+        "digest": "4c5946ad20ec737b",
+        "sampleCount": 5,
+        "samples": [
+          {
+            "index": 0,
+            "seconds": 3.0000898,
+            "iterations": 432384,
+            "logicalGBps": 2.767174769235241,
+            "sealedGBps": 2.804070432825044,
+            "nsPerIteration": 6938.484772794553
+          },
+          {
+            "index": 1,
+            "seconds": 3.0000673,
+            "iterations": 477312,
+            "logicalGBps": 3.0547282722624254,
+            "sealedGBps": 3.095457982559258,
+            "nsPerIteration": 6285.33810170287
+          },
+          {
+            "index": 2,
+            "seconds": 3.0000852,
+            "iterations": 480032,
+            "logicalGBps": 3.072117551861527,
+            "sealedGBps": 3.1130791192196807,
+            "nsPerIteration": 6249.760849276715
+          },
+          {
+            "index": 3,
+            "seconds": 3.0000979,
+            "iterations": 465296,
+            "logicalGBps": 2.9777972245505717,
+            "sealedGBps": 3.0175011875445796,
+            "nsPerIteration": 6447.719086345036
+          },
+          {
+            "index": 4,
+            "seconds": 3.0000335,
+            "iterations": 472848,
+            "logicalGBps": 3.02619340750695,
+            "sealedGBps": 3.0665426529403756,
+            "nsPerIteration": 6344.604397184719
+          }
+        ],
+        "reportedProcessAffinity": "0x8",
+        "runtimeKind": "coreclr",
+        "runtimeVersion": "11.0.1",
+        "framework": ".NET 11.0.1",
+        "tieredCompilation": true,
+        "gcMode": "workstation",
+        "aead": "AWS-LC EVP AEAD 5.19.0 (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+        "aeadStatus": "AWS-LC 5.19.0 loaded from <repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\libtsubasa_awslc.dll (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+        "fecPath": "gfni512",
+        "cpuFeatures": {
+          "aes": true,
+          "pclmulqdq": true,
+          "avx2": true,
+          "avx512f": true,
+          "avx512bw": true,
+          "avx512vl": true,
+          "gfni": true,
+          "gfni512": true
+        }
+      },
+      "go": {
+        "rawJson": "raw/round-02-go.json",
+        "stdoutLog": "raw/round-02-go.stdout.log",
+        "stderrLog": "raw/round-02-go.stderr.log",
+        "exitCode": 0,
+        "command": [
+          "<user-home>\\AppData\\Local\\Temp\\tsubasa-m0-bench-e1a2207450204da6a4af1c5bc3431516\\go-m0hot.exe",
+          "--mode",
+          "hotloop",
+          "--sources",
+          "16",
+          "--repairs",
+          "4",
+          "--payload",
+          "1200",
+          "--warmup-ms",
+          "1500",
+          "--measure-ms",
+          "3000",
+          "--samples",
+          "5",
+          "--json",
+          "<repo>\\docs\\dev\\evidence\\aws-lc-refresh-2026-12-25\\hotloop\\raw\\round-02-go.json",
+          "--commit",
+          "caf2e57783fd5190df4cfbf77f47d210a340f9be"
+        ],
+        "affinityMask": "0x8",
+        "medianLogicalGBps": 4.7516767115546195,
+        "minLogicalGBps": 4.588330512231243,
+        "maxLogicalGBps": 4.853543855513634,
+        "medianSealedGBps": 4.815032401042014,
+        "medianNsPerIteration": 4040.6789361977203,
+        "digest": "4c5946ad20ec737b",
+        "sampleCount": 5,
+        "samples": [
+          {
+            "index": 0,
+            "seconds": 3.0002532,
+            "iterations": 720800,
+            "logicalGBps": 4.612730685530141,
+            "sealedGBps": 4.674233761337209,
+            "nsPerIteration": 4162.393451720311
+          },
+          {
+            "index": 1,
+            "seconds": 3.0005349,
+            "iterations": 745664,
+            "logicalGBps": 4.7713988595833365,
+            "sealedGBps": 4.835017511044448,
+            "nsPerIteration": 4023.9771532486484
+          },
+          {
+            "index": 2,
+            "seconds": 3.0001336,
+            "iterations": 758400,
+            "logicalGBps": 4.853543855513634,
+            "sealedGBps": 4.9182577735871496,
+            "nsPerIteration": 3955.8723628691982
+          },
+          {
+            "index": 3,
+            "seconds": 3.0003819,
+            "iterations": 742544,
+            "logicalGBps": 4.7516767115546195,
+            "sealedGBps": 4.815032401042014,
+            "nsPerIteration": 4040.6789361977203
+          },
+          {
+            "index": 4,
+            "seconds": 3.0005413,
+            "iterations": 717056,
+            "logicalGBps": 4.588330512231243,
+            "sealedGBps": 4.649508252394326,
+            "nsPerIteration": 4184.528544493038
+          }
+        ],
+        "gomaxprocs": 1,
+        "vaesWidth": 512,
+        "fecKernel": "gfni512",
+        "goVersion": "go1.27.3",
+        "os": "windows",
+        "arch": "amd64"
+      }
+    },
+    {
+      "round": 3,
+      "order": [
+        "csharp",
+        "go"
+      ],
+      "csharp": {
+        "rawJson": "raw/round-03-csharp.json",
+        "stdoutLog": "raw/round-03-csharp.stdout.log",
+        "stderrLog": "raw/round-03-csharp.stderr.log",
+        "exitCode": 0,
+        "command": [
+          "<user-home>\\.dotnet\\dotnet.exe",
+          "<repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\TsubasaSharp.Benchmarks.dll",
+          "--mode",
+          "hotloop",
+          "--sources",
+          "16",
+          "--repairs",
+          "4",
+          "--payload",
+          "1200",
+          "--warmup-ms",
+          "1500",
+          "--measure-ms",
+          "3000",
+          "--samples",
+          "5",
+          "--json",
+          "<repo>\\docs\\dev\\evidence\\aws-lc-refresh-2026-12-25\\hotloop\\raw\\round-03-csharp.json",
+          "--commit",
+          "caf2e57783fd5190df4cfbf77f47d210a340f9be",
+          "--runtime-kind",
+          "coreclr"
+        ],
+        "affinityMask": "0x8",
+        "medianLogicalGBps": 3.101695837257648,
+        "minLogicalGBps": 2.76926036874731,
+        "maxLogicalGBps": 3.2035000682982107,
+        "medianSealedGBps": 3.1430517817544166,
+        "medianNsPerIteration": 6190.162094351457,
+        "digest": "4c5946ad20ec737b",
+        "sampleCount": 5,
+        "samples": [
+          {
+            "index": 0,
+            "seconds": 3.000049,
+            "iterations": 432704,
+            "logicalGBps": 2.76926036874731,
+            "sealedGBps": 2.806183840330608,
+            "nsPerIteration": 6933.259225706256
+          },
+          {
+            "index": 1,
+            "seconds": 3.0000992,
+            "iterations": 484656,
+            "logicalGBps": 3.101695837257648,
+            "sealedGBps": 3.1430517817544166,
+            "nsPerIteration": 6190.162094351457
+          },
+          {
+            "index": 2,
+            "seconds": 3.0000464,
+            "iterations": 485904,
+            "logicalGBps": 3.1097375027266243,
+            "sealedGBps": 3.151200669429646,
+            "nsPerIteration": 6174.154565510883
+          },
+          {
+            "index": 3,
+            "seconds": 3.0000693,
+            "iterations": 481904,
+            "logicalGBps": 3.0841143569583545,
+            "sealedGBps": 3.125235881717799,
+            "nsPerIteration": 6225.450089644411
+          },
+          {
+            "index": 4,
+            "seconds": 3.0000786,
+            "iterations": 500560,
+            "logicalGBps": 3.2035000682982107,
+            "sealedGBps": 3.2462134025421867,
+            "nsPerIteration": 5993.444542112834
+          }
+        ],
+        "reportedProcessAffinity": "0x8",
+        "runtimeKind": "coreclr",
+        "runtimeVersion": "11.0.1",
+        "framework": ".NET 11.0.1",
+        "tieredCompilation": true,
+        "gcMode": "workstation",
+        "aead": "AWS-LC EVP AEAD 5.19.0 (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+        "aeadStatus": "AWS-LC 5.19.0 loaded from <repo>\\src\\TsubasaSharp.Benchmarks\\bin\\Release\\net11.0\\libtsubasa_awslc.dll (AES-NI/PCLMULQDQ/AVX2/AVX-512F)",
+        "fecPath": "gfni512",
+        "cpuFeatures": {
+          "aes": true,
+          "pclmulqdq": true,
+          "avx2": true,
+          "avx512f": true,
+          "avx512bw": true,
+          "avx512vl": true,
+          "gfni": true,
+          "gfni512": true
+        }
+      },
+      "go": {
+        "rawJson": "raw/round-03-go.json",
+        "stdoutLog": "raw/round-03-go.stdout.log",
+        "stderrLog": "raw/round-03-go.stderr.log",
+        "exitCode": 0,
+        "command": [
+          "<user-home>\\AppData\\Local\\Temp\\tsubasa-m0-bench-e1a2207450204da6a4af1c5bc3431516\\go-m0hot.exe",
+          "--mode",
+          "hotloop",
+          "--sources",
+          "16",
+          "--repairs",
+          "4",
+          "--payload",
+          "1200",
+          "--warmup-ms",
+          "1500",
+          "--measure-ms",
+          "3000",
+          "--samples",
+          "5",
+          "--json",
+          "<repo>\\docs\\dev\\evidence\\aws-lc-refresh-2026-12-25\\hotloop\\raw\\round-03-go.json",
+          "--commit",
+          "caf2e57783fd5190df4cfbf77f47d210a340f9be"
+        ],
+        "affinityMask": "0x8",
+        "medianLogicalGBps": 4.863783179454632,
+        "minLogicalGBps": 4.63008945550553,
+        "maxLogicalGBps": 5.531015881090991,
+        "medianSealedGBps": 4.92863362184736,
+        "medianNsPerIteration": 3947.544389129794,
+        "digest": "4c5946ad20ec737b",
+        "sampleCount": 5,
+        "samples": [
+          {
+            "index": 0,
+            "seconds": 3.0003411,
+            "iterations": 785024,
+            "logicalGBps": 5.023582418678996,
+            "sealedGBps": 5.090563517594716,
+            "nsPerIteration": 3821.9737230963638
+          },
+          {
+            "index": 1,
+            "seconds": 3.0005296,
+            "iterations": 760016,
+            "logicalGBps": 4.863243875347872,
+            "sealedGBps": 4.928087127019176,
+            "nsPerIteration": 3947.982147744258
+          },
+          {
+            "index": 2,
+            "seconds": 3.0003984,
+            "iterations": 864336,
+            "logicalGBps": 5.531015881090991,
+            "sealedGBps": 5.604762759505538,
+            "nsPerIteration": 3471.333370355973
+          },
+          {
+            "index": 3,
+            "seconds": 3.0002178,
+            "iterations": 723504,
+            "logicalGBps": 4.63008945550553,
+            "sealedGBps": 4.6918239815789375,
+            "nsPerIteration": 4146.788131095336
+          },
+          {
+            "index": 4,
+            "seconds": 3.0005127,
+            "iterations": 760096,
+            "logicalGBps": 4.863783179454632,
+            "sealedGBps": 4.92863362184736,
+            "nsPerIteration": 3947.544389129794
+          }
+        ],
+        "gomaxprocs": 1,
+        "vaesWidth": 512,
+        "fecKernel": "gfni512",
+        "goVersion": "go1.27.3",
+        "os": "windows",
+        "arch": "amd64"
+      }
+    }
+  ],
+  "summary": {
+    "csharp": {
+      "medianLogicalGBps": 3.0284683908711685,
+      "minRoundMedianLogicalGBps": 3.02619340750695,
+      "maxRoundMedianLogicalGBps": 3.101695837257648,
+      "medianSealedGBps": 3.068847969416117,
+      "medianNsPerIteration": 6339.83833474218,
+      "perRoundMedianLogicalGBps": [
+        3.0284683908711685,
+        3.02619340750695,
+        3.101695837257648
+      ],
+      "perRoundMedianSealedGBps": [
+        3.068847969416117,
+        3.0665426529403756,
+        3.1430517817544166
+      ],
+      "perRoundMedianNsPerIteration": [
+        6339.83833474218,
+        6344.604397184719,
+        6190.162094351457
+      ]
+    },
+    "go": {
+      "medianLogicalGBps": 4.7516767115546195,
+      "minRoundMedianLogicalGBps": 4.715576259347831,
+      "maxRoundMedianLogicalGBps": 4.863783179454632,
+      "medianSealedGBps": 4.815032401042014,
+      "medianNsPerIteration": 4040.6789361977203,
+      "perRoundMedianLogicalGBps": [
+        4.715576259347831,
+        4.7516767115546195,
+        4.863783179454632
+      ],
+      "perRoundMedianSealedGBps": [
+        4.778450609472468,
+        4.815032401042014,
+        4.92863362184736
+      ],
+      "perRoundMedianNsPerIteration": [
+        4071.612660687918,
+        4040.6789361977203,
+        3947.544389129794
+      ]
+    },
+    "ratio": {
+      "logicalGBps": 0.6373473143715487,
+      "percentOfGoLogicalGBps": 63.73473143715487,
+      "sealedGBps": 0.6373473143715486,
+      "percentOfGoSealedGBps": 63.734731437154856,
+      "nsPerIteration": 1.5690032380320644
+    },
+    "digestsMatch": true,
+    "digest": "4c5946ad20ec737b"
+  }
+}

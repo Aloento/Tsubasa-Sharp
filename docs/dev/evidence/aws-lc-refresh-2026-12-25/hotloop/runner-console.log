@@ -1,0 +1,15 @@
+[m0-bench] dotnet SDK 11.0.101；仓库 <repo>；commit caf2e57783fd5190df4cfbf77f47d210a340f9be (dirty)
+[m0-bench] 正在 Release 构建 src/TsubasaSharp.Benchmarks ...
+[m0-bench] C# Release 构建完成
+[m0-bench] -GoSourceDir: 复制上游副本到临时目录，写入 m0hot 模板并构建 Go oracle ...
+[m0-bench] Go oracle 构建完成
+[m0-bench] Go oracle: <user-home>\AppData\Local\Temp\tsubasa-m0-bench-e1a2207450204da6a4af1c5bc3431516\go-m0hot.exe（4652544 字节，SHA-256 34e5a762526ed11bf59d273c378eb8cb4f99d416e4d76df6e4efea7012b9aee4）
+[m0-bench] 第 1/3 轮，顺序: C# -> Go（绑定 CPU #3，掩码 0x8）
+[m0-bench] 第 1 轮完成: C# 3.028 GB/s, Go 4.716 GB/s
+[m0-bench] 第 2/3 轮，顺序: Go -> C#（绑定 CPU #3，掩码 0x8）
+[m0-bench] 第 2 轮完成: C# 3.026 GB/s, Go 4.752 GB/s
+[m0-bench] 第 3/3 轮，顺序: C# -> Go（绑定 CPU #3，掩码 0x8）
+[m0-bench] 第 3 轮完成: C# 3.102 GB/s, Go 4.864 GB/s
+[m0-bench] 完成: 3 轮；C# 中位 3.028 GB/s，Go 中位 4.752 GB/s，C#/Go=0.6373×
+[m0-bench] 输出: <repo>\docs\dev\evidence\aws-lc-refresh-2026-12-25\hotloop\summary.json
+[m0-bench]       <repo>\docs\dev\evidence\aws-lc-refresh-2026-12-25\hotloop\summary.md

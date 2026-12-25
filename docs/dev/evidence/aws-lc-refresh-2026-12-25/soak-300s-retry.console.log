@@ -1,0 +1,2 @@
+[soak-300s-retry] mode=soak exit=0 duration=300.2s
+  elapsedSeconds=300.000094 iterations=45818464 wsStart=27250688 wsEnd=32641024 wsMax=32641024 gc=0/0/0 snapshots=61

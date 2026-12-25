@@ -1,0 +1,73 @@
+{
+  "kind": "go-upstream-oracle",
+  "mode": "hotloop",
+  "implementation": "upstream internal/vaes + internal/fec",
+  "commit": "caf2e57783fd5190df4cfbf77f47d210a340f9be",
+  "goVersion": "go1.27.3",
+  "os": "windows",
+  "arch": "amd64",
+  "gomaxprocs": 1,
+  "vaesWidth": 512,
+  "fecKernel": "gfni512",
+  "workload": {
+    "sources": 16,
+    "repairs": 4,
+    "payloadBytes": 1200,
+    "sealedBytes": 1216,
+    "aadBytes": 16,
+    "nonceBytes": 12,
+    "symbolBytes": 1218,
+    "warmupMs": 1500,
+    "measureMs": 3000,
+    "warmupIterations": 378272,
+    "encryptEverySource": true
+  },
+  "samples": [
+    {
+      "index": 0,
+      "seconds": 3.000878,
+      "iterations": 672464,
+      "logicalGBps": 4.302510398623336,
+      "sealedGBps": 4.359877203938313,
+      "nsPerIteration": 4462.511004306551
+    },
+    {
+      "index": 1,
+      "seconds": 3.0007889,
+      "iterations": 742624,
+      "logicalGBps": 4.751544102285902,
+      "sealedGBps": 4.8148980236497145,
+      "nsPerIteration": 4040.791706166243
+    },
+    {
+      "index": 2,
+      "seconds": 3.0000945,
+      "iterations": 736832,
+      "logicalGBps": 4.715576259347831,
+      "sealedGBps": 4.778450609472468,
+      "nsPerIteration": 4071.612660687918
+    },
+    {
+      "index": 3,
+      "seconds": 3.0007631,
+      "iterations": 753472,
+      "logicalGBps": 4.820994499699093,
+      "sealedGBps": 4.885274426361748,
+      "nsPerIteration": 3982.5807727427164
+    },
+    {
+      "index": 4,
+      "seconds": 3.0001229,
+      "iterations": 675680,
+      "logicalGBps": 4.32417485297019,
+      "sealedGBps": 4.381830517676459,
+      "nsPerIteration": 4440.15347501776
+    }
+  ],
+  "digest": "4c5946ad20ec737b",
+  "medianLogicalGBps": 4.715576259347831,
+  "minLogicalGBps": 4.302510398623336,
+  "maxLogicalGBps": 4.820994499699093,
+  "medianSealedGBps": 4.778450609472468,
+  "medianNsPerIteration": 4071.612660687918
+}

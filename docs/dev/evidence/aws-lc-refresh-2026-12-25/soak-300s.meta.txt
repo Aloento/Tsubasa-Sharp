@@ -1,0 +1,5 @@
+start=2026-12-25T04:38:33.1509876+01:00 head=a1e69edea5bd6b18bf9fd234cc6746101b596c99 cpu=3 backendEnv= command=<user-home>/.dotnet/dotnet.exe <repo>\src\TsubasaSharp.Benchmarks\bin\Release\net11.0\TsubasaSharp.Benchmarks.dll --mode soak --sources 16 --repairs 4 --payload 1200 --warmup-ms 1500 --measure-ms 3000 --samples 5 --allocation-iterations 2000 --soak-seconds 300 --soak-interval-seconds 5 --json <repo>\docs\dev\evidence\aws-lc-refresh-2026-12-25\soak-300s.json --commit a1e69edea5bd6b18bf9fd234cc6746101b596c99 --runtime-kind coreclr
+affinitySet=0x8
+aborted=true
+abortReason=run_code program deadline (120000 ms) expired while ops_bash was still waiting; the child dotnet process was terminated when the 120 s deadline hit; stderr last line is t=115.0s; no JSON written
+abortedObservedAt=2026-12-25T04:40:53+01:00

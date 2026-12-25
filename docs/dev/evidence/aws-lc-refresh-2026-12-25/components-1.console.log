@@ -1,0 +1,4 @@
+[components-1] mode=components exit=0 duration=49.7s
+  component=aead-only medianLogicalGBps=3.75691152259095 minNs=4937.92811150321 maxNs=5192.6507546386
+  component=fec-only medianLogicalGBps=11.1424378290746 minNs=1689.87832905232 maxNs=1879.9881561137
+  component=combined medianLogicalGBps=2.9128261250429 minNs=6560.11628822336 maxNs=6682.99488541184

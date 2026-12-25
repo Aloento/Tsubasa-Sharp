@@ -1,0 +1,2 @@
+[alloc-1] mode=alloc exit=0 duration=0.3s
+  allocatedBytesPerTrial=0,0,0,0,0 zero=True aead=AWS-LC EVP AEAD 5.19.0 (AES-NI/PCLMULQDQ/AVX2/AVX-512F)
