@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | **采纳**（Windows x64 有库时默认；其他环境回退 BCL） |
+| 状态 | **历史（已被取代，不再对应当前代码）**：Intel IPsec MB 原生路径已由 AWS-LC v5.19.0 取代并从仓库移除（见 [原生 AEAD 矩阵 ADR](../adr/native-aead-matrix.md)）；下文文件与性能数字仅作历史记录，不代表当前实现或门槛通过。 |
 | 日期 | 2026-12-24 |
 | 范围 | `src/TsubasaSharp.Crypto/AesGcmIpsacMb.cs`、`AesGcmBatchItem.cs`、`Aes256GcmKey.cs`、`src/TsubasaSharp.Benchmarks/Program.cs` |
 | 关联 | [PLAN](../../PLAN.md) §5.8 O1/O2、§5.7；[crypto ADR](../adr/crypto-libraries.md)；[基准方法](../benchmarks/methodology.md) |
