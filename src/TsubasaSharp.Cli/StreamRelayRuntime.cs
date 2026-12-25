@@ -11,8 +11,8 @@ using TsubasaSharp.Streams;
 namespace TsubasaSharp.Cli;
 
 /// <summary>
-/// M3 first slice: local SOCKS5 over a baseline v2 UDP session using the provisional
-/// TSMS/1 stream multiplexer carried in STREAM (0x0F) frames. This is not upstream
+/// M3 first slice: local mixed SOCKS5 + HTTP proxy over a baseline v2 UDP session using the
+/// provisional TSMS/1 stream multiplexer carried in STREAM (0x0F) frames. This is not upstream
 /// streams wire compatibility. Datagrams are encrypted/authenticated by Session; the
 /// STREAM payload is not, so the tunnel session is mandatory.
 /// </summary>
@@ -28,7 +28,7 @@ internal static class StreamRelayRuntime
         using var wire = UdpSupport.Connect(server);
         Session? session = null;
         StreamMux? mux = null;
-        Socks5Server? listener = null;
+        MixedProxyServer? listener = null;
         Task? receive = null;
         var counters = new Socks5Counters();
         Socks5ControlOutput? controlOutput = null;
@@ -46,7 +46,7 @@ internal static class StreamRelayRuntime
                 new StreamMuxOptions { Role = StreamMuxRole.Client, MaxPacketBytes = MaxStreamPacket });
             StreamMux activeMux = mux;
             receive = Task.Run(() => ReceiveLoopAsync(wire, activeSession, activeMux, "socks5", link.Token, obfs), CancellationToken.None);
-            listener = new Socks5Server(
+            listener = new MixedProxyServer(
                 listen,
                 (target, token) => ConnectMuxAsync(activeMux, target, token),
                 message => CliLog.Info("socks5", message),
@@ -59,8 +59,9 @@ internal static class StreamRelayRuntime
                 controlOutput.WriteStats(counters.Snapshot());
                 statsLoop = RunStatsLoopAsync(counters, controlOutput, link.Token);
             }
-            CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} caps=0x{session.NegotiatedCapabilities:x} stream=TSMS/1");
-            // Socks5Server.StartAsync returns once its accept loop is started; the
+            CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} proxy=socks5+http caps=0x{session.NegotiatedCapabilities:x} stream=TSMS/1");
+            // MixedProxyServer.StartAsync returns once its accept loop is started; the
+            // mixed listener serves SOCKS5 and HTTP proxy clients on the same port, while the
             // tunnel receive loop is the long-lived task that governs this command.
             await receive.ConfigureAwait(false);
             return 0;

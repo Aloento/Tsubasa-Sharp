@@ -205,6 +205,7 @@ public sealed class CliSocks5ControlTests
             "--profile", "--control", "Precedence", "every 500 ms", "bytesUp", "bytesDown",
             "activeConnections", "totalConnections", "timestampMs", "stopped", "127.0.0.1:1080",
             "ignored", "do not apply in socks5 stream mode", "payload bytes", "OS-assigned port",
+            "mixed", "SOCKS5 + HTTP", "absolute-form", "origin-form", "HTTP proxy",
         })
         {
             Assert.Contains(expected, text);
@@ -214,6 +215,7 @@ public sealed class CliSocks5ControlTests
         CommandLine.WriteGeneral(general);
         Assert.Contains("--profile", general.ToString());
         Assert.Contains("--control", general.ToString());
+        Assert.Contains("HTTP proxy", general.ToString());
     }
 
     [Fact]

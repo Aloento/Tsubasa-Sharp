@@ -9,10 +9,11 @@ namespace TsubasaSharp.Cli;
 /// Writes the newline-delimited JSON control stream for <c>socks5 --control</c>.
 /// This is the only type that touches stdout for that command; human-readable logs stay on stderr.
 /// The version 1 event contract is:
-///   ready:  v=1, event=ready, command=socks5, listen=actual bound endpoint, server=relay endpoint
+///   ready:  v=1, event=ready, command=socks5, listen=actual bound endpoint (mixed SOCKS5 + HTTP proxy), server=relay endpoint
 ///   stats:  v=1, event=stats, timestampMs, activeConnections, totalConnections, bytesUp, bytesDown
 ///   stopped: v=1, event=stopped (sent once after the best-effort final stats when shutdown follows ready)
-/// Every object is written as one line and flushed immediately.
+/// Every object is written as one line and flushed immediately. The wire format is unchanged by the
+/// mixed SOCKS5/HTTP listener: connection and byte counters cover both protocols.
 /// </summary>
 internal sealed class Socks5ControlOutput : IAsyncDisposable
 {
