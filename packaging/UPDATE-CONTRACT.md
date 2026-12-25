@@ -6,8 +6,10 @@ ships verification tooling. The repository's `src/TsubasaSharp.Update` library
 provides a C# feed model/verifier, checker, downloader, staging store and HTTPS
 fetcher for this format. The shipping CLI exposes `update check` and
 `update download`, which verify signed metadata and stage verified downloads.
-There is no built-in feed URL, no desktop or Android update UI, and no automatic
-installer handoff. This document fixes the byte-level format for feed producers
+Desktop **Settings → Updates** can also check the latest official signed feed
+and stage a verified desktop archive when the user asks. The CLI has no
+built-in feed URL; mobile builds have no update UI, and no client has an
+automatic installer handoff. This document fixes the byte-level format for feed producers
 and client integration.
 
 ## 1. Trust model
@@ -148,9 +150,11 @@ installer scripts are not part of the update feed.
 
 ## 4. Feed endpoint and file contract
 
-No update host is configured in this repository. The contract assumes a
-publisher serving this layout over HTTPS from a stable origin; the URL below is
-an illustrative example only:
+The feed format does not require one fixed host. The CLI has no built-in feed
+URL; desktop Settings defaults to this repository's latest GitHub Release
+`update-feed.json` and accepts the environment overrides described below.
+Other publishers may serve the layout over HTTPS from a stable origin; the URL
+below is only a format illustration:
 
 ```text
 https://updates.example.com/tsubasa-sharp/<channel>/latest.json   # signed feed
@@ -167,12 +171,12 @@ https://updates.example.com/tsubasa-sharp/<channel>/<file>        # each asset i
 
 ## 5. Client flow and boundaries (CLI check/download; no automatic install)
 
-1. Choose channel from local configuration (`--channel`, else `TSUBASA_UPDATE_CHANNEL`, default `stable`); reject a channel mismatch between the requested and signed feed.
+1. Choose channel from local configuration: the CLI uses `--channel`, else `TSUBASA_UPDATE_CHANNEL`, default `stable`; desktop Settings defaults to `stable` and reads `TSUBASA_UPDATE_CHANNEL`. Reject a channel mismatch between the requested and signed feed.
 2. Fetch `latest.json` with strict size limit; parse JSON with duplicate-key rejection; verify envelope/signature against the pinned trust set before using any field.
 3. Validate schema. Accept a release only when its SemVer `version` is greater than the installed version and satisfies `minVersion` gating; reject same/older versions and build metadata. Downgrades require a separate explicit action and are not covered by this feed contract.
-4. Select assets for the local platform. CLI and desktop are separate `kind`s; Android has one APK asset with manual installation and no in-app update path.
-5. `update download` downloads into a private staging directory and enforces the exact byte count and SHA-256 while streaming. It persists non-secret state and never executes, unpacks, or installs the file. `update check` stops before downloading.
-6. Not implemented: automatic installation or handoff. Windows, macOS, Linux, Android, and iOS updates are installed manually from a release; there is no update UI, startup check, background polling, or rollback in the client. A verified staged file is not an installed update.
+4. Select assets for the local platform. CLI and desktop are separate `kind`s; desktop Settings and CLI can verify and stage either when explicitly asked. Android has one APK asset with manual installation and no in-app update path.
+5. CLI `update download` and desktop **Download update** download into a private staging directory and enforce the exact byte count and SHA-256 while streaming. They persist non-secret state and never execute, unpack, or install the file. A check stops before downloading.
+6. Not implemented: automatic installation or handoff. Windows, macOS, Linux, Android, and iOS updates are installed manually from a release. Desktop Settings provides only the user-triggered check and verified staging flow; mobile has no update UI, and no client has a startup check, background polling, or rollback. A verified staged file is not an installed update.
 
 Rollout remains a separate mechanism for the Linux CLI/server:
 `rollout-manifest-linux-x64.json` in this bundle is the existing
@@ -190,25 +194,25 @@ Producer and tooling in this scope:
 - `.github/workflows/release.yml` — publishes the signed feed, public key, Rollout manifest and release bundle as GitHub Release assets. It does not deploy to an update host.
 - Rollout C# code (`ReleaseManifestVerifier`, `ReleaseTrustStore`, `ReleaseManifestJson`) — verifies `rollout-manifest-linux-x64.json`; its parser accepts only the Rollout schema and must not be asked to parse `update-feed.json`.
 
-Client library and CLI in the repository (`src/TsubasaSharp.Update`, net11.0; referenced by the CLI `update` command, not by Avalonia or Android):
+Client library and CLI in the repository (`src/TsubasaSharp.Update`, net11.0; referenced by the CLI `update` command and the desktop-only Avalonia adapter, not by mobile builds):
 
 - `UpdateFeedVerifier.Verify(json, UpdateTrustStore, feedUri, ...)` verifies the signature and schema through `UpdateFeedJson` / `UpdateFeedValidation`.
 - `UpdateTrustStore` / `UpdateVerificationKey.Parse(keyId, publicKeyPem)` hold explicitly trusted keys. `UpdateTrustStore.Default` pins only key id `tsubasa-demo-2026` (demo public key; no private key is checked in).
 - `UpdateChecker`, `UpdateDownloader`, `UpdateStagingStore`, `UpdateHttpFetcher` and `UpdatePlatforms` cover checking, HTTPS download, staging and platform/asset selection. `IUpdateInstaller` is only an interface: there is no concrete installer or handoff.
-- `UpdateWorkflow` and the CLI `update check|download` commands connect discovery, signature verification, download, hash verification, and staging. The CLI selects its trust store from `--public-key`/`--key-id` or the paired environment variables, falling back to the embedded demo key only when none are supplied.
+- `UpdateWorkflow` and the CLI `update check|download` commands connect discovery, signature verification, download, hash verification, and staging. The CLI selects its trust store from `--public-key`/`--key-id` or the paired environment variables, falling back to the embedded demo key only when none are supplied. On desktop, `AvaloniaUpdateService` implements `IUpdateService` over `UpdateWorkflow` for Settings: it defaults to the latest official GitHub Release `update-feed.json` (stable channel, desktop-kind asset), reads `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` as overrides, accepts only `UpdateTrustStore.Default`, and exposes no custom trust-key input. Construction performs no network I/O.
 - Limits enforced by `UpdateLimits`: feed 256 KiB, 128 assets, 16 KiB notes, 256-character relative path, 512 MiB per downloaded asset. The Python schema allows a larger integer range by itself; the C# client is stricter.
 - `scripts/release/dotnet_interop.py` exercises this integration locally against the actual C# projects and passes (both signed documents verify, canonical payload SHA-256 values match, tampered copies are rejected).
 
 Not present in the current client or front ends:
 
-- No update check on startup, background polling, update UI, channel setting, installer handoff, rollback, or telemetry exists. Only an explicit CLI invocation runs `TsubasaSharp.Update`. A passing verifier is not an auto-updater.
+- No update check on startup, background polling, user-selectable channel in the GUI, installer handoff, rollback, or update telemetry exists. Only an explicit CLI invocation or user click in desktop Settings runs `TsubasaSharp.Update`. A passing verifier is not an auto-updater.
 - **Trust-anchor mismatch:** standard CI may sign the feed with key id `ephemeral-demo` or a configured `RELEASE_SIGNING_KEY_ID`, while `UpdateTrustStore.Default` trusts only `tsubasa-demo-2026`. Such a feed fails default verification. An operator can explicitly pin a trusted public key and key id on the CLI after obtaining them out of band (for example from the release bundle's `release-signing-public.pem` and trusted release notes); the feed never supplies its own trust key. No production release public key is trusted automatically, and there is no trust-on-first-use shortcut.
 - No production release public key is checked in; no real HTTPS endpoint is hosted or configured; no publisher/deployment job exists; no Android in-app updater or key-rotation runbook exists.
 - The CI feed signs `commit`; the library's assets list carries relative names and per-asset hashes, but no end-to-end app download/install test exists.
 
 Current front-end boundaries:
 
-- The desktop and mobile front ends have no update UI, startup or background check, or caller-owned pinned trust store/feed URI. Only an explicit CLI invocation runs the update library; the CLI flags are not a background trust mechanism.
+- Desktop Settings has a user-triggered Updates card for checking the official feed and staging a verified desktop archive, with an environment override and the built-in demo trust store only. Mobile builds have no update UI. There is no startup or background check and no GUI field for a caller-owned trust key or feed URI; the CLI public-key flags are not a background trust mechanism.
 - No concrete installer handoff, rollback, or automatic staging cleanup exists. A verified staged file is not an installed update; installation is manual.
 - The repository contains no production HTTPS update endpoint, hosting-credential publisher job, or Android in-app updater/key-rotation runbook. Publication is an operator/external responsibility.
 

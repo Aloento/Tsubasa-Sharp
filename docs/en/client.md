@@ -22,7 +22,11 @@ The desktop **profile editor does not expose a carrier selector**. Profiles crea
 
 ### Settings
 
-**Settings** holds the capture controls described in [Capture modes](#capture-modes) and the application theme and language. Pressing Save validates and persists the selected capture mode, managed-netstack toggle, IPv6 toggle, rules path, and DNS server list; these apply at the next Start or restart. Changes cannot be made while a capture is live—stop the session first. The Settings page does not expose every TUN CLI knob: it has no controls for encrypted-DNS protocol/URL/bootstrap/server-name, `--rule-manifest`, journal path, adapter creation, Wintun DLL path, Linux DNS backend, relay address override, MTU, interface name, run timeout, or system DNS override. Invalid TUN input can surface as the tail of the CLI's standard error rather than a field-level check.
+**Settings** holds the capture controls described in [Capture modes](#capture-modes), the application theme and language, and—on desktop—an **Updates** card described below. Pressing Save validates and persists the selected capture mode, managed-netstack toggle, IPv6 toggle, rules path, and DNS server list; these apply at the next Start or restart. Changes cannot be made while a capture is live—stop the session first. The Settings page does not expose every TUN CLI knob: it has no controls for encrypted-DNS protocol/URL/bootstrap/server-name, `--rule-manifest`, journal path, adapter creation, Wintun DLL path, Linux DNS backend, relay address override, MTU, interface name, run timeout, or system DNS override. Invalid TUN input can surface as the tail of the CLI's standard error rather than a field-level check.
+
+### Updates
+
+The desktop **Settings** page includes a compact **Updates** card. **Check for updates** runs only when clicked. It fetches the signed `update-feed.json` from this repository's latest GitHub Release (stable channel) and verifies it with the repository's built-in trust store (`UpdateTrustStore.Default`, a demo key, not a general production trust policy). `TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` override the default feed and channel for desktop checks. The app does not contact the feed at startup. If a newer desktop asset is listed, **Download update** rechecks the feed, streams the archive into a private staging directory while showing progress, and verifies its size and SHA-256; you can cancel it. The UI does not display the staging path. Staging never extracts, launches, or installs the archive. To upgrade, quit the app and install a newer desktop release manually, then confirm the running version with `tsubasa-sharp version`. The CLI has no default feed and its custom public-key options are CLI-only. Mobile builds have no update UI.
 
 ## Capture modes
 
@@ -139,4 +143,4 @@ Desktop profiles, the active-profile pointer, capture preferences, theme, langua
 - The desktop GUI lacks a carrier picker, rule-manifest control, encrypted-DNS controls, and the other advanced TUN flags listed above.
 - Android and iOS engines are IPv4 fail-closed; Android has not been validated on physical hardware and the iOS extension requires paid-team re-signing and has not been device-validated.
 - macOS has no TUN host. `serve` accepts only relay baseline tuning; client profiles' FEC/HARQ/reorder fields are ignored with a warning on stream proxies.
-- Updates are manual installs. `update check`/`update download` verify and stage only; no GUI or mobile update flow exists.
+- Updates are manual installs. Desktop Settings and CLI `update check`/`update download` verify a signed feed and stage a download only; neither installs or executes it, and mobile apps have no update UI.

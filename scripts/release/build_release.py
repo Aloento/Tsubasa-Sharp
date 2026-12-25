@@ -309,7 +309,7 @@ def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_s
         "",
         "Signed (verify with the public key above):",
         f"  {ROLLOUT_FILE} — Rollout release manifest for the linux-x64 CLI tarball",
-        f"  {FEED_FILE} — signed auto-update feed (tsubasa.update-feed v1; CLI verify/stage only, no automatic install)",
+        f"  {FEED_FILE} — signed auto-update feed (tsubasa.update-feed v1; CLI and desktop Settings verify/stage only, no automatic install)",
         "",
         "Not signed by the release key:",
         f"  {BUNDLE_FILE} — unsigned summary (version, commit, artifacts, hashes); integrity only via SHA256SUMS",
@@ -433,7 +433,8 @@ def _readme_text(*, version: str, commit: str, channel: str, published_at: str, 
         "",
         "Read SIGNING.txt before trusting this release. The update feed follows the",
         "packaging/UPDATE-CONTRACT.md contract. The CLI can verify and stage a download with an",
-        "explicitly pinned --public-key/--key-id; no automatic installer or update UI is shipped.",
+        "explicitly pinned --public-key/--key-id. Desktop Settings can check the official feed and stage a verified\n"
+        "desktop archive with the built-in demo trust store; no automatic installer is shipped.",
         "",
     ]
     return "\n".join(lines)

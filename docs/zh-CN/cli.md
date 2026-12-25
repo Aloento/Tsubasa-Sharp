@@ -226,8 +226,9 @@ tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind cli
     [--public-key FILE --key-id ID] [--updates-dir DIR] [--json]
 ```
 
-- `check` 获取并校验签名更新源，选择本设备的产物并比较版本；`download` 在校验后下载并暂存所选产物。两者都**不会安装、解包或执行**任何下载内容。
-- 更新源 URL 来自 `--feed` 或环境变量 `TSUBASA_UPDATE_FEED`；没有内置 URL，启动时不会自动获取。feed 与产物 URL 必须是 HTTPS，重定向次数受限且不允许 HTTPS 跳到 HTTP。在信任版本、发布说明或产物字段之前先校验 ECDSA P-256 签名与 v1 schema。
+- CLI 的 `check` 获取并校验签名更新源，选择本设备的产物并比较版本；`download` 在校验后下载并暂存所选产物。两者都**不会安装、解包或执行**任何下载内容，也没有启动时检查。
+- 桌面应用在**设置 → 更新**提供独立的用户触发流程（移动端不显示）：默认检查最新官方已签名更新源（`stable` 通道、`desktop` 产物），只使用内置演示信任库 `UpdateTrustStore.Default`；没有自定义信任公钥输入，其它密钥签名的更新源会被拒绝。环境变量 `TSUBASA_UPDATE_FEED`、`TSUBASA_UPDATE_CHANNEL` 同样覆盖桌面设置的默认更新源与通道；下面的公钥对只用于 CLI。点击**下载更新**会重新检查，显示进度并可取消，只把大小与 SHA-256 校验通过的归档暂存到私有目录，不显示暂存路径、不解包、不启动、不安装，也没有自动安装衔接。
+- CLI 的更新源 URL 来自 `--feed` 或环境变量 `TSUBASA_UPDATE_FEED`；CLI 没有内置 URL，启动时也不会自动获取。feed 与产物 URL 必须是 HTTPS，重定向次数受限且不允许 HTTPS 跳到 HTTP。在信任版本、发布说明或产物字段之前先校验 ECDSA P-256 签名与 v1 schema。
 - `--channel` 缺省取 `TSUBASA_UPDATE_CHANNEL`，否则 `stable`；签名 feed 的通道必须匹配。`--asset-kind` 默认 `cli`，可选 `desktop`、`installer`、`apk`；桌面产物的平台与运行时由当前进程检测。
 - 信任设置：不带选项时使用内置演示公钥（`tsubasa-demo-2026`）。对于由其它密钥签名的 feed，必须同时提供 `--public-key FILE` 与 `--key-id ID`，或同时设置 `TSUBASA_UPDATE_PUBLIC_KEY`（文件路径）与 `TSUBASA_UPDATE_KEY_ID`。公钥文件必须恰好包含一个 ECDSA P-256 SubjectPublicKeyInfo PUBLIC KEY PEM 块；私钥、多个块、尾部多余数据与超大文件会被拒绝。密钥 ID 只来自本地配置，不取自 feed。只给其中一个值是用法错误。信任信息不会打印。
 - `download` 只有在大小与 SHA-256 都与签名 feed 匹配后，才原子替换暂存槽中的旧文件或不完整文件；它只写入暂存根内，并保存非机密的 `state.json`。默认暂存根为用户本地应用数据 `TsubasaSharp/updates`，可用 `--updates-dir DIR` 指定。
