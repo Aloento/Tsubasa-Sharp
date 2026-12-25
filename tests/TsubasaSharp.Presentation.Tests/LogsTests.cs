@@ -1,3 +1,4 @@
+using System.Globalization;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 using Xunit;
@@ -218,5 +219,47 @@ public sealed class LogsTests
         session.ReplaceLogs(Sample());
         Assert.Empty(vm.FilteredLogs);
         Assert.True(vm.ShowEmpty);
+    }
+
+    [Fact]
+    public void CopyText_ExportsOnlyVisibleRowsWithInvariantTimestampAndLevel()
+    {
+        (LogsViewModel vm, FakeSession session, _) = Create();
+        session.ReplaceLogs(Sample());
+        vm.SelectedLevelOption = vm.LevelOptions.Single(o => o.Level == ClientSessionLogLevel.Warning);
+        vm.SearchText = "retry";
+
+        LogRowViewModel row = Assert.Single(vm.FilteredLogs);
+        string expected = row.Entry.Timestamp.ToString("O", CultureInfo.InvariantCulture)
+            + " [WARN] handshake retry #2" + Environment.NewLine;
+        Assert.Equal(expected, vm.BuildCopyText());
+
+        vm.SearchText = "no-match";
+        Assert.Empty(vm.FilteredLogs);
+        Assert.Equal(string.Empty, vm.BuildCopyText());
+    }
+
+    [Fact]
+    public void CopyFeedback_IsLocalizedByLanguageAndFailureReplacesSuccess()
+    {
+        (LogsViewModel vm, FakeSession session, LocalizationService loc) = Create();
+        session.ReplaceLogs(Sample());
+        Assert.False(vm.HasCopyFeedback);
+        Assert.Equal(string.Empty, vm.CopyFeedback);
+
+        vm.ReportCopyResult(copied: true, count: 2);
+        Assert.True(vm.HasCopyFeedback);
+        Assert.Equal(loc.Format(LocKeys.LogsCopySuccess, 2), vm.CopyFeedback);
+
+        loc.SetLanguage("en-US");
+        Assert.Equal("Copied log rows: 2.", vm.CopyFeedback);
+
+        vm.ReportCopyResult(copied: false, count: 2);
+        Assert.True(vm.HasCopyFeedback);
+        Assert.Equal(loc[LocKeys.LogsCopyFailure], vm.CopyFeedback);
+
+        vm.ClearCopyFeedback();
+        Assert.False(vm.HasCopyFeedback);
+        Assert.Equal(string.Empty, vm.CopyFeedback);
     }
 }

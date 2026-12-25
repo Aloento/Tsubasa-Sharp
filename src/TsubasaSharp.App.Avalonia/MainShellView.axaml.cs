@@ -19,6 +19,7 @@ public partial class MainShellView : UserControl
     private ShellViewModel? _shell;
     private ShellViewModel? _initializedShell;
     private CancellationTokenSource? _copyFeedbackCts;
+    private CancellationTokenSource? _logsCopyFeedbackCts;
     private CancellationTokenSource? _shareCopyFeedbackCts;
     private bool _narrowLayoutApplied;
 
@@ -257,6 +258,48 @@ public partial class MainShellView : UserControl
         {
             await Task.Delay(TimeSpan.FromSeconds(3), cts.Token);
             dashboard.ClearCopyFeedback();
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer copy result replaces this one.
+        }
+    }
+
+    private async void OnCopyLogsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell is null)
+            return;
+
+        LogsViewModel logs = _shell.Logs;
+        string text = logs.BuildCopyText();
+        int count = logs.FilteredLogs.Count;
+        bool copied = false;
+        if (count > 0)
+        {
+            try
+            {
+                IClipboard? clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+                if (clipboard is not null)
+                {
+                    await clipboard.SetTextAsync(text);
+                    copied = true;
+                }
+            }
+            catch (Exception)
+            {
+                copied = false;
+            }
+        }
+
+        logs.ReportCopyResult(copied, count);
+        _logsCopyFeedbackCts?.Cancel();
+        _logsCopyFeedbackCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _logsCopyFeedbackCts = cts;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3), cts.Token);
+            logs.ClearCopyFeedback();
         }
         catch (OperationCanceledException)
         {
