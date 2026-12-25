@@ -261,12 +261,18 @@ public sealed class StreamReliabilityTests
         ManualMux.DeliverAll(serverOutbox, client);
         Assert.True(clientStream.Statistics.Retransmits >= 1);
 
-        await TestAsync.UntilAsync(() => clientOutbox.Count > 0, "third chunk after release", 3000);
-        var thirdPackets = clientOutbox.Drain();
-        var third = Assert.Single(thirdPackets);
-        Assert.Equal(Wire.TypeData, Wire.Type(third));
-        Assert.Equal(2UL, Wire.Seq(third));
-        server.ReceivePacket(third);
+        // The timer may enqueue another probe or retransmit the third chunk while this test is
+        // being scheduled; every queued packet is legitimate wire traffic. Wait for the third chunk
+        // and deliver all observed packets instead of assuming the outbox holds exactly one packet.
+        var thirdPackets = new List<byte[]>();
+        await TestAsync.UntilAsync(() =>
+        {
+            thirdPackets.AddRange(clientOutbox.Drain());
+            return thirdPackets.Any(p => Wire.Type(p) == Wire.TypeData && Wire.Seq(p) == 2UL);
+        }, "third chunk after release", 3000);
+        Assert.All(thirdPackets, p => Assert.Equal(Wire.TypeData, Wire.Type(p)));
+        Assert.Contains(thirdPackets, p => Wire.Seq(p) == 2UL);
+        foreach (byte[] packet in thirdPackets) server.ReceivePacket(packet);
         int thirdRead = await serverStream.ReadAsync(buffer.AsMemory()).AsTask().WithDeadline("server read of third chunk");
         Assert.Equal(chunk, thirdRead);
         received.Write(buffer, 0, thirdRead);
