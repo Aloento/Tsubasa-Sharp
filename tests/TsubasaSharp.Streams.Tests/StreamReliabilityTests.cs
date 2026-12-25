@@ -270,7 +270,13 @@ public sealed class StreamReliabilityTests
             thirdPackets.AddRange(clientOutbox.Drain());
             return thirdPackets.Any(p => Wire.Type(p) == Wire.TypeData && Wire.Seq(p) == 2UL);
         }, "third chunk after release", 3000);
-        Assert.All(thirdPackets, p => Assert.Equal(Wire.TypeData, Wire.Type(p)));
+        Assert.All(thirdPackets, p =>
+        {
+            Assert.Equal(Wire.TypeData, Wire.Type(p));
+            // Only the old window probe (seq 0) and the newly released third chunk (seq 2) are legitimate
+            // while waiting for this release. Retransmitting an already-ACKed chunk or another sequence is not.
+            Assert.True(Wire.Seq(p) is 0UL or 2UL, $"unexpected data sequence {Wire.Seq(p)} after window release");
+        });
         Assert.Contains(thirdPackets, p => Wire.Seq(p) == 2UL);
         foreach (byte[] packet in thirdPackets) server.ReceivePacket(packet);
         int thirdRead = await serverStream.ReadAsync(buffer.AsMemory()).AsTask().WithDeadline("server read of third chunk");
