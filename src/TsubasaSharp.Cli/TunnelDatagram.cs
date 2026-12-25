@@ -271,6 +271,7 @@ internal sealed class TunnelDatagramReceiver
     private readonly List<SizeProbeFrame> _probeReplies = new();
     private readonly Func<TimeSpan> _clock;
     private int _receivedFec;
+    private int _peerRequestedFec;
 
     public TunnelDatagramReceiver(bool harq = false, NackPolicy? policy = null, ReadOnlyMemory<byte> nackFields = default, ReorderConfig? reorder = null, Func<TimeSpan>? clock = null)
     {
@@ -291,6 +292,8 @@ internal sealed class TunnelDatagramReceiver
     public bool HarqEnabled => _fec.HarqEnabled;
     /// <summary>True after any authenticated outer-FEC frame arrived on this session.</summary>
     public bool ReceivedFec => Volatile.Read(ref _receivedFec) != 0;
+    /// <summary>True after the peer explicitly reported loss on its incoming direction and asked this sender for FEC.</summary>
+    public bool PeerRequestedFec => Volatile.Read(ref _peerRequestedFec) != 0;
     public bool ReorderEnabled => _reorder != null;
     public int ReorderPending
     {
@@ -361,6 +364,15 @@ internal sealed class TunnelDatagramReceiver
         {
             if (parsed.Split != null && SizeProbeCodec.TryParseProbe(parsed.Split.FrameBytes, out SizeProbeFrame? probe) && probe.HasValue)
                 _probeReplies.Add(probe.Value);
+            return Array.Empty<byte[]>();
+        }
+
+        if (frame.Type == (byte)TunnelFrameType.AdaptiveFecSignal)
+        {
+            // Directional activation request from a Tsubasa-Sharp adaptive peer:
+            // it measured incoming loss from this sender and asks THIS sender to
+            // protect its egress. Do not feed this private control to the decoder.
+            Volatile.Write(ref _peerRequestedFec, 1);
             return Array.Empty<byte[]>();
         }
 

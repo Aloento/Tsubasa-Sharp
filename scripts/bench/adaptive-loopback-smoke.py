@@ -67,7 +67,8 @@ def run_case(name,lossy,drop_mods=(0,1,2)):
             except socket.timeout: pass
             sl=slog.read_text(errors='replace'); cl=clog.read_text(errors='replace')
             trig=sl.count('adaptive fec enabled')+cl.count('adaptive fec enabled')
-            if lossy and trig>=2: break
+            requests=sl.count('adaptive fec requested')+cl.count('adaptive fec requested')
+            if lossy and trig>=2 and requests>=1: break
             if not lossy and echoed>=3 and 'keeping basic' in cl and 'keeping basic' in sl:
                 time.sleep(2.0); break
         app.close()

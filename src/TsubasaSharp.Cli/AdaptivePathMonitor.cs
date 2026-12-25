@@ -4,18 +4,16 @@ using TsubasaSharp.Protocol;
 namespace TsubasaSharp.Cli;
 
 /// <summary>
-/// Default loss-adaptive controller for a plain v2 UDP tunnel. Probes are sized
-/// like ordinary full application frames because loss on these paths depends on
-/// packet size. While at least half of a round's encrypted probes return, the
-/// sender stays in the zero-allocation basic format. Two consecutive conclusive
-/// rounds with at most 50% replies are required before this sender enables outer
-/// FEC with HARQ for the rest of the session. Both peers run the same controller
-/// when adaptive mode is on, so each egress direction independently protects the
-/// loss it observes. Probe requests and replies are ordinary authenticated tunnel
-/// control frames (PROBEREQ/PROBE), compatible with upstream peers that answer
-/// calibration probes. When the peer already protects its direction, this side
-/// also switches its sender so replies receive the same protection. Probe replies
-/// are paced one at a time to avoid a microburst overflowing a bottleneck queue.
+/// Directional loss-adaptive controller for a plain v2 UDP tunnel. A side sends
+/// full-size PROBEREQ frames and receives PROBE replies. Each reply reports how
+/// many requests the responder actually received, so missing replies measure loss
+/// on the reply direction rather than a mixture of both directions. The receiver
+/// that observes severe loss sends an authenticated private adaptive signal to the
+/// sender of that direction; only that sender enables outer FEC with HARQ. This is
+/// a one-way latch: local detection stops, signals retry until peer FEC is seen,
+/// and there is no timing-based switching back. Two consecutive conclusive rounds
+/// with at most TriggerDeliveryPercent replies are required; zero replies and
+/// legacy peers (no arrival feedback) are inconclusive. Probe replies are paced.
 /// </summary>
 internal sealed class AdaptivePathMonitor
 {
@@ -29,14 +27,18 @@ internal sealed class AdaptivePathMonitor
     public const int MaxResponseProbes = 64;
     public const int ResponseBurstSize = 1;
     public const int DefaultResponseSpacingMs = 40;
+    private const int SignalRetryMs = 250;
     private static readonly TimeSpan DefaultProbeInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan DefaultResponseTimeout = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan DefaultResponseSpacing = TimeSpan.FromMilliseconds(DefaultResponseSpacingMs);
     private static readonly TimeSpan SevereRetryDelay = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan SignalRetry = TimeSpan.FromMilliseconds(SignalRetryMs);
 
     private sealed class PendingResponse
     {
-        public required byte[] Probe { get; init; }
+        public required uint Generation { get; init; }
+        public required ushort SizeWire { get; init; }
+        public required int PadTo { get; init; }
         public int Remaining { get; set; }
         public TimeSpan NextAt { get; set; }
     }
@@ -48,13 +50,17 @@ internal sealed class AdaptivePathMonitor
     private readonly TimeSpan _responseTimeout;
     private readonly TimeSpan _responseSpacing;
     private readonly List<PendingResponse> _pendingResponses = new();
+    private readonly Dictionary<uint, ushort> _peerRequestCounts = new();
     private uint _generation;
     private bool _haveRound;
-    private int _expected;
     private int _replies;
+    private ushort _peerRequestsReceived;
     private TimeSpan _deadline;
     private TimeSpan _nextRoundAt;
-    private bool _enabled;
+    private bool _probeStopped;
+    private bool _senderEnabled;
+    private bool _signalPending;
+    private TimeSpan _nextSignalAt;
     private bool _loggedClean;
     private int _severeStreak;
 
@@ -83,14 +89,26 @@ internal sealed class AdaptivePathMonitor
     public int Triggers { get; private set; }
     public int ProbeReplies { get; private set; }
     public long ResponseFramesSent { get; private set; }
-    public bool FecTriggered => _enabled;
+    /// <summary>True after local loss detection requested peer FEC or after this side enabled sender FEC for a peer request.</summary>
+    public bool FecTriggered => _probeStopped;
     public uint CurrentGeneration => _generation;
+    public bool SignalPending => _signalPending;
 
     /// <summary>Drains probe traffic and advances one deterministic state-machine step.</summary>
     public void Tick(TimeSpan now)
     {
         IReadOnlyList<SizeProbeRequest> requests = _receiver.TakeProbeRequests();
-        if (requests.Count > 0) Respond(requests, now);
+        if (requests.Count > 0)
+        {
+            foreach (SizeProbeRequest request in requests)
+            {
+                if (_peerRequestCounts.TryGetValue(request.Generation, out ushort n))
+                    _peerRequestCounts[request.Generation] = n == ushort.MaxValue ? n : (ushort)(n + 1);
+                else
+                    _peerRequestCounts[request.Generation] = 1;
+            }
+            Respond(requests, now);
+        }
         PumpResponses(now);
 
         IReadOnlyList<SizeProbeFrame> replies = _receiver.TakeProbeReplies();
@@ -102,42 +120,61 @@ internal sealed class AdaptivePathMonitor
                 if (reply.Generation != _generation) continue;
                 _replies++;
                 ProbeReplies++;
+                if (reply.ReceivedRequests > _peerRequestsReceived) _peerRequestsReceived = reply.ReceivedRequests;
             }
         }
 
-        if (_enabled) return;
-        if (_receiver.ReceivedFec)
+        // A peer that measured incoming loss from us asks us to protect our egress.
+        // Enable only this sender; do not infer reverse loss from receiving FEC.
+        if (!_senderEnabled && _receiver.PeerRequestedFec)
         {
-            _enabled = _sender.EnableAdaptiveFec();
-            if (_enabled)
+            _senderEnabled = _sender.EnableAdaptiveFec();
+            _probeStopped = true;
+            _haveRound = false;
+            if (_senderEnabled)
             {
                 Triggers++;
                 CliLog.Info(_role, $"adaptive fec enabled gen={DefaultGeneration},repairs={DefaultRepairs} harq=on peer=on");
             }
-            return;
         }
+
+        // The signal is tiny and can be lost. Repeat it until authenticated FEC
+        // frames arrive from the peer, proving that its sender is now protected.
+        if (_signalPending)
+        {
+            if (_receiver.ReceivedFec)
+            {
+                _signalPending = false;
+                CliLog.Info(_role, "adaptive fec signal confirmed peer=on");
+            }
+            else if (now >= _nextSignalAt)
+            {
+                SendAdaptiveSignal(now);
+            }
+        }
+
+        if (_probeStopped) return;
         if (_haveRound && now >= _deadline)
         {
             _haveRound = false;
             CompletedRounds++;
-            if (_replies == 0)
+            if (_replies == 0 || _peerRequestsReceived == 0)
             {
-                // A lost PROBEREQ also yields zero replies. Treat it as inconclusive
-                // instead of declaring a lossy path from one dropped control packet.
+                // Lost requests and legacy replies (no arrival count) cannot be
+                // attributed to the peer-to-us direction. Treat as inconclusive.
                 _severeStreak = 0;
                 _nextRoundAt = now + SevereRetryDelay;
                 return;
             }
-            // Only protect on sustained severe loss. Moderate 20–40% loss still
-            // moves useful data in basic mode; FEC/HARQ there raised wire load.
-            bool severe = _replies * 100 <= _expected * TriggerDeliveryPercent;
+            int expected = checked(_peerRequestsReceived * ProbeCount);
+            bool severe = _replies * 100 <= expected * TriggerDeliveryPercent;
             if (!severe)
             {
                 _severeStreak = 0;
                 if (!_loggedClean)
                 {
                     _loggedClean = true;
-                    CliLog.Info(_role, $"adaptive probe clean probes={_replies}/{_expected} keeping basic");
+                    CliLog.Info(_role, $"adaptive probe clean replies={_replies}/{expected} peerReceived={_peerRequestsReceived} keeping basic");
                 }
                 _nextRoundAt = now + _probeInterval;
             }
@@ -146,17 +183,18 @@ internal sealed class AdaptivePathMonitor
                 _severeStreak++;
                 if (_severeStreak < TriggerConsecutiveRounds)
                 {
-                    CliLog.Info(_role, $"adaptive probe severe probes={_replies}/{_expected} confirming ({_severeStreak}/{TriggerConsecutiveRounds})");
+                    CliLog.Info(_role, $"adaptive probe severe replies={_replies}/{expected} peerReceived={_peerRequestsReceived} confirming ({_severeStreak}/{TriggerConsecutiveRounds})");
                     _nextRoundAt = now + SevereRetryDelay;
                 }
                 else
                 {
-                    _enabled = _sender.EnableAdaptiveFec();
-                    if (_enabled)
-                    {
-                        Triggers++;
-                        CliLog.Info(_role, $"adaptive fec enabled gen={DefaultGeneration},repairs={DefaultRepairs} harq=on probes={_replies}/{_expected} consecutive={_severeStreak}");
-                    }
+                    // Do NOT enable our sender here. We measured loss on replies
+                    // arriving from the peer, so ask the peer to protect its egress.
+                    _probeStopped = true;
+                    _signalPending = true;
+                    SendAdaptiveSignal(now);
+                    Triggers++;
+                    CliLog.Info(_role, $"adaptive fec requested peer=on replies={_replies}/{expected} peerReceived={_peerRequestsReceived} consecutive={_severeStreak}");
                     return;
                 }
             }
@@ -164,13 +202,19 @@ internal sealed class AdaptivePathMonitor
         if (!_haveRound && now >= _nextRoundAt && !_sender.FecEnabled)
         {
             _generation++;
-            _expected = ProbeCount;
             _replies = 0;
+            _peerRequestsReceived = 0;
             _deadline = now + _responseTimeout;
             _haveRound = true;
             byte[] request = SizeProbeCodec.BuildProbeRequest(_generation, new[] { new SizeProbeSpec(ProbeWireSize, ProbeCount) });
             _sender.SendPlaintextFrames(new[] { request });
         }
+    }
+
+    private void SendAdaptiveSignal(TimeSpan now)
+    {
+        _nextSignalAt = now + SignalRetry;
+        _sender.SendPlaintextFrames(new[] { new[] { (byte)TunnelFrameType.AdaptiveFecSignal } });
     }
 
     private void Respond(IReadOnlyList<SizeProbeRequest> requests, TimeSpan now)
@@ -184,8 +228,14 @@ internal sealed class AdaptivePathMonitor
                 if (count <= 0) continue;
                 int targetWire = Math.Clamp((int)spec.Size, ProtocolConstants.DataOverhead + SizeProbeCodec.ProbeHeaderSize, TunnelDatagramSender.MaxWireDatagram);
                 int padTo = targetWire - ProtocolConstants.DataOverhead;
-                byte[] probe = SizeProbeCodec.BuildProbe(request.Generation, (ushort)targetWire, padTo);
-                _pendingResponses.Add(new PendingResponse { Probe = probe, Remaining = count, NextAt = now });
+                _pendingResponses.Add(new PendingResponse
+                {
+                    Generation = request.Generation,
+                    SizeWire = (ushort)targetWire,
+                    PadTo = padTo,
+                    Remaining = count,
+                    NextAt = now,
+                });
                 budget -= count;
                 if (budget == 0) break;
             }
@@ -202,7 +252,12 @@ internal sealed class AdaptivePathMonitor
             PendingResponse pending = _pendingResponses[i];
             if (now < pending.NextAt) continue;
             int burst = _responseSpacing == TimeSpan.Zero ? pending.Remaining : Math.Min(ResponseBurstSize, pending.Remaining);
-            for (int n = 0; n < burst; n++) frames.Add(pending.Probe);
+            if (burst > 0)
+            {
+                ushort received = _peerRequestCounts.TryGetValue(pending.Generation, out ushort count) ? count : (ushort)0;
+                byte[] probe = SizeProbeCodec.BuildProbe(pending.Generation, pending.SizeWire, pending.PadTo, received);
+                for (int n = 0; n < burst; n++) frames.Add(probe);
+            }
             pending.Remaining -= burst;
             if (pending.Remaining == 0)
             {

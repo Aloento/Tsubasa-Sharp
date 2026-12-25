@@ -8,6 +8,8 @@ public enum TunnelFrameType : byte
     Keepalive = 0x03,
     ProbeRequest = 0x04,
     Probe = 0x05,
+    /// <summary>Tsubasa-Sharp private adaptive control (0x3E was unassigned); requests the peer to enable FEC on its own egress. Never sent by upstream peers.</summary>
+    AdaptiveFecSignal = 0x3E,
     FecData = 0x07,
     FecRepair = 0x08,
     Nack = 0x0D,

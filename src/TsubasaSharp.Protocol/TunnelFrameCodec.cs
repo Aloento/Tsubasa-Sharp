@@ -262,6 +262,9 @@ public static class TunnelFrameCodec
             case TunnelFrameType.None:
                 frame = new TunnelFrame { Type = type, IsKnownType = true, WantsReport = wantsReport };
                 return FrameParseError.None;
+            case TunnelFrameType.AdaptiveFecSignal:
+                frame = new TunnelFrame { Type = type, IsKnownType = true, WantsReport = wantsReport };
+                return FrameParseError.None;
             case TunnelFrameType.Data:
             {
                 if (body.Length < DataHeaderSize) return FrameParseError.TooShort;

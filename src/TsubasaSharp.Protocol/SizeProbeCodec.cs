@@ -8,8 +8,12 @@ public readonly record struct SizeProbeSpec(ushort Size, byte Count);
 /// <summary>A decoded PROBEREQ frame (without any field trailer).</summary>
 public sealed record SizeProbeRequest(uint Generation, SizeProbeSpec[] Specs);
 
-/// <summary>A decoded PROBE frame (without any field trailer).</summary>
-public readonly record struct SizeProbeFrame(uint Generation, ushort Size);
+/// <summary>
+/// A decoded PROBE frame. ReceivedRequests is a Tsubasa-Sharp private extension in
+/// trailing padding bytes 7..9: how many PROBEREQ frames of this generation the
+/// responder received. Upstream/legacy replies omit it and decode as zero.
+/// </summary>
+public readonly record struct SizeProbeFrame(uint Generation, ushort Size, ushort ReceivedRequests = 0);
 
 /// <summary>
 /// SIZES declaration (upstream frame.FieldShape, tag 0x11). The value starts with a
@@ -53,14 +57,15 @@ public static class SizeProbeCodec
         return bytes;
     }
 
-    /// <summary>Builds PROBE: type=0x05 | gen u32 | size u16 | zero pad to padTo bytes.</summary>
-    public static byte[] BuildProbe(uint generation, ushort size, int padTo = 0)
+    /// <summary>Builds PROBE: type=0x05 | gen u32 | size u16 | optional received-request count at bytes 7..9 | zero pad to padTo bytes.</summary>
+    public static byte[] BuildProbe(uint generation, ushort size, int padTo = 0, ushort receivedRequests = 0)
     {
-        int length = Math.Max(ProbeHeaderSize, padTo);
+        int length = Math.Max(receivedRequests == 0 ? ProbeHeaderSize : ProbeHeaderSize + 2, padTo);
         var bytes = new byte[length];
         bytes[0] = ProbeType;
         BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(1), generation);
         BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(5), size);
+        if (receivedRequests != 0) BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(7), receivedRequests);
         return bytes;
     }
 
@@ -90,9 +95,13 @@ public static class SizeProbeCodec
         probe = null;
         if (plaintext.Length < ProbeHeaderSize) return false;
         if ((plaintext[0] & TunnelFrameCodec.TypeBits) != ProbeType) return false;
+        ushort receivedRequests = plaintext.Length >= ProbeHeaderSize + 2
+            ? BinaryPrimitives.ReadUInt16BigEndian(plaintext[7..])
+            : (ushort)0;
         probe = new SizeProbeFrame(
             BinaryPrimitives.ReadUInt32BigEndian(plaintext[1..]),
-            BinaryPrimitives.ReadUInt16BigEndian(plaintext[5..]));
+            BinaryPrimitives.ReadUInt16BigEndian(plaintext[5..]),
+            receivedRequests);
         return true;
     }
 
