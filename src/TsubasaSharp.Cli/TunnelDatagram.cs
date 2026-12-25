@@ -270,6 +270,7 @@ internal sealed class TunnelDatagramReceiver
     private readonly List<SizeProbeRequest> _probeRequests = new();
     private readonly List<SizeProbeFrame> _probeReplies = new();
     private readonly Func<TimeSpan> _clock;
+    private int _receivedFec;
 
     public TunnelDatagramReceiver(bool harq = false, NackPolicy? policy = null, ReadOnlyMemory<byte> nackFields = default, ReorderConfig? reorder = null, Func<TimeSpan>? clock = null)
     {
@@ -288,6 +289,8 @@ internal sealed class TunnelDatagramReceiver
     public long RecoveredSymbols => _fec.RecoveredSymbols;
     public int OpenGenerations => _fec.OpenGenerations;
     public bool HarqEnabled => _fec.HarqEnabled;
+    /// <summary>True after any authenticated outer-FEC frame arrived on this session.</summary>
+    public bool ReceivedFec => Volatile.Read(ref _receivedFec) != 0;
     public bool ReorderEnabled => _reorder != null;
     public int ReorderPending
     {
@@ -370,6 +373,7 @@ internal sealed class TunnelDatagramReceiver
 
         if (frame.Type == (byte)TunnelFrameType.FecData || frame.Type == (byte)TunnelFrameType.FecRepair)
         {
+            Volatile.Write(ref _receivedFec, 1);
             IReadOnlyList<byte[]> innerFrames = _fec.Accept(frame);
             if (innerFrames.Count == 0) return Array.Empty<byte[]>();
             TimeSpan now = _clock();

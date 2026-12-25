@@ -11,7 +11,10 @@ namespace TsubasaSharp.Cli;
 /// run the same controller when adaptive mode is on, so each egress direction
 /// independently protects the loss it observes. Probe requests and replies are
 /// ordinary authenticated tunnel control frames (PROBEREQ/PROBE) and are
-/// compatible with upstream peers that answer calibration probes.
+/// compatible with upstream peers that answer calibration probes. When the peer
+/// already protects its direction, this side also switches its sender so replies
+/// receive the same protection. Probe replies are paced in small bursts instead
+/// of one large burst that can itself overflow a bottleneck queue.
 /// </summary>
 internal sealed class AdaptivePathMonitor
 {
@@ -21,14 +24,25 @@ internal sealed class AdaptivePathMonitor
     public const int ProbeCount = 16;
     public const int MinimumDeliveryPercent = 80;
     public const int MaxResponseProbes = 64;
+    public const int ResponseBurstSize = 4;
     private static readonly TimeSpan DefaultProbeInterval = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan DefaultResponseTimeout = TimeSpan.FromMilliseconds(750);
+    private static readonly TimeSpan DefaultResponseTimeout = TimeSpan.FromMilliseconds(1000);
+    private static readonly TimeSpan DefaultResponseSpacing = TimeSpan.FromMilliseconds(50);
+
+    private sealed class PendingResponse
+    {
+        public required byte[] Probe { get; init; }
+        public int Remaining { get; set; }
+        public TimeSpan NextAt { get; set; }
+    }
 
     private readonly TunnelDatagramSender _sender;
     private readonly TunnelDatagramReceiver _receiver;
     private readonly string _role;
     private readonly TimeSpan _probeInterval;
     private readonly TimeSpan _responseTimeout;
+    private readonly TimeSpan _responseSpacing;
+    private readonly List<PendingResponse> _pendingResponses = new();
     private uint _generation;
     private bool _haveRound;
     private int _expected;
@@ -43,7 +57,8 @@ internal sealed class AdaptivePathMonitor
         TunnelDatagramReceiver receiver,
         string role,
         TimeSpan? probeInterval = null,
-        TimeSpan? responseTimeout = null)
+        TimeSpan? responseTimeout = null,
+        TimeSpan? responseSpacing = null)
     {
         ArgumentNullException.ThrowIfNull(sender);
         ArgumentNullException.ThrowIfNull(receiver);
@@ -52,8 +67,10 @@ internal sealed class AdaptivePathMonitor
         _role = role;
         _probeInterval = probeInterval ?? DefaultProbeInterval;
         _responseTimeout = responseTimeout ?? DefaultResponseTimeout;
+        _responseSpacing = responseSpacing ?? DefaultResponseSpacing;
         if (_probeInterval <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(probeInterval));
         if (_responseTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(responseTimeout));
+        if (_responseSpacing < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(responseSpacing));
     }
 
     public int CompletedRounds { get; private set; }
@@ -67,7 +84,8 @@ internal sealed class AdaptivePathMonitor
     public void Tick(TimeSpan now)
     {
         IReadOnlyList<SizeProbeRequest> requests = _receiver.TakeProbeRequests();
-        if (requests.Count > 0) Respond(requests);
+        if (requests.Count > 0) Respond(requests, now);
+        PumpResponses(now);
 
         IReadOnlyList<SizeProbeFrame> replies = _receiver.TakeProbeReplies();
         if (_haveRound)
@@ -82,6 +100,16 @@ internal sealed class AdaptivePathMonitor
         }
 
         if (_enabled) return;
+        if (_receiver.ReceivedFec)
+        {
+            _enabled = _sender.EnableAdaptiveFec();
+            if (_enabled)
+            {
+                Triggers++;
+                CliLog.Info(_role, $"adaptive fec enabled gen={DefaultGeneration},repairs={DefaultRepairs} harq=on peer=on");
+            }
+            return;
+        }
         if (_haveRound && now >= _deadline)
         {
             _haveRound = false;
@@ -123,9 +151,8 @@ internal sealed class AdaptivePathMonitor
         }
     }
 
-    private void Respond(IReadOnlyList<SizeProbeRequest> requests)
+    private void Respond(IReadOnlyList<SizeProbeRequest> requests, TimeSpan now)
     {
-        var frames = new List<byte[]>();
         int budget = MaxResponseProbes;
         foreach (SizeProbeRequest request in requests)
         {
@@ -136,14 +163,35 @@ internal sealed class AdaptivePathMonitor
                 int targetWire = Math.Clamp((int)spec.Size, ProtocolConstants.DataOverhead + SizeProbeCodec.ProbeHeaderSize, TunnelDatagramSender.MaxWireDatagram);
                 int padTo = targetWire - ProtocolConstants.DataOverhead;
                 byte[] probe = SizeProbeCodec.BuildProbe(request.Generation, (ushort)targetWire, padTo);
-                for (int i = 0; i < count; i++) frames.Add(probe);
+                _pendingResponses.Add(new PendingResponse { Probe = probe, Remaining = count, NextAt = now });
                 budget -= count;
                 if (budget == 0) break;
             }
             if (budget == 0) break;
         }
-        if (frames.Count == 0) return;
-        ResponseFramesSent += _sender.SendPlaintextFrames(frames);
+    }
+
+    private void PumpResponses(TimeSpan now)
+    {
+        if (_pendingResponses.Count == 0) return;
+        var frames = new List<byte[]>();
+        for (int i = _pendingResponses.Count - 1; i >= 0; i--)
+        {
+            PendingResponse pending = _pendingResponses[i];
+            if (now < pending.NextAt) continue;
+            int burst = _responseSpacing == TimeSpan.Zero ? pending.Remaining : Math.Min(ResponseBurstSize, pending.Remaining);
+            for (int n = 0; n < burst; n++) frames.Add(pending.Probe);
+            pending.Remaining -= burst;
+            if (pending.Remaining == 0)
+            {
+                _pendingResponses.RemoveAt(i);
+            }
+            else
+            {
+                pending.NextAt = now + _responseSpacing;
+            }
+        }
+        if (frames.Count > 0) ResponseFramesSent += _sender.SendPlaintextFrames(frames);
     }
 
     /// <summary>Runs the adaptive controller; it completes only when the session is cancelled.</summary>
