@@ -6,16 +6,28 @@ using static TsubasaSharp.Client.Core.Tests.ClientSessionTestKit;
 
 namespace TsubasaSharp.Client.Core.Tests;
 
+/// <summary>
+/// Opt-in gate for the real-CLI loopback session tests. Without <c>TSUBASA_CLI_E2E=1</c> the
+/// tests are reported as skipped instead of silently passing.
+/// </summary>
+public sealed class ClientCliE2EFactAttribute : FactAttribute
+{
+    public const string EnvironmentVariable = "TSUBASA_CLI_E2E";
+
+    public ClientCliE2EFactAttribute()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable(EnvironmentVariable), "1", StringComparison.Ordinal))
+        {
+            Skip = "Opt in with TSUBASA_CLI_E2E=1; these tests start the built CLI and a loopback relay.";
+        }
+    }
+}
+
 public sealed class ClientSessionControllerE2ETests
 {
-    [Fact]
+    [ClientCliE2EFact]
     public async Task StartReadyStatsStop_WorksAgainstRealCli()
     {
-        if (!string.Equals(Environment.GetEnvironmentVariable("TSUBASA_CLI_E2E"), "1", StringComparison.Ordinal))
-        {
-            return;
-        }
-
         using var temp = new TempTestDirectory();
         string fixturePassword = "e2e-synthetic-fixture-value";
         string envVariable = "TSUBASA_E2E_PASSWORD_" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
