@@ -60,6 +60,7 @@ public sealed class ProcessClientEngineHost : IClientEngineHost
     }
 }
 
+[UnsupportedOSPlatform("ios")]
 internal sealed class ProcessClientEngineProcess : IClientEngineProcess
 {
     private readonly Process _process;
