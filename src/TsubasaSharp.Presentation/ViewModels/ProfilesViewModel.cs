@@ -216,6 +216,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         CancelDeleteCommand = new RelayCommand(CancelDelete, () => _pendingDelete is not null && !_isSaving);
         ConfirmDeleteCommand = new AsyncRelayCommand(ConfirmDeleteAsync, () => _pendingDelete is not null && !_isSaving);
         RetryLoadCommand = new AsyncRelayCommand(LoadAsync, () => !_isLoading && !_isSaving);
+        Export = new ProfileExportViewModel(this, loc, passwords);
 
         _loc.LanguageChanged += OnLanguageChanged;
         if (_passwords is not null)
@@ -238,6 +239,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public RelayCommand CancelDeleteCommand { get; }
     public AsyncRelayCommand ConfirmDeleteCommand { get; }
     public AsyncRelayCommand RetryLoadCommand { get; }
+    /// <summary>Export/share panel for the selected profile; the view binds its overlay to this instance.</summary>
+    public ProfileExportViewModel Export { get; }
 
     internal TimeSpan LatencyTimeout => _latencyTimeout;
     public string CatalogDirectory => _catalog.DirectoryPath;
@@ -955,5 +958,6 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _loc.LanguageChanged -= OnLanguageChanged;
         if (_passwords is not null)
             _passwords.Changed -= OnPasswordsChanged;
+        Export.Dispose();
     }
 }

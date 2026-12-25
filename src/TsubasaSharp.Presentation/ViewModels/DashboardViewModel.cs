@@ -347,20 +347,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
             return null;
         try
         {
-            var share = new ShareProfile
-            {
-                Name = profile.Name,
-                ServerHost = profile.ServerHost,
-                ServerPort = profile.ServerPort,
-                FecGeneration = profile.FecGeneration,
-                FecRepairs = profile.FecRepairs,
-                Harq = profile.Harq,
-                Reorder = profile.Reorder,
-                ObfsPrefix = profile.ObfsPrefix,
-                PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
-                Password = password,
-            };
-            return ShareUriCodec.Encode(share);
+            return ShareUriCodec.Encode(ShareProfileMapping.FromClientProfile(profile, password));
         }
         catch (Exception)
         {

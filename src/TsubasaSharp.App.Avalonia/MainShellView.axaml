@@ -539,6 +539,8 @@
                             <Button Classes="primary" Margin="0,0,8,8" Content="{ui:Loc Nodes.SetActive}" Command="{Binding SetActiveCommand}" />
                             <Button Classes="ghost" Margin="0,0,8,8" Content="{ui:Loc Nodes.Edit}" Command="{Binding EditSelectedCommand}" />
                             <Button Classes="ghost" Margin="0,0,8,8" Content="{Binding ProbeLabel}" Command="{Binding ProbeSelectedCommand}" IsVisible="{Binding IsProbeAvailable}" />
+                            <Button Classes="ghost" Margin="0,0,8,8" Content="{ui:Loc Nodes.Export.Open}" Command="{Binding Export.OpenCommand}"
+                                    AutomationProperties.Name="{ui:Loc Nodes.Export.Open}" />
                             <Button Classes="danger" Margin="0,0,8,8" Content="{ui:Loc Nodes.Delete}" Command="{Binding DeleteSelectedCommand}" />
                         </WrapPanel>
                         <TextBlock Classes="caption" Text="{ui:Loc Nodes.LatencyHint}" IsVisible="{Binding IsProbeAvailable}" />
@@ -830,6 +832,75 @@
                 </StackPanel>
             </Border>
         </DataTemplate>
+        <DataTemplate DataType="vm:ProfileExportViewModel" x:DataType="vm:ProfileExportViewModel">
+            <Border Classes="card" Padding="22">
+                <StackPanel Spacing="12">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Spacing="3">
+                            <TextBlock Classes="eyebrow" Text="{ui:Loc Nodes.Export.PanelAccessible}" />
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Nodes.Export.Title}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Nodes.Export.Subtitle}" />
+                            <TextBlock Classes="value" TextWrapping="Wrap" Text="{Binding TargetText}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="ghost" VerticalAlignment="Top" Content="{ui:Loc Nodes.Export.Close}"
+                                Command="{Binding CloseCommand}" AutomationProperties.Name="{ui:Loc Nodes.Export.Close}" />
+                    </Grid>
+                    <Border Classes="error" IsVisible="{Binding HasError}">
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Text="{Binding ErrorText}" />
+                    </Border>
+                    <Border Classes="notice" IsVisible="{Binding HasSuccess}">
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Text="{Binding SuccessText}" />
+                    </Border>
+                    <Border Classes="card">
+                        <StackPanel Spacing="8">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Nodes.Export.SecretFreeTitle}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Nodes.Export.SecretFreeHint}" />
+                            <TextBlock Classes="label" Text="{ui:Loc Nodes.Export.FormatLabel}" />
+                            <ComboBox ItemsSource="{Binding FormatOptions}" SelectedItem="{Binding SelectedFormat, Mode=TwoWay}"
+                                      AutomationProperties.Name="{ui:Loc Nodes.Export.FormatLabel}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ProfileExportFormatOptionViewModel">
+                                        <TextBlock Text="{Binding Label}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Classes="label" Text="{ui:Loc Nodes.Export.Preview}" />
+                            <TextBox Name="ProfileExportPreviewTextBox" Text="{Binding SecretFreeOutput, Mode=OneWay}" IsReadOnly="True"
+                                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="220"
+                                     FontFamily="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace"
+                                     AutomationProperties.Name="{ui:Loc Nodes.Export.Preview}" />
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Nodes.Export.Copy}" Click="OnCopySecretFreeExportClick"
+                                        IsEnabled="{Binding CanCopySecretFree}" AutomationProperties.Name="{ui:Loc Nodes.Export.Copy}" />
+                                <Button Classes="ghost" Margin="0,0,8,4" Content="{ui:Loc Nodes.Export.Save}" Click="OnSaveSecretFreeExportClick"
+                                        IsEnabled="{Binding CanSaveSecretFree}" AutomationProperties.Name="{ui:Loc Nodes.Export.Save}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="notice">
+                        <StackPanel Spacing="8">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Nodes.Export.ShareTitle}" />
+                            <TextBlock Classes="body" Foreground="{DynamicResource WarmBrush}" TextWrapping="Wrap" Text="{Binding ShareWarningText}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ShareUriHint}" />
+                            <Button Classes="ghost" HorizontalAlignment="Left" Content="{ui:Loc Nodes.Export.Generate}" Command="{Binding GenerateShareUriCommand}"
+                                    AutomationProperties.Name="{ui:Loc Nodes.Export.Generate}" />
+                            <StackPanel Spacing="6" IsVisible="{Binding HasShareUri}">
+                                <TextBlock Classes="label" Text="{ui:Loc Nodes.Export.ShareUriLabel}" />
+                                <TextBox Text="{Binding ShareUriOutput, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap"
+                                         MinHeight="84" FontFamily="Cascadia Mono, Consolas, DejaVu Sans Mono, monospace"
+                                         AutomationProperties.Name="{ui:Loc Nodes.Export.ShareUriLabel}" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Nodes.Export.ShareCopy}" Click="OnCopyProfileShareUriClick"
+                                            IsEnabled="{Binding CanCopyShareUri}" AutomationProperties.Name="{ui:Loc Nodes.Export.ShareCopy}" />
+                                    <Button Classes="ghost" Margin="0,0,8,4" Content="{ui:Loc Nodes.Export.Save}" Click="OnSaveProfileShareUriClick"
+                                            IsEnabled="{Binding CanSaveShareUri}" AutomationProperties.Name="{ui:Loc Nodes.Export.Save}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </UserControl.DataTemplates>
 
     <Grid Name="RootGrid" ColumnDefinitions="236,*" RowDefinitions="*,Auto">
@@ -912,6 +983,13 @@
                 Background="#99000000" IsVisible="{Binding ShareImport.IsOpen}" Padding="18">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <ContentControl Content="{Binding ShareImport}" MaxWidth="720" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+            </ScrollViewer>
+        </Border>
+
+        <Border Name="ProfileExportOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2" ZIndex="21"
+                Background="#99000000" IsVisible="{Binding Nodes.Export.IsOpen}" Padding="18">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ContentControl Content="{Binding Nodes.Export}" MaxWidth="760" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
             </ScrollViewer>
         </Border>
     </Grid>
