@@ -162,6 +162,49 @@ public sealed class CliSocks5MixedProxyTests
         }
     }
 
+    [Fact]
+    public async Task RunSocks5Async_RelayNotYetListening_RetriesTransientUdpErrorsUntilReady()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        CancellationToken ct = timeout.Token;
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SampleText);
+        using var proxyCts = new CancellationTokenSource();
+        var capture = new CaptureStream();
+        Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
+            new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+            proxyCts.Token, obfs: null, control: true, controlStream: capture));
+        using var relayCts = new CancellationTokenSource();
+        Task<int>? relayTask = null;
+        try
+        {
+            // Give the first handshake at least one chance to hit the unbound UDP port. On Linux this
+            // arrives as ECONNREFUSED on the next receive (Windows: WSAECONNRESET); the engine must keep
+            // retrying instead of exiting before its local proxy can announce ready.
+            await Task.Delay(750, ct);
+            Assert.False(proxyTask.IsCompleted, "the local engine exited while the relay was not yet listening");
+            relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+                new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+
+            JsonElement ready = await WaitForEventAsync(capture, "ready", null, ct);
+            Assert.Equal("socks5", ready.GetProperty("command").GetString());
+            IPEndPoint listen = IPEndPoint.Parse(ready.GetProperty("listen").GetString()!);
+            Assert.NotEqual(0, listen.Port);
+            Assert.Equal($"127.0.0.1:{relayPort}", ready.GetProperty("server").GetString());
+            Assert.False(proxyTask.IsCompleted);
+        }
+        finally
+        {
+            proxyCts.Cancel();
+            await WaitQuietlyAsync(proxyTask);
+            if (relayTask is not null)
+            {
+                relayCts.Cancel();
+                await WaitQuietlyAsync(relayTask);
+            }
+        }
+    }
+
     private static int GetFreeUdpPort()
     {
         using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);

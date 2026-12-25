@@ -316,45 +316,56 @@ internal static class StreamRelayRuntime
             attempt++;
             var initiator = new HandshakeInitiator(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, StreamCapabilities);
             byte[] init = initiator.CreateInit();
-            try
-            {
-                wire.Send(obfs is null ? init : obfs.Wrap(init), SocketFlags.None);
-            }
-            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
-            {
-            }
             using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             attemptCts.CancelAfter(intervalMs);
+            bool transientSocketFailure = false;
             try
             {
-                while (true)
+                try
                 {
-                    int n = await wire.ReceiveAsync(receiveBuffer.AsMemory(), SocketFlags.None, attemptCts.Token).ConfigureAwait(false);
-                    ReadOnlySpan<byte> response = receiveBuffer.AsSpan(0, n);
-                    if (obfs is not null)
+                    wire.Send(obfs is null ? init : obfs.Wrap(init), SocketFlags.None);
+                }
+                catch (SocketException ex) when (IsTransientTunnelReceiveError(ex.SocketErrorCode))
+                {
+                    // A connected UDP send can surface the previous datagram's ICMP error. It only means
+                    // this relay endpoint is not bound yet (or just restarted); keep the fresh-init retry.
+                    transientSocketFailure = true;
+                }
+                if (!transientSocketFailure)
+                {
+                    while (true)
                     {
-                        if (!obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
-                        response = unwrapped;
-                    }
-                    HandshakeInitiatorResult result = initiator.Finish(response);
-                    if (result.Succeeded && result.Session != null) return result.Session;
-                    if (result.IsRefusal)
-                    {
-                        throw new InvalidOperationException(
-                            $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, local {result.LocalMinVersion}..{result.LocalMaxVersion}");
+                        int n = await wire.ReceiveAsync(receiveBuffer.AsMemory(), SocketFlags.None, attemptCts.Token).ConfigureAwait(false);
+                        ReadOnlySpan<byte> response = receiveBuffer.AsSpan(0, n);
+                        if (obfs is not null)
+                        {
+                            if (!obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
+                            response = unwrapped;
+                        }
+                        HandshakeInitiatorResult result = initiator.Finish(response);
+                        if (result.Succeeded && result.Session != null) return result.Session;
+                        if (result.IsRefusal)
+                        {
+                            throw new InvalidOperationException(
+                                $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, local {result.LocalMinVersion}..{result.LocalMaxVersion}");
+                        }
                     }
                 }
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
             }
-            catch (SocketException ex) when (!ct.IsCancellationRequested && ex.SocketErrorCode == SocketError.ConnectionReset)
+            catch (SocketException ex) when (!ct.IsCancellationRequested && IsTransientTunnelReceiveError(ex.SocketErrorCode))
             {
-                try { await Task.Delay(intervalMs, attemptCts.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                // Linux reports ECONNREFUSED on the next connected UDP receive after an ICMP
+                // port-unreachable; Windows reports WSAECONNRESET. A relay that is still starting (or
+                // temporarily down) must not escape as a fatal exception before the listener is ready.
+                transientSocketFailure = true;
             }
-            catch (SocketException) when (!ct.IsCancellationRequested && attemptCts.IsCancellationRequested)
+            if (transientSocketFailure)
             {
+                try { await Task.Delay(intervalMs, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             }
             CliLog.Info("socks5", $"handshake attempt {attempt} to {server}: no usable response within {intervalMs} ms; retrying with a fresh init");
             intervalMs = Math.Min(intervalMs * 2, 5000);
