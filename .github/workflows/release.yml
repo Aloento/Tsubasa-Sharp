@@ -1,0 +1,485 @@
+name: Release
+
+# Builds the complete release bundle when manually dispatched or when a v* tag is
+# pushed: NativeAOT CLIs, Avalonia desktop packages and a release-signed Android APK
+# for Windows/Linux/macOS, plus installers, SHA256SUMS, a signed Rollout manifest and
+# a signed planned update feed. Read-only token; this workflow never pushes, never
+# creates a GitHub Release and never publishes to an update host.
+
+"on":
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (SemVer without build metadata; default 0.0.0-dev.<run_number>)"
+        required: false
+        type: string
+      channel:
+        description: "Update feed channel"
+        required: true
+        default: stable
+        type: choice
+        options:
+          - stable
+          - beta
+          - nightly
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  DOTNET_CLI_UI_LANGUAGE: "en"
+
+jobs:
+  meta:
+    name: Resolve release inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      channel: ${{ steps.resolve.outputs.channel }}
+      commit: ${{ steps.resolve.outputs.commit }}
+      published_at: ${{ steps.resolve.outputs.published_at }}
+    steps:
+      - name: Resolve version, channel and commit
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_CHANNEL: ${{ github.event.inputs.channel }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version="${INPUT_VERSION:-}"
+          channel="${INPUT_CHANNEL:-}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -z "$version" ]; then version="0.0.0-dev.${RUN_NUMBER}"; fi
+            if [ -z "$channel" ]; then channel="stable"; fi
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            case "$REF_NAME" in
+              v*) version="${REF_NAME#v}" ;;
+              *) echo "release tags must start with v" >&2; exit 1 ;;
+            esac
+            case "$version" in
+              *-*) channel="beta" ;;
+              *) channel="stable" ;;
+            esac
+          else
+            echo "unsupported release trigger: ${EVENT_NAME} / ${REF_TYPE}" >&2; exit 1
+          fi
+          if [ "${#version}" -gt 64 ] || [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "version must be strict SemVer 2.0.0 without build metadata, at most 64 characters: $version" >&2
+            exit 1
+          fi
+          if [ "${#BASH_REMATCH[1]}" -gt 9 ] || [ "${#BASH_REMATCH[2]}" -gt 9 ] || [ "${#BASH_REMATCH[3]}" -gt 9 ]; then
+            echo "major, minor and patch must fit in 9 decimal digits for the CLI version parser" >&2
+            exit 1
+          fi
+          if [[ "$version" == *-* ]]; then
+            prerelease="${version#*-}"
+            IFS='.' read -r -a identifiers <<< "$prerelease"
+            for identifier in "${identifiers[@]}"; do
+              if [[ "$identifier" =~ ^[0-9]+$ && "$identifier" =~ ^0[0-9]+$ ]]; then
+                echo "numeric prerelease identifiers must not have leading zeros: $version" >&2
+                exit 1
+              fi
+            done
+          fi
+          case "$channel" in
+            stable|beta|nightly) ;;
+            *) echo "channel must be stable, beta or nightly: $channel" >&2; exit 1 ;;
+          esac
+          if ! printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "unexpected commit id: $COMMIT" >&2
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "channel=$channel"
+            echo "commit=$COMMIT"
+            echo "published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved release version=$version channel=$channel commit=$COMMIT"
+
+  cli:
+    name: CLI NativeAOT (${{ matrix.rid }})
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: win-x64
+            os: windows-latest
+          - rid: osx-arm64
+            os: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check runner matches RID
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${RUNNER_OS}-${RUNNER_ARCH}" in
+            Linux-X64) expected=linux-x64 ;;
+            Windows-X64) expected=win-x64 ;;
+            macOS-ARM64) expected=osx-arm64 ;;
+            *) echo "unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
+          esac
+          if [ "$expected" != "${{ matrix.rid }}" ]; then
+            echo "runner ${RUNNER_OS}-${RUNNER_ARCH} does not match RID ${{ matrix.rid }}" >&2; exit 1
+          fi
+
+      - name: Install Linux NativeAOT prerequisites
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v clang >/dev/null 2>&1 || ! dpkg -s zlib1g-dev >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+          fi
+
+      - name: Build Linux NativeAOT CLI archive
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+        run: |
+          set -euo pipefail
+          PUBLISH_AOT=1 packaging/linux/build-release.sh \
+            --rid linux-x64 --version "$VERSION" --commit "$COMMIT" \
+            --output-dir artifacts/release/cli-linux-x64
+          python3 scripts/release/smoke_archive.py \
+            --archive "artifacts/release/cli-linux-x64/tsubasa-sharp-$VERSION-linux-x64.tar.gz" \
+            --rid linux-x64 --version "$VERSION"
+
+      - name: Publish and package Windows/macOS NativeAOT CLI
+        if: runner.os != 'Linux'
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+        run: |
+          set -euo pipefail
+          PY="${{ runner.os == 'Windows' && 'python' || 'python3' }}"
+          out="artifacts/release/publish-cli-${{ matrix.rid }}"
+          dotnet publish src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj \
+            -c Release -r ${{ matrix.rid }} \
+            -p:PublishAot=true -p:SelfContained=true \
+            -p:Version="$VERSION" -p:SourceRevisionId="$COMMIT" \
+            -o "$out" --nologo
+          "$PY" scripts/release/package_cli.py \
+            --rid ${{ matrix.rid }} --version "$VERSION" \
+            --publish-dir "$out" --output-dir "artifacts/release/cli-${{ matrix.rid }}" \
+            --commit "$COMMIT" --smoke
+
+      - name: Validate installer script syntax (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in packaging/macos/*.zsh; do bash -n "$f"; zsh -n "$f"; done
+          for f in packaging/linux/*.sh; do bash -n "$f"; done
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cli-${{ matrix.rid }}
+          path: artifacts/release/cli-${{ matrix.rid }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop:
+    name: Desktop (${{ matrix.rid }})
+    needs: meta
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: win-x64
+            os: windows-latest
+          - rid: osx-arm64
+            os: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check runner matches RID
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${RUNNER_OS}-${RUNNER_ARCH}" in
+            Linux-X64) expected=linux-x64 ;;
+            Windows-X64) expected=win-x64 ;;
+            macOS-ARM64) expected=osx-arm64 ;;
+            *) echo "unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
+          esac
+          if [ "$expected" != "${{ matrix.rid }}" ]; then
+            echo "runner ${RUNNER_OS}-${RUNNER_ARCH} does not match RID ${{ matrix.rid }}" >&2; exit 1
+          fi
+          dotnet --info
+
+      - name: Restore Avalonia app for RID
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -r ${{ matrix.rid }} --nologo
+
+      - name: Publish and package Avalonia app
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+        run: |
+          set -euo pipefail
+          PY="${{ runner.os == 'Windows' && 'python' || 'python3' }}"
+          out="artifacts/release/publish-desktop-${{ matrix.rid }}"
+          dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -c Release -r ${{ matrix.rid }} --self-contained true --no-restore \
+            -p:Version="$VERSION" -p:SourceRevisionId="$COMMIT" \
+            -o "$out" --nologo
+          "$PY" scripts/release/package_desktop.py \
+            --rid ${{ matrix.rid }} --version "$VERSION" \
+            --publish-dir "$out" --output-dir "artifacts/release/desktop-${{ matrix.rid }}" \
+            --commit "$COMMIT" --build-number "${{ github.run_number }}"
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-desktop-${{ matrix.rid }}
+          path: artifacts/release/desktop-${{ matrix.rid }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android release-signed APK
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_TFM: net11.0-android37.0
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "cmdline-tools;21.0"
+
+      - name: Install .NET Android workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet workload install android
+          dotnet workload list
+
+      - name: Prepare Android signing material
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/android_sign.py prepare \
+            --work-dir artifacts/release/android/signing \
+            --env-output "$GITHUB_ENV"
+
+      - name: Restore Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -p:TargetFramework="$ANDROID_TFM" --nologo
+
+      - name: Publish release-signed APK
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -c Release -f "$ANDROID_TFM" --no-restore \
+            -p:AndroidKeyStore=true \
+            -p:AndroidSigningKeyStore="$TSUBASA_ANDROID_KEYSTORE" \
+            -p:AndroidSigningKeyAlias="$TSUBASA_ANDROID_KEY_ALIAS" \
+            -p:AndroidSigningKeyPass=env:TSUBASA_ANDROID_KEY_PASSWORD \
+            -p:AndroidSigningStorePass=env:TSUBASA_ANDROID_STORE_PASSWORD \
+            -p:AndroidPackageFormat=apk \
+            -p:AndroidEnableProfiledAot=false \
+            -p:Version="$VERSION" \
+            -p:ApplicationDisplayVersion="$VERSION" \
+            -p:ApplicationVersion="${{ github.run_number }}" \
+            --nologo
+
+      - name: Verify and collect APK, certificate and hashes
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/android_sign.py collect \
+            --workspace . \
+            --prepare-dir artifacts/release/android/signing \
+            --output-dir artifacts/release/android/out \
+            --version "$VERSION" --commit "$COMMIT"
+          cat artifacts/release/android/out/signing-info.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove ephemeral signing material
+        if: always()
+        shell: bash
+        run: rm -rf artifacts/release/android/signing
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: artifacts/release/android/out/
+          if-no-files-found: error
+          retention-days: 14
+
+  assemble:
+    name: Assemble signed release bundle
+    needs: [meta, cli, desktop, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: artifacts/release-input
+
+      - name: Assemble release bundle (signs Rollout manifest and update feed)
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+          PUBLISHED_AT: ${{ needs.meta.outputs.published_at }}
+          RELEASE_SIGNING_KEY_PEM: ${{ secrets.RELEASE_SIGNING_KEY_PEM }}
+          RELEASE_SIGNING_KEY_ID: ${{ secrets.RELEASE_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/build_release.py \
+            --version "$VERSION" --commit "$COMMIT" --channel "$CHANNEL" \
+            --release-input artifacts/release-input \
+            --output-dir "artifacts/release/tsubasa-sharp-release-$VERSION" \
+            --published-at "$PUBLISHED_AT" \
+            --workflow "${{ github.workflow }}" \
+            --run-id "${{ github.run_id }}" \
+            --run-attempt "${{ github.run_attempt }}" \
+            --ref "${{ github.ref }}"
+
+      - name: Independently verify signed documents and checksums
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          out="artifacts/release/tsubasa-sharp-release-$VERSION"
+          python3 scripts/release/update_feed.py check \
+            --feed "$out/update-feed.json" \
+            --public-key "$out/release-signing-public.pem" \
+            --assets-dir "$out" \
+            --require-platforms windows,linux,macos,android
+          python3 scripts/release/rollout_manifest.py verify \
+            --input "$out/rollout-manifest-linux-x64.json" \
+            --public-key "$out/release-signing-public.pem" \
+            --artifact "$out/tsubasa-sharp-$VERSION-linux-x64.tar.gz"
+          (cd "$out" && sha256sum -c --quiet SHA256SUMS)
+          echo "SHA256SUMS verified for $out"
+          cat "$out/SIGNING.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tsubasa-sharp-release-${{ needs.meta.outputs.version }}
+          path: artifacts/release/tsubasa-sharp-release-${{ needs.meta.outputs.version }}/
+          if-no-files-found: error
+          retention-days: 30

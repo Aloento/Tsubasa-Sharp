@@ -15,7 +15,10 @@ name: CI
       - scripts/ci/check-privacy.py
       - scripts/ci/check-docs.py
       - scripts/ci/check-package.py
-      - packaging/linux/**
+      - scripts/ci/check-release.py
+      - scripts/release/**
+      - packaging/**
+      - .github/workflows/release.yml
   pull_request:
     paths:
       - .github/workflows/ci.yml
@@ -29,7 +32,10 @@ name: CI
       - scripts/ci/check-privacy.py
       - scripts/ci/check-docs.py
       - scripts/ci/check-package.py
-      - packaging/linux/**
+      - scripts/ci/check-release.py
+      - scripts/release/**
+      - packaging/**
+      - .github/workflows/release.yml
 
 permissions:
   contents: read
@@ -67,6 +73,14 @@ jobs:
       - name: Linux packaging static check
         if: runner.os == 'Linux'
         run: python3 scripts/ci/check-package.py
+
+      - name: Release packaging static check
+        if: runner.os == 'Linux'
+        run: python3 scripts/ci/check-release.py
+
+      - name: Release tooling self-test
+        if: runner.os == 'Linux'
+        run: python3 scripts/release/selftest.py
 
       - name: Setup .NET (global.json)
         uses: actions/setup-dotnet@v4
