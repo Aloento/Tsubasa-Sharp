@@ -2,9 +2,13 @@ namespace TsubasaSharp.SystemProxy;
 
 /// <summary>
 /// Windows backend working on the current user's Internet Settings registry key.
-/// Apply enables the per-user manual proxy for the endpoint, replaces the bypass list, and removes
-/// AutoConfigURL so a PAC script cannot override the manual proxy. Restore writes back the captured
-/// values with their original registry kinds (or deletes values that were absent).
+/// Apply enables the per-user manual HTTP proxy for HTTP and HTTPS with per-protocol
+/// <c>http=host:port;https=host:port</c> entries (HTTPS goes through an HTTP CONNECT tunnel), replaces
+/// the bypass list, and removes AutoConfigURL so a PAC script cannot override the manual proxy.
+/// WinINet only supports SOCKS4 without SOCKS4a and cannot speak SOCKS5, so the backend deliberately
+/// does not write <c>socks=</c> and reports only <see cref="SystemProxyRole.Http"/> |
+/// <see cref="SystemProxyRole.Https"/>; AutoDetect (WPAD) is not managed. Restore writes back the
+/// captured values with their original registry kinds (or deletes values that were absent).
 /// </summary>
 public sealed class WindowsSystemProxyBackend : ISystemProxyBackend
 {
@@ -59,6 +63,9 @@ public sealed class WindowsSystemProxyBackend : ISystemProxyBackend
     public string Name => BackendName;
 
     public bool IsSupported { get; }
+
+    /// <summary>WinINet can use the HTTP proxy for HTTP and HTTPS (CONNECT); it cannot drive a SOCKS5 listener.</summary>
+    public SystemProxyRole SupportedRoles => IsSupported ? SystemProxyRole.Http | SystemProxyRole.Https : SystemProxyRole.None;
 
     public SystemProxyOriginalSettings CaptureOriginal()
     {
@@ -149,10 +156,21 @@ public sealed class WindowsSystemProxyBackend : ISystemProxyBackend
     private static WindowsProxySettings CreateAppliedSettings(SystemProxyEndpoint endpoint) => new()
     {
         ProxyEnable = WindowsRegistryValue.FromDWord(1),
-        ProxyServer = WindowsRegistryValue.FromString(endpoint.ToString()),
+        ProxyServer = WindowsRegistryValue.FromString(FormatProxyServer(endpoint)),
         ProxyOverride = WindowsRegistryValue.FromString(DefaultBypassList),
         AutoConfigUrl = null,
     };
+
+    /// <summary>
+    /// Formats the WinINet <c>ProxyServer</c> value for the roles this backend supports. Per-protocol
+    /// entries keep HTTP and HTTPS on the HTTP proxy (HTTPS uses CONNECT); no <c>socks=</c> entry is
+    /// written because WinINet only understands SOCKS4 and would fail against the SOCKS5 listener.
+    /// </summary>
+    public static string FormatProxyServer(SystemProxyEndpoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        return $"http={endpoint};https={endpoint}";
+    }
 
     private static void RestoreValue(IWindowsRegistry registry, string valueName, WindowsRegistryValue? value)
     {

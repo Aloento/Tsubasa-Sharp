@@ -71,7 +71,7 @@ public sealed class SystemProxyManagerTests
         Assert.Null(snapshot.LastError);
         Assert.Equal(snapshot, h.Manager.Current);
         Assert.Equal(WindowsRegistryValue.FromDWord(1), h.Registry[WindowsSystemProxyBackend.ProxyEnableValueName]);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
         Assert.Equal(WindowsRegistryValue.FromString(WindowsSystemProxyBackend.DefaultBypassList), h.Registry[WindowsSystemProxyBackend.ProxyOverrideValueName]);
         Assert.Null(h.Registry[WindowsSystemProxyBackend.AutoConfigUrlValueName]);
         Assert.Equal(["settings-changed", "refresh"], h.Notifier.Calls);
@@ -128,7 +128,7 @@ public sealed class SystemProxyManagerTests
         Assert.Equal(["compare"], h.Backend.Calls);
         Assert.Empty(h.Notifier.Calls);
         Assert.Equal(firstLedger, h.Store.Read());
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public sealed class SystemProxyManagerTests
         Assert.NotNull(ledger);
         Assert.Equal(OtherEndpoint, ledger.Endpoint);
         Assert.Equal(ProxyTestData.WindowsOriginal(), ledger.Original.Windows);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7891;https=127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
         Assert.Equal(WindowsRegistryValue.FromDWord(1), h.Registry[WindowsSystemProxyBackend.ProxyEnableValueName]);
         Assert.Null(h.Registry[WindowsSystemProxyBackend.AutoConfigUrlValueName]);
         Assert.Equal(OtherEndpoint, h.Manager.Current.Endpoint);
@@ -177,7 +177,7 @@ public sealed class SystemProxyManagerTests
         Assert.NotNull(ledger);
         Assert.Equal(OtherEndpoint, ledger.Endpoint);
         Assert.Equal(ProxyTestData.WindowsOriginal(), ledger.Original.Windows);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7891;https=127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
         Assert.Equal(WindowsRegistryValue.FromDWord(1), h.Registry[WindowsSystemProxyBackend.ProxyEnableValueName]);
         Assert.Null(h.Registry[WindowsSystemProxyBackend.AutoConfigUrlValueName]);
         Assert.True(h.Store.Exists);
@@ -210,7 +210,7 @@ public sealed class SystemProxyManagerTests
         Assert.NotNull(ledger);
         Assert.Equal(OtherEndpoint, ledger.Endpoint);
         Assert.Equal(modified, ledger.Original.Windows);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7891;https=127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
     }
 
     [Fact]
@@ -234,7 +234,7 @@ public sealed class SystemProxyManagerTests
         Assert.NotNull(ledger);
         Assert.Equal(OtherEndpoint, ledger.Endpoint);
         Assert.Equal(ProxyTestData.WindowsOriginal(), ledger.Original.Windows);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7891;https=127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
         Assert.Null(h.Registry[WindowsSystemProxyBackend.AutoConfigUrlValueName]);
     }
 
@@ -429,7 +429,7 @@ public sealed class SystemProxyManagerTests
         Assert.True(h.Manager.Current.Enabled);
         Assert.Equal(Endpoint, h.Manager.Current.Endpoint);
         Assert.True(h.Store.Exists);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
         Assert.IsType<IOException>(ex.InnerException);
 
         h.Backend.BeforeCall = null;
@@ -555,7 +555,7 @@ public sealed class SystemProxyManagerTests
         Assert.Equal(ex.Code, next.Current.LastError!.Code);
         Assert.Equal(SystemProxyState.Disabled, next.Current.State);
         Assert.True(h.Store.Exists);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
 
         h.Backend.BeforeCall = null;
         var result = await next.RecoverIfNeededAsync();
@@ -589,7 +589,7 @@ public sealed class SystemProxyManagerTests
         Assert.Contains("compare exploded", ex.Message);
         Assert.Equal(SystemProxyErrorCode.SettingsUnavailable, next.Current.LastError!.Code);
         Assert.True(h.Store.Exists);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
 
         h.Backend.BeforeCall = null;
         var result = await next.RecoverIfNeededAsync();
@@ -783,7 +783,7 @@ public sealed class SystemProxyManagerTests
         Assert.Equal(SystemProxyState.Enabled, h.Manager.Current.State);
         Assert.Equal(Endpoint, h.Manager.Current.Endpoint);
         Assert.True(h.Store.Exists);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
 
         h.Backend.BeforeCall = null;
         using var next = new SystemProxyManager(h.Backend, h.Store);
@@ -868,7 +868,7 @@ public sealed class SystemProxyManagerTests
         Assert.Equal(["capture", "apply"], h.Backend.Calls);
         Assert.Equal(["settings-changed", "refresh"], h.Notifier.Calls);
         Assert.True(h.Store.Exists);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
     }
 
     [Fact]
@@ -899,7 +899,7 @@ public sealed class SystemProxyManagerTests
         Assert.Null(snapshot.LastError);
         Assert.True(h.Manager.Current.Enabled);
         Assert.True(h.Store.Exists);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7890;https=127.0.0.1:7890"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
     }
 
     [Fact]
@@ -936,7 +936,7 @@ public sealed class SystemProxyManagerTests
         Assert.NotNull(ledger);
         Assert.Equal(OtherEndpoint, ledger.Endpoint);
         Assert.Equal(ProxyTestData.WindowsOriginal(), ledger.Original.Windows);
-        Assert.Equal(WindowsRegistryValue.FromString("127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
+        Assert.Equal(WindowsRegistryValue.FromString("http=127.0.0.1:7891;https=127.0.0.1:7891"), h.Registry[WindowsSystemProxyBackend.ProxyServerValueName]);
         Assert.Equal(WindowsRegistryValue.FromDWord(1), h.Registry[WindowsSystemProxyBackend.ProxyEnableValueName]);
     }
 }

@@ -42,6 +42,8 @@ internal sealed class DelegatingBackend(ISystemProxyBackend inner) : ISystemProx
 
     public bool IsSupported => _inner.IsSupported;
 
+    public SystemProxyRole SupportedRoles => _inner.SupportedRoles;
+
     public SystemProxyOriginalSettings CaptureOriginal() => Invoke("capture", _inner.CaptureOriginal);
 
     public SystemProxySettingsMatch CompareWithLedger(SystemProxyLedger ledger) =>
@@ -82,7 +84,7 @@ internal static class ProxyTestData
     public static WindowsProxySettings WindowsApplied(SystemProxyEndpoint endpoint) => new()
     {
         ProxyEnable = WindowsRegistryValue.FromDWord(1),
-        ProxyServer = WindowsRegistryValue.FromString(endpoint.ToString()),
+        ProxyServer = WindowsRegistryValue.FromString(WindowsSystemProxyBackend.FormatProxyServer(endpoint)),
         ProxyOverride = WindowsRegistryValue.FromString(WindowsSystemProxyBackend.DefaultBypassList),
     };
 

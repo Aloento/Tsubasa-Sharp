@@ -44,6 +44,9 @@ public sealed class SystemProxyManager : IDisposable
     /// <summary>Stable name of the backend selected for this manager.</summary>
     public string BackendName => _backend.Name;
 
+    /// <summary>Roles the selected backend actually programs for a local engine endpoint.</summary>
+    public SystemProxyRole SupportedRoles => Current.SupportedRoles;
+
     /// <summary>The restore ledger store used by this manager.</summary>
     public SystemProxyLedgerStore LedgerStore => _store;
 
@@ -505,6 +508,7 @@ public sealed class SystemProxyManager : IDisposable
     {
         State = SystemProxyState.Enabled,
         BackendName = _backend.Name,
+        SupportedRoles = _backend.SupportedRoles,
         Endpoint = endpoint,
         LastError = null,
     };
@@ -513,6 +517,7 @@ public sealed class SystemProxyManager : IDisposable
     {
         State = SystemProxyState.Disabled,
         BackendName = _backend.Name,
+        SupportedRoles = _backend.SupportedRoles,
         Endpoint = null,
         LastError = null,
     };
@@ -525,6 +530,7 @@ public sealed class SystemProxyManager : IDisposable
             {
                 State = SystemProxyState.Disabled,
                 BackendName = backend.Name,
+                SupportedRoles = backend.SupportedRoles,
             };
         }
 
@@ -535,6 +541,7 @@ public sealed class SystemProxyManager : IDisposable
         {
             State = SystemProxyState.Unsupported,
             BackendName = backend.Name,
+            SupportedRoles = SystemProxyRole.None,
             LastError = new SystemProxyError(SystemProxyErrorCode.Unsupported, message),
         };
     }

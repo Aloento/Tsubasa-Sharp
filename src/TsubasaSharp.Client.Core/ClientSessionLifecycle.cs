@@ -118,9 +118,11 @@ public interface ISystemProxyCapture
     bool IsSupported { get; }
 
     /// <summary>
-    /// Roles this capture can program correctly for the current engine. Desktop backends program
-    /// all three roles against the mixed HTTP/SOCKS5 engine listener; adapters that can only serve
-    /// a subset must report that subset so incomplete capture is never presented as protection.
+    /// Roles this capture can program correctly for the current engine. The mixed listener serves
+    /// HTTP, HTTPS via CONNECT and SOCKS5, but adapters report only what the OS backend actually
+    /// programs: for example, Windows WinINet uses the HTTP proxy for HTTP/HTTPS and cannot drive
+    /// SOCKS5. Adapters that program a subset must report that subset so incomplete capture is never
+    /// presented as protection.
     /// </summary>
     SystemProxyEndpointRole SupportedRoles { get; }
 

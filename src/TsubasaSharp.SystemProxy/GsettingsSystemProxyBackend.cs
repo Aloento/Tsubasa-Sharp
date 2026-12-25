@@ -41,6 +41,8 @@ public sealed class GsettingsSystemProxyBackend : ISystemProxyBackend
 
     public bool IsSupported { get; }
 
+    public SystemProxyRole SupportedRoles => IsSupported ? SystemProxyRole.All : SystemProxyRole.None;
+
     public SystemProxyOriginalSettings CaptureOriginal()
     {
         RequireSupported();

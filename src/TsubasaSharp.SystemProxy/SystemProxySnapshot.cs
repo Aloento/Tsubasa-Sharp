@@ -21,6 +21,9 @@ public sealed record SystemProxySnapshot
     /// <summary>Name of the backend that produced this snapshot.</summary>
     public required string BackendName { get; init; }
 
+    /// <summary>Roles the selected backend actually programs for the endpoint, or <c>None</c> when unsupported.</summary>
+    public SystemProxyRole SupportedRoles { get; init; } = SystemProxyRole.None;
+
     /// <summary>The endpoint currently applied by this app, or <c>null</c> when disabled.</summary>
     public SystemProxyEndpoint? Endpoint { get; init; }
 

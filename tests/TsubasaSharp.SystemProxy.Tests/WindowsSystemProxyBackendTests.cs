@@ -52,7 +52,7 @@ public sealed class WindowsSystemProxyBackendTests
 
         Assert.Equal(ProxyTestData.WindowsApplied(endpoint), registry.Snapshot());
         Assert.Equal(WindowsRegistryValue.FromDWord(1), registry[WindowsSystemProxyBackend.ProxyEnableValueName]);
-        Assert.Equal("127.0.0.1:7890", registry[WindowsSystemProxyBackend.ProxyServerValueName]!.StringValue);
+        Assert.Equal("http=127.0.0.1:7890;https=127.0.0.1:7890", registry[WindowsSystemProxyBackend.ProxyServerValueName]!.StringValue);
         Assert.Equal(WindowsSystemProxyBackend.DefaultBypassList, registry[WindowsSystemProxyBackend.ProxyOverrideValueName]!.StringValue);
         Assert.Null(registry[WindowsSystemProxyBackend.AutoConfigUrlValueName]);
         Assert.Equal(
@@ -90,7 +90,7 @@ public sealed class WindowsSystemProxyBackendTests
         Assert.Empty(registry.Values);
 
         backend.Apply(endpoint);
-        Assert.Equal("[::1]:8080", registry[WindowsSystemProxyBackend.ProxyServerValueName]!.StringValue);
+        Assert.Equal("http=[::1]:8080;https=[::1]:8080", registry[WindowsSystemProxyBackend.ProxyServerValueName]!.StringValue);
 
         backend.Restore(original);
         Assert.Empty(registry.Values);
@@ -229,7 +229,7 @@ public sealed class WindowsSystemProxyBackendTests
         Assert.Equal(SystemProxyErrorCode.ApplyFailed, exception.Code);
         Assert.IsType<IOException>(exception.InnerException);
         Assert.Empty(notifier.Calls);
-        Assert.Equal("127.0.0.1:7890", registry[WindowsSystemProxyBackend.ProxyServerValueName]!.StringValue);
+        Assert.Equal("http=127.0.0.1:7890;https=127.0.0.1:7890", registry[WindowsSystemProxyBackend.ProxyServerValueName]!.StringValue);
     }
 
     [Fact]
@@ -329,6 +329,20 @@ public sealed class WindowsSystemProxyBackendTests
         var apply = Assert.Throws<SystemProxyException>(() => backend.Apply(SystemProxyEndpoint.Loopback(7890)));
         Assert.Equal(SystemProxyErrorCode.Unsupported, capture.Code);
         Assert.Equal(SystemProxyErrorCode.Unsupported, apply.Code);
+    }
+
+    [Fact]
+    public void ProxyServer_UsesPerProtocolHttpAndHttpsEntries_WithoutSocks()
+    {
+        var formatted = WindowsSystemProxyBackend.FormatProxyServer(SystemProxyEndpoint.Loopback(7890));
+
+        Assert.Equal("http=127.0.0.1:7890;https=127.0.0.1:7890", formatted);
+        var entries = formatted.Split(';');
+        Assert.Equal(["http=127.0.0.1:7890", "https=127.0.0.1:7890"], entries);
+        Assert.False(formatted.Contains("socks=", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(
+            "http=[::1]:8080;https=[::1]:8080",
+            WindowsSystemProxyBackend.FormatProxyServer(new SystemProxyEndpoint("::1", 8080)));
     }
 
     [Fact]

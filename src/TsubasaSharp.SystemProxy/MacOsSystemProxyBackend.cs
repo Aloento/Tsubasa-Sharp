@@ -37,6 +37,8 @@ public sealed class MacOsSystemProxyBackend : ISystemProxyBackend
 
     public bool IsSupported { get; }
 
+    public SystemProxyRole SupportedRoles => IsSupported ? SystemProxyRole.All : SystemProxyRole.None;
+
     public SystemProxyOriginalSettings CaptureOriginal()
     {
         RequireSupported();

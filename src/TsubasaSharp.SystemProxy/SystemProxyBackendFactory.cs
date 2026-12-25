@@ -67,6 +67,8 @@ public sealed class UnsupportedSystemProxyBackend : ISystemProxyBackend
 
     public bool IsSupported => false;
 
+    public SystemProxyRole SupportedRoles => SystemProxyRole.None;
+
     public SystemProxyOriginalSettings CaptureOriginal() => throw CreateException();
 
     public SystemProxySettingsMatch CompareWithLedger(SystemProxyLedger ledger) => throw CreateException();

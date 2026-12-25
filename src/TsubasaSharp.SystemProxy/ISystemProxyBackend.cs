@@ -13,6 +13,13 @@ public interface ISystemProxyBackend
     bool IsSupported { get; }
 
     /// <summary>
+    /// Roles the platform actually honors for the endpoint written by <see cref="Apply"/>. A supported
+    /// backend reports only protocols its own proxy client stack can drive to the local engine listener;
+    /// an unsupported backend reports <see cref="SystemProxyRole.None"/>.
+    /// </summary>
+    SystemProxyRole SupportedRoles { get; }
+
+    /// <summary>
     /// Reads the current OS proxy settings into the backend's platform section.
     /// Throws <see cref="SystemProxyException"/> with <see cref="SystemProxyErrorCode.SettingsUnavailable"/> on failure.
     /// </summary>

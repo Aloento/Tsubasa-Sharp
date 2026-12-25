@@ -25,11 +25,28 @@ public sealed class AvaloniaSystemProxyService : ISystemProxyService, ISystemPro
     }
 
     // The local engine listener is a mixed proxy: it accepts HTTP proxy requests (including CONNECT)
-    // and SOCKS5 CONNECT on the same loopback endpoint. All desktop backends point HTTP, HTTPS and
-    // SOCKS at that endpoint, so every programmed role is genuinely served by the engine.
+    // and SOCKS5 CONNECT on the same loopback endpoint. Report only the roles the selected OS backend
+    // actually programs: macOS and GNOME program HTTP, HTTPS and SOCKS5, while Windows WinINet can only
+    // use the HTTP proxy for HTTP/HTTPS (no SOCKS5). Never claim a role the backend did not write.
     public bool IsSupported => _manager.Current.Supported;
 
-    public SystemProxyEndpointRole SupportedRoles => IsSupported ? SystemProxyEndpointRole.All : SystemProxyEndpointRole.None;
+    public SystemProxyEndpointRole SupportedRoles
+    {
+        get
+        {
+            if (!IsSupported)
+                return SystemProxyEndpointRole.None;
+            SystemProxyRole roles = _manager.Current.SupportedRoles;
+            SystemProxyEndpointRole result = SystemProxyEndpointRole.None;
+            if ((roles & SystemProxyRole.Http) != 0)
+                result |= SystemProxyEndpointRole.Http;
+            if ((roles & SystemProxyRole.Https) != 0)
+                result |= SystemProxyEndpointRole.Https;
+            if ((roles & SystemProxyRole.Socks) != 0)
+                result |= SystemProxyEndpointRole.Socks;
+            return result;
+        }
+    }
 
     /// <summary>Applies this app's system proxy with a ledger written before the OS is modified.</summary>
     public async Task<SystemProxyCaptureResult> ApplyAsync(string host, int port, CancellationToken ct = default)
