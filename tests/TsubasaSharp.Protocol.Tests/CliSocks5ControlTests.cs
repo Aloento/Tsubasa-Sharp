@@ -615,9 +615,9 @@ public sealed class CliSocks5ControlTests
                 var initiator = new HandshakeInitiator(
                     psk, ProtocolConstants.Version, ProtocolConstants.Version,
                     ProtocolV2.CapStream | RelayDatagramProtocol.Capability);
-                socket.Send(initiator.CreateInit());
                 try
                 {
+                    socket.Send(initiator.CreateInit());
                     using var attempt = CancellationTokenSource.CreateLinkedTokenSource(handshakeCts.Token);
                     attempt.CancelAfter(TimeSpan.FromMilliseconds(250));
                     int received = await socket.ReceiveAsync(buffer, SocketFlags.None, attempt.Token);
@@ -628,6 +628,12 @@ public sealed class CliSocks5ControlTests
                 catch (OperationCanceledException) when (!handshakeCts.IsCancellationRequested)
                 {
                     // The relay has not bound its socket yet; retry with a fresh initiator.
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionRefused)
+                {
+                    // Before the relay binds, Windows surfaces the ICMP port-unreachable for an
+                    // earlier probe as WSAECONNRESET on the connected UDP socket. Retry within
+                    // the same bounded handshake deadline instead of failing the test.
                 }
             }
 
