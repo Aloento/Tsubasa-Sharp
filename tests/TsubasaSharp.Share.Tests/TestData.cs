@@ -42,6 +42,7 @@ internal static class TestData
         bool? harq = null,
         bool? reorder = null,
         ObfsPrefix? obfsPrefix = null,
+        CarrierSelectionMode? carrier = null,
         string? env = null,
         string? sample = null)
     {
@@ -55,6 +56,7 @@ internal static class TestData
             Harq = harq ?? source.Harq,
             Reorder = reorder ?? source.Reorder,
             ObfsPrefix = obfsPrefix ?? source.ObfsPrefix,
+            Carrier = carrier ?? source.Carrier,
             PasswordEnvironmentVariable = env ?? source.PasswordEnvironmentVariable,
             Password = sample ?? source.Password,
         };

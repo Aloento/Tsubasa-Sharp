@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using TsubasaSharp.Carrier;
 
 namespace TsubasaSharp.Client.Core.Tests;
 
@@ -44,6 +45,8 @@ public sealed class ProfileStoreTests : IDisposable
         ValidDocument.Replace("\"serverPort\": 443", "\"serverPort\": \"443\""),
         ValidDocument.Replace("\"obfsPrefix\": \"off\"", "\"obfsPrefix\": \"quic\""),
         ValidDocument.Replace("\"obfsPrefix\": \"off\"", "\"obfsPrefix\": 0"),
+        ValidDocument.Replace("\"obfsPrefix\": \"off\"", "\"obfsPrefix\": \"off\",\n    \"carrier\": \"quic\""),
+        ValidDocument.Replace("\"obfsPrefix\": \"off\"", "\"obfsPrefix\": \"off\",\n    \"carrier\": 1"),
     };
 
     public static TheoryData<string, string> InvalidProfileValueCases => new()
@@ -78,7 +81,8 @@ public sealed class ProfileStoreTests : IDisposable
         Assert.Equal(ProfileStore.CurrentVersion, root.GetProperty("version").GetInt32());
         Assert.Equal(3, root.EnumerateObject().Count());
         JsonElement embedded = root.GetProperty("profile");
-        Assert.Equal(9, embedded.EnumerateObject().Count());
+        Assert.Equal(10, embedded.EnumerateObject().Count());
+        Assert.Equal("auto", embedded.GetProperty("carrier").GetString());
         Assert.Equal("tls", embedded.GetProperty("obfsPrefix").GetString());
         Assert.Equal("CUSTOM_PASSWORD_2", embedded.GetProperty("passwordEnvironmentVariable").GetString());
         Assert.False(embedded.TryGetProperty("password", out _));
@@ -110,6 +114,33 @@ public sealed class ProfileStoreTests : IDisposable
 
         Assert.Equal(ProfileStoreError.NotFound, error.Error);
         Assert.False(File.Exists(store.FilePath));
+    }
+
+    [Theory]
+    [InlineData(CarrierSelectionMode.Auto, "auto")]
+    [InlineData(CarrierSelectionMode.Udp, "udp")]
+    [InlineData(CarrierSelectionMode.FakeTcp, "fake-tcp")]
+    public void SaveThenLoad_SerializesCarrierAsString(CarrierSelectionMode value, string expected)
+    {
+        var store = new ProfileStore(_temp.File($"carrier-{expected}.json"));
+        ClientProfile profile = ClientProfile.DefaultLossy with { Carrier = value };
+
+        store.Save(profile);
+
+        using JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(store.FilePath));
+        Assert.Equal(expected, document.RootElement.GetProperty("profile").GetProperty("carrier").GetString());
+        Assert.Equal(value, store.Load().Carrier);
+    }
+
+    [Fact]
+    public void Load_ProfileWithoutCarrier_DefaultsToAuto()
+    {
+        var store = new ProfileStore(_temp.File("legacy.json"));
+        WriteRaw(store, ValidDocument);
+
+        ClientProfile profile = store.Load();
+
+        Assert.Equal(CarrierSelectionMode.Auto, profile.Carrier);
     }
 
     [Theory]

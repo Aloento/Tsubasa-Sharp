@@ -446,6 +446,22 @@ public sealed class ShareUriFailureTests
     }
 
     [Theory]
+    [InlineData("Fake-TCP")]
+    [InlineData("tcp")]
+    [InlineData("0")]
+    [InlineData("unknown")]
+    [InlineData("")]
+    public void Decode_InvalidCarrier_ThrowsWithParameter(string rawValue)
+    {
+        string withCarrier = TestData.ValidUri(TestData.Clone(TestData.Profile(), carrier: CarrierSelectionMode.FakeTcp));
+
+        ShareUriException ex = DecodeThrows(TestData.ReplaceRawParameter(withCarrier, "carrier", rawValue));
+
+        Assert.Equal(ShareUriError.InvalidCarrier, ex.Error);
+        Assert.Equal("carrier", ex.Parameter);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("short")]
     [InlineData("0123456789012345678901234567890")]
@@ -532,6 +548,7 @@ public sealed class ShareUriFailureTests
             TestData.Clone(TestData.Profile(), sample: "short"),
             TestData.Clone(TestData.Profile(), env: "lower"),
             TestData.Clone(TestData.Profile(), obfsPrefix: (ObfsPrefix)42),
+            TestData.Clone(TestData.Profile(), carrier: (CarrierSelectionMode)99),
             TestData.Clone(TestData.Profile(), fecGeneration: 0),
             TestData.Clone(TestData.Profile(), harq: true, fecRepairs: 0),
             TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker + "\n"),

@@ -2,7 +2,11 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using TsubasaSharp.Carrier;
+using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.FakeTcp;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Socks5;
@@ -29,14 +33,11 @@ internal static class StreamRelayRuntime
     private static readonly TimeSpan HealthProbeInterval = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
-    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null)
+    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        using var wire = UdpSupport.Connect(server);
-        Session? session = null;
-        StreamMux? mux = null;
+        RelayStreamClient? client = null;
         MixedProxyServer? listener = null;
-        Task? receive = null;
         var counters = new Socks5Counters();
         ConnectionTelemetryBuffer? connectionTelemetry = control ? new ConnectionTelemetryBuffer() : null;
         Socks5ControlOutput? controlOutput = null;
@@ -44,20 +45,20 @@ internal static class StreamRelayRuntime
         Task? probeLoop = null;
         try
         {
-            CliLog.Info("socks5", $"connecting relay={server} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
-            session = await EstablishClientAsync(wire, server, psk, ct, obfs).ConfigureAwait(false);
-            if (!session.Has(StreamCapabilities))
-                throw new InvalidOperationException($"relay did not negotiate the stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
-            CliLog.Info("socks5", $"session sid={session.SessionId:x8} version={session.Version} caps=0x{session.NegotiatedCapabilities:x}");
-            Session activeSession = session;
-            mux = new StreamMux(
-                packet => SealAndSendStream(activeSession, packet.Span, data => SendConnected(wire, obfs is null ? data : obfs.Wrap(data), "socks5")),
-                new StreamMuxOptions { Role = StreamMuxRole.Client, MaxPacketBytes = MaxStreamPacket });
-            StreamMux activeMux = mux;
-            receive = Task.Run(() => ReceiveLoopAsync(wire, activeSession, activeMux, "socks5", link.Token, obfs), CancellationToken.None);
+            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            try
+            {
+                client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier }, ct).ConfigureAwait(false);
+            }
+            catch (PlatformNotSupportedException ex)
+            {
+                throw new CliOperationException("E_TRANSPORT_UNSUPPORTED", ex.Message);
+            }
+            CliLog.Info("socks5", $"session sid={client.SessionId:x8} carrier={CarrierText(client.SelectedCarrier)} version={ProtocolConstants.Version} caps=0x{client.NegotiatedCapabilities:x} stream=TSMS/1 provisional");
+            RelayStreamClient activeClient = client;
             listener = new MixedProxyServer(
                 listen,
-                (target, token) => ConnectMuxAsync(activeMux, target, token),
+                (target, token) => ConnectClientAsync(activeClient, target, token),
                 message => CliLog.Info("socks5", message),
                 counters,
                 connectionTelemetry);
@@ -70,14 +71,16 @@ internal static class StreamRelayRuntime
                 statsLoop = RunStatsLoopAsync(counters, controlOutput, connectionTelemetry!, link.Token);
                 Socks5ControlOutput healthOutput = controlOutput;
                 probeLoop = Task.Run(
-                    () => RunHealthProbeLoopAsync(activeMux, healthOutput.WriteHealth, link.Token),
+                    () => RunHealthProbeLoopAsync((host, port, token) => activeClient.OpenTcpAsync(host, port, token), healthOutput.WriteHealth, link.Token),
                     CancellationToken.None);
             }
-            CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} proxy=socks5+http caps=0x{session.NegotiatedCapabilities:x} stream=TSMS/1");
-            // MixedProxyServer.StartAsync returns once its accept loop is started; the
-            // mixed listener serves SOCKS5 and HTTP proxy clients on the same port, while the
-            // tunnel receive loop is the long-lived task that governs this command.
-            await receive.ConfigureAwait(false);
+            CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} carrier={CarrierText(client.SelectedCarrier)} proxy=socks5+http caps=0x{client.NegotiatedCapabilities:x} stream=TSMS/1");
+            // Wait on the tunnel without cancelling the relay client before the local listener has
+            // stopped accepting and closed its connections; finally disposes the listener first.
+            Task cancellation = Task.Delay(Timeout.InfiniteTimeSpan, link.Token);
+            Task completed = await Task.WhenAny(client.Completion, cancellation).ConfigureAwait(false);
+            if (completed == client.Completion)
+                await client.Completion.ConfigureAwait(false);
             return 0;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -102,22 +105,13 @@ internal static class StreamRelayRuntime
                 try { await listener.DisposeAsync().ConfigureAwait(false); }
                 catch (Exception ex) { CliLog.Error("socks5", $"listener cleanup: {ex.Message}"); }
             }
-            if (mux != null)
+            if (client != null)
             {
-                try { await mux.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception ex) { CliLog.Error("socks5", $"mux cleanup: {ex.Message}"); }
+                try { await client.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception ex) { CliLog.Error("socks5", $"client cleanup: {ex.Message}"); }
             }
-            if (receive != null)
-            {
-                try { await receive.ConfigureAwait(false); }
-                catch (OperationCanceledException) when (link.IsCancellationRequested) { }
-                catch (Exception ex) { CliLog.Error("socks5", $"receive cleanup: {ex.Message}"); }
-            }
-            session?.Dispose();
             if (controlOutput != null)
             {
-                // Best-effort final snapshot: the listener has been disposed and tracked clients completed,
-                // so activeConnections is zero and the totals are final.
                 if (connectionTelemetry != null)
                     FlushConnections(connectionTelemetry, controlOutput);
                 controlOutput.WriteStats(counters.Snapshot());
@@ -126,6 +120,21 @@ internal static class StreamRelayRuntime
             }
             CliLog.Info("socks5", "stopped");
         }
+    }
+
+    private static string CarrierText(CarrierKind carrier) => carrier == CarrierKind.FakeTcp ? "fake-tcp" : "udp";
+
+    private static string CarrierText(CarrierSelectionMode carrier) => carrier switch
+    {
+        CarrierSelectionMode.Udp => "udp",
+        CarrierSelectionMode.FakeTcp => "fake-tcp",
+        _ => "auto",
+    };
+
+    private static async ValueTask<ISocks5Connection> ConnectClientAsync(RelayStreamClient client, Socks5Target target, CancellationToken ct)
+    {
+        MuxStream stream = await client.OpenTcpAsync(target.Host, target.Port, ct).ConfigureAwait(false);
+        return new MuxConnection(stream);
     }
 
     private static async Task RunStatsLoopAsync(
@@ -161,7 +170,7 @@ internal static class StreamRelayRuntime
     /// rejection is a successful liveness check; a timeout or transport failure means the peer is not
     /// answering even if the local listener can still emit activity counters.
     /// </summary>
-    private static async Task RunHealthProbeLoopAsync(StreamMux mux, Action<bool> report, CancellationToken ct)
+    private static async Task RunHealthProbeLoopAsync(Func<string, int, CancellationToken, ValueTask<MuxStream>> open, Action<bool> report, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -171,7 +180,7 @@ internal static class StreamRelayRuntime
                 timeout.CancelAfter(HealthProbeTimeout);
                 try
                 {
-                    await using MuxStream stream = await mux.OpenAsync(HealthProbeHost, HealthProbePort, timeout.Token).ConfigureAwait(false);
+                    await using MuxStream stream = await open(HealthProbeHost, HealthProbePort, timeout.Token).ConfigureAwait(false);
                     reachable = true;
                 }
                 catch (StreamOpenRejectedException)
@@ -201,83 +210,125 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        using var wire = UdpSupport.Bind(listen);
         var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities);
+        var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
         var tasks = new List<Task>();
+        var loops = new List<Task>();
         var sendGate = new object();
-        var buffer = new byte[65535];
-        CliLog.Info("relay", $"ready listen={wire.LocalEndPoint} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+        Socket? wire = null;
+        FakeTcpListener? fake = null;
+        bool useUdp = transport is CarrierSelectionMode.Udp or CarrierSelectionMode.Auto;
+        bool useFake = transport is CarrierSelectionMode.FakeTcp or CarrierSelectionMode.Auto;
+
+        if (useFake)
+        {
+            bool ipv4Listen = listen.AddressFamily == AddressFamily.InterNetwork;
+            FakeTcpCapability capability = FakeTcpCapabilities.Probe();
+            if (!capability.Supported || !ipv4Listen)
+            {
+                string reason = !ipv4Listen && capability.Supported
+                    ? "fake-TCP transport requires an IPv4 listen address"
+                    : "fake-TCP transport is unavailable: " + capability.Detail;
+                if (transport == CarrierSelectionMode.FakeTcp)
+                    throw new CliOperationException("E_TRANSPORT_UNSUPPORTED", reason);
+                CliLog.Info("relay", $"{reason}; auto transport uses UDP only");
+                useFake = false;
+            }
+        }
+
         try
         {
-            while (!ct.IsCancellationRequested)
+            if (useUdp)
+                wire = UdpSupport.Bind(listen);
+
+            if (useFake)
             {
-                SocketReceiveFromResult received;
+                ushort port = wire is not null
+                    ? checked((ushort)((IPEndPoint)wire.LocalEndPoint!).Port)
+                    : listen.Port != 0 ? checked((ushort)listen.Port) : ResolveFreeTcpPort();
                 try
                 {
-                    received = await wire.ReceiveFromAsync(buffer, UdpSupport.AnyEndPoint(listen), ct).ConfigureAwait(false);
+                    fake = FakeTcpListener.Bind(port, CreateInitialSequenceNumber(), localAddress: listen.Address);
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                catch (Exception ex)
                 {
-                    break;
+                    if (transport == CarrierSelectionMode.FakeTcp)
+                        throw new CliOperationException("E_TRANSPORT_BIND_FAILED", $"could not bind fake-TCP listener on port {port}: {ex.Message}");
+                    CliLog.Error("relay", $"fake-TCP listener on port {port} could not be bound ({ex.Message}); auto transport uses UDP only");
+                    fake?.Dispose();
+                    fake = null;
+                    useFake = false;
                 }
-                catch (SocketException) when (ct.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
-                {
-                    CliLog.Info("relay", "ignored UDP connection-reset indication");
-                    continue;
-                }
+            }
 
-                var remote = (IPEndPoint)received.RemoteEndPoint;
-                ReadOnlySpan<byte> datagram = buffer.AsSpan(0, received.ReceivedBytes);
+            IPEndPoint boundEndPoint = wire is not null
+                ? (IPEndPoint)wire.LocalEndPoint!
+                : new IPEndPoint(listen.Address, fake!.Port);
+
+            Action<byte[], IPEndPoint>? udpSend = wire is null ? null : (data, destination) => SendWire(wire, sendGate, data, destination, "stream data", obfs);
+            Action<byte[], IPEndPoint>? fakeSend = fake is null ? null : (data, destination) => SendFakeTcp(fake, sendGate, data, destination, "stream data", obfs);
+
+            void HandleDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote, Action<byte[], IPEndPoint> send)
+            {
                 if (obfs is not null)
                 {
-                    if (!obfs.TryUnwrap(datagram, out byte[] unwrapped)) continue;
+                    if (!obfs.TryUnwrap(datagram, out byte[] unwrapped)) return;
                     datagram = unwrapped;
                 }
+
                 if (datagram.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(datagram) == 0)
                 {
                     HandshakeAcceptResult accepted;
                     try
                     {
-                        accepted = responder.Accept(datagram);
+                        lock (responderGate)
+                            accepted = responder.Accept(datagram);
                     }
                     catch (Exception ex)
                     {
                         CliLog.Error("relay", $"handshake processing failed for {remote}: {ex.Message}");
-                        continue;
+                        return;
                     }
                     if (accepted.Response is { } response)
-                        SendWire(wire, sendGate, response, remote, "handshake response", obfs);
+                        send(response, remote);
                     if (accepted.Succeeded && accepted.Session is { } session)
                     {
                         uint sid = session.SessionId;
-                        if (peers.ContainsKey(sid))
+                        RelayPeer? peer = null;
+                        bool duplicate = false;
+                        lock (peers)
+                        {
+                            if (peers.ContainsKey(sid))
+                            {
+                                duplicate = true;
+                            }
+                            else
+                            {
+                                try
+                                {
+                                    peer = new RelayPeer(session, remote, send);
+                                    peers.Add(sid, peer);
+                                }
+                                catch (Exception ex)
+                                {
+                                    session.Dispose();
+                                    CliLog.Error("relay", $"could not open stream session for {remote}: {ex.Message}");
+                                    return;
+                                }
+                            }
+                        }
+                        if (duplicate)
                         {
                             session.Dispose();
                             CliLog.Error("relay", $"duplicate session id {sid:x8} from {remote} ignored");
-                            continue;
+                            return;
                         }
-                        RelayPeer peer;
-                        try
-                        {
-                            peer = new RelayPeer(session, remote, (data, destination) => SendWire(wire, sendGate, data, destination, "stream data", obfs));
-                        }
-                        catch (Exception ex)
-                        {
-                            session.Dispose();
-                            CliLog.Error("relay", $"could not open stream session for {remote}: {ex.Message}");
-                            continue;
-                        }
-                        peers.Add(sid, peer);
-                        peer.Start(link.Token);
-                        tasks.Add(peer.Completion);
+                        peer!.Start(link.Token);
+                        lock (tasks) tasks.Add(peer.Completion);
                         CliLog.Info("relay", $"session {sid:x8} established peer={remote} caps=0x{session.NegotiatedCapabilities:x}");
                     }
                     else if (accepted.IsRefusal)
@@ -288,94 +339,124 @@ internal static class StreamRelayRuntime
                 else if (datagram.Length >= 4)
                 {
                     uint sid = BinaryPrimitives.ReadUInt32BigEndian(datagram);
-                    if (peers.TryGetValue(sid, out RelayPeer? peer))
-                        peer.HandleWireDatagram(datagram);
+                    RelayPeer? peer;
+                    lock (peers) peers.TryGetValue(sid, out peer);
+                    peer?.HandleWireDatagram(datagram);
                 }
             }
+
+            string carrierText = (wire, fake) switch
+            {
+                (not null, not null) => "udp+fake-tcp",
+                (null, not null) => "fake-tcp",
+                _ => "udp",
+            };
+            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+
+            if (wire is not null)
+            {
+                Socket udpWire = wire;
+                Action<byte[], IPEndPoint> send = udpSend!;
+                loops.Add(Task.Run(async () =>
+                {
+                    var buffer = new byte[65535];
+                    while (!link.IsCancellationRequested)
+                    {
+                        SocketReceiveFromResult received;
+                        try
+                        {
+                            received = await udpWire.ReceiveFromAsync(buffer, UdpSupport.AnyEndPoint(listen), link.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (link.IsCancellationRequested) { break; }
+                        catch (SocketException) when (link.IsCancellationRequested) { break; }
+                        catch (ObjectDisposedException) when (link.IsCancellationRequested) { break; }
+                        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+                        {
+                            CliLog.Info("relay", "ignored UDP connection-reset indication");
+                            continue;
+                        }
+                        var remote = (IPEndPoint)received.RemoteEndPoint;
+                        HandleDatagram(buffer.AsSpan(0, received.ReceivedBytes), remote, send);
+                    }
+                }, CancellationToken.None));
+            }
+            if (fake is not null)
+            {
+                FakeTcpListener listener = fake;
+                Action<byte[], IPEndPoint> send = fakeSend!;
+                loops.Add(Task.Run(async () =>
+                {
+                    while (!link.IsCancellationRequested)
+                    {
+                        FakeTcpDatagram received;
+                        try
+                        {
+                            received = await listener.ReceiveAsync(link.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (link.IsCancellationRequested) { break; }
+                        catch (ObjectDisposedException) when (link.IsCancellationRequested) { break; }
+                        catch (Exception ex) when (!link.IsCancellationRequested)
+                        {
+                            CliLog.Error("relay", $"fake-TCP receive failed: {ex.Message}");
+                            break;
+                        }
+                        if (received.Payload.Length == 0) continue;
+                        HandleDatagram(received.Payload, received.RemoteEndPoint.ToIPEndPoint(), send);
+                    }
+                }, CancellationToken.None));
+            }
+
+            await Task.WhenAll(loops).ConfigureAwait(false);
             return 0;
         }
         finally
         {
             link.Cancel();
-            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+            Task[] activeLoops;
+            lock (loops) activeLoops = loops.ToArray();
+            Task[] pending;
+            lock (tasks) pending = tasks.ToArray();
+            try { await Task.WhenAll(activeLoops).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (link.IsCancellationRequested) { }
+            catch (Exception) { }
+            try { await Task.WhenAll(pending).ConfigureAwait(false); }
             catch (OperationCanceledException) when (link.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("relay", $"peer tasks ended with an error: {ex.Message}"); }
-            peers.Clear();
+            lock (peers) peers.Clear();
+            try { fake?.Dispose(); } catch (Exception ex) { CliLog.Error("relay", $"fake-TCP listener cleanup: {ex.Message}"); }
+            wire?.Dispose();
             CliLog.Info("relay", "stopped");
         }
     }
 
-    private static async ValueTask<Session> EstablishClientAsync(Socket wire, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs)
+    private static void SendFakeTcp(FakeTcpListener listener, object gate, byte[] data, IPEndPoint destination, string what, ObfsCodec? obfs = null)
     {
-        var receiveBuffer = new byte[65535];
-        int intervalMs = 250;
-        int attempt = 0;
-        while (true)
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            attempt++;
-            var initiator = new HandshakeInitiator(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, StreamCapabilities);
-            byte[] init = initiator.CreateInit();
-            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            attemptCts.CancelAfter(intervalMs);
-            bool transientSocketFailure = false;
-            try
-            {
-                try
-                {
-                    wire.Send(obfs is null ? init : obfs.Wrap(init), SocketFlags.None);
-                }
-                catch (SocketException ex) when (IsTransientHandshakeError(ex.SocketErrorCode))
-                {
-                    // A connected UDP send can surface the previous datagram's ICMP error. It only means
-                    // this relay endpoint is not bound yet (or just restarted); keep the fresh-init retry.
-                    transientSocketFailure = true;
-                }
-                if (!transientSocketFailure)
-                {
-                    while (true)
-                    {
-                        int n = await wire.ReceiveAsync(receiveBuffer.AsMemory(), SocketFlags.None, attemptCts.Token).ConfigureAwait(false);
-                        ReadOnlySpan<byte> response = receiveBuffer.AsSpan(0, n);
-                        if (obfs is not null)
-                        {
-                            if (!obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
-                            response = unwrapped;
-                        }
-                        HandshakeInitiatorResult result = initiator.Finish(response);
-                        if (result.Succeeded && result.Session != null) return result.Session;
-                        if (result.IsRefusal)
-                        {
-                            throw new InvalidOperationException(
-                                $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, local {result.LocalMinVersion}..{result.LocalMaxVersion}");
-                        }
-                    }
-                }
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-            }
-            catch (SocketException ex) when (!ct.IsCancellationRequested && IsTransientHandshakeError(ex.SocketErrorCode))
-            {
-                // Linux reports ECONNREFUSED on the next connected UDP receive after an ICMP
-                // port-unreachable; Windows reports WSAECONNRESET. A relay that is still starting (or
-                // temporarily down) must not escape as a fatal exception before the listener is ready.
-                transientSocketFailure = true;
-            }
-            if (transientSocketFailure)
-            {
-                try { await Task.Delay(intervalMs, ct).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            }
-            CliLog.Info("socks5", $"handshake attempt {attempt} to {server}: no usable response within {intervalMs} ms; retrying with a fresh init");
-            intervalMs = Math.Min(intervalMs * 2, 5000);
+            if (destination.AddressFamily != AddressFamily.InterNetwork)
+                throw new InvalidOperationException("fake-TCP can only send to IPv4 peers");
+            byte[] wireData = obfs is null ? data : obfs.Wrap(data);
+            var peer = new Ipv4EndPoint(Ipv4Address.FromIPAddress(destination.Address), checked((ushort)destination.Port));
+            lock (gate) listener.SendTo(peer, wireData);
+        }
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException or InvalidOperationException)
+        {
+            CliLog.Error("relay", $"send {what} to {destination} failed: {ex.Message}");
         }
     }
 
-    private static async ValueTask<ISocks5Connection> ConnectMuxAsync(StreamMux mux, Socks5Target target, CancellationToken ct)
+    private static ushort ResolveFreeTcpPort()
     {
-        MuxStream stream = await mux.OpenAsync(target.Host, target.Port, ct).ConfigureAwait(false);
-        return new MuxConnection(stream);
+        using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        reservation.Bind(new IPEndPoint(IPAddress.Any, 0));
+        return checked((ushort)((IPEndPoint)reservation.LocalEndPoint!).Port);
+    }
+
+    private static uint CreateInitialSequenceNumber()
+    {
+        Span<byte> bytes = stackalloc byte[4];
+        RandomNumberGenerator.Fill(bytes);
+        return BinaryPrimitives.ReadUInt32BigEndian(bytes);
     }
 
     // During the pre-session handshake only the connected-UDP ICMP port-unreachable pair means the
@@ -396,61 +477,6 @@ internal static class StreamRelayRuntime
             or SocketError.NetworkDown
             or SocketError.NetworkReset
             or SocketError.NetworkUnreachable;
-
-    private static async Task ReceiveLoopAsync(Socket wire, Session session, StreamMux mux, string scope, CancellationToken ct, ObfsCodec? obfs = null)
-    {
-        var buffer = new byte[65535];
-        try
-        {
-            while (!ct.IsCancellationRequested)
-            {
-                int n;
-                try
-                {
-                    n = await wire.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (SocketException ex) when (IsTransientTunnelReceiveError(ex.SocketErrorCode))
-                {
-                    CliLog.Info(scope, $"ignored transient UDP error on tunnel socket: {ex.SocketErrorCode}");
-                    continue;
-                }
-                catch (SocketException) when (ct.IsCancellationRequested)
-                {
-                    break;
-                }
-                if (n <= 0) continue;
-                ReadOnlySpan<byte> wirePayload = buffer.AsSpan(0, n);
-                if (obfs is not null)
-                {
-                    if (!obfs.TryUnwrap(wirePayload, out byte[] unwrapped)) continue;
-                    wirePayload = unwrapped;
-                }
-                SessionOpenResult opened;
-                try
-                {
-                    opened = session.Open(wirePayload);
-                }
-                catch (ObjectDisposedException) when (ct.IsCancellationRequested)
-                {
-                    break;
-                }
-                if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) continue;
-                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
-                if (!parsed.Success || parsed.Split is null) continue;
-                if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
-                    mux.ReceivePacket(payload);
-            }
-        }
-        catch (Exception ex)
-        {
-            CliLog.Error(scope, $"stream receive loop failed: {ex.Message}");
-            throw;
-        }
-    }
 
     private static byte[] BuildStreamFrame(ReadOnlySpan<byte> packet)
     {
@@ -477,26 +503,6 @@ internal static class StreamRelayRuntime
         }
         payload = default;
         return false;
-    }
-
-    private static void SealAndSendStream(Session session, ReadOnlySpan<byte> packet, Action<byte[]> sendWire)
-    {
-        byte[] frame = BuildStreamFrame(packet);
-        byte[] wire = session.Send(frame);
-        sendWire(wire);
-    }
-
-    private static void SendConnected(Socket wire, byte[] data, string scope)
-    {
-        try
-        {
-            wire.Send(data, SocketFlags.None);
-        }
-        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
-        {
-            // A stale ICMP port-unreachable is not a stream failure; TSMS retransmits.
-            CliLog.Info(scope, "ignored UDP connection-reset indication on stream send");
-        }
     }
 
     private static void SendWire(Socket wire, object gate, byte[] data, IPEndPoint destination, string what, ObfsCodec? obfs = null)

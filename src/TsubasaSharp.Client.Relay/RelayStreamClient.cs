@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.FakeTcp;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Streams;
@@ -9,16 +11,18 @@ using TsubasaSharp.Streams;
 namespace TsubasaSharp.Client.Relay;
 
 /// <summary>
-/// Reusable relay stream client: v2 UDP handshake with the STREAM capability, TSMS/1
-/// multiplexing over STREAM (0x0F) tunnel frames, optional outer obfuscation, and the negotiated
-/// relay UDP datagram extension (0x10 outer frames) when the peer advertises
+/// Reusable relay stream client: v2 handshake with the STREAM capability over a selected datagram carrier
+/// (UDP or fake-TCP), TSMS/1 multiplexing over STREAM (0x0F) tunnel frames, optional outer obfuscation, and
+/// the negotiated relay UDP datagram extension (0x10 outer frames) when the peer advertises
 /// <see cref="RelayDatagramProtocol.Capability"/>.
 /// </summary>
 /// <remarks>
-/// The client owns the connected UDP socket, the <see cref="Session"/>, the <see cref="StreamMux"/>
-/// and its receive loop. The caller owns the <see cref="ObfsCodec"/> (which must outlive the client)
-/// and every <see cref="MuxStream"/> returned by <see cref="OpenTcpAsync"/>. Target host names are
-/// forwarded to the relay verbatim and are never resolved locally.
+/// The client owns the connected UDP socket or fake-TCP connection, the <see cref="Session"/>, the
+/// <see cref="StreamMux"/> and its receive loop. Carrier policy is fixed at connect time: auto tries UDP
+/// first and may use fake-TCP when runtime capability detection succeeds; it never migrates a live session
+/// between carriers. The caller owns the <see cref="ObfsCodec"/> (which must outlive the client) and every
+/// <see cref="MuxStream"/> returned by <see cref="OpenTcpAsync"/>. Target host names are forwarded to the
+/// relay verbatim and are never resolved locally.
 /// </remarks>
 public sealed class RelayStreamClient : IAsyncDisposable
 {
@@ -26,7 +30,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private const ulong RequiredCapabilities = ProtocolV2.CapStream;
     private const ulong OfferedCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
 
-    private readonly Socket _socket;
+    private readonly IRelayWireTransport _wire;
+    private readonly CarrierKind _selectedCarrier;
     private readonly Session _session;
     private readonly IPEndPoint _remoteEndPoint;
     private readonly ObfsCodec? _obfs;
@@ -43,9 +48,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private int _alive = 1;
     private int _disposed;
 
-    private RelayStreamClient(Socket socket, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider)
+    private RelayStreamClient(IRelayWireTransport wire, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider)
     {
-        _socket = socket;
+        _wire = wire;
+        _selectedCarrier = wire.Carrier;
         _session = session;
         _obfs = obfs;
         _remoteEndPoint = new IPEndPoint(remoteEndPoint.Address, remoteEndPoint.Port);
@@ -64,7 +70,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
     /// <summary>True when both peers negotiated <see cref="RelayDatagramProtocol.Capability"/> (0x100, relay UDP datagram extension v1).</summary>
     public bool SupportsRelayDatagram => (NegotiatedCapabilities & RelayDatagramProtocol.Capability) == RelayDatagramProtocol.Capability;
 
-    /// <summary>The connected relay UDP endpoint. A copy is returned; mutating it does not affect the client.</summary>
+    /// <summary>The carrier selected for this connection: UDP or fake-TCP. It never changes for the lifetime of the client.</summary>
+    public CarrierKind SelectedCarrier => _selectedCarrier;
+
+    /// <summary>The relay endpoint the handshake was sent to. A copy is returned; mutating it does not affect the client.</summary>
     public IPEndPoint RemoteEndPoint => new(_remoteEndPoint.Address, _remoteEndPoint.Port);
 
     /// <summary>True until the client is disposed or the receive loop has stopped because of a fault.</summary>
@@ -99,10 +108,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
     public event Action<Exception?>? Faulted;
 
     /// <summary>
-    /// Connects to a relay over UDP, completes the authenticated v2 handshake with the STREAM capability,
-    /// and starts the receive loop. The PSK is copied and never retained by the returned client.
+    /// Connects to a relay using the configured carrier policy, completes the authenticated v2 handshake
+    /// with the STREAM capability, and starts the receive loop. The PSK is copied and never retained by the
+    /// returned client. Auto mode starts on UDP, tries fake-TCP only when the runtime capability probe succeeds
+    /// on an IPv4 endpoint, and falls back to UDP for the remaining overall handshake deadline.
     /// </summary>
-    /// <param name="server">Relay UDP endpoint.</param>
+    /// <param name="server">Relay endpoint (IPv4 is required for fake-TCP).</param>
     /// <param name="psk">32-byte pre-shared key also used by the obfuscation codec when <paramref name="obfs"/> is supplied.</param>
     /// <param name="obfs">Optional outer obfuscation codec. The caller retains ownership and must not dispose it before the client.</param>
     /// <param name="options">Handshake retry/timeout, time source, and mux tuning.</param>
@@ -110,6 +121,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     /// <exception cref="ArgumentException">The endpoint family or PSK length is invalid.</exception>
     /// <exception cref="ArgumentOutOfRangeException">An option is outside its supported range.</exception>
     /// <exception cref="InvalidOperationException">The relay refused the protocol version or did not negotiate the STREAM capability.</exception>
+    /// <exception cref="PlatformNotSupportedException">Explicit fake-TCP was requested but the runtime capability probe failed or the relay endpoint is IPv6.</exception>
     /// <exception cref="TimeoutException">The overall handshake deadline expired.</exception>
     /// <exception cref="OperationCanceledException">The caller cancelled the handshake.</exception>
     public static async ValueTask<RelayStreamClient> ConnectAsync(IPEndPoint server, ReadOnlyMemory<byte> psk, ObfsCodec? obfs = null, RelayStreamClientOptions? options = null, CancellationToken ct = default)
@@ -124,20 +136,17 @@ public sealed class RelayStreamClient : IAsyncDisposable
         ct.ThrowIfCancellationRequested();
 
         byte[] pskCopy = psk.ToArray();
-        Socket? socket = null;
+        IRelayWireTransport? wire = null;
         Session? session = null;
         try
         {
-            var wire = new Socket(server.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-            socket = wire;
-            wire.Connect(server);
-            session = await HandshakeAsync(wire, server, pskCopy, obfs, options, ct).ConfigureAwait(false);
+            (wire, session) = await ConnectWithCarrierAsync(server, pskCopy, obfs, options, ct).ConfigureAwait(false);
             if ((session.NegotiatedCapabilities & RequiredCapabilities) != RequiredCapabilities)
                 throw new InvalidOperationException($"relay did not negotiate the stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
 
             StreamMuxOptions muxOptions = BuildMuxOptions(options);
             var client = new RelayStreamClient(wire, session, obfs, muxOptions, server, options.UdpOptions ?? new RelayUdpOptions(), options.TimeProvider);
-            socket = null;
+            wire = null;
             session = null;
             client.StartReceiving();
             return client;
@@ -145,10 +154,180 @@ public sealed class RelayStreamClient : IAsyncDisposable
         finally
         {
             session?.Dispose();
-            socket?.Dispose();
+            wire?.Dispose();
             CryptographicOperations.ZeroMemory(pskCopy);
         }
     }
+
+    private static async ValueTask<(IRelayWireTransport Wire, Session Session)> ConnectWithCarrierAsync(
+        IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, CancellationToken ct)
+    {
+        switch (options.Carrier)
+        {
+            case CarrierSelectionMode.Udp:
+                return await ConnectUdpAsync(server, psk, obfs, options, options.HandshakeTimeout, ct).ConfigureAwait(false);
+
+            case CarrierSelectionMode.FakeTcp:
+            {
+                FakeTcpCapability capability = FakeTcpCapabilities.Probe();
+                if (!capability.Supported)
+                    throw new PlatformNotSupportedException("fake-TCP carrier is unavailable: " + capability.Detail);
+                if (server.AddressFamily != AddressFamily.InterNetwork)
+                    throw new PlatformNotSupportedException("fake-TCP carrier requires an IPv4 relay endpoint.");
+                TimeSpan connectWindow = MinTimeout(options.FakeTcpConnectTimeout, options.HandshakeTimeout) ?? options.FakeTcpConnectTimeout;
+                return await ConnectFakeTcpAsync(server, psk, obfs, options, connectWindow, ct).ConfigureAwait(false);
+            }
+
+            case CarrierSelectionMode.Auto:
+            default:
+                return await ConnectAutoAsync(server, psk, obfs, options, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async ValueTask<(IRelayWireTransport Wire, Session Session)> ConnectAutoAsync(
+        IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, CancellationToken ct)
+    {
+        FakeTcpCapability capability = FakeTcpCapabilities.Probe();
+        bool fakeTcpUsable = capability.Supported && server.AddressFamily == AddressFamily.InterNetwork;
+        if (!fakeTcpUsable)
+            return await ConnectUdpAsync(server, psk, obfs, options, options.HandshakeTimeout, ct).ConfigureAwait(false);
+
+        DateTimeOffset started = options.TimeProvider.GetUtcNow();
+        TimeSpan? Remaining() => options.HandshakeTimeout == Timeout.InfiniteTimeSpan
+            ? null
+            : options.HandshakeTimeout - (options.TimeProvider.GetUtcNow() - started);
+
+        // First phase: keep UDP as the normal carrier for a bounded window.
+        TimeSpan firstWindow = MinTimeout(options.UdpFallbackDelay, Remaining()) ?? options.UdpFallbackDelay;
+        if (firstWindow <= TimeSpan.Zero)
+            throw HandshakeTimeoutException(server, options.HandshakeTimeout);
+        (IRelayWireTransport Wire, Session Session)? udp = await TryConnectUdpAsync(server, psk, obfs, options, firstWindow, ct).ConfigureAwait(false);
+        if (udp is not null)
+            return udp.Value;
+
+        ct.ThrowIfCancellationRequested();
+
+        // Second phase: try fake-TCP only within a bounded window and fall back to UDP on failure.
+        TimeSpan? remaining = Remaining();
+        if (remaining is null || remaining > TimeSpan.Zero)
+        {
+            TimeSpan fakeWindow = MinTimeout(options.FakeTcpConnectTimeout, remaining) ?? options.FakeTcpConnectTimeout;
+            if (fakeWindow > TimeSpan.Zero)
+            {
+                try
+                {
+                    return await ConnectFakeTcpAsync(server, psk, obfs, options, fakeWindow, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested &&
+                    (ex is TimeoutException or IOException or SocketException or InvalidOperationException or PlatformNotSupportedException))
+                {
+                    // Fake-TCP is an opportunistic alternative in auto mode; continue on UDP below.
+                }
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        TimeSpan? finalRemaining = Remaining();
+        if (finalRemaining is not null && finalRemaining <= TimeSpan.Zero)
+            throw HandshakeTimeoutException(server, options.HandshakeTimeout);
+        return await ConnectUdpAsync(server, psk, obfs, options, finalRemaining ?? Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<(IRelayWireTransport Wire, Session Session)?> TryConnectUdpAsync(
+        IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, TimeSpan handshakeTimeout, CancellationToken ct)
+    {
+        var socket = new Socket(server.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+        var wire = new UdpRelayWire(socket);
+        try
+        {
+            socket.Connect(server);
+            Session session = await HandshakeAsync(wire, server, psk, obfs, options, handshakeTimeout, ct).ConfigureAwait(false);
+            return (wire, session);
+        }
+        catch (TimeoutException)
+        {
+            wire.Dispose();
+            return null;
+        }
+        catch
+        {
+            wire.Dispose();
+            throw;
+        }
+    }
+
+    private static async ValueTask<(IRelayWireTransport Wire, Session Session)> ConnectUdpAsync(
+        IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, TimeSpan handshakeTimeout, CancellationToken ct)
+    {
+        var socket = new Socket(server.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+        var wire = new UdpRelayWire(socket);
+        try
+        {
+            socket.Connect(server);
+            Session session = await HandshakeAsync(wire, server, psk, obfs, options, handshakeTimeout, ct).ConfigureAwait(false);
+            return (wire, session);
+        }
+        catch
+        {
+            wire.Dispose();
+            throw;
+        }
+    }
+
+    private static async ValueTask<(IRelayWireTransport Wire, Session Session)> ConnectFakeTcpAsync(
+        IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, TimeSpan window, CancellationToken ct)
+    {
+        DateTimeOffset started = options.TimeProvider.GetUtcNow();
+        (Ipv4Address localAddress, ushort localPort) = ResolveFakeTcpLocalEndpoints(server);
+        Ipv4Address serverAddress = Ipv4Address.FromIPAddress(server.Address);
+        Span<byte> sequenceBytes = stackalloc byte[4];
+        RandomNumberGenerator.Fill(sequenceBytes);
+        uint initialSequenceNumber = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(sequenceBytes);
+
+        TimeSpan dialTimeout = MinTimeout(options.FakeTcpConnectTimeout, window) ?? options.FakeTcpConnectTimeout;
+        FakeTcpConnection connection = FakeTcpConnection.Dial(
+            localAddress,
+            localPort,
+            new Ipv4EndPoint(serverAddress, (ushort)server.Port),
+            initialSequenceNumber,
+            dialTimeout,
+            ct);
+        var wire = new FakeTcpRelayWire(connection);
+        try
+        {
+            TimeSpan remaining = window;
+            if (window != Timeout.InfiniteTimeSpan)
+                remaining = window - (options.TimeProvider.GetUtcNow() - started);
+            if (remaining <= TimeSpan.Zero && window != Timeout.InfiniteTimeSpan)
+                throw HandshakeTimeoutException(server, window);
+            Session session = await HandshakeAsync(wire, server, psk, obfs, options, remaining, ct).ConfigureAwait(false);
+            return (wire, session);
+        }
+        catch
+        {
+            wire.Dispose();
+            throw;
+        }
+    }
+
+    private static (Ipv4Address LocalAddress, ushort LocalPort) ResolveFakeTcpLocalEndpoints(IPEndPoint server)
+    {
+        using var routeProbe = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        routeProbe.Connect(server);
+        if (routeProbe.LocalEndPoint is not IPEndPoint local || local.Address.AddressFamily != AddressFamily.InterNetwork)
+            throw new InvalidOperationException("could not determine an IPv4 source address for the fake-TCP relay connection.");
+
+        using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        reservation.Bind(new IPEndPoint(local.Address, 0));
+        ushort localPort = checked((ushort)((IPEndPoint)reservation.LocalEndPoint!).Port);
+        return (Ipv4Address.FromIPAddress(local.Address), localPort);
+    }
+
+    private static TimeSpan? MinTimeout(TimeSpan? left, TimeSpan? right) =>
+        left is null ? right : (right is null ? left : (left.Value < right.Value ? left.Value : right));
+
+    private static TimeoutException HandshakeTimeoutException(IPEndPoint server, TimeSpan timeout) =>
+        new($"Timed out after {timeout} waiting for a v2 relay handshake response from {server}.");
 
     private void StartReceiving()
     {
@@ -227,7 +406,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             try { await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
             try { await _udp.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
             try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
-            try { _socket.Dispose(); } catch (ObjectDisposedException) { }
+            try { _wire.Dispose(); } catch (ObjectDisposedException) { }
             try { await _receiveTask.ConfigureAwait(false); } catch (Exception) { }
             _session.Dispose();
         }
@@ -287,9 +466,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
                 try
                 {
-                    _socket.Send(wireData, SocketFlags.None);
+                    _wire.Send(wireData);
                 }
-                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
+                catch (SocketException ex) when (_wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
                 {
                     // A stale ICMP unreachable indication is not a stream failure; TSMS retransmits.
                 }
@@ -310,7 +489,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             _fault = fault;
         }
         try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
-        try { _socket.Dispose(); } catch (ObjectDisposedException) { }
+        try { _wire.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private async Task ReceiveLoopAsync()
@@ -324,7 +503,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 int n;
                 try
                 {
-                    n = await _socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, _stop.Token).ConfigureAwait(false);
+                    n = await _wire.ReceiveAsync(buffer.AsMemory(), _stop.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (_stop.IsCancellationRequested)
                 {
@@ -338,7 +517,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 {
                     break;
                 }
-                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
+                catch (SocketException ex) when (_wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
                 {
                     continue;
                 }
@@ -382,7 +561,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
         try { _udp.FailAll(terminal); } catch (Exception) { }
         try { await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
-        try { _socket.Dispose(); } catch (ObjectDisposedException) { }
+        try { _wire.Dispose(); } catch (ObjectDisposedException) { }
         _session.Dispose();
         if (terminal is null) _completion.TrySetResult();
         else _completion.TrySetException(terminal);
@@ -435,6 +614,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
         if (options.HandshakeMaxTimeout < options.HandshakeInitialTimeout) throw new ArgumentOutOfRangeException(nameof(options), "HandshakeMaxTimeout must be at least HandshakeInitialTimeout.");
         if (options.HandshakeTimeout != Timeout.InfiniteTimeSpan && options.HandshakeTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(options), "HandshakeTimeout must be positive or Timeout.InfiniteTimeSpan.");
+        if (options.Carrier is not (CarrierSelectionMode.Auto or CarrierSelectionMode.Udp or CarrierSelectionMode.FakeTcp))
+            throw new ArgumentOutOfRangeException(nameof(options), "Carrier must be auto, udp, or fake-tcp.");
+        if (options.UdpFallbackDelay <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(options), "UdpFallbackDelay must be positive.");
+        if (options.FakeTcpConnectTimeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(options), "FakeTcpConnectTimeout must be positive.");
         options.UdpOptions?.Validate();
     }
 
@@ -457,16 +642,16 @@ public sealed class RelayStreamClient : IAsyncDisposable
         };
     }
 
-    private static async ValueTask<Session> HandshakeAsync(Socket wire, IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, CancellationToken ct)
+    private static async ValueTask<Session> HandshakeAsync(IRelayWireTransport wire, IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, TimeSpan handshakeTimeout, CancellationToken ct)
     {
         TimeProvider time = options.TimeProvider;
         var receiveBuffer = new byte[UdpBufferSize];
         TimeSpan interval = options.HandshakeInitialTimeout;
         using var overallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var deadline = new DeadlineState(overallCts);
-        using ITimer? overallTimer = options.HandshakeTimeout == Timeout.InfiniteTimeSpan
+        using ITimer? overallTimer = handshakeTimeout == Timeout.InfiniteTimeSpan
             ? null
-            : time.CreateTimer(static state => ((DeadlineState)state!).Fire(), deadline, options.HandshakeTimeout, Timeout.InfiniteTimeSpan);
+            : time.CreateTimer(static state => ((DeadlineState)state!).Fire(), deadline, handshakeTimeout, Timeout.InfiniteTimeSpan);
         try
         {
             while (true)
@@ -477,9 +662,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 byte[] init = initiator.CreateInit();
                 try
                 {
-                    wire.Send(obfs is null ? init : obfs.Wrap(init), SocketFlags.None);
+                    wire.Send(obfs is null ? init : obfs.Wrap(init));
                 }
-                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
+                catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
                 {
                 }
 
@@ -489,7 +674,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 {
                     while (true)
                     {
-                        int n = await wire.ReceiveAsync(receiveBuffer.AsMemory(), SocketFlags.None, attemptCts.Token).ConfigureAwait(false);
+                        int n = await wire.ReceiveAsync(receiveBuffer.AsMemory(), attemptCts.Token).ConfigureAwait(false);
                         ReadOnlySpan<byte> response = receiveBuffer.AsSpan(0, n);
                         if (obfs is not null)
                         {
@@ -508,7 +693,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
                 {
                 }
-                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode) && !ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
+                catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode) && !ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
                 {
                     // A stale ICMP unreachable error (for example before a UDP relay has bound) is
                     // consumed by this receive. Do not immediately issue another receive: Linux can
@@ -532,7 +717,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         }
         catch (OperationCanceledException) when (deadline.Fired && !ct.IsCancellationRequested)
         {
-            throw new TimeoutException($"Timed out after {options.HandshakeTimeout} waiting for a v2 relay handshake response from {server}.");
+            throw HandshakeTimeoutException(server, handshakeTimeout);
         }
         finally
         {

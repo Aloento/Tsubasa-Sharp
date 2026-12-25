@@ -310,8 +310,12 @@ internal static class Program
                 if (options.Command == "server")
                     return await ServerRuntime.RunAsync(options.Listen, options.Target!, psk, cts.Token, options.FecRepairs, options.FecGeneration, options.Harq, obfs, options.Reorder, options.AdaptiveFec);
                 if (options.Command == "socks5")
-                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs, options.Control);
-                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs);
+                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs, options.Control, null, options.Carrier);
+                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier);
+            }
+            catch (CliOperationException ex)
+            {
+                return WriteOperationFailure(ex);
             }
             finally
             {

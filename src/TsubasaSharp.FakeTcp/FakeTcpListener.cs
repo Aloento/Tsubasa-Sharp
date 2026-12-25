@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Threading.Channels;
 
 namespace TsubasaSharp.FakeTcp;
@@ -88,11 +90,20 @@ public sealed class FakeTcpListener : IDisposable
     public Exception? ReceiveError => _socket.ReceiveError;
 
     /// <summary>Opens the raw socket, installs the scoped RST rule, and starts receiving and RTO ticking.</summary>
-    public static FakeTcpListener Bind(ushort port, uint baseInitialSequenceNumber, FakeTcpListenerOptions? options = null)
+    /// <param name="localAddress">Optional local IPv4 destination address; segments addressed to another interface are ignored. Null or <see cref="IPAddress.Any"/> accepts every local address on the port.</param>
+    public static FakeTcpListener Bind(ushort port, uint baseInitialSequenceNumber, FakeTcpListenerOptions? options = null, IPAddress? localAddress = null)
     {
         FakeTcpPlatform.EnsureSupported("fake-TCP Listener");
         if (port == 0)
             throw new ArgumentOutOfRangeException(nameof(port), "the local TCP port must be non-zero");
+        Ipv4Address? destinationFilter = null;
+        if (localAddress is not null)
+        {
+            if (localAddress.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException("fake-TCP listeners only accept IPv4 addresses", nameof(localAddress));
+            if (!IPAddress.Any.Equals(localAddress))
+                destinationFilter = Ipv4Address.FromIPAddress(localAddress);
+        }
         options ??= new FakeTcpListenerOptions();
         if (options.MaxPeers <= 0)
             throw new ArgumentOutOfRangeException(nameof(options), "MaxPeers must be positive");
@@ -115,7 +126,7 @@ public sealed class FakeTcpListener : IDisposable
             AllowSynchronousContinuations = false,
         });
 
-        RawTcpSocket socket = RawTcpSocket.Open(port);
+        RawTcpSocket socket = RawTcpSocket.Open(port, destinationFilter);
         try
         {
             TimeProvider timeProvider = options.TimeProvider;

@@ -4,4 +4,7 @@
     <AssemblyName>TsubasaSharp.Client.Core</AssemblyName>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Carrier/TsubasaSharp.Carrier.csproj" />
+  </ItemGroup>
 </Project>

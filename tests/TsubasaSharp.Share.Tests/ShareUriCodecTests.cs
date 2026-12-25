@@ -76,6 +76,31 @@ public sealed class ShareUriCodecTests
         Assert.Equal(TestData.Profile().Password, decoded.Password);
     }
 
+    [Fact]
+    public void Decode_LegacyUriWithoutCarrier_DefaultsToAuto()
+    {
+        string legacy = TestData.RemoveParameter(TestData.ValidUri(), "carrier");
+
+        ShareProfile decoded = ShareUriCodec.Decode(legacy);
+
+        Assert.Equal(CarrierSelectionMode.Auto, decoded.Carrier);
+        Assert.DoesNotContain("carrier=", TestData.ValidUri());
+    }
+
+    [Theory]
+    [InlineData(CarrierSelectionMode.Udp, "udp")]
+    [InlineData(CarrierSelectionMode.FakeTcp, "fake-tcp")]
+    public void RoundTrip_ExplicitCarrier(CarrierSelectionMode carrier, string expectedText)
+    {
+        ShareProfile profile = TestData.Clone(TestData.Basic(), carrier: carrier);
+
+        string uri = ShareUriCodec.Encode(profile);
+
+        Assert.Contains("&carrier=" + expectedText + "&", uri);
+        Assert.Equal(profile, ShareUriCodec.Decode(uri));
+        Assert.Equal(uri, ShareUriCodec.Encode(ShareUriCodec.Decode(uri)));
+    }
+
     [Theory]
     [InlineData(ObfsPrefix.Off, "off")]
     [InlineData(ObfsPrefix.Tls, "tls")]

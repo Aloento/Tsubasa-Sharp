@@ -1,14 +1,15 @@
 using System.Globalization;
 using System.Text;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Share;
 
 /// <summary>
 /// Encoder/decoder for the versioned Tsubasa-Sharp share URI:
-/// <c>tsubasa-sharp://v1/share?host=...&amp;port=...&amp;name=...&amp;fecGeneration=...&amp;fecRepairs=...&amp;harq=...&amp;reorder=...&amp;obfsPrefix=...&amp;env=...&amp;secret=...</c>.
+/// <c>tsubasa-sharp://v1/share?host=...&amp;port=...&amp;name=...&amp;fecGeneration=...&amp;fecRepairs=...&amp;harq=...&amp;reorder=...&amp;obfsPrefix=...&amp;carrier=...&amp;env=...&amp;secret=...</c>.
 /// Values use strict UTF-8 percent-encoding with only RFC 3986 unreserved characters left literal ('+' is
-/// never treated as a space). All fields except the optional <c>env</c> are required; duplicate and unknown
+/// never treated as a space). All fields except the optional <c>env</c> and <c>carrier</c> are required; duplicate and unknown
 /// parameters, fragments, other paths or versions, and any control/format characters are rejected.
 /// The URI embeds the password; see <see cref="SecretWarning"/> and <see cref="EncodeDocument"/>.
 /// </summary>
@@ -42,7 +43,7 @@ public static class ShareUriCodec
 
     private static readonly string[] KnownParameters =
     [
-        "host", "port", "name", "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "env", "secret",
+        "host", "port", "name", "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "carrier", "env", "secret",
     ];
 
     /// <summary>
@@ -219,6 +220,12 @@ public static class ShareUriCodec
             throw new ShareUriException(ShareUriError.InvalidObfsPrefix, "obfsPrefix");
         }
 
+        CarrierSelectionMode carrier = CarrierSelectionMode.Auto;
+        if (values.TryGetValue("carrier", out string? carrierText) && !TryParseCarrier(carrierText, out carrier))
+        {
+            throw new ShareUriException(ShareUriError.InvalidCarrier, "carrier");
+        }
+
         string environmentVariable = ShareProfile.DefaultPasswordEnvironmentVariable;
         if (values.TryGetValue("env", out string? encodedEnvironmentVariable))
         {
@@ -247,6 +254,7 @@ public static class ShareUriCodec
             Harq = harq,
             Reorder = reorder,
             ObfsPrefix = obfsPrefix,
+            Carrier = carrier,
             PasswordEnvironmentVariable = environmentVariable,
             Password = password,
         };
@@ -281,6 +289,8 @@ public static class ShareUriCodec
         builder.Append("&harq=").Append(profile.Harq ? "true" : "false");
         builder.Append("&reorder=").Append(profile.Reorder ? "true" : "false");
         builder.Append("&obfsPrefix=").Append(ShareRules.ToText(profile.ObfsPrefix));
+        if (profile.Carrier != CarrierSelectionMode.Auto)
+            builder.Append("&carrier=").Append(CarrierToText(profile.Carrier));
         builder.Append("&env=").Append(PercentEncode(profile.PasswordEnvironmentVariable));
         builder.Append("&secret=").Append(PercentEncode(profile.Password));
 
@@ -310,6 +320,33 @@ public static class ShareUriCodec
 
         return true;
     }
+
+    private static bool TryParseCarrier(string text, out CarrierSelectionMode value)
+    {
+        switch (text)
+        {
+            case "auto":
+                value = CarrierSelectionMode.Auto;
+                return true;
+            case "udp":
+                value = CarrierSelectionMode.Udp;
+                return true;
+            case "fake-tcp":
+                value = CarrierSelectionMode.FakeTcp;
+                return true;
+            default:
+                value = CarrierSelectionMode.Auto;
+                return false;
+        }
+    }
+
+    private static string CarrierToText(CarrierSelectionMode value) => value switch
+    {
+        CarrierSelectionMode.Auto => "auto",
+        CarrierSelectionMode.Udp => "udp",
+        CarrierSelectionMode.FakeTcp => "fake-tcp",
+        _ => throw new ShareUriException(ShareUriError.InvalidCarrier, "carrier"),
+    };
 
     private static bool TryParseBool(string text, out bool value)
     {

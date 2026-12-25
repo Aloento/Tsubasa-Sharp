@@ -396,6 +396,7 @@ internal static class TunCommand
             obfs = obfsStyle is { } style ? new ObfsCodec(psk, style) : null;
             var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
             ObfsCodec? capturedObfs = obfs;
+            var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier };
             IReadOnlyList<IPAddress>? systemDnsServers = parsed.SystemDnsServers;
             if (systemDnsServers is null)
             {
@@ -408,7 +409,7 @@ internal static class TunCommand
                     systemDnsServers = [peer];
             }
             ValueTask<RelayStreamClient> RelayClientFactory(CancellationToken ct) =>
-                RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: null, ct: ct);
+                RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: ct);
             var hostOptions = new TunnelHostOptions
             {
                 InterfaceName = parsed.InterfaceName,
@@ -427,7 +428,7 @@ internal static class TunCommand
                 GvisorHelperPath = parsed.GvisorHelperPath,
                 RelayClientFactory = RelayClientFactory,
                 ProxyUdpTransport = RelayProxyUdpTransport.FromRelayClient(cancellationToken2 =>
-                    RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: null, ct: cancellationToken2)),
+                    RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: cancellationToken2)),
                 DeviceOptions = new TunDeviceOptions
                 {
                     WintunMode = parsed.CreateAdapter ? WintunAdapterMode.Create : WintunAdapterMode.OpenExisting,

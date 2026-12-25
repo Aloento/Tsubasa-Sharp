@@ -5,7 +5,7 @@ namespace TsubasaSharp.FakeTcp;
 
 /// <summary>
 /// One Linux AF_INET/SOCK_RAW/IPPROTO_TCP socket with IP_HDRINCL, a destination-port
-/// BPF filter, and a receive thread that feeds validated segments to a callback.
+/// BPF filter, an optional local destination-address filter, and a receive thread that feeds validated segments to a callback.
 /// The socket also owns its scoped RST-suppression rule for its lifetime.
 /// </summary>
 internal sealed unsafe class RawTcpSocket : IDisposable
@@ -15,6 +15,7 @@ internal sealed unsafe class RawTcpSocket : IDisposable
 
     private readonly object _gate = new();
     private readonly ushort _port;
+    private readonly Ipv4Address? _localAddress;
     private readonly RstDropRule _rstRule;
 
     private int _fd;
@@ -26,10 +27,11 @@ internal sealed unsafe class RawTcpSocket : IDisposable
     private Exception? _rxError;
     private Exception? _cleanupError;
 
-    private RawTcpSocket(int fd, ushort port, RstDropRule rstRule)
+    private RawTcpSocket(int fd, ushort port, Ipv4Address? localAddress, RstDropRule rstRule)
     {
         _fd = fd;
         _port = port;
+        _localAddress = localAddress;
         _rstRule = rstRule;
     }
 
@@ -38,7 +40,7 @@ internal sealed unsafe class RawTcpSocket : IDisposable
     public bool IsClosed => Volatile.Read(ref _closed) != 0;
 
 
-    public static RawTcpSocket Open(ushort port)
+    public static RawTcpSocket Open(ushort port, Ipv4Address? localAddress = null)
     {
         FakeTcpPlatform.EnsureSupported("fake-TCP raw socket");
         if (port == 0)
@@ -90,7 +92,7 @@ internal sealed unsafe class RawTcpSocket : IDisposable
             _ = Libc.Close(fd);
             throw;
         }
-        return new RawTcpSocket(fd, port, rstRule);
+        return new RawTcpSocket(fd, port, localAddress, rstRule);
     }
 
     public void Start(Action<Ipv4Address, ushort, ReadOnlySpan<byte>> onPacket, Action onClosed)
@@ -202,6 +204,8 @@ internal sealed unsafe class RawTcpSocket : IDisposable
                         continue;
                     if (segment.DestinationPort != _port)
                         continue;
+                    if (_localAddress is Ipv4Address localAddress && segment.DestinationAddress != localAddress)
+                        continue;
                     Action<Ipv4Address, ushort, ReadOnlySpan<byte>>? handler = _onPacket;
                     if (handler is null)
                         continue;
@@ -255,4 +259,3 @@ internal sealed unsafe class RawTcpSocket : IDisposable
     private static IOException SocketError(string operation, int errno) =>
         new($"{operation} failed: errno {errno} ({new Win32Exception(errno).Message})");
 }
-
