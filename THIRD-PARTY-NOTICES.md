@@ -15,6 +15,7 @@ This file summarizes the third-party components, data sets, and reference materi
 | VpnHood.Net.TcpStack, VpnHood.Net.TcpStack.Abstractions, VpnHood.Net.Packets, VpnHood.Net.Toolkit | 9.1.908 | TCP/IP stack used by the TUN implementation | LGPL-2.1-only | [src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj](src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj) and the package metadata |
 | Microsoft.Extensions.Configuration, Microsoft.Extensions.Configuration.Binder, Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.Logging, Microsoft.Extensions.Logging.Configuration, Microsoft.Extensions.Logging.Console, Microsoft.Extensions.Options.ConfigurationExtensions | 11.0.1 | Configuration, dependency injection, logging, and options support brought in with the TUN TCP stack | MIT | Transitive package metadata of VpnHood.Net.TcpStack 9.1.908 |
 | .NET SDK and .NET runtime | SDK 11.0.101 (pinned in `global.json`); runtime 11.0.1 | Build and run prerequisite. The SDK and runtime are not bundled in this repository. | MIT | [global.json](global.json); the license shipped with your .NET installation |
+| gVisor helper (bundled native executable) | Go 1.27.5; `gvisor.dev/gvisor v0.0.0-20261010064756-cd110d9dec04`; checked-in binaries under `native/<rid>/gvisor-helper[.exe]` | Default TCP terminator for desktop TUN sessions; built for win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, and osx-arm64 | gVisor and `github.com/google/btree`: Apache-2.0; `golang.org/x/exp`, `golang.org/x/sys`, `golang.org/x/time`: BSD-3-Clause | [native/gvisor-helper/licenses](native/gvisor-helper/licenses) |
 
 AWS-LC is distributed only as prebuilt binaries together with the unchanged license and notice files; see [native/PROVENANCE.md](native/PROVENANCE.md) for per-file sizes, hashes, and build provenance. Avalonia and the VpnHood packages bring their own transitive dependencies at restore time; consult each package's metadata for those components.
 
@@ -31,13 +32,13 @@ The `data/rule-data` directory carries pinned, converted rule datasets and their
 | metacubex-cn-ip | MetaCubeX/meta-rules-dat, same commit | Regional IP list | 5,404 | GPL-3.0-only | `ruleset-metacubex-cn-ip.tsv` |
 | metacubex-private-ip | MetaCubeX/meta-rules-dat, same commit | Private IP list | 28 | GPL-3.0-only | `ruleset-metacubex-private-ip.tsv` |
 
-The original license texts are kept in `data/rule-data/licenses/`: [MIT for the domain list](data/rule-data/licenses/v2fly-domain-list-community-MIT.txt) and [GPL-3.0-only for the MetaCubeX data](data/rule-data/licenses/MetaCubeX-meta-rules-dat-GPL-3.0.txt). The TSV files converted from MetaCubeX data are derivative works and are distributed under GPL-3.0-only. A small content filter removes rows carrying excluded labels; the manifest counts and hashes describe the filtered output, while the source hashes pin the upstream inputs. The CLI TUN command loads and hash-verifies the bundle through `RuleDataLoader.LoadBundle` when `--rule-manifest` is given. The desktop GUI does not expose TUN capture, the Android VpnService client does not load this bundle, and the iOS build contains only UI.
+The original license texts are kept in `data/rule-data/licenses/`: [MIT for the domain list](data/rule-data/licenses/v2fly-domain-list-community-MIT.txt) and [GPL-3.0-only for the MetaCubeX data](data/rule-data/licenses/MetaCubeX-meta-rules-dat-GPL-3.0.txt). The TSV files converted from MetaCubeX data are derivative works and are distributed under GPL-3.0-only. A small content filter removes rows carrying excluded labels; the manifest counts and hashes describe the filtered output, while the source hashes pin the upstream inputs. The CLI TUN command loads and hash-verifies the bundle through `RuleDataLoader.LoadBundle` when `--rule-manifest` is given; the desktop GUI can pass a user rules file to its TUN child through Settings, but does not expose a rule-manifest option. Android and iOS use their own mobile data-plane configuration and do not load this desktop rule-data bundle. See [Configuration](docs/en/configuration.md) and [Protocol](docs/en/protocol.md) for the shipped rules and data-plane paths.
 
 ## Protocol reference
 
-The wire protocol, behavior, known-answer test vectors, and performance results were compared against the upstream tsubasa project at commit `808c8d6b231d4e1fc29f75843717d72ce63227ff`. That reference is used for testing and benchmarking only: upstream source code and binaries are not distributed in this repository and are not part of the product runtime.
+The wire protocol, behavior, known-answer test vectors, and performance results were compared against the upstream `tsubasa` project at commit `808c8d6b231d4e1fc29f75843717d72ce63227ff` and the upstream `yamabiko` project at commit `ea74a17`. Those references are for protocol study, interoperability testing, and benchmarking only. No upstream source code is copied into Tsubasa-Sharp; the product components are independent implementations, and no upstream code or binaries are distributed in this repository or included in the runtime.
 
-At the referenced commit, upstream tsubasa is distributed under the PolyForm Noncommercial License 1.0.0, which is source-available but not an open-source license. Its required notice reads: `Required Notice: Copyright 2026 AFK-in-RL (https://github.com/AFK-in-RL)`. This notice records provenance only and does not imply endorsement or a legal conclusion about license compatibility.
+At the referenced commits, upstream `tsubasa` and `yamabiko` are distributed under the PolyForm Noncommercial License 1.0.0, which is source-available but not an open-source license. The required notice for upstream tsubasa reads: `Required Notice: Copyright 2026 AFK-in-RL (https://github.com/AFK-in-RL)`. This notice records provenance only and does not imply endorsement or a legal conclusion about license compatibility. Compatibility is limited to the base v2 UDP datagram session with matching settings, as described in [Protocol](docs/en/protocol.md#upstream-compatibility); there is no claim of complete upstream feature parity.
 
 ## Build, test, and benchmark tools
 
@@ -48,12 +49,14 @@ These tools are not part of the runtime and are not redistributed with the produ
 | xunit | 2.9.3 | Test framework | Apache-2.0 |
 | xunit.runner.visualstudio | 3.1.5 | Test runner adapter | Apache-2.0 |
 | Microsoft.NET.Test.Sdk | 18.13.0 | `dotnet test` host | MIT |
-| Go toolchain | Not pinned | Building reference peers and known-answer test generators | BSD-3-Clause |
+| Go toolchain | 1.27.5 (declared in `native/gvisor-helper/go.mod`) | Building the gVisor helper | BSD-3-Clause |
 | Python | 3.11 or later for the repository scripts | Data conversion, packaging, and test helper scripts; the scripts use the standard library | PSF License Version 2 |
 
 ## Full license texts
 
 - Tsubasa-Sharp itself: [LICENSE](LICENSE) (GNU AGPL v3.0 only).
 - AWS-LC: `LICENSE.aws-lc` and `NOTICE.aws-lc` in each directory under `native/`.
+- gVisor helper: `native/gvisor-helper/licenses/LICENSE.gvisor`, `LICENSE.github.com-google-btree`, `LICENSE.golang.org-x-exp`, `LICENSE.golang.org-x-sys`, and `LICENSE.golang.org-x-time`.
 - Rule data: files under `data/rule-data/licenses/`.
+- AWS-LC notices: `native/PROVENANCE.md` and per-RID files under `native/`.
 - Other packages: the license file or metadata included in each NuGet package.

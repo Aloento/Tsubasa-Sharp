@@ -52,13 +52,15 @@ final job to create the GitHub Release with the preinstalled `gh` CLI.
 | `cli` | windows-latest, windows-11-arm, ubuntu-latest, ubuntu-24.04-arm, macos-latest | `release-cli-<rid>` NativeAOT server archive for each of the five RIDs |
 | `desktop` | same five runners | `release-desktop-<rid>` self-contained Avalonia client archive |
 | `android` | ubuntu-latest | `release-android` universal APK, certificate and signing evidence |
-| `ios` | macos-latest | `release-ios` ad-hoc signed IPA |
+| `ios` | xcode-27 (Xcode 27.3) | `release-ios` ad-hoc signed IPA |
 | `assemble` | ubuntu-latest | signed manifests/feed, checksums, notes and the GitHub Release |
 
 `gvisor` provides the per-RID helper that the `cli` and `desktop` jobs download
 into `native/<rid>` before publishing. The runtime publish output carries the
-helper into each CLI archive; the Windows and macOS desktop bundles include that
-CLI bundle under `cli/`. All inter-job handoff artifacts are kept for three days.
+helper into each CLI archive; the Windows, Linux, and macOS desktop bundles
+include that CLI archive under `cli/` and also ship the matching helper next to
+the desktop executable (under `app/` on Windows). All inter-job handoff artifacts
+are kept for three days.
 
 The assemble job downloads all `release-*` artifacts, calls
 `scripts/release/build_release.py`, independently verifies checksums, the update
@@ -74,12 +76,12 @@ is missing; a manual run without a version uses `0.0.0-dev.<run_number>`.
 For version `<V>` the release attaches:
 
 - `tsubasa-sharp-<V>-win-x64.zip` and `tsubasa-sharp-<V>-win-arm64.zip`:
-  `tsubasa-sharp.exe`, `install-server.ps1`, `uninstall-server.ps1`, `README.txt`,
-  `VERSION`, `BUILD-INFO.txt`, `SHA256SUMS`.
+  `tsubasa-sharp.exe`, `gvisor-helper.exe`, `install-server.ps1`,
+  `uninstall-server.ps1`, `README.txt`, `VERSION`, `BUILD-INFO.txt`, `SHA256SUMS`.
 - `tsubasa-sharp-<V>-linux-x64.tar.gz` and `tsubasa-sharp-<V>-linux-arm64.tar.gz`:
-  flat payload `tsubasa-sharp`, `install.sh`, `uninstall.sh`, `INSTALL.txt`,
-  `tsubasa-sharp.service`, `VERSION`, `BUILD-INFO.txt`, `SHA256SUMS`.
-- `tsubasa-sharp-<V>-osx-arm64.tar.gz`: `tsubasa-sharp`, `VERSION`,
+  flat payload `tsubasa-sharp`, `gvisor-helper`, `install.sh`, `uninstall.sh`,
+  `INSTALL.txt`, `tsubasa-sharp.service`, `VERSION`, `BUILD-INFO.txt`, `SHA256SUMS`.
+- `tsubasa-sharp-<V>-osx-arm64.tar.gz`: `tsubasa-sharp`, `gvisor-helper`, `VERSION`,
   `BUILD-INFO.txt`, `SHA256SUMS`.
 
 Each archive is built with `dotnet publish -p:PublishAot=true
@@ -89,16 +91,18 @@ binary (`--help`, `--version --json`) on the build runner.
 
 ## Desktop client archives (self-contained CoreCLR)
 
-- `tsubasa-sharp-client-<V>-win-x64.zip`, `tsubasa-sharp-client-<V>-win-arm64.zip`:
-  `app/` Avalonia publish output, `cli/` extracted server archive, `install.ps1`,
-  `uninstall.ps1`, `README.txt`, `VERSION`, `BUILD-INFO.txt`, `SHA256SUMS`.
 - `tsubasa-sharp-client-<V>-linux-x64.tar.gz`,
-  `tsubasa-sharp-client-<V>-linux-arm64.tar.gz`: publish output at the root plus
+  `tsubasa-sharp-client-<V>-linux-arm64.tar.gz`: publish output at the root
+  (including `gvisor-helper`) plus `cli/` (matching CLI archive with its helper),
   `install.sh`, `uninstall.sh`, `README.txt` (from `packaging/linux/CLIENT-README.txt`),
   `VERSION`, `BUILD-INFO.txt`, `SHA256SUMS`.
-- `tsubasa-sharp-client-<V>-osx-arm64.tar.gz`: `TsubasaSharp.app/` (ad-hoc signed),
-  `cli/`, `install.zsh`, `uninstall.zsh`, `README.txt`, `VERSION`,
-  `BUILD-INFO.txt`, `SHA256SUMS`.
+- `tsubasa-sharp-client-<V>-win-x64.zip`, `tsubasa-sharp-client-<V>-win-arm64.zip`:
+  `app/` (including `gvisor-helper.exe`), `cli/` (including `gvisor-helper.exe`),
+  `install.ps1`, `uninstall.ps1`, `README.txt`, `VERSION`, `BUILD-INFO.txt`,
+  `SHA256SUMS`.
+- `tsubasa-sharp-client-<V>-osx-arm64.tar.gz`: `TsubasaSharp.app/` (ad-hoc signed,
+  including `gvisor-helper`), `cli/` (including `gvisor-helper`), `install.zsh`,
+  `uninstall.zsh`, `README.txt`, `VERSION`, `BUILD-INFO.txt`, `SHA256SUMS`.
 
 The desktop job publishes with `--self-contained true -p:PublishReadyToRun=true`
 and packages with `scripts/release/package_desktop.py`. `BUILD-INFO.txt` records
@@ -109,16 +113,26 @@ and packages with `scripts/release/package_desktop.py`. `BUILD-INFO.txt` records
 - `tsubasa-sharp-android-<V>-universal.apk` (plus `.sha256`,
   `tsubasa-sharp-android-<V>-universal.cert.pem` / `.cert.der`,
   `apksigner-verify.txt`, `android-signing.json`, `signing-info.txt`).
-  The APK is a universal arm64-v8a + x86_64 build. When the four optional
-  `ANDROID_*` secrets are supplied it is signed with that keystore; otherwise the
-  workflow generates an ephemeral demo keystore, records
+  The APK is a universal arm64-v8a + x86_64 build. When the optional
+  `ANDROID_KEYSTORE_*` secrets are supplied it is signed with that keystore;
+  otherwise the workflow generates an ephemeral demo keystore, records
   `Android signing mode: ephemeral-demo` and discards the keystore after the job.
+  The VpnService data-plane engine is IPv4 fail-closed and is not validated on
+  physical hardware in this repository. It is not distributed through a store.
 - `tsubasa-sharp-ios-<V>-selfsigned.ipa` (plus `.sha256`): a device build of
-  `net11.0-ios` (`ios-arm64`) with `Payload/TsubasaSharp.App.app/`. It is
-  ad-hoc signed (`codesign --force --deep --sign -`) on the macOS runner with no
-  Apple Developer account, certificate or provisioning profile. This is a
-  self-signed build for sideloading or re-signing, not an App Store or TestFlight
-  distribution. Stock devices may still refuse it until it is re-signed.
+  `net11.0-ios` (`ios-arm64`) with `Payload/TsubasaSharp.App.app/` including the
+  packet-tunnel app extension under `PlugIns/`. It is ad-hoc signed
+  (`codesign --force --deep --sign -`, with `EnableCodeSigning=false`) on the
+  `xcode-27`/Xcode 27.3 runner, with no Apple Developer account, certificate or
+  provisioning profile. Ad-hoc signing cannot activate Network Extensions on a
+  stock device. Tunnel use requires re-signing both the app and
+  `PlugIns/*.appex` with a paid Apple Developer team, App IDs
+  `io.github.aloento.tsubasharp` and `.PacketTunnel` carrying Network Extensions
+  and App Groups, provisioning profiles, and matching entitlements. Free teams
+  cannot use Network Extensions. Without that signing the IPA supports only
+  profile management and inspection and is for manual sideload/re-sign, not the
+  App Store. The extension has not been runtime-validated on a device or by a
+  full Xcode publish; the static/tests coverage is not device execution.
 
 ## Verification and metadata files
 

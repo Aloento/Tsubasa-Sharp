@@ -2,104 +2,104 @@
 
 **English** | [简体中文](../zh-CN/getting-started.md) · [Project README](../../README.md)
 
-This walkthrough sets up a Tsubasa-Sharp server, connects a desktop client, and verifies that traffic flows. Android has a VPN-service client; the iOS IPA is a UI-only build without a tunnel engine. See [Client](client.md). For production service management, read [Server](server.md) after completing the first connection.
+This walkthrough runs a relay server, connects a client, and verifies the path. It uses a foreground server so you can see errors immediately; [Server](server.md) covers the installed service layouts.
 
-## Choose how to install
+## What you need
 
-| You have | Recommended path |
-| --- | --- |
-| Windows server | Server one-click installer script from GitHub Releases, or a server archive for manual setup |
-| Linux server with systemd | Server one-click installer script, or the archive plus `install.sh` |
-| Windows, Linux, or macOS desktop | Desktop archive or installer from GitHub Releases |
-| Android phone | Universal APK with a VPN-service tunnel client, installed by sideloading |
-| iPhone or iPad | Self-signed IPA with shared UI only for manual sideloading; no iOS tunnel engine yet |
-| A server, container, or script | Server archive for Windows or Linux (includes the CLI binary), or the standalone macOS arm64 CLI archive |
+- A machine that can stay online and accept the server port. Clients need its address and port; the server itself needs no inbound privileges beyond binding the port.
+- The Tsubasa-Sharp release for the server platform and for each client platform. Builds are on [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest); verify downloads against `SHA256SUMS` and read `SIGNING.txt` in the release.
+- For TUN capture: administrative privileges and a supported platform. Windows needs Wintun; Linux needs `iproute2` and `resolvectl` or the `resolvconf` backend. Android needs VPN consent. iOS needs a paid-team re-signing of the released IPA before the Network Extension can activate on a stock device.
+- A password for the session. Prefer keeping it in an environment variable or a password prompt; share URIs, server configuration, terminal QR output, and QR images contain it in plaintext.
 
-Download from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases). File names vary by release; check the release notes. Verify the published checksum before running any installer. On Windows, the desktop and server installers run per-user; the server installer registers a per-user background Scheduled Task and starts the server at sign-in. Linux server installers need root because they write a systemd unit and server configuration.
+## 1. Start a server
 
-## 1. Start the server
+### From a release archive
 
-### Easiest path: one-click installer
+Use the release installer script for your platform. The Windows script creates a per-user Scheduled Task that starts the server at sign-in; it is not a Windows SCM service. The Linux script creates a systemd unit. Both verify the archive when checksums are available and then run the bundled setup/install flow.
 
-Run the Windows or Linux server installer script attached to the release. The installer selects the matching server archive, installs the executable, configures a systemd service on Linux or a per-user background Scheduled Task at sign-in on Windows, and prints the connection details you need for the client. English and Simplified Chinese script variants are provided. Use `sudo` on Linux; on Windows the task is per-user, not a Windows Service. Review the script before running it.
+- Windows: `install-server-en.ps1` (or `install-server-zh-CN.ps1`) from a release.
+- Linux: `install-server-en.sh` (or `install-server-zh-CN.sh`) from a release; run it with `sudo` as the script requires.
+- macOS: use the `tsubasa-sharp-<version>-osx-arm64.tar.gz` CLI archive and run `serve` under a supervisor of your choice. No launchd service installer is provided.
 
-Keep the printed **share URI** private. It contains a generated password that gives full access to the relay.
+### Manual setup and foreground run
 
-### Manual Linux path
-
-On a Linux host with systemd:
+Use a build of the CLI from a release archive or source checkout. Create a configuration and capture its share material:
 
 ```sh
-# after downloading the server archive and its checksum file to the current directory
-sha256sum -c <archive-checksum-file>
-mkdir tsubasa-server && tar -xzf <server-archive> -C tsubasa-server
-cd tsubasa-server
-sha256sum -c SHA256SUMS
-sudo ./install.sh
-sudo tsubasa-sharp setup server --port 443 --host vpn.example.com
-sudo tsubasa-sharp rollout bootstrap --version <VERSION> --release-dir /usr/local/lib/tsubasa-sharp/releases/<VERSION>
-sudo tsubasa-sharp doctor
+tsubasa-sharp setup server --port 443 --host vpn.example.com --config server.json --uri-file share.txt
+tsubasa-sharp serve --config server.json
 ```
 
-Replace the angle-bracket placeholders with the release's file names and version. `install.sh` copies the binary, unit file, and uninstaller, but does not start or enable the service by itself. `setup server` writes the configuration and prints the secret connection material. `rollout bootstrap` starts the service and performs a status check. Then run `sudo systemctl enable tsubasa-sharp.service` if the server should start at boot.
+`setup server` generates a random password, writes `server.json` (owner-only where supported), and puts the share URI in `share.txt`. The URI is a credential: do not print it into logs or commit it. Without `--uri-file`, setup prints the URI and a terminal QR. `--host` is the address clients will use; choose a public DNS name or address reachable from the clients and allow the port through the server firewall and any NAT.
 
-### Manual Windows path
+`serve` stays in the foreground until Ctrl+C. It writes a service state file consumed by `tsubasa-sharp status`. By default the configuration has `mode: relay`, `transport` omitted (automatic), and baseline tuning only. The relay accepts client sessions, opens destination connections, resolves target hostnames on the server, and carries TSMS/1 streams and the authenticated relay UDP extension.
 
-Extract the Windows server archive to a directory you control and run its `tsubasa-sharp.exe` from a terminal:
-
-```powershell
-.\tsubasa-sharp.exe setup server --port 443 --host vpn.example.com
-.\tsubasa-sharp.exe serve --config <path-to-server.json>
-```
-
-`setup server` prints the configuration path. Foreground `serve` stops when the terminal closes; use `install-server.ps1` from the archive or the Windows one-click installer to register the per-user background Scheduled Task `Tsubasa-Sharp Server`. It starts at sign-in for that user and is not a Windows Service.
-
-### Minimal local test
-
-To try the pieces on one machine without a public server:
+For a loopback test on one machine:
 
 ```sh
-tsubasa-sharp setup server --port 443 --host 127.0.0.1 --config server.json
-tsubasa-sharp serve --config server.json --state-file state.json
+tsubasa-sharp setup server --port 443 --host 127.0.0.1 --config server.json --uri-file share.txt
+tsubasa-sharp serve --config server.json
 ```
 
-The generated `server.json` includes a random password. Treat that file as a secret. `serve` logs its state on standard error and updates the state file for `status`.
+See [Server](server.md) for `server.json` fields, transports, installers, upgrade, and rollback.
 
 ## 2. Connect a client
 
-### Desktop GUI
+### Desktop app
 
-1. Start the desktop app and open **Profiles**.
-2. Import the share URI from the server, or create a profile and enter the server host, port, and password.
-3. The password can be typed into the masked field, or supplied later through the environment variable named by the profile (by default `TSUBASA_PASSWORD`). The profile file itself never stores the password.
-4. Select the profile and press **Start** for a local-only first check. To route HTTP/HTTPS through the client's local proxy, first open **Settings** and choose **Enable system proxy** (it can also be armed while a session is running); there is no separate capture-mode selector before Start.
-5. Check the dashboard or connection log for a running engine. If system proxy setup fails, the client reports the error and restores its prior proxy configuration.
+1. Start the desktop app for Windows, Linux, or macOS. Open **Profiles**.
+2. Import the share URI from `share.txt`, or create a profile with the server host, port, and tuning. A profile stores the name of an environment variable for the password, not the password itself. Importing a share URI keeps the password in memory for the current session; enter it or set the profile's environment variable when asked.
+3. Select the profile and press **Start** on the Dashboard. The controller launches the local engine and reports connecting, connected, failed, or stopped states. The health state is a local lifecycle signal, not an internet reachability test.
+4. Open **Settings** and choose **Capture mode**. A fresh installation selects **TUN** by default; without administrative privileges, Start reports why it cannot run and offers **Restart as administrator**. TUN on Windows requires an existing Wintun adapter and `wintun.dll`; the package does not supply them. On macOS there is no TUN host, so choose **System proxy** or **None**.
+5. In TUN, the default TCP terminator is the bundled gVisor helper; choose the managed netstack option only deliberately. IPv6, a rules file, and DNS servers can be saved on the same page and take effect at the next Start or restart.
 
-The desktop GUI does not currently offer TUN capture. See [Client](client.md) for what each capture mode does and does not cover.
+Capture mode choices:
 
-### CLI local proxy
+| Mode | What it does | Main limits |
+| --- | --- | --- |
+| TUN | Creates a local TUN interface, captures TCP and UDP, applies the rule policy and DNS policy, and routes through the relay. | Windows/Linux only; elevated app; Windows Wintun prerequisites; not a kill switch; mobile not IPv6-enabled. |
+| System proxy | Writes the OS proxy settings for the roles the platform backend supports. | Only applications that honor system proxy settings are covered; UDP and some Windows protocol paths are not. |
+| None | Starts the local engine without changing OS routing. | Apps must be pointed at a local listener themselves, if the chosen engine exposes one. |
 
-For a released CLI, or after building from source:
+TUN and capture preferences persist separately from profiles. See [Client](client.md#capture-modes) and [Configuration](configuration.md#desktop-capture-preferences).
+
+### Command-line local proxy
+
+The CLI is the headless client. The proxy path does not accept proxy authentication, so bind it to loopback unless you put your own access control in front:
 
 ```sh
-export TSUBASA_PASSWORD='the-password-from-setup'
-tsubasa-sharp socks5 --profile /path/to/profile.json --listen 127.0.0.1:1080
+export TSUBASA_PASSWORD='your-password'
+tsubasa-sharp socks5 --listen 127.0.0.1:1080 --server vpn.example.com:443 --carrier auto --control
 ```
 
-Point an application that supports SOCKS5 or HTTP proxy at `127.0.0.1:1080`. This listener is unauthenticated, so keep it on loopback. Use `tsubasa-sharp status --json` for the server's state file, and `tsubasa-sharp doctor` to check the local runtime.
+One local port accepts SOCKS5 no-auth CONNECT and limited HTTP proxy requests (CONNECT and single absolute-form HTTP/1.x requests). Target names are resolved by the relay. Set the carrier with `--carrier auto|udp|fake-tcp`; UDP is the default fallback when fake-TCP is unavailable. If you have a profile file, use `--profile /path/to/profile.json` to take the server, password environment variable, and carrier from it. FEC, HARQ, and reorder fields are ignored on this stream path, with a warning.
 
-## 3. Verify before relying on it
+To import a share into the same profile catalog as the desktop app and then use it:
 
-- **Local installation:** run `tsubasa-sharp version` and `tsubasa-sharp doctor`. `doctor` performs offline checks only; it does not contact the configured server.
-- **Server state:** on Linux, `systemctl status tsubasa-sharp.service` and the server state file show whether `serve` is running. A "running" state means the process wrote a recent heartbeat, not that every network path works.
-- **End-to-end traffic:** load a page through the client's proxy or check the dashboard counters. For TUN, confirm that routes and DNS point at the tunnel; see [CLI Reference](cli.md) and [Operations & Troubleshooting](operations.md).
-- **Firewall:** allow the server's UDP port. `setup server` and `serve` do not change firewall rules, and the installers do not open ports automatically.
+```sh
+tsubasa-sharp profile import --uri 'tsubasa-sharp://v1/share?...'
+tsubasa-sharp profile show --json
+tsubasa-sharp profile use my-profile
+tsubasa-sharp socks5 --profile /path/to/my-profile.profile.json --listen 127.0.0.1:1080
+```
 
-## If something does not work
+`profile show` without an ID and `profile use` act on the active profile. Import discards the share password and stores an environment-variable reference. Run `tsubasa-sharp profile --help` for the catalog directory and options. On a browser or client that supports a SOCKS5/HTTP proxy, point it at `127.0.0.1:1080`.
 
-- A client that cannot reach the server: confirm the advertised host and port, UDP reachability, and that the service is running. `doctor` cannot detect a remote firewall.
-- A profile that will not load: check for unknown or missing fields, and remember that profile JSON is strict. See [Configuration](configuration.md).
-- An update check that fails: no feed is built in. Supply one explicitly; see [CLI Reference](cli.md).
-- Service startup problems, rollback, logs, and uninstall steps: see [Operations & Troubleshooting](operations.md).
+### Android and iOS
 
-Next: [Server](server.md) for service operation, or [Client](client.md) for platform details.
+Install the universal APK by sideloading, then create or import a profile and press Start; Android will ask for VPN consent. The Android VPN engine has not been validated on physical hardware by this project. The iOS build is an ad-hoc signed IPA whose Network Extension cannot activate on stock devices; after re-signing both targets with a paid Apple Developer team and the required capabilities, the app can start the packet-tunnel provider. Until then the iOS app only manages and inspects profiles. Neither app is distributed through an app store.
+
+## 3. Verify the path
+
+- On the server, run `tsubasa-sharp status --json` after `serve` has started and confirm a fresh heartbeat. A clean stop reports `stopped`; an absent, stale, or invalid state file reports `unknown`, so also check the process or service manager.
+- Run `tsubasa-sharp doctor` and `tsubasa-sharp doctor --json` on the client. This is an offline preflight: it validates the executable, cryptography self-checks, profile, carrier availability, and optional listener configuration. It does not contact the remote server.
+- With the local proxy, request a page or resolve a name through the configured client. A handshake failure usually means the server is unreachable, the port is filtered, the password differs, or the server and client tuning differ. For `serve`, tuning must be the baseline: generation 16, zero repairs, HARQ and reorder off, `obfsPrefix` `off` unless both sides configure the same obfuscation.
+- With TUN, confirm the interface exists and default routes point into it while running, then stop cleanly with Ctrl+C and confirm the previous routes and DNS return. Use the journal if a previous run ended uncleanly; see [Operations & Troubleshooting](operations.md#tun-recovery).
+
+## Next steps
+
+- [Server](server.md): installed services, `server.json`, transport selection, signed upgrade.
+- [Client](client.md): desktop capture details, carrier behavior, mobile signing, CLI tunnels.
+- [CLI Reference](cli.md): every command and option.
+- [Operations & Troubleshooting](operations.md): diagnostics, recovery, common failures.
+- [Security & Privacy](security.md): what the relay and privileged components can see, and how secrets are handled.

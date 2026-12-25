@@ -2,27 +2,31 @@
 
 **English** | [简体中文](../zh-CN/development.md) · [Project README](../../README.md)
 
-This page is for contributors and packagers: how to build, test, package, and release Tsubasa-Sharp. The repository requires C# 15 and .NET 11. The checked-in `global.json` pins SDK 11.0.101 with `latestFeature` roll-forward; C# settings, nullable reference types, warnings-as-errors, and deterministic builds live in `Directory.Build.props`.
+This page is for contributors, packagers, and release maintainers. Tsubasa-Sharp targets C# 15 and .NET 11. The checked-in `global.json` pins SDK 11.0.101 with `latestFeature` roll-forward; compiler, nullable, warnings-as-errors, and deterministic-build settings are in `Directory.Build.props`.
 
 ## Repository map
 
-| Area | Projects |
+| Area | Projects and paths |
 | --- | --- |
-| Shipping front ends | `src/TsubasaSharp.Cli`, `src/TsubasaSharp.App.Avalonia`, `src/TsubasaSharp.Presentation` |
-| Client session and profiles | `TsubasaSharp.Client.Core`, `TsubasaSharp.Share`, `TsubasaSharp.Qr` |
-| TUN and networking | `TsubasaSharp.Client.Net`, `TsubasaSharp.Client.Relay`, `TsubasaSharp.Tun`, `TsubasaSharp.Tun.Runtime`, `TsubasaSharp.TunnelHost`, `TsubasaSharp.Routing`, `TsubasaSharp.Dns`, `TsubasaSharp.TcpStack` |
-| Core protocol and policy | `TsubasaSharp.Protocol`, `TsubasaSharp.Crypto`, `TsubasaSharp.Streams`, `TsubasaSharp.Socks5`, `TsubasaSharp.Obfs`, `TsubasaSharp.Rules`, `TsubasaSharp.SystemProxy` |
-| Operations | `TsubasaSharp.Rollout`, `TsubasaSharp.Update` |
-| Libraries with no wired data path | `TsubasaSharp.FakeTcp`, `TsubasaSharp.Carrier`, `TsubasaSharp.Look`, `TsubasaSharp.UpstreamStreams` (plus their test suites) |
+| Shipping front ends | `src/TsubasaSharp.Cli` (NativeAOT CLI), `src/TsubasaSharp.App.Avalonia` (desktop and mobile UI, platform services, `Platforms/iOS/Extension`), `src/TsubasaSharp.Presentation` |
+| Client core, profiles, sharing | `src/TsubasaSharp.Client.Core`, `src/TsubasaSharp.Share`, `src/TsubasaSharp.Qr`, `src/TsubasaSharp.Config` |
+| Protocol and transport libraries | `src/TsubasaSharp.Protocol`, `src/TsubasaSharp.Crypto`, `src/TsubasaSharp.Streams`, `src/TsubasaSharp.Obfs`, `src/TsubasaSharp.Carrier`, `src/TsubasaSharp.FakeTcp`, `src/TsubasaSharp.Socks5` |
+| Relay, proxy, TUN, DNS, routing | `src/TsubasaSharp.Client.Net`, `src/TsubasaSharp.Client.Relay`, `src/TsubasaSharp.Tun`, `src/TsubasaSharp.Tun.Runtime`, `src/TsubasaSharp.TunnelHost`, `src/TsubasaSharp.TcpStack`, `src/TsubasaSharp.Dns`, `src/TsubasaSharp.Routing`, `src/TsubasaSharp.Rules`, `src/TsubasaSharp.SystemProxy` |
+| Operations | `src/TsubasaSharp.Rollout`, `src/TsubasaSharp.Update` |
+| Native helper | `native/gvisor-helper` (Go module) and checked-in `native/<rid>/gvisor-helper[.exe]` binaries; licenses under `native/gvisor-helper/licenses` |
+| Research and test libraries | `src/TsubasaSharp.UpstreamStreams`, `src/TsubasaSharp.Look`, `src/TsubasaSharp.Benchmarks`, `TsubasaSharp.NetemBench`, `TsubasaSharp.UdpIoBench` |
+| Tests and policy | `tests/` mirrors the source projects with xUnit suites; `scripts/ci/` holds repository checks; `scripts/release/` holds packaging/rollout tooling; `scripts/native/build-gvisor-helper.sh` builds the helper |
+| Data and UI assets | `data/rule-data/` (manifest, hashes, licenses, provenance), `assets/` (screenshots, diagram, branding), `docs/en/` and `docs/zh-CN/` |
 
-`tests/` mirrors the source projects with xUnit tests. `TsubasaSharp.Benchmarks`, `TsubasaSharp.NetemBench`, and `TsubasaSharp.UdpIoBench` are measurement tools rather than shipping components. Release tooling lives in `packaging/` and `scripts/release/`; CI and documentation checks live in `scripts/ci/` and `scripts/data/`.
+`TsubasaSharp.Core.slnf` is the core solution filter used by CI; `TsubasaSharp.slnx` includes the wider project set. Fake-TCP is now a shipping relay carrier on Linux and `Carrier` is wired into carrier selection; `Look` and `UpstreamStreams` remain unwired research/test libraries. See [Protocol](protocol.md).
 
 ## Prerequisites
 
-- **.NET SDK 11.0.101 or a compatible later feature band.** Check with `dotnet --version`. Desktop builds also need the native prerequisites of the platform's GUI stack.
-- **NativeAOT tools.** Linux requires a C toolchain and zlib development headers (`clang`, `zlib1g-dev` on Ubuntu); Windows requires the MSVC build tools. Publish on the target operating system and architecture rather than assuming cross-compilation works.
-- **Python 3.12+** for release packaging, smoke checks, and static repository checks. Some helper scripts use only the standard library; packaging tests require the Python packages the scripts import directly.
-- **Optional platform toolchains.** Android builds need the .NET Android workload, an Android SDK, and a JDK supported by that workload. The release pipeline uses the `net11.0-android37.0` target framework (also selected with `-p:TargetFramework=…` where no target framework is declared). iOS builds need macOS, Xcode, and the iOS workload. Normal desktop builds and the main test suite do not require mobile workloads.
+- **.NET SDK 11.0.101 or compatible later feature band.** Verify with `dotnet --version`. Desktop builds also need the native prerequisites of the platform GUI stack.
+- **NativeAOT toolchain.** A C toolchain and zlib development headers on Linux (`clang`, `zlib1g-dev` on Ubuntu), or MSVC build tools on Windows. Publish on the target OS and architecture.
+- **Go 1.27.5** to rebuild the gVisor helper. The module pins `gvisor.dev/gvisor v0.0.0-20261010064756-cd110d9dec04`; `scripts/native/build-gvisor-helper.sh` builds with `CGO_ENABLED=0`, `-trimpath`, and stripped symbols. Checked-in helper binaries cover win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, and osx-arm64. The script rebuilds them in place; do not commit local rebuilds unless you intend a helper update.
+- **Python 3.12+** for repository checks, packaging, and release self-tests.
+- **Optional mobile toolchains.** Android needs the .NET Android workload, Android SDK, and a compatible JDK. iOS needs macOS, Xcode, the iOS workload, and the extension/app entitlements; release CI selects Xcode 27.3 on an `xcode-27` runner. Normal desktop builds and core tests do not require mobile workloads.
 
 ## Build and run
 
@@ -32,16 +36,14 @@ cd Tsubasa-Sharp
 dotnet restore TsubasaSharp.slnx
 dotnet build TsubasaSharp.slnx -c Release
 
-# Run the CLI from a project build
+# CLI from source
 dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
 
-# Run the desktop GUI from source
+# Desktop GUI from source
 dotnet run --project src/TsubasaSharp.App.Avalonia -c Release
 ```
 
-Warnings are errors. Generated output belongs under `bin`/`obj` or `artifacts` and must not be committed. The solution includes GUI and mobile-related source projects; on Linux CI, the desktop project builds against the installed Linux desktop dependencies.
-
-A self-contained NativeAOT CLI for the current platform looks like:
+Warnings are errors. Build output belongs under `bin`/`obj` or `artifacts` and is not committed. A self-contained NativeAOT CLI for the current host:
 
 ```sh
 dotnet publish src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj \
@@ -49,55 +51,59 @@ dotnet publish src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj \
   -o artifacts/cli-linux-x64
 ```
 
-Use the RID that matches the host (`linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, or `osx-arm64`). NativeAOT activation requires a C toolchain; the release scripts normalize names and wrap the binaries in archives. A plain self-contained publish without `PublishAot` is useful while debugging. The desktop app is normally published self-contained per RID; macOS additionally needs the `.app` bundle step performed by `scripts/release/package_desktop.py`.
+Use a RID that matches the host (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-arm64`). The release scripts normalize executable names, add the gVisor helper and platform files, and archive the result. The desktop app is published self-contained CoreCLR ReadyToRun per RID and wrapped by the platform packaging scripts. A plain publish without `PublishAot` is useful for debugging.
 
-## Tests
+## Tests and checks
 
 ```sh
 dotnet build TsubasaSharp.slnx -c Release
 dotnet test TsubasaSharp.slnx -c Release --no-build --no-restore
 
-# One project, one test class filter example
+# One project and filter
 dotnet test tests/TsubasaSharp.Protocol.Tests/TsubasaSharp.Protocol.Tests.csproj \
   -c Release --filter FullyQualifiedName~OuterFec
 ```
 
-The suite is broad: deterministic known-answer vectors for Argon2id, X25519, HKDF, AES-GCM, FEC, obfuscation, streams, FakeTcp, and ML-KEM; parser and validator tests; loopback protocol, stream, SOCKS, DNS, TUN data-plane, relay, rollout, update, and presentation tests; and platform-specific tests for Windows, Linux, and macOS behaviors. Some tests start loopback servers or use raw sockets, Windows registry/system proxy support, a TUN device, Wintun, Linux network namespaces, or `tc/netem`. Those tests are conditional, require privileges, or are exercised by separate harness scripts; they do not all run in every environment. Read the guard in a test before assuming a skip means a failure.
+The suite includes deterministic known-answer tests for Argon2id, X25519, HKDF, AES-GCM, FEC, obfuscation, streams, FakeTcp, and ML-KEM; parser/validator tests; loopback protocol, stream, SOCKS, DNS, TUN data-plane, relay, rollout, update, and presentation tests; and platform-specific tests for Windows, Linux, and macOS behaviors. Some tests use loopback servers, raw sockets, Windows registry/system proxy, a TUN device, Wintun, Linux network namespaces, or `tc/netem`; they are conditional, require privileges, or run in separate harnesses and may be skipped on an ordinary host. Read the guard before treating a skip as a failure or pass. The iOS test project (`tests/TsubasaSharp.App.iOS.Tests`, 83 tests) and `scripts/ci/validate_ios_tunnel.py` (148 static checks) cover extension metadata/adoption; these are not device execution tests.
 
-Cryptography selection is testable. Linux x64 and Windows x64 CI set `TSUBASA_AEAD_REQUIRE_NATIVE=1` so the checked-in AWS-LC backend must be used, and fail if it cannot load. Other CPUs/RIDs — and normal local runs without that environment variable — can fall back to the built-in .NET AES-GCM implementation. `TSUBASA_AEAD_BACKEND=bcl` forces the managed backend; FEC uses managed SIMD/scalar fallbacks when hardware features are missing.
+Linux x64 and Windows x64 CI set `TSUBASA_AEAD_REQUIRE_NATIVE=1`, requiring the checked-in AWS-LC backend and failing if it cannot load. Other CPUs/RIDs and ordinary local runs may fall back to the built-in .NET AES-GCM implementation; `TSUBASA_AEAD_BACKEND=bcl` forces the managed backend. FEC has managed SIMD/scalar fallbacks when hardware features are missing.
 
-Python checks that mirror release CI:
+Repository checks that mirror CI:
 
 ```sh
 python scripts/ci/check-docs.py
+python scripts/ci/check-privacy.py
 python scripts/ci/check-package.py
 python scripts/ci/check-release.py
 python scripts/release/selftest.py --require-complete
+python3 scripts/ci/validate_ios_tunnel.py
 ```
 
-Platform-specific release tests print `SKIP` when the required host tooling is unavailable; they are not counted as passes. `--require-complete` turns any skip into a failing exit and is used by the Linux CI repository-checks job. The Windows build/test job runs the same self-test without that flag because two POSIX-only installer cases are expected to skip there, and it exercises the Windows PowerShell 5.1 installer and uninstaller paths.
-
-The documentation check validates the two mirrored documentation trees, headings, language links, relative links and anchors, required images, and the README closing line. Keep both languages in sync when changing a heading or adding a page.
+Platform-specific release tests print `SKIP` when required host tooling is unavailable; `--require-complete` turns any skip into a failure. The Windows build job runs the self-test without that flag because two POSIX-only installer cases are expected to skip. The documentation check validates both language trees, required H1 titles, language links, relative links and anchors, required images, and the README closing line. Keep both languages in sync when changing headings or navigation.
 
 ## Continuous integration
 
-`ci.yml` runs on pushes to `main`, pull requests, manual `workflow_dispatch` and a weekly schedule. It uses read-only repository permissions and a per-ref concurrency group. A lightweight `changes` job computes affected components from `TsubasaSharp.slnx` project references and shared inputs: push and pull-request runs compare the relevant commit range, while manual and scheduled runs request full coverage. Event-level path filters are not used, so required checks always get a result.
+`ci.yml` runs on pushes, pull requests, manual dispatch, and a weekly schedule with read-only repository permissions and per-ref concurrency cancellation. A lightweight `changes` job computes affected components from the project reference graph and shared inputs via `scripts/ci/affected.py`: push and pull-request runs diff the relevant commit range, while manual and scheduled runs request full coverage. Event-level path filters are not used, so required checks still report results.
 
-Component jobs consume the change outputs. `build-test` (Windows and Ubuntu matrix) restores, builds and tests `TsubasaSharp.Core.slnf` in Release when core code or shared inputs are affected, so server-only changes never compile the Avalonia desktop head; `desktop-sanity` builds the desktop head for the default TFM when desktop or shared inputs change. `android-sanity` and `ios-sanity` validate the corresponding mobile project metadata, and `gvisor` vets and builds the Go helper for its six RIDs when its module, binaries or build script change. Shared projects and common app files select all dependents, while platform-only paths select only that platform. Documentation, packaging and data inputs trigger the `docs` link check. The `checks` job always runs the privacy scan, packaging and release static checks, release and change-detection self-tests, workflow YAML parsing, and shell/PowerShell syntax checks. Failures are independent per OS (`fail-fast: false`), NuGet packages are cached, and the final `CI result` job succeeds only when every dependency succeeded or was skipped as unaffected; branch protection should require `CI result`. Longer privileged TUN/FakeTcp harnesses, benchmarks, mobile builds, desktop archives, and signed releases belong to separate workflows or manual runs, not the normal CI job.
+Consumers of the change outputs: `build-test` runs core restore/build/test on Windows and Ubuntu only for affected core/shared inputs; `desktop-sanity` builds the Avalonia desktop head; `android-sanity` validates Android project metadata; `ios-sanity` validates iOS metadata and the packet-tunnel extension/entitlements; `gvisor` vets and builds the helper for its six RIDs; `docs` runs the documentation link/title check when docs are affected. `checks` always runs the privacy scan, packaging/release static checks, release and affected-graph self-tests, workflow YAML parsing, and shell/PowerShell syntax checks. Failures are independent per OS (`fail-fast: false`). The aggregate job `CI result` succeeds only when every dependency succeeded or was skipped as unaffected; require it in branch protection. Privileged TUN/FakeTcp harnesses, benchmarks, mobile builds, archives, and signed releases stay out of the normal CI job.
 
 ## Release process
 
-The release workflow is driven by a `v*` tag or manual dispatch. A tag version is the tag without the leading `v`; prerelease versions use the beta channel. Manual dispatch can supply an explicit SemVer 2 version (or a default development version) and a channel. The workflow builds and packages, in platform-specific jobs:
+`.github/workflows/release.yml` runs on pushed `v*` tags or `workflow_dispatch` with `version` and `draft` inputs. Jobs prepare metadata, build the gVisor helper for six RIDs, build NativeAOT server CLI archives and self-contained CoreCLR ReadyToRun desktop archives for five RIDs (win-x64, win-arm64, linux-x64, linux-arm64, osx-arm64), build the Android universal APK, build the iOS self-signed IPA on the `xcode-27` runner (Xcode 27.3), and assemble the release. Workflow handoff artifacts have 3-day retention; there are no long-lived Actions artifacts. Published releases host their own assets, notes, and manifests.
 
-- NativeAOT server/CLI archives for Windows and Linux on x64 and arm64, plus a macOS arm64 CLI-only archive (no launchd setup or server installer). Windows server archives contain the executable plus the scheduled-task installer helpers; the Windows helper registers a per-user Scheduled Task at sign-in, not a Windows Service. Linux server archives contain the executable, systemd unit, and install/uninstall helpers. One-click server wrappers in English and Simplified Chinese configure Linux systemd (installing, enabling, and starting the unit) or the Windows per-user background Scheduled Task.
-- Self-contained Avalonia desktop archives for Windows and Linux x64/arm64 and macOS arm64, with the desktop install scripts (`install.ps1`, `install.zsh`, or `install.sh`).
-- An Android universal APK signed for release, and an iOS ad-hoc/self-signed IPA built on a macOS runner. The iOS app is a manually sideloaded/re-signed UI-only build without a tunnel engine; the Android APK contains the VpnService data-plane client.
-- Checksums, a release manifest with signatures for Linux Rollout, and installers assembled by the release tooling.
+Release asset families:
 
-For a tag push, the workflow publishes a GitHub Release with the resulting assets and checksums. The product has no built-in update feed or automatic installer handoff, so artifacts are checked and installed by the operator. The CLI `update check`/`update download` commands verify and stage only; an operator can pin the release public key and key id explicitly, while the default is an embedded demo key. Never store signing keys in the repository; feed signing and artifact signing use private keys held by the operator, while public keys or trust anchors must be provided by the user. See [Operations & Troubleshooting](operations.md) for the operator-facing side of updates and Rollout.
+- Server CLI: `tsubasa-sharp-<ver>-<rid>.zip` on Windows and `.tar.gz` on Unix. Windows archives contain the executable and scheduled-task installer helpers; Linux archives contain the executable, systemd unit, install/uninstall helpers, and bundled gVisor helper. macOS has a CLI-only archive, with no launchd service or server installer.
+- Desktop: `tsubasa-sharp-client-<ver>-<rid>.zip` / `.tar.gz` with the self-contained app, bundled CLI under `cli/`, matching gVisor helper, and platform install scripts. Windows and Linux are supported for capture; macOS is the desktop app without a TUN host.
+- Android: `tsubasa-sharp-android-<ver>-universal.apk`. The build uses optional `ANDROID_KEYSTORE_*` secrets for a release keystore; otherwise it signs with an ephemeral demo keystore. An APK signed by a different key cannot update an installed build.
+- iOS: `tsubasa-sharp-ios-<ver>-selfsigned.ipa`. The IPA is **ad-hoc signed** with `EnableCodeSigning=false` and `codesign --force --deep --sign -`; no Apple Developer account or provisioning profile is used. Ad-hoc signing cannot activate Network Extensions on a stock device. Tunnel use requires re-signing both the app and `PlugIns/*.appex` with a paid Apple Developer team, App IDs `io.github.aloento.tsubasharp` and `.PacketTunnel`, Network Extensions and App Groups capabilities, and matching provisioning profiles/entitlements. Free teams cannot use Network Extensions. Without that signing the IPA supports profile management and inspection only; it is for manual sideload/re-sign, not the App Store. The extension is not runtime-validated on a device or by a full Xcode publish yet.
+- Installers and wrappers: `install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, `install-server-zh-CN.sh`. Windows server wrappers register a per-user Scheduled Task at logon (not a Windows SCM service); Linux installs a systemd unit. They configure and start the service; they do not configure firewalls.
+- Verification and metadata: `SHA256SUMS`, `RELEASE-NOTES.md`, `SIGNING.txt`, `README.txt`, `release-manifest.json`, `update-feed.json`, `rollout-manifest-linux-x64.json`, the release public key, a release-tools archive, and signing evidence. Verify checksums before installing.
 
-Release tooling is Python under `scripts/release/` plus PowerShell/shell packaging under `packaging/`. `scripts/release/selftest.py` exercises archive layout, signing/verification helpers, feeds, manifest logic, and the platform installers without private keys. Platform tests that cannot run on the current host are listed explicitly as `SKIP`; use `--require-complete` in CI or other environments that must run all cases. When changing packaging, update those tests and run `scripts/ci/check-package.py` and `scripts/ci/check-release.py`. Rule datasets under `data/rule-data/` are generated artifacts with manifests, checksums, and attribution recorded in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md); regenerate them with `scripts/data/fetch_rule_data.py` and review the license terms before redistribution. Runtime downloads of rule data are not performed.
+Release signing defaults to an ephemeral demo key unless the workflow receives `RELEASE_SIGNING_KEY_PEM` and `RELEASE_SIGNING_KEY_ID`; `SIGNING.txt` and signing evidence record what was used. The embedded update trust store contains only the demo key `tsubasa-demo-2026`, so an ephemeral or operator-signed feed needs explicit public-key/key-id verification with a key obtained out of band. `update check`/`update download` verify and stage only; there is no automatic installer handoff or startup check. See [packaging/UPDATE-CONTRACT.md](../../packaging/UPDATE-CONTRACT.md).
 
-## Contributing
+Release tooling is Python under `scripts/release/` plus PowerShell/shell packaging. `scripts/release/selftest.py` exercises archive layout, signing/verification helpers, feeds, manifest logic, and platform installers without private keys; skipped platform cases must be explicit (`--require-complete`). When changing packaging, update those tests and run `check-package.py` and `check-release.py`. Rule datasets under `data/rule-data/` are generated artifacts with manifests, hashes, and attribution in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md); regenerate with `scripts/data/fetch_rule_data.py` and review licenses before redistribution. Runtime downloads of rule data do not occur. The gVisor helper is rebuilt with `scripts/native/build-gvisor-helper.sh` and its upstream license notes live under `native/gvisor-helper/licenses`.
 
-Open focused changes with matching tests and bilingual documentation updates. Follow the repository's C# conventions (nullable enabled, warnings as errors, deterministic builds). Do not commit build artifacts, local profiles, server configs, share URIs, QR images, passwords, or signing keys. Call out behavior that exists only in a library or harness instead of describing it as part of the shipping data path. Update third-party notices whenever dependencies or datasets change, and keep the [security policy](security.md) in mind when reporting vulnerabilities. The project is licensed under AGPL-3.0-only; see [LICENSE](../../LICENSE) and [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md).
+## Packaging and contributing
+
+Packaging-specific layouts and commands are in [packaging/README.md](../../packaging/README.md). Upstream tsubasa/yamabiko are PolyForm Noncommercial reference projects: do not copy their code into this AGPL repository, and keep independent implementations plus attribution in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md). Do not add generated output, secrets, share URIs, or local signing keys. Contributions are proposed through GitHub issues and pull requests; discuss larger changes first and keep tests, both languages of documentation, and compatibility claims accurate. This documentation describes delivered behavior and honest limits, not a roadmap.

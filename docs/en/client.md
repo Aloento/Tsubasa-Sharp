@@ -2,81 +2,141 @@
 
 **English** | [简体中文](../zh-CN/client.md) · [Project README](../../README.md)
 
-Tsubasa-Sharp clients share the same Avalonia interface and client core where the platform allows. Desktop builds are self-contained for Windows x64/arm64, Linux x64/arm64, and macOS arm64 and can establish tunnels with a profile. Android has a VPN-service tunnel client (not validated on physical devices here); the iOS IPA contains only the shared UI and has no tunnel engine. The NativeAOT CLI is included in the Windows and Linux server archives, with a standalone macOS arm64 CLI archive, and is the supported headless client.
+Tsubasa-Sharp clients capture local traffic and carry it in authenticated v2 sessions to the relay. The desktop app is the main graphical client for Windows, Linux, and macOS. Android uses a `VpnService` engine and iOS embeds a Network Extension packet-tunnel provider; both mobile engines share the TUN data plane. The CLI offers local proxies, a direct UDP tunnel, and the privileged TUN host. Read this page for operating the clients and for their actual limits; exact flags are in the [CLI Reference](cli.md).
 
-## Desktop GUI (Windows, Linux, macOS)
+## Desktop GUI
 
-### Install
+The desktop app is a self-contained Avalonia application built for Windows x64/arm64, Linux x64/arm64, and macOS arm64. Release archives also contain the matching NativeAOT CLI in `cli/` and the gVisor helper. Install archives use a per-user installer:
 
-- **Windows x64/arm64:** download the desktop installer or archive from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases). The installer places the client under `%LOCALAPPDATA%\Programs\Tsubasa-Sharp`, adds the CLI to the user path, and creates Start Menu and desktop shortcuts. It does not require administrator rights. Windows may warn that the installer is unsigned; only continue if you trust the source.
-- **Linux x64/arm64:** use the desktop archive or installer flow from the release. The desktop bundle is self-contained. The server `install.sh` is not a desktop installer, and the desktop `install.ps1` is not a server installer.
-- **macOS arm64:** download the installer archive and run `zsh install.zsh`. It installs the app bundle under `~/Applications` and a CLI link under `~/.local/bin` by default. The app is ad-hoc signed, not Developer ID signed or notarized, so Gatekeeper may block it. You may need to remove the quarantine attribute yourself after verifying the checksum; the installer does not bypass Gatekeeper.
+- **Windows:** run `install.ps1` from the extracted archive. The default directory is `%LOCALAPPDATA%\Programs\Tsubasa-Sharp` with `app/` and `cli/`; the installer can add `cli` to the user PATH and creates Start Menu and desktop shortcuts. It does not require administrator rights. The executable is not Authenticode-signed, so SmartScreen may warn.
+- **Linux:** run `./install.sh` from the archive. The default payload goes under `${XDG_DATA_HOME:-$HOME/.local/share}/tsubasa-sharp/client/<version>` with a `current` link; the installer verifies `SHA256SUMS`, writes the `tsubasa-sharp-client` launcher, and adds a desktop entry. GUI dependencies come from the distribution's Avalonia/X11/Wayland stack.
+- **macOS arm64:** run `zsh install.zsh` from the archive. The app installs under `~/Applications` and the CLI link under `~/.local/bin` by default. The app is ad-hoc signed, not Developer ID signed or notarized, so Gatekeeper may block it; the installer does not bypass Gatekeeper.
 
-Each installer has its own help text for install location, PATH, shortcut, and verification options. Uninstall removes the application and links and preserves your profile data by default.
+### Profiles and sessions
 
-### First connection
+Open **Profiles** to create a profile or import a `tsubasa-sharp://v1/share?...` URI. A profile holds the server host, port, name, tuning, carrier, and an environment-variable name for the password (default `TSUBASA_PASSWORD`); it never holds the password. The desktop app and the CLI `profile` commands share one on-disk catalog, so profiles and the active selection survive restarts and are visible in both. Saved profiles contain no secret. Passwords entered in the GUI are kept in memory only; importing a share URI keeps its password in memory for that session.
 
-1. Open the app. The interface remembers theme and language separately from network profiles.
-2. Go to **Profiles**. Either create a profile or paste/import a `tsubasa-sharp://v1/share?...` URI from the server.
-3. Fill in the server host, port, and protocol tuning. A profile references a password environment variable (default `TSUBASA_PASSWORD`). Passwords typed in the UI are held only in memory and are not saved into profile JSON. An imported share URI creates a profile and keeps its password in memory for the current session.
-4. Select the profile and press **Start**. The connection controller starts the local engine, performs a health check, and shows a running, failed, or stopped state. A health check is a local lifecycle signal, not an internet reachability test.
-5. To send HTTP/HTTPS from applications that honor system proxy settings through the local mixed proxy, open **Settings** and choose **Enable system proxy**. The toggle can be armed before a session starts or while one is running; without it the engine only listens locally. The client records the original proxy settings in a ledger and restores them on stop. If restoration fails, proxy capture is left disabled for the next start so it will not silently overwrite settings again.
+Select an active profile and press **Start** on the Dashboard. The lifecycle controller starts the selected capture engine, runs a local health check, and reports starting, connected, failed, or stopped states. A health state is a local lifecycle signal, not proof that the internet works. **Stop** ends it. The **Logs** page shows the current session's bounded logs with level and text filters; **Copy filtered logs** copies only the visible rows as plain text and does not write a log file.
 
-Desktop profiles are local files. They contain no password. The Dashboard can export a share URI only when the password is present in memory; the exported URI is a secret. QR images can be generated in the CLI, but the desktop UI does not scan QR codes or save QR images.
+The desktop **profile editor does not expose a carrier selector**. Profiles created in the GUI keep the default `auto`. A profile imported from a v2 share URI or share export keeps the `carrier` value in its file. To choose a carrier for a saved profile, import a share URI that contains `carrier=...`, use the CLI `--carrier` flag on `relay`/`socks5`, or edit the profile JSON field directly. The CLI reference lists the accepted values and the [Protocol](protocol.md#carriers) page explains what each mode does. The Dashboard can export a share only when the password is present in memory; the exported URI contains the password and is a credential.
 
-The **Logs** page shows the current session's bounded controller logs with level and text filters. **Copy filtered logs** copies only the rows you currently see to the clipboard as plain text with invariant timestamps and fixed uppercase levels. The clipboard text stays in the clipboard until you replace or clear it; this action does not write a log file.
+### Settings
 
-### Capture and system proxy boundaries
+**Settings** holds the capture controls described in [Capture modes](#capture-modes) and the application theme and language. Pressing Save validates and persists the selected capture mode, managed-netstack toggle, IPv6 toggle, rules path, and DNS server list; these apply at the next Start or restart. Changes cannot be made while a capture is live—stop the session first. The Settings page does not expose every TUN CLI knob: it has no controls for encrypted-DNS protocol/URL/bootstrap/server-name, `--rule-manifest`, journal path, adapter creation, Wintun DLL path, Linux DNS backend, relay address override, MTU, interface name, run timeout, or system DNS override. Invalid TUN input can surface as the tail of the CLI's standard error rather than a field-level check.
 
-- **No system proxy (default):** the engine runs and listens locally, but the GUI does not change OS traffic routing by itself. You can point an app at its local port if a profile flow exposes one, or use the CLI proxy.
-- **System proxy (Settings toggle):** writes the operating system's proxy settings for the roles the platform backend supports. Windows configures HTTP/HTTPS through WinINet only. macOS and GNOME desktop environments expose all-protocol proxy settings. Unsupported environments report no usable backend.
-- **TUN:** not selectable in the desktop GUI. The TUN data path is available only through the privileged CLI `tun` command.
-- A system proxy is not a VPN or kill switch. Apps that ignore system proxy settings, traffic to non-HTTP protocols on Windows, and UDP are not covered. Some Windows applications use WinINet only for certain protocols. Verify the applications you need.
+## Capture modes
 
-Only Windows has opt-in live tests for proxy settings and the loopback CLI engine. Treat macOS and Linux proxy behavior as platform-dependent until you verify it on your machine.
+**Settings → Capture mode** selects how the desktop session sends traffic. The choice and the TUN options live in [capture preferences](configuration.md#desktop-capture-preferences), separately from profiles. A fresh installation defaults to **TUN**.
 
-### Updates
+| Mode | What the desktop session does | Requirements and limits |
+| --- | --- | --- |
+| **TUN** | Runs the bundled `tun` command under a gVisor or managed TCP terminator, creates a local TUN interface, sets routes and DNS for the host, captures TCP and UDP, and carries flows through the relay. | Windows and Linux only; elevated app; Windows Wintun prerequisites; gVisor helper present; not a kill switch; no ICMP or per-process routing; no macOS host. |
+| **System proxy** | Starts the local proxy and writes the operating system's proxy configuration for the roles its backend supports. | Does not capture applications that ignore system proxy settings, and does not carry traffic on non-proxy protocol paths (for example most UDP). |
+| **None** | Starts the local engine without changing OS routing or proxy settings. | You must point applications at a local listener yourself, where the session exposes one. |
 
-The desktop app has no wired update UI. The release workflow may publish a signed update feed, and the CLI can verify and stage an asset, but nothing in the GUI installs it. To upgrade, download and install a newer release; then confirm the running version with `tsubasa-sharp version`. Remove the old release through its uninstaller if it is no longer needed.
+### TUN on the desktop
+
+With **Capture mode = TUN**, the GUI starts the bundled CLI as a child process with a temporary profile and control mode. The arguments passed to the CLI are:
+
+```text
+tun --profile <temp-profile> --control --netstack gvisor|managed [--ipv6] [--rules PATH] [--dns LIST]
+```
+
+The temporary profile has no password; the password is passed to the child only through its environment. The service reads the CLI's newline-delimited JSON control events (`ready`, `stats`, `stopped`), monitors startup and health, kills the child after the stop grace, and removes temporary files. Ready timeout is 25 seconds. If no stats arrive for 5 seconds, health becomes unhealthy/blocked. The gVisor helper is the **default** TCP terminator; the **managed netstack** toggle is an explicit opt-in to use the in-process managed terminator instead. A missing helper is a hard `E_TUN_GVISOR_HELPER` error, never a silent fallback. The helper is bundled next to the CLI and desktop app.
+
+TUN changes host networking, so the desktop app must be elevated. Without elevation, **Start** with TUN selected reports the reason, and the Dashboard and Settings show **Restart as administrator**. The relaunch path uses UAC `runas` on Windows, `pkexec` on Linux (forwarding `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_RUNTIME_DIR`, and `DBUS_SESSION_BUS_ADDRESS` where set; if no usable prompt is available the app explains the command to run), and `osascript` on macOS. The OS elevation prompt paths have not been exercised locally. On **macOS there is no TUN host implementation at all**; choose System proxy or None there.
+
+Platform prerequisites for TUN are:
+
+- **Windows:** an existing Wintun adapter and a compatible `wintun.dll` in the native loader path (the application directory is searched). The GUI never passes `--create-adapter` or `--wintun-dll`, so both must already be provisioned; the project bundles neither Wintun nor a driver installer. TUN can fail to open the adapter if the DLL or adapter is missing or mismatched. The CLI can create an adapter when invoked directly with `--create-adapter`.
+- **Linux:** root (or equivalent capabilities) for route/DNS changes. The CLI defaults to the `resolvectl` DNS backend; the GUI does not pass `--linux-dns-backend`, so it uses that default. Linux needs `iproute2` and `resolvectl`; direct sockets need `CAP_NET_RAW` for `SO_BINDTODEVICE`. The GUI does not expose the `resolvconf` backend, per-interface DNS choice, or `MATCH,DIRECT` tuning.
+
+GUI TUN options that are persisted and applied at the next start: **managed netstack** (off by default), **Enable IPv6** (off by default), a **rules file path**, and a **comma-separated DNS server list**. The DNS list is passed as `--dns`; the rules path as `--rules`. Rules are validated by the CLI when the session starts; the GUI does not offer rule-manifest loading or the encrypted-DNS options. The saved values are in [capture preferences](configuration.md#desktop-capture-preferences). The TUN rule subset, DNS behavior, IPv6 behavior, journal, and validation status are described in [CLI Reference](cli.md#tun) and [Configuration](configuration.md#tun-rules-and-dns).
+
+**IPv6 in TUN.** Enabling IPv6 lets the host install an IPv6 tunnel address (default `fd00:111:222::1`, prefix length 126) and IPv6 routes plus DNS on Windows and Linux, and persists them in the recovery journal (schema version 2). It requires real-address DNS: the CLI sets `EnableFakeIp = !EnableIpv6`, because fake-IP allocation is IPv4-only; with IPv6 enabled, the TUN resolver returns real A and AAAA answers through the policy. The host platform code and journal transitions have unit/mock tests, but a full privileged IPv6 TUN path has not been run live in this repository. Mobile engines remain IPv4 fail-closed (see below). The relay address used by `tun` (`--relay-ip`) is IPv4.
+
+Limits shared with the CLI TUN: it is a single-user local capture interface, not a VPN gateway. It supports only the domain-oriented rule subset described in the CLI reference (no TUN IP-CIDR/IP-CIDR6, port, process, or GEOIP rules), has no kill switch, no ICMP handling, and no per-process split tunneling. Leak testing and elevated end-to-end validation are not part of the repository checks. Stop TUN with the app's Stop button or Ctrl+C; if the process is killed or the machine crashes, use the journal recovery path in [Operations & Troubleshooting](operations.md#tun-recovery).
+
+### System proxy
+
+With **System proxy**, the local proxy engine writes the operating system proxy settings for supported roles. Windows configures HTTP/HTTPS through WinINet only. macOS and GNOME desktop environments expose all-protocol proxy settings; unsupported environments report that no usable backend exists. The controller records the original settings in a ledger and restores them when the session stops. If restoration fails, proxy capture is left disabled for the next start rather than overwriting settings again. A system proxy is not a VPN or a kill switch: it does not cover applications that ignore system proxy settings, several non-proxy protocol paths on Windows, or general UDP traffic. Live proxy-settings tests exist for Windows only; treat macOS and Linux proxy behavior as platform- and desktop-dependent. See [Configuration](configuration.md#proxy-capture-ledger) for ledger storage.
+
+### None
+
+**None** leaves the engine/listener available without changing system traffic routing. It is the right choice when you drive a local proxy manually, or on macOS when you do not want the TUN mode (which cannot start there).
 
 ## Android
 
-The Android build is the shared Avalonia client packaged as a universal APK. Install it by sideloading, allowing your browser or file manager to install unknown apps for that step. There is no Google Play listing, and the APK may be signed with a per-release or self-signed certificate.
+The Android build is the shared Avalonia UI packaged as a **universal APK** for `arm64-v8a` and `x86_64`. Install it by sideloading and allow the file manager or browser to install unknown apps for that step. There is no Google Play listing. A release is signed with the configured Android keystore when the release workflow has those secrets; otherwise it uses an ephemeral demo keystore, so a later APK may not upgrade an earlier install in place. Removing the app removes its profiles and saved preferences.
 
-Starting a connection asks Android for VPN consent. The app uses Android's `VpnService` to establish a tunnel interface and route traffic, with a production engine registered through `TsubasaVpnAndroidHost`. The service reads the active profile and in-memory password provider, prepares protected relay and direct-socket paths, and drives the `TunDataPlane` session from the shared dashboard. If consent is denied, the service is revoked, or preparation fails, the connection reports the state and stops.
+When a session starts, Android asks for VPN consent. The app's `VpnService` creates the tunnel interface, uses the shared TUN data plane and rule engine, prepares protected relay and direct socket paths, and reports status back to the Dashboard. If consent is denied, the service is revoked, or preparation fails, the session reports the state and stops. Android does **not** offer the desktop proxy files, the desktop capture preference store, fake-TCP carriers, or a separate `tun` CLI. The shared TUN engine is **IPv4 fail-closed**: `AllowIpv6=false` and the resolver has `Ipv6Enabled=false`, so IPv6 packets are not carried.
 
-- Android-specific validation: the VPN-service path has not been exercised on physical devices in this repository's checks. Treat it as functional but verify it on your own device before relying on it.
-- Uninstalling the app removes its private app data, including profiles. Back up share URIs only where protected; they contain a password.
-- There is no Google Play listing, app-store update, or in-app installer handoff. Install a newer APK manually.
-- Android has no CLI TUN command. Use the GUI.
+The production `VpnService` data-plane engine exists in this build, but this repository's checks have **not validated it on physical Android hardware**. Treat it as implemented and unit-covered, not field-proven; verify on your device. Manual profile import, share QR handling, and updates are app-store-free: install a newer APK manually. No in-app updater exists.
 
 ## iOS
 
-iOS is distributed as a self-signed, ad-hoc IPA from GitHub Releases. The current iOS head is the shared Avalonia UI only: there is no Apple Network Extension or tunnel engine yet, so this build cannot establish a VPN. Treat it as a UI-only build useful for reviewing the interface, not as a VPN client.
+The iOS app embeds a Network Extension appex whose provider is `TsubasaPacketTunnelProvider` and whose device is `NEPacketTunnelFlow`. The app side (`IosSessionService`) uses a `NETunnelProviderManager`/`NETunnelProviderSession` per profile, stores secrets in the App Group keychain (`group.io.github.aloento.tsubasharp`), adopts an active session across relaunch, and can restart and stop it. The extension uses the same `TunDataPlane`, rule engine, DNS resolver, and relay wire protocol as Android, with `net11.0-ios` targets and entitlements for Network Extensions and App Groups. The extension requests `NEIPv6Settings` default routes to avoid leaking IPv6 outside the tunnel, but the shared pipeline runs with `AllowIpv6=false`/`Ipv6Enabled=false` — it is IPv4 fail-closed. Do not describe it as an IPv6 tunnel.
 
-Download the IPA and install it through a compatible sideload workflow with a signing identity you control. There is no Apple Developer account requirement imposed by this project, no App Store or TestFlight listing, and no automatic updates. Because signing is ad hoc or self-signed, you may need to re-sign it for your device; installation can expire or fail depending on iOS version and device policy. Only use builds whose checksum matches the release. If you cannot re-sign an IPA, there is no supported iOS installation path in this release.
+**Signing limit (critical).** The released IPA is **ad-hoc signed**: the build uses `EnableCodeSigning=false` and then `codesign --force --deep --sign -`. It has no Apple Developer account or provisioning profile. Ad-hoc signing **cannot activate a Network Extension on a stock device**. To use the tunnel you must re-sign both the app **and** `PlugIns/*.appex` with a paid Apple Developer team, using App IDs `io.github.aloento.tsubasharp` and `io.github.aloento.tsubasharp.PacketTunnel`, with provisioning profiles and matching entitlements that include Network Extensions and App Groups. Free Apple Developer teams cannot use Network Extensions. Without that signing, the IPA supports only profile management and inspection; it is for manual sideload or re-sign, not the App Store or TestFlight. There is no App Store listing and no automatic update.
 
-## CLI client
+The extension and app-side tunnel code have unit coverage plus a static validation script and a scratch compile against Microsoft.iOS reference assemblies. They have **not** been runtime-validated on a device or through a full Xcode publish/signing flow in this repository. Treat the extension as unvalidated until you perform that signing and device test yourself.
 
-The CLI exposes the tunnel engines directly and is useful on desktops, servers, and headless machines. It supports the simple single-upstream `client`, the `relay` endpoint for local proxies, `socks5` (mixed SOCKS5 and limited HTTP proxy), `tun` for a privilege-requiring IPv4 tunnel interface, and diagnostics such as `doctor`, `status`, `version`, and share tools.
+## Command-line tunnels
+
+The NativeAOT CLI is the headless client. It is included in the desktop and server archives, and its profile commands operate on the same profile catalog as the desktop app.
+
+### Local mixed proxy (`socks5`/`relay`)
 
 ```sh
-tsubasa-sharp --help
-tsubasa-sharp doctor
-tsubasa-sharp socks5 --profile /path/to/profile.json --listen 127.0.0.1:1080
+export TSUBASA_PASSWORD='your-password'
+tsubasa-sharp socks5 --server vpn.example.com:443 --listen 127.0.0.1:1080 --carrier auto
 ```
 
-The `socks5`/`relay` path terminates TCP streams and carries proxied UDP through an authenticated capability-negotiated datagram extension. The local SOCKS5 listener itself handles TCP CONNECT only; the HTTP side handles CONNECT plus a single absolute-form plain HTTP request. The listener has no local authentication, so keep it on loopback. Target TCP hostnames are resolved by the relay. The `tun` command needs elevated operating-system privileges and a supported adapter; see [CLI Reference](cli.md) for options, filtering rules, and limitations. TUN is IPv4-only and supports a narrow rule set; it does not support IPv6, ICMP, or per-process matching.
+`socks5` starts a local mixed listener that accepts SOCKS5 no-auth CONNECT and limited HTTP proxy traffic: CONNECT plus single absolute-form plain HTTP/1.x requests. One port has no local authentication, so bind it to loopback. It has no HTTP keep-alive, WebSocket upgrade, SOCKS5 BIND, or local UDP ASSOCIATE. Target hostnames are resolved by the relay. Proxied UDP is available only between a TUN data plane and the relay through the authenticated relay UDP extension, not through local SOCKS5. `relay` is the server-side endpoint for this protocol; it is not a general SOCKS server.
 
-## Where profiles and secrets live
+`--carrier auto|udp|fake-tcp` selects the relay carrier for these commands and overrides the profile default. `--profile PATH` supplies server settings and the password environment-variable name; FEC/HARQ/reorder fields are ignored on this stream path with a warning. `--obfs` and its prefix option must match the server. `--control` emits NDJSON ready/stats/health/stopped events on stdout. FEC/HARQ/reordering are not applied on the stream path; proxied UDP is best effort with no retransmission. See [Protocol](protocol.md#carriers) for timeout and fallback details.
 
-Profiles live under the platform local application data directory inside `TsubasaSharp`. Profiles are JSON files with no password fields. The active profile marker, theme, language, and system-proxy restore ledger live in the same directory. Server configuration is separate and contains a plaintext shared password by design. Share URIs and full QR output include the password; redacted `share inspect`/`export` output omits it. See [Configuration](configuration.md) for every field and path.
+### Direct single-upstream UDP (`client`/`server`)
 
-## Current limitations
+```sh
+tsubasa-sharp server --listen '*:4444' --upstream 127.0.0.1:9000 --basic
+tsubasa-sharp client --listen 127.0.0.1:4445 --server vpn.example.com:4444 --basic
+```
 
-- No QR scanning, subscription import, cloud sync, or encrypted share links. Share URIs are plaintext credentials.
-- No desktop TUN capture, kill switch, split tunneling UI, or per-app routing outside Android's own VPN builder.
-- Only the relay baseline tuning is accepted by `serve`; client profiles with FEC/HARQ/reorder fields are ignored with a warning on stream proxy clients.
-- The protocol has no fake-TCP carrier in the shipping client, no IPv6 TUN, and no built-in upstream streams compatibility in the local proxy.
-- Update check/download staging is a CLI facility only; the desktop and mobile apps do not consume it.
-- Android’s VPN-service tunnel engine is new and has not been validated on physical devices here. iOS cannot establish a VPN yet; use the desktop app or CLI.
+These are small datagram forwarders, not a local proxy: `client` binds a local UDP socket and carries each local peer's datagrams to `server`, which forwards them to one fixed UDP upstream. They advertise capabilities `0`, support optional FEC/HARQ/reorder and obfuscation, and use UDP only. `--carrier` is rejected for these two commands. Use `socks5`/`relay` for TCP proxy traffic.
+
+### Privileged TUN (`tun`)
+
+```sh
+tsubasa-sharp tun --profile /path/to/profile.json --ipv6 --netstack gvisor --dns 1.1.1.1,9.9.9.9
+```
+
+`tun` is a foreground command that needs elevation. It creates an interface (`tsubasa0` by default, MTU 1400), installs routes and DNS, runs the gVisor helper by default (or an explicitly selected managed netstack), and carries TCP through the relay's TSMS/1 streams and UDP through the relay UDP extension, all within the selected carrier. It writes a recovery journal and restores routes and DNS on clean stop. It has more flags than the GUI, including the rule manifest, encrypted DNS, journal, interface, MTU, adapter creation, Wintun DLL, Linux DNS backend, relay address, run timeout, and system DNS override. See [CLI Reference](cli.md#tun) for the complete option set, prerequisites, and error codes.
+
+The TUN command does not exist as a host on macOS; `tun` fails there with an unsupported-platform error. TUN is not implemented in the desktop Android/iOS apps through this CLI; they use the shared in-process data plane. The relay address for TUN is IPv4. `tun` does not support arbitrary IP-CIDR/IP-CIDR6 rules, per-process rules, ICMP, or a kill switch; the supported rule subset is in the CLI reference.
+
+### Profile catalog commands
+
+```sh
+tsubasa-sharp profile list --json
+tsubasa-sharp profile import --uri 'tsubasa-sharp://v1/share?...'
+tsubasa-sharp profile show my-profile --json
+tsubasa-sharp profile use my-profile
+tsubasa-sharp profile export my-profile --json
+```
+
+`profile` reads and writes the desktop catalog under local application data. Passwords are never stored: profiles reference an environment variable (default `TSUBASA_PASSWORD`), and imports discard the share password. A redacted export (`--json`) omits the password. `profile export ID --share-uri` is secret output: it reads the profile's password environment variable and prints the full URI, including the password, to standard output. It cannot be combined with `--json`. Use `tsubasa-sharp profile --help` for the full option set, `--dir`, IDs, overwrite rules, and exit codes. The JSON output of list/show includes the carrier field.
+
+## Where client data lives
+
+Desktop profiles, the active-profile pointer, capture preferences, theme, language, and any proxy restore ledger live under the platform local application data directory in `TsubasaSharp` (for example `%LOCALAPPDATA%\TsubasaSharp` on Windows or `~/.local/share/TsubasaSharp` on Linux). Android and iOS keep profiles and preferences in their app sandboxes; iOS stores tunnel secrets in the App Group keychain. The server configuration is separate and contains a plaintext shared password. See [Configuration](configuration.md#client-paths-and-profiles).
+
+## Limits at a glance
+
+- No QR scanning, subscription import, cloud sync, or encrypted share links; share URIs are plaintext credentials.
+- No kill switch, split-tunneling UI, or per-app routing beyond Android's own VPN builder.
+- No live carrier migration after a session is established; no TCP/TLS fallback when the relay path is blocked; no traffic-shaping/cover protocol.
+- The desktop GUI lacks a carrier picker, rule-manifest control, encrypted-DNS controls, and the other advanced TUN flags listed above.
+- Android and iOS engines are IPv4 fail-closed; Android has not been validated on physical hardware and the iOS extension requires paid-team re-signing and has not been device-validated.
+- macOS has no TUN host. `serve` accepts only relay baseline tuning; client profiles' FEC/HARQ/reorder fields are ignored with a warning on stream proxies.
+- Updates are manual installs. `update check`/`update download` verify and stage only; no GUI or mobile update flow exists.
