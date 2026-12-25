@@ -78,7 +78,12 @@ public sealed class TunDataPlaneOptions
     /// <summary>Explicit direct UDP transport. Takes precedence over <see cref="EnableDirectUdpTransport"/>; disposed by the pipeline NAT.</summary>
     public IDatagramTransport? DirectUdpTransport { get; init; }
 
-    /// <summary>Explicit proxy UDP datagram transport, forwarded verbatim to the pipeline NAT. No wire implementation ships here; when null, proxy UDP is fail-closed (no direct fallback).</summary>
+    /// <summary>
+    /// Explicit proxy UDP datagram transport, forwarded to the pipeline NAT; when null, proxy UDP is fail-closed
+    /// (no direct fallback). A <see cref="RelayProxyUdpTransport"/> without its own <see cref="RelayProxyUdpTransportOptions.FakeIpLookup"/>
+    /// receives this data plane's resolver-derived fake-IP lookup before the pipeline starts, so fake-IP UDP
+    /// destinations open the relay flow with the original hostname.
+    /// </summary>
     public IDatagramTransport? ProxyUdpTransport { get; init; }
 
     /// <summary>Bounds for the built-in direct UDP datagram transport.</summary>

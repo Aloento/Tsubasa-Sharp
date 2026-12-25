@@ -1,7 +1,11 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Threading.Channels;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Client.Relay;
+using TsubasaSharp.Dns;
 using TsubasaSharp.Protocol;
+using TsubasaSharp.Routing;
 
 namespace TsubasaSharp.Tun.Runtime;
 
@@ -16,6 +20,15 @@ public sealed class RelayProxyUdpTransportOptions
 
     /// <summary>Deadline for opening each relay UDP flow, including lazy client connection. Defaults to 10 seconds; <see cref="Timeout.InfiniteTimeSpan"/> disables it.</summary>
     public TimeSpan OpenTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Optional reverse lookup for fake-IP destinations. When supplied, a remote address that maps to a domain
+    /// opens the relay UDP flow to that domain (the relay resolves it); addresses the lookup does not know keep
+    /// the literal-IP behavior. When the lookup is a <see cref="FakeIpDomainLookup"/>, its fake-IP lease is pinned
+    /// for the lifetime of the UDP binding and released on close, failure, and disposal. Null keeps literal-only
+    /// behavior for standalone use; <see cref="TunDataPlane"/> attaches its resolver-derived lookup automatically.
+    /// </summary>
+    public IFakeIpDomainLookup? FakeIpLookup { get; init; }
 
     internal void Validate()
     {
@@ -43,6 +56,8 @@ public readonly record struct RelayProxyUdpTransportSnapshot
     public long ReceiveDropped { get; init; }
     public long ReceiveErrors { get; init; }
     public long UnreachableReported { get; init; }
+    public long FakeIpHostBindings { get; init; }
+    public long FakeIpLookupFailures { get; init; }
 }
 
 /// <summary>
@@ -52,7 +67,10 @@ public readonly record struct RelayProxyUdpTransportSnapshot
 /// opens the flow, subsequent sends reuse it, and the flow is removed after close/failure so a later
 /// send retries with a fresh association. Replies are queued in one bounded upstream channel; when it
 /// is full new replies are dropped and counted rather than blocking the receive pump. There is no
-/// direct-socket fallback. The caller (the NAT) owns the transport and must dispose it.
+/// direct-socket fallback. With an optional fake-IP lookup, a destination address that maps to a live
+/// fake-IP lease opens the flow to the original domain (the relay resolves it) and pins the mapping
+/// for the binding lifetime; raw destinations keep opening by IP literal. The caller (the NAT) owns
+/// the transport and must dispose it.
 /// </summary>
 public sealed class RelayProxyUdpTransport : IDatagramTransport
 {
@@ -64,6 +82,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
     private readonly CancellationTokenSource _stop = new();
     private readonly object _gate = new();
     private readonly Dictionary<int, Binding> _bindings = new();
+    private IFakeIpDomainLookup? _fakeIpLookup;
     private RelayStreamClient? _client;
     private int _disposed;
     private Task? _disposeTask;
@@ -81,6 +100,8 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
     private long _receiveDropped;
     private long _receiveErrors;
     private long _unreachableReported;
+    private long _fakeIpHostBindings;
+    private long _fakeIpLookupFailures;
 
     /// <summary>Uses an existing relay client. By default the transport owns and disposes it; pass <paramref name="ownsClient"/> = false when the caller (for example the TCP connector) keeps ownership.</summary>
     public RelayProxyUdpTransport(RelayStreamClient client, RelayProxyUdpTransportOptions? options = null, bool ownsClient = true)
@@ -92,6 +113,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
         _client = client;
         _clientFactory = null;
         _ownsClient = ownsClient;
+        _fakeIpLookup = options.FakeIpLookup;
         _received = CreateChannel(options);
     }
 
@@ -102,6 +124,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
         _options = options;
         _clientFactory = clientFactory;
         _ownsClient = true;
+        _fakeIpLookup = options.FakeIpLookup;
         _received = CreateChannel(options);
     }
 
@@ -132,7 +155,26 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
         ReceiveDropped = Interlocked.Read(ref _receiveDropped),
         ReceiveErrors = Interlocked.Read(ref _receiveErrors),
         UnreachableReported = Interlocked.Read(ref _unreachableReported),
+        FakeIpHostBindings = Interlocked.Read(ref _fakeIpHostBindings),
+        FakeIpLookupFailures = Interlocked.Read(ref _fakeIpLookupFailures),
     };
+
+    /// <summary>
+    /// Attaches a fake-IP reverse lookup to a transport constructed without one. Used by <see cref="TunDataPlane"/>
+    /// to share its resolver-derived lookup. Returns false (and keeps the existing state) when a lookup is already
+    /// configured or the transport is disposed. Existing bindings keep the target host they were opened with; new
+    /// bindings use the attached lookup.
+    /// </summary>
+    internal bool TryAttachFakeIpLookup(IFakeIpDomainLookup lookup)
+    {
+        ArgumentNullException.ThrowIfNull(lookup);
+        lock (_gate)
+        {
+            if (_disposed != 0 || _fakeIpLookup is not null) return false;
+            _fakeIpLookup = lookup;
+            return true;
+        }
+    }
 
     /// <summary>
     /// Sends one datagram for the NAT local port identity <paramref name="localPort"/> to <paramref name="remote"/>.
@@ -173,8 +215,29 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
                     Interlocked.Increment(ref _sendFailures);
                     throw new InvalidOperationException($"The relay proxy UDP flow limit ({_options.MaxFlows}) has been reached.");
                 }
-                binding = new Binding(localPort, remote);
-                _bindings.Add(localPort, binding);
+                BindingTarget target;
+                try
+                {
+                    target = ResolveTarget(remote.Address);
+                }
+                catch
+                {
+                    Interlocked.Increment(ref _fakeIpLookupFailures);
+                    Interlocked.Increment(ref _sendFailures);
+                    throw;
+                }
+                binding = new Binding(localPort, remote, target);
+                try
+                {
+                    _bindings.Add(localPort, binding);
+                }
+                catch
+                {
+                    binding.ReleaseLease();
+                    Interlocked.Increment(ref _sendFailures);
+                    throw;
+                }
+                if (target.IsHostname) Interlocked.Increment(ref _fakeIpHostBindings);
                 binding.OpenTask = OpenBindingAsync(binding);
             }
         }
@@ -214,18 +277,11 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
     private async Task<RelayUdpFlow> OpenBindingAsync(Binding binding)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-        int timedOut = 0;
-        using CancellationTokenRegistration registration = _options.OpenTimeout == Timeout.InfiniteTimeSpan
-            ? default
-            : timeoutCts.Token.Register(() =>
-            {
-                if (!_stop.IsCancellationRequested) Volatile.Write(ref timedOut, 1);
-            });
         if (_options.OpenTimeout != Timeout.InfiniteTimeSpan) timeoutCts.CancelAfter(_options.OpenTimeout);
         try
         {
             RelayStreamClient client = await GetClientAsync(timeoutCts.Token).ConfigureAwait(false);
-            string host = binding.Remote.Address.ToString();
+            string host = binding.TargetHost;
             RelayUdpFlow flow = await client.OpenUdpAsync(host, binding.Remote.Port, timeoutCts.Token).ConfigureAwait(false);
             bool installed = false;
             lock (_gate)
@@ -250,7 +306,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
             binding.PumpTask = PumpAsync(binding, flow);
             return flow;
         }
-        catch (OperationCanceledException) when (Volatile.Read(ref timedOut) != 0)
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !_stop.IsCancellationRequested)
         {
             Interlocked.Increment(ref _openFailures);
             RemoveBinding(binding);
@@ -354,6 +410,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
             if (_bindings.TryGetValue(binding.LocalPort, out Binding? existing) && ReferenceEquals(existing, binding))
                 _bindings.Remove(binding.LocalPort);
         }
+        binding.ReleaseLease();
     }
 
     /// <summary>Disposes all flows, the owned relay client (unless ownership was declined), and completes pending receives with null. Idempotent.</summary>
@@ -379,6 +436,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
             _bindings.Values.CopyTo(bindings, 0);
             _bindings.Clear();
         }
+        foreach (Binding binding in bindings) binding.ReleaseLease();
         try { _stop.Cancel(); } catch (ObjectDisposedException) { }
         _received.Writer.TryComplete();
         foreach (Binding binding in bindings)
@@ -420,18 +478,58 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
             AllowSynchronousContinuations = false,
         });
 
+    private BindingTarget ResolveTarget(TsubasaSharp.Client.Net.IpAddress address)
+    {
+        IFakeIpDomainLookup? lookup = _fakeIpLookup;
+        if (lookup is null) return new BindingTarget(address.ToString(), null, false);
+        if (!lookup.TryGetDomain(address, out string domain))
+            return new BindingTarget(address.ToString(), null, false);
+        if (lookup is not FakeIpDomainLookup fakeIpLookup)
+            return new BindingTarget(domain, null, true);
+        FakeIpLease? lease = fakeIpLookup.Allocator.TryAcquire(domain);
+        if (lease is null)
+            throw new InvalidOperationException("The fake-IP mapping could not be pinned for the UDP binding.");
+        if (!AddressEquals(lease.Address, address))
+        {
+            lease.Dispose();
+            throw new InvalidOperationException("The fake-IP mapping changed before the UDP binding could pin it.");
+        }
+        return new BindingTarget(domain, lease, true);
+    }
+
+    private static bool AddressEquals(IPAddress leaseAddress, TsubasaSharp.Client.Net.IpAddress remote)
+    {
+        TsubasaSharp.Client.Net.IpAddress normalized = remote.IsIPv4MappedToIPv6 ? remote.MapToIPv4() : remote;
+        if (!normalized.IsIPv4 || leaseAddress.AddressFamily != AddressFamily.InterNetwork) return false;
+        byte[] expected = normalized.GetAddressBytes();
+        Span<byte> actual = stackalloc byte[4];
+        return leaseAddress.TryWriteBytes(actual, out int written) && written == expected.Length && actual.SequenceEqual(expected);
+    }
+
     private sealed class Binding
     {
-        public Binding(int localPort, DatagramEndpoint remote)
+        public Binding(int localPort, DatagramEndpoint remote, BindingTarget target)
         {
             LocalPort = localPort;
             Remote = remote;
+            TargetHost = target.Host;
+            _lease = target.Lease;
         }
 
         public int LocalPort { get; }
         public DatagramEndpoint Remote { get; }
+        public string TargetHost { get; }
+        private FakeIpLease? _lease;
         public Task<RelayUdpFlow> OpenTask { get; set; } = Task.FromException<RelayUdpFlow>(new InvalidOperationException("The flow was not opened."));
         public RelayUdpFlow? Flow { get; set; }
         public Task? PumpTask { get; set; }
+
+        public void ReleaseLease()
+        {
+            FakeIpLease? lease = Interlocked.Exchange(ref _lease, null);
+            lease?.Dispose();
+        }
     }
+
+    private readonly record struct BindingTarget(string Host, FakeIpLease? Lease, bool IsHostname);
 }

@@ -128,6 +128,10 @@ public sealed class TunDataPlane : IAsyncDisposable
                     ? new DirectUdpDatagramTransport(options.DirectUdpOptions, options.SocketProtector)
                     : null);
             proxyUdpTransport = options.ProxyUdpTransport;
+            // Share the resolver-derived fake-IP lookup with the relay UDP transport so hostname
+            // destinations recovered from fake-IP addresses open the relay flow by original domain.
+            if (proxyUdpTransport is RelayProxyUdpTransport relayUdpTransport && fakeIpLookup is not null)
+                relayUdpTransport.TryAttachFakeIpLookup(fakeIpLookup);
             device = options.Device ?? TunDeviceFactory.Create(options.DeviceOptions ?? new TunDeviceOptions());
 
             var handler = new TunTcpFlowHandler(router, fakeIpLookup, directTcp, proxyTcp);

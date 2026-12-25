@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net.NetworkInformation;
 using System.Text;
 using TsubasaSharp.Client.Relay;
@@ -577,6 +578,7 @@ internal sealed class UdpTestRelay : IAsyncDisposable
     private readonly Task _loop;
     private RelayDatagramServerOptions _options;
     private UdpPeer? _lastPeer;
+    private readonly ConcurrentQueue<(string Host, int Port)> _udpOpenTargets = new();
     private Task? _disposeTask;
     private int _udpOpenAttempts;
     private volatile bool _dropUdpOpens;
@@ -606,6 +608,7 @@ internal sealed class UdpTestRelay : IAsyncDisposable
     public IPEndPoint EndPoint { get; }
 
     public int UdpOpenAttempts => Volatile.Read(ref _udpOpenAttempts);
+    public (string Host, int Port)[] UdpOpenTargets => _udpOpenTargets.ToArray();
 
     public bool DropUdpOpens { get => _dropUdpOpens; set => _dropUdpOpens = value; }
 
@@ -755,12 +758,15 @@ internal sealed class UdpTestRelay : IAsyncDisposable
                 if (!parsed.Success || parsed.Split is null) return;
                 byte[] frame = parsed.Split.FrameBytes;
                 if (!RelayDatagramProtocol.IsDatagramFrame(frame)) return;
-                if (_relay.DropUdpOpens
-                    && RelayDatagramProtocol.TryParseFrame(frame, out RelayDatagramPacket packet)
+                if (RelayDatagramProtocol.TryParseFrame(frame, out RelayDatagramPacket packet)
                     && packet.Type == RelayDatagramPacketType.Open)
                 {
-                    Interlocked.Increment(ref _relay._udpOpenAttempts);
-                    return;
+                    _relay._udpOpenTargets.Enqueue((packet.Host ?? string.Empty, packet.Port));
+                    if (_relay.DropUdpOpens)
+                    {
+                        Interlocked.Increment(ref _relay._udpOpenAttempts);
+                        return;
+                    }
                 }
                 _udp.HandleFrame(frame);
             }
