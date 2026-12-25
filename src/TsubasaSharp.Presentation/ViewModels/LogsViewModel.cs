@@ -56,6 +56,8 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
     private string? _clearErrorKey;
     private string? _copyResultKey;
     private int _copyResultCount;
+    private string? _exportResultKey;
+    private int _exportResultCount;
     private bool _disposed;
 
     public LogsViewModel(IClientSessionService session, LocalizationService loc)
@@ -123,6 +125,13 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
         LocKeys.LogsCopySuccess => _loc.Format(_copyResultKey, _copyResultCount),
         _ => _loc[_copyResultKey],
     };
+    public bool HasExportFeedback => _exportResultKey is not null;
+    public string ExportFeedback => _exportResultKey switch
+    {
+        null => string.Empty,
+        LocKeys.LogsExportSuccess => _loc.Format(_exportResultKey, _exportResultCount),
+        _ => _loc[_exportResultKey],
+    };
 
     public int TotalCount => _source.Count;
     public int FilteredCount => FilteredLogs.Count;
@@ -133,7 +142,7 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Formats the currently visible (filtered) log rows as plain text for the user-initiated
-    /// clipboard action. Timestamps use invariant round-trip format and levels use fixed ASCII names.
+    /// clipboard and file-save actions. Timestamps use invariant round-trip format and levels use fixed ASCII names.
     /// </summary>
     public string BuildCopyText()
     {
@@ -173,6 +182,30 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
         _copyResultCount = 0;
         RaisePropertyChanged(nameof(CopyFeedback));
         RaisePropertyChanged(nameof(HasCopyFeedback));
+    }
+
+    /// <summary>Builds a portable, collision-resistant default file name for a user-initiated log export.</summary>
+    public static string BuildExportFileName(DateTimeOffset timestamp) =>
+        $"tsubasa-sharp-logs-{timestamp.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.txt";
+
+    /// <summary>Publishes the outcome of saving filtered logs without exposing the file path or log text.</summary>
+    public void ReportExportResult(bool saved, int count)
+    {
+        _exportResultKey = saved ? LocKeys.LogsExportSuccess : LocKeys.LogsExportFailure;
+        _exportResultCount = saved ? Math.Max(0, count) : 0;
+        RaisePropertyChanged(nameof(ExportFeedback));
+        RaisePropertyChanged(nameof(HasExportFeedback));
+    }
+
+    /// <summary>Clears the transient file-save confirmation.</summary>
+    public void ClearExportFeedback()
+    {
+        if (_exportResultKey is null)
+            return;
+        _exportResultKey = null;
+        _exportResultCount = 0;
+        RaisePropertyChanged(nameof(ExportFeedback));
+        RaisePropertyChanged(nameof(HasExportFeedback));
     }
 
     /// <summary>Clears the controller log buffer; errors are surfaced instead of thrown.</summary>

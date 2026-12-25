@@ -269,11 +269,15 @@
                             <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                                 <Button Classes="ghost" HorizontalContentAlignment="Center" MinWidth="96"
                                         Content="{ui:Loc Logs.Copy}" Click="OnCopyLogsClick" IsEnabled="{Binding ShowLogList}" />
+                                <Button Classes="ghost" HorizontalContentAlignment="Center" MinWidth="96"
+                                        Content="{ui:Loc Logs.Export}" Click="OnSaveLogsClick" IsEnabled="{Binding ShowLogList}" />
                                 <Button Classes="ghost" HorizontalContentAlignment="Center"
                                         Content="{ui:Loc Logs.Clear}" Command="{Binding ClearCommand}" MinWidth="96" />
                             </StackPanel>
                         </Grid>
                         <TextBlock Classes="caption" Text="{Binding CopyFeedback}" IsVisible="{Binding HasCopyFeedback}" />
+                        <TextBlock Classes="caption" Text="{ui:Loc Logs.ExportNote}" TextWrapping="Wrap" IsVisible="{Binding ShowLogList}" />
+                        <TextBlock Classes="caption" Text="{Binding ExportFeedback}" IsVisible="{Binding HasExportFeedback}" />
                     </StackPanel>
                 </Border>
 

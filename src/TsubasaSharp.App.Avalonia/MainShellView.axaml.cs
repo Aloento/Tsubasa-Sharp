@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -20,7 +21,9 @@ public partial class MainShellView : UserControl
     private ShellViewModel? _initializedShell;
     private CancellationTokenSource? _copyFeedbackCts;
     private CancellationTokenSource? _logsCopyFeedbackCts;
+    private CancellationTokenSource? _logsExportFeedbackCts;
     private CancellationTokenSource? _shareCopyFeedbackCts;
+    private bool _logsExportInProgress;
     private bool _narrowLayoutApplied;
 
     public MainShellView()
@@ -304,6 +307,72 @@ public partial class MainShellView : UserControl
         catch (OperationCanceledException)
         {
             // A newer copy result replaces this one.
+        }
+    }
+
+    private async void OnSaveLogsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell is null || _logsExportInProgress)
+            return;
+
+        LogsViewModel logs = _shell.Logs;
+        int count = logs.FilteredLogs.Count;
+        if (count == 0)
+            return;
+
+        string text = logs.BuildCopyText();
+        bool saved = false;
+        _logsExportInProgress = true;
+        try
+        {
+            IStorageProvider? storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage is not null)
+            {
+                IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = _shell.Localization[LocKeys.LogsExport],
+                    SuggestedFileName = LogsViewModel.BuildExportFileName(DateTimeOffset.Now),
+                    DefaultExtension = "txt",
+                    FileTypeChoices = new[]
+                    {
+                        new FilePickerFileType(_shell.Localization[LocKeys.LogsExport])
+                        {
+                            Patterns = new[] { "*.txt" },
+                            MimeTypes = new[] { "text/plain" },
+                        },
+                    },
+                });
+                if (file is null)
+                    return;
+
+                await using Stream stream = await file.OpenWriteAsync();
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(text));
+                await stream.FlushAsync();
+                saved = true;
+            }
+        }
+        catch (Exception)
+        {
+            saved = false;
+        }
+        finally
+        {
+            _logsExportInProgress = false;
+        }
+
+        logs.ReportExportResult(saved, count);
+        _logsExportFeedbackCts?.Cancel();
+        _logsExportFeedbackCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _logsExportFeedbackCts = cts;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(4), cts.Token);
+            logs.ClearExportFeedback();
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer save result replaces this one.
         }
     }
 
