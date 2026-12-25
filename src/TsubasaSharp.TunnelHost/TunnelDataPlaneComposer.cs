@@ -74,6 +74,21 @@ internal static class TunnelDataPlaneComposer
             resolver = CreateResolver(options, directTransports, Array.Empty<IDnsTransport>());
         }
 
+        TunPipelineOptions pipelineOptions = options.PipelineOptions ?? new TunPipelineOptions();
+        if (pipelineOptions.AllowIpv6 != options.EnableIpv6)
+        {
+            pipelineOptions = new TunPipelineOptions
+            {
+                MaxPacketLength = pipelineOptions.MaxPacketLength,
+                VerifyIpv4HeaderChecksum = pipelineOptions.VerifyIpv4HeaderChecksum,
+                VerifyTransportChecksums = pipelineOptions.VerifyTransportChecksums,
+                AllowIpv6 = options.EnableIpv6,
+                InterceptDns = pipelineOptions.InterceptDns,
+                ReplyHopLimit = pipelineOptions.ReplyHopLimit,
+                Nat = pipelineOptions.Nat,
+            };
+        }
+
         return new TunDataPlaneOptions
         {
             Device = dataPlaneDevice,
@@ -85,8 +100,11 @@ internal static class TunnelDataPlaneComposer
             FakeIpLookup = options.FakeIpLookup,
             DnsResolver = resolver,
             DnsInterceptor = interceptor,
-            PipelineOptions = options.PipelineOptions,
+            PipelineOptions = pipelineOptions,
             TcpTerminatorOptions = options.TcpTerminatorOptions,
+            GvisorNetstack = options.Netstack == TunNetstack.Gvisor
+                ? new GvisorNetstackOptions { HelperPath = options.GvisorHelperPath, Mtu = options.Mtu }
+                : null,
             SocketProtector = resolvedProtector,
             DirectTcpConnector = options.DirectTcpConnector,
             ProxyTcpConnector = options.ProxyTcpConnector,

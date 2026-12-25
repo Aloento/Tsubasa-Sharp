@@ -535,6 +535,14 @@ public sealed class TunnelHost : IAsyncDisposable
         TunnelHostErrorCode stage = TunnelHostErrorCode.DeviceOpenFailed;
         try
         {
+            if (_options.Netstack == TunNetstack.Gvisor)
+            {
+                // Resolve the helper before opening the device or touching OS state so a missing
+                // or non-executable helper fails with a precise code and no rollback work.
+                stage = TunnelHostErrorCode.GvisorHelperUnavailable;
+                _ = GvisorHelperLocator.ResolveRequired(_options.GvisorHelperPath);
+            }
+            stage = TunnelHostErrorCode.DeviceOpenFailed;
             device = (_options.DeviceFactory ?? TunDeviceFactory.Create)(_deviceOptions);
             if (device is null)
                 throw new InvalidOperationException("The device factory returned null.");

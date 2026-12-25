@@ -20,6 +20,7 @@ public enum TunnelHostErrorCode
     DataPlaneExited,
     SocketProtectionUnavailable,
     DnsTransportInitFailed,
+    GvisorHelperUnavailable,
 }
 
 /// <summary>A TUN host lifecycle or configuration failure with a stable error code.</summary>

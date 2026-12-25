@@ -133,6 +133,16 @@ public sealed class TunnelHostOptions
     public bool EnableDirectUdpTransport { get; init; } = true;
     public TunPipelineOptions? PipelineOptions { get; init; }
     public VpnHoodTcpTerminatorOptions? TcpTerminatorOptions { get; init; }
+
+    /// <summary>
+    /// TCP terminator for this session. Defaults to the external gVisor netstack helper. The
+    /// in-process managed VpnHood terminator is used only when set explicitly to Managed.
+    /// </summary>
+    public TunNetstack Netstack { get; init; } = TunNetstack.Gvisor;
+
+    /// <summary>Explicit gVisor helper executable. Null uses the environment, application directory, native/ and PATH lookup.</summary>
+    public string? GvisorHelperPath { get; init; }
+
     public IClock? Clock { get; init; }
 
     /// <summary>Recovery journal path. Null uses <see cref="TunnelJournalStore.GetDefaultPath"/>.</summary>
@@ -211,6 +221,10 @@ public sealed class TunnelHostOptions
             throw new ArgumentOutOfRangeException(nameof(RoutingMode), RoutingMode, "Unknown routing mode.");
         if (!Enum.IsDefined(LinuxDnsBackend))
             throw new ArgumentOutOfRangeException(nameof(LinuxDnsBackend), LinuxDnsBackend, "Unknown Linux DNS backend.");
+        if (!Enum.IsDefined(Netstack))
+            throw new ArgumentOutOfRangeException(nameof(Netstack), Netstack, "Unknown TCP terminator stack.");
+        if (Netstack == TunNetstack.Managed && !string.IsNullOrWhiteSpace(GvisorHelperPath))
+            throw new ArgumentException("GvisorHelperPath is only valid when Netstack is Gvisor.", nameof(GvisorHelperPath));
         if (LinuxDnsBackend != LinuxDnsBackend.Resolvectl && !OperatingSystem.IsLinux())
             throw new ArgumentException("LinuxDnsBackend other than Resolvectl is only supported on Linux.", nameof(LinuxDnsBackend));
 
