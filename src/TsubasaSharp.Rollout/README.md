@@ -9,8 +9,9 @@ injected runner or platform; no real systemd host was exercised in this round. T
 
 - Verifies versioned, ECDSA P-256 signed release manifests **before** trusting any manifest field.
 - Checks the exact SHA-256 of a local `.tar.gz`/`.tgz`/`.zip` artifact and extracts it safely into staging.
-- Backs up the active payload and rollout ledger, drains/stops the service through an injected platform seam, atomically
-  switches the active-release pointer, starts the new release and health-checks it.
+- Backs up the active payload and rollout ledger, drains/stops the service through an injected platform seam, switches
+  the active-release pointer (the rollout ledger is replaced atomically; the optional active symlink is atomic on Unix and
+  uses the documented Windows fallback), starts the new release and health-checks it.
 - On any failure after the drain, restores the previous payload from backup, restarts it and health-checks it, returning a
   structured result that says whether the rollback worked.
 - Records in-flight transactions in a journal so an interrupted operation is rolled back by `RecoverAsync` or automatically
@@ -18,7 +19,8 @@ injected runner or platform; no real systemd host was exercised in this round. T
 - Bootstraps an empty layout from an existing installed payload directory (`BootstrapAsync`) under the same lock, ledger
   and release identity rules; no signed manifest is involved in that first step.
 - Keeps bounded release/backup directories and cleans `staging/`.
-- Ships a compact `SystemdRolloutPlatform` adapter (with optional atomic `ActiveSymlinkPath` switching before start) and a
+- Ships a compact `SystemdRolloutPlatform` adapter (with optional `ActiveSymlinkPath` switching before start: single
+  rename(2) on Unix; a remove-and-move fallback with restore on Windows) and a
   plain `IRolloutPlatform`/`IRolloutCommandRunner` seam.
 
 ## On-disk layout
@@ -34,7 +36,7 @@ All locations derive from the injected root (`new RolloutLayout(rootDirectory)`)
 | `staging/` | Temporary extraction, restore, backup and atomic-write files; cleared at the start and end of every operation while holding the lock. |
 | `.rollout.lock` | Exclusive lock file used to serialize operations across orchestrator instances/processes. |
 
-**Activation is an atomic pointer switch**, not a directory/symlink swap: the new payload is already fully extracted in
+**The rollout ledger pointer switch is atomic** (`state.json`), not a directory/symlink swap: the new payload is already fully extracted in
 `releases/<releaseId>/` and `state.json` is replaced atomically (same filesystem). The active payload directory of a release
 is `<root>/releases/<state.activeReleaseId>`.
 
@@ -43,7 +45,7 @@ A service must therefore resolve the pointer. Typical options, left to the CLI/i
 1. Use the `IRolloutPlatform` callbacks to start processes from `context.Target.PayloadDirectory` directly.
 2. Give systemd a stable launcher that reads `state.json`, resolves `activeReleaseId` and execs
    `releases/<activeReleaseId>/<ExecutableRelativePath>`.
-3. Let `SystemdRolloutPlatform` atomically re-point a stable symlink through `SystemdRolloutOptions.ActiveSymlinkPath`
+3. Let `SystemdRolloutPlatform` re-point a stable symlink through `SystemdRolloutOptions.ActiveSymlinkPath` (single rename on Unix; Windows fallback below)
    immediately before `systemctl start` (a rollback restart points it back at the previous release), or rewrite a systemd
    drop-in in a custom `IRolloutPlatform.StartAsync`.
 
@@ -380,8 +382,10 @@ var platform = new SystemdRolloutPlatform(
 - `DrainAsync`: `systemctl stop UNIT` (waiting for the stop job is systemd's default; a failing exit code throws).
  - `StartAsync`: when `ActiveSymlinkPath` is set, first validate that `context.Target.PayloadDirectory` is absolute, exists
    and is strictly below `context.Layout.RootDirectory`, and that the link path is not the root and does not overlap the
-   ledger, lock, releases, backups or staging paths; the link's parent directory must exist. Then atomically point the link at
-   the payload directory (a temporary symbolic link in the same parent renamed over the link path) and only then run
+   ledger, lock, releases, backups or staging paths; the link's parent directory must exist. Then point the link at the
+   payload directory (a temporary symbolic link in the same parent renamed over the link path on Unix; on Windows an
+   existing directory symlink is removed and the prepared link moved into place, recreating the old link if the move fails,
+   so readers can briefly see no active link) and only then run
    `systemctl start UNIT`. A link already aimed at the target is left unchanged; a real directory or file at the link path is
    refused. If pointing the link or `systemctl start` fails, `StartAsync` throws; the orchestrator's automatic rollback then
    calls `StartAsync` for the previous release, which points the link back before starting it. An explicit `RollbackAsync`
@@ -389,8 +393,9 @@ var platform = new SystemdRolloutPlatform(
    behaviour is unchanged.
  - `ActiveSymlinkPath` construction: the option must be absolute and not a filesystem root; it is normalized
    (`Path.TrimEndingDirectorySeparator(Path.GetFullPath(...))`) and rejected otherwise. Link switching uses the default
-   `SymbolicLinkActiveReleaseLinkSwitcher` (temporary symlink plus rename, atomic on POSIX filesystems); creating symbolic
-   links and privileges are the caller's responsibility, and this mechanism targets Linux/systemd hosts. Serialization is
+   `SymbolicLinkActiveReleaseLinkSwitcher` (temporary symlink plus rename(2), atomic on POSIX filesystems; Windows uses
+   MoveFileEx without replace on a directory symlink, so removal and move are two steps); creating symbolic links and
+   privileges are the caller's responsibility, and this mechanism targets Linux/systemd hosts. Serialization is
    provided by the rollout lock while called through the orchestrator.
 - `HealthCheckAsync`: `systemctl is-active --quiet UNIT`; if the unit is active and `healthProbe` is provided, the probe
   is called (probe exceptions and unhealthy decisions become `RolloutHealthDecision.Unhealthy`). Without a probe, only

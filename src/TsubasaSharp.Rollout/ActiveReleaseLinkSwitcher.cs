@@ -11,6 +11,9 @@ internal interface IActiveReleaseLinkSwitcher
 /// <summary>
 /// Default switcher: creates a symbolic link with a unique temporary name in the link's parent directory and renames it
 /// over the link path. On Unix this replacement is a single rename(2), so readers see either the old or the new target.
+/// Windows cannot replace a directory symbolic link in one MoveFileEx call; there the prepared link is moved into place
+/// after removing the old link, and a failed move recreates the old link. Held rollout lock serializes writers, but
+/// Windows readers can briefly see no active link during the switch.
 /// It refuses to replace a real directory or file, treats a link already aimed at the target as a no-op, and removes
 /// its temporary link on failure. The rollout lock is the serialization boundary; callers must hold it (the orchestrator does).
 /// Creating symbolic links may require privileges on platforms other than Linux; this adapter targets systemd hosts.
@@ -19,10 +22,10 @@ internal sealed partial class SymbolicLinkActiveReleaseLinkSwitcher : IActiveRel
 {
     private const uint MoveFileReplaceExisting = 0x00000001;
     private const uint MoveFileWriteThrough = 0x00000008;
+    private const int WindowsErrorAccessDenied = 5;
 
     // File.Move does not reliably move directory symbolic links on every platform (.NET treats
-    // a directory link as a directory there). Call the OS rename primitive directly so the old
-    // link is replaced in one operation and readers never observe a missing active link.
+    // a directory link as a directory there). On Unix rename(2) atomically replaces the old link.
     [LibraryImport("libc", EntryPoint = "rename", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int UnixRename(string oldPath, string newPath);
 
@@ -49,6 +52,7 @@ internal sealed partial class SymbolicLinkActiveReleaseLinkSwitcher : IActiveRel
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var existingLinkTarget = TryReadLinkTarget(link);
+        string? previousTarget = null;
         if (existingLinkTarget is not null)
         {
             string resolved;
@@ -61,6 +65,10 @@ internal sealed partial class SymbolicLinkActiveReleaseLinkSwitcher : IActiveRel
                 resolved = string.Empty;
             }
 
+            if (resolved.Length != 0)
+            {
+                previousTarget = resolved;
+            }
             if (string.Equals(resolved, target, comparison))
             {
                 return;
@@ -75,7 +83,7 @@ internal sealed partial class SymbolicLinkActiveReleaseLinkSwitcher : IActiveRel
         try
         {
             Directory.CreateSymbolicLink(temporaryLink, target);
-            ReplaceLinkAtomically(temporaryLink, link);
+            ReplaceLink(temporaryLink, link, previousTarget);
         }
         finally
         {
@@ -83,14 +91,38 @@ internal sealed partial class SymbolicLinkActiveReleaseLinkSwitcher : IActiveRel
         }
     }
 
-    private static void ReplaceLinkAtomically(string temporaryLink, string linkPath)
+    private static void ReplaceLink(string temporaryLink, string linkPath, string? previousTarget)
     {
         if (OperatingSystem.IsWindows())
         {
             if (!MoveFileEx(temporaryLink, linkPath, MoveFileReplaceExisting | MoveFileWriteThrough))
             {
                 int error = Marshal.GetLastPInvokeError();
-                throw new IOException($"Could not atomically replace active release link '{linkPath}' (Win32 error {error}).");
+                // MoveFileEx rejects replacing a directory entry (including a directory symlink) with
+                // ERROR_ACCESS_DENIED. Fall back to replacing an existing link only; never delete a real
+                // directory or file. On failure, recreate the previous link and surface the move error.
+                if (error != WindowsErrorAccessDenied || previousTarget is null || TryReadLinkTarget(linkPath) is null)
+                {
+                    throw new IOException($"Could not move the active release link into place at '{linkPath}' (Win32 error {error}).");
+                }
+
+                Directory.Delete(linkPath, recursive: false);
+                if (MoveFileEx(temporaryLink, linkPath, MoveFileWriteThrough))
+                {
+                    return;
+                }
+
+                int moveError = Marshal.GetLastPInvokeError();
+                try
+                {
+                    Directory.CreateSymbolicLink(linkPath, previousTarget);
+                }
+                catch (Exception restoreError) when (restoreError is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+                {
+                    throw new IOException($"Could not replace active release link '{linkPath}' (Win32 error {moveError}); restoring the previous link also failed: {restoreError.Message}");
+                }
+
+                throw new IOException($"Could not replace active release link '{linkPath}' (Win32 error {moveError}); the previous link was restored.");
             }
             return;
         }
@@ -98,7 +130,7 @@ internal sealed partial class SymbolicLinkActiveReleaseLinkSwitcher : IActiveRel
         if (UnixRename(temporaryLink, linkPath) != 0)
         {
             int error = Marshal.GetLastPInvokeError();
-            throw new IOException($"Could not atomically replace active release link '{linkPath}' (errno {error}).");
+            throw new IOException($"Could not replace active release link '{linkPath}' (errno {error}).");
         }
     }
 
