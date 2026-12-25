@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.TunnelHost;
 
@@ -17,19 +18,56 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
 
     private readonly ITunnelProcessRunner _runner;
     private readonly Func<string, bool> _interfaceExists;
+    private readonly LinuxDnsBackend _dnsBackend;
+    private readonly ILinuxResolvConfStore? _resolvConf;
 
-    public LinuxTunnelPlatform(ITunnelProcessRunner runner, Func<string, bool>? interfaceExists = null)
+    public LinuxTunnelPlatform(
+        ITunnelProcessRunner runner,
+        Func<string, bool>? interfaceExists = null,
+        LinuxDnsBackend dnsBackend = LinuxDnsBackend.Resolvectl)
     {
         ArgumentNullException.ThrowIfNull(runner);
+        if (!Enum.IsDefined(dnsBackend))
+            throw new ArgumentOutOfRangeException(nameof(dnsBackend), dnsBackend, "Unknown Linux DNS backend.");
+        if (dnsBackend == LinuxDnsBackend.ResolvConf && !OperatingSystem.IsLinux())
+            throw new PlatformNotSupportedException("The resolv.conf DNS backend is only supported on Linux.");
         _runner = runner;
         _interfaceExists = interfaceExists ?? (static name => Directory.Exists("/sys/class/net/" + name));
+        _dnsBackend = dnsBackend;
+        _resolvConf = dnsBackend == LinuxDnsBackend.ResolvConf ? new LinuxResolvConfFileStore() : null;
+    }
+
+    internal LinuxTunnelPlatform(
+        ITunnelProcessRunner runner,
+        Func<string, bool>? interfaceExists,
+        LinuxDnsBackend dnsBackend,
+        ILinuxResolvConfStore resolvConfStore)
+    {
+        ArgumentNullException.ThrowIfNull(runner);
+        if (!Enum.IsDefined(dnsBackend))
+            throw new ArgumentOutOfRangeException(nameof(dnsBackend), dnsBackend, "Unknown Linux DNS backend.");
+        ArgumentNullException.ThrowIfNull(resolvConfStore);
+        _runner = runner;
+        _interfaceExists = interfaceExists ?? (static name => Directory.Exists("/sys/class/net/" + name));
+        _dnsBackend = dnsBackend;
+        _resolvConf = resolvConfStore;
     }
 
     public string Id => PlatformName;
+    public bool SupportsSocketProtection => true;
+
+    public ISocketProtector? CreateSocketProtector(TunnelPlatformSnapshot original, TunnelPlatformRequest request)
+    {
+        ValidateOriginal(original, request);
+        LinuxPlatformState state = ReadState(original);
+        ValidateStateAgainstRequest(state, request);
+        return new LinuxInterfaceSocketProtector(ValidateUpstreamInterface(state.UpstreamInterface));
+    }
 
     public async ValueTask<TunnelPlatformSnapshot> CaptureAsync(TunnelPlatformRequest request, CancellationToken cancellationToken = default)
     {
         TunnelHostValidation.ValidatePlatformRequest(request);
+        ValidateBackendRequest(request);
         cancellationToken.ThrowIfCancellationRequested();
         string iface = request.InterfaceName;
         if (!_interfaceExists(iface))
@@ -44,14 +82,24 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         if (routes.GetArrayLength() != 0)
             throw Failure($"TUN interface '{iface}' already has main-table IPv4 routes; choose a fresh interface.");
 
-        string dnsText = await RunRequiredAsync(ResolvectlExecutable, ["dns", iface], "capture", cancellationToken).ConfigureAwait(false);
-        string[] dns = ParseResolvectlValues(dnsText);
-        if (dns.Length != 0)
-            throw Failure($"TUN interface '{iface}' already has per-link DNS servers; choose a fresh interface or clear them first.");
-        string domainText = await RunRequiredAsync(ResolvectlExecutable, ["domain", iface], "capture", cancellationToken).ConfigureAwait(false);
-        string[] domains = ParseResolvectlValues(domainText);
-        if (domains.Length != 0)
-            throw Failure($"TUN interface '{iface}' already has per-link DNS domains; choose a fresh interface or clear them first.");
+        string[] dns = Array.Empty<string>();
+        string[] domains = Array.Empty<string>();
+        LinuxResolvConfState? originalResolvConf = null;
+        if (_dnsBackend == LinuxDnsBackend.Resolvectl)
+        {
+            string dnsText = await RunRequiredAsync(ResolvectlExecutable, ["dns", iface], "capture", cancellationToken).ConfigureAwait(false);
+            dns = ParseResolvectlValues(dnsText);
+            if (dns.Length != 0)
+                throw Failure($"TUN interface '{iface}' already has per-link DNS servers; choose a fresh interface or clear them first.");
+            string domainText = await RunRequiredAsync(ResolvectlExecutable, ["domain", iface], "capture", cancellationToken).ConfigureAwait(false);
+            domains = ParseResolvectlValues(domainText);
+            if (domains.Length != 0)
+                throw Failure($"TUN interface '{iface}' already has per-link DNS domains; choose a fresh interface or clear them first.");
+        }
+        else
+        {
+            originalResolvConf = CaptureResolvConf();
+        }
 
         JsonElement defaultsJson = await RunJsonAsync(IpExecutable, ["-j", "-4", "route", "show", "default"], "capture", cancellationToken).ConfigureAwait(false);
         (LinuxDefaultRouteState[] defaults, bool hadUnsuitableDefault) = ParseDefaults(defaultsJson);
@@ -82,6 +130,8 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             UpstreamGateway = upstream.Gateway,
             UpstreamInterface = upstream.Interface,
             Bypass = bypass.ToArray(),
+            DnsBackend = _dnsBackend,
+            OriginalResolvConf = originalResolvConf,
         };
         return CreateSnapshot(state);
     }
@@ -110,10 +160,17 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         await RunRequiredAsync(IpExecutable, ["-4", "route", "add", "0.0.0.0/1", "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
         await RunRequiredAsync(IpExecutable, ["-4", "route", "add", "128.0.0.0/1", "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
 
-        string[] dnsArgs = ["dns", iface, .. request.DnsServers.Select(static a => a.ToString())];
-        await RunRequiredAsync(ResolvectlExecutable, dnsArgs, "apply", cancellationToken).ConfigureAwait(false);
-        await RunRequiredAsync(ResolvectlExecutable, ["domain", iface, "~."], "apply", cancellationToken).ConfigureAwait(false);
-        await RunRequiredAsync(ResolvectlExecutable, ["default-route", iface, "yes"], "apply", cancellationToken).ConfigureAwait(false);
+        if (_dnsBackend == LinuxDnsBackend.Resolvectl)
+        {
+            string[] dnsArgs = ["dns", iface, .. request.DnsServers.Select(static a => a.ToString())];
+            await RunRequiredAsync(ResolvectlExecutable, dnsArgs, "apply", cancellationToken).ConfigureAwait(false);
+            await RunRequiredAsync(ResolvectlExecutable, ["domain", iface, "~."], "apply", cancellationToken).ConfigureAwait(false);
+            await RunRequiredAsync(ResolvectlExecutable, ["default-route", iface, "yes"], "apply", cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            WriteResolvConf(request.DnsServers);
+        }
     }
 
     public async ValueTask RestoreAsync(TunnelPlatformSnapshot original, TunnelPlatformRequest request, CancellationToken cancellationToken = default)
@@ -144,9 +201,14 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             if (AddressListContains(currentAddresses, wanted))
                 await RunRequiredAsync(IpExecutable, ["-4", "address", "del", wanted, "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
 
-            await RunRequiredAsync(ResolvectlExecutable, ["revert", iface], "restore", cancellationToken).ConfigureAwait(false);
+            if (_dnsBackend == LinuxDnsBackend.Resolvectl)
+                await RunRequiredAsync(ResolvectlExecutable, ["revert", iface], "restore", cancellationToken).ConfigureAwait(false);
             await RunRequiredAsync(IpExecutable, ["link", "set", "dev", iface, "down"], "restore", cancellationToken).ConfigureAwait(false);
         }
+
+        // The resolver file lives outside the TUN interface and must be restored even after it vanished.
+        if (_dnsBackend == LinuxDnsBackend.ResolvConf)
+            RestoreResolvConf(state.OriginalResolvConf);
 
         // Bypass routes live on the physical interface and survive TUN closure, so they must always be removed.
         foreach (LinuxBypassState bypass in state.Bypass)
@@ -208,8 +270,9 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         }
     }
 
-    private static void ValidateStateAgainstRequest(LinuxPlatformState state, TunnelPlatformRequest request)
+    private void ValidateStateAgainstRequest(LinuxPlatformState state, TunnelPlatformRequest request)
     {
+        ValidateBackendRequest(request);
         if (!string.Equals(state.InterfaceName, request.InterfaceName, StringComparison.Ordinal))
             throw Failure("snapshot state interface does not match the request interface.");
         if (state.Addresses is null || state.InterfaceRoutes is null || state.DnsServers is null || state.DnsDomains is null || state.DefaultRoutes is null || state.Bypass is null)
@@ -219,6 +282,26 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         if (!IPAddress.TryParse(state.UpstreamGateway, out IPAddress? gateway) || gateway.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
             throw Failure("snapshot upstream gateway is not a valid IPv4 address.");
         ValidateUpstreamInterface(state.UpstreamInterface);
+        if (!Enum.IsDefined(state.DnsBackend) || state.DnsBackend != _dnsBackend)
+            throw Failure("snapshot DNS backend does not match the configured platform DNS backend.");
+        if (state.DnsBackend != request.LinuxDnsBackend)
+            throw Failure("snapshot DNS backend does not match the request DNS backend.");
+        if (state.DnsBackend == LinuxDnsBackend.Resolvectl)
+        {
+            if (state.OriginalResolvConf is not null)
+                throw Failure("snapshot state for the resolvectl backend must not contain resolv.conf data.");
+        }
+        else
+        {
+            try
+            {
+                LinuxResolvConfValidation.Validate(state.OriginalResolvConf);
+            }
+            catch (ArgumentException ex)
+            {
+                throw Failure("snapshot original resolv.conf state is invalid: " + ex.Message, ex);
+            }
+        }
         var expected = new HashSet<string>(request.BypassAddresses.Select(static a => a.ToString()), StringComparer.Ordinal);
         var captured = new HashSet<string>(state.Bypass.Select(static b => b.Address), StringComparer.Ordinal);
         if (!expected.SetEquals(captured) || state.Bypass.Any(static b => string.IsNullOrWhiteSpace(b.Address)))
@@ -227,9 +310,14 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
 
     private static string ValidateUpstreamInterface(string? name)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 64 || name.Any(static c => c == '\0' || char.IsControl(c)))
-            throw Failure("snapshot upstream interface name is invalid.");
-        return name;
+        try
+        {
+            return LinuxInterfaceSocketProtector.ValidateInterfaceName(name, nameof(name));
+        }
+        catch (ArgumentException ex)
+        {
+            throw Failure("snapshot upstream interface name is invalid.", ex);
+        }
     }
 
     private (LinuxDefaultRouteState[] Routes, bool Unsuitable) ParseDefaults(JsonElement root)
@@ -397,4 +485,51 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
 
     private static TunnelPlatformException Failure(string message, Exception? inner = null) =>
         new(PlatformName, message, inner);
+
+    private void ValidateBackendRequest(TunnelPlatformRequest request)
+    {
+        if (!Enum.IsDefined(_dnsBackend))
+            throw Failure("platform DNS backend is invalid.");
+        if (request.LinuxDnsBackend != _dnsBackend)
+            throw Failure("request DNS backend does not match the configured platform DNS backend.");
+    }
+
+    private LinuxResolvConfState CaptureResolvConf()
+    {
+        try
+        {
+            return RequireResolvConfStore().Capture();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw Failure("capture failed: could not capture /etc/resolv.conf: " + ex.Message, ex);
+        }
+    }
+
+    private void WriteResolvConf(IReadOnlyList<IPAddress> nameservers)
+    {
+        try
+        {
+            RequireResolvConfStore().WriteTunnelDns(nameservers);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw Failure("apply failed: could not write /etc/resolv.conf: " + ex.Message, ex);
+        }
+    }
+
+    private void RestoreResolvConf(LinuxResolvConfState? original)
+    {
+        try
+        {
+            RequireResolvConfStore().Restore(original!);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw Failure("restore failed: could not restore /etc/resolv.conf: " + ex.Message, ex);
+        }
+    }
+
+    private ILinuxResolvConfStore RequireResolvConfStore() =>
+        _resolvConf ?? throw new InvalidOperationException("The resolv.conf DNS store is not configured.");
 }

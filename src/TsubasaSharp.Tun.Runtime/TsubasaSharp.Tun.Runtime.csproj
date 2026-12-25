@@ -16,4 +16,8 @@
     <ProjectReference Include="../TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj" />
     <ProjectReference Include="../TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TsubasaSharp.Tun.Runtime.Tests" />
+    <InternalsVisibleTo Include="TsubasaSharp.TunnelHost" />
+  </ItemGroup>
 </Project>

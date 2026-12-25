@@ -13,7 +13,7 @@ public static class TunnelPlatformFactory
 
         ITunnelProcessRunner runner = options.ProcessRunner ?? new TunnelProcessRunner();
         if (OperatingSystem.IsLinux())
-            return new LinuxTunnelPlatform(runner);
+            return new LinuxTunnelPlatform(runner, dnsBackend: options.LinuxDnsBackend);
         if (OperatingSystem.IsWindows())
             return new WindowsTunnelPlatform(runner);
 

@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Net;
+using System.Net.Sockets;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Dns;
@@ -37,8 +39,20 @@ public sealed class TunnelHostOptions
     /// <summary>TUN MTU. Defaults to 1400.</summary>
     public int Mtu { get; init; } = DefaultMtu;
 
-    /// <summary>Upstream IPv4 DNS servers set on the TUN interface and used by the built-in direct DNS resolver.</summary>
+    /// <summary>
+    /// Upstream IPv4 DNS servers used by the built-in direct resolver and kept in the OS bypass. When
+    /// <see cref="SystemDnsServers"/> is set, these are not the servers written to the OS.
+    /// </summary>
     public IReadOnlyList<IPAddress> DnsServers { get; init; } = Array.Empty<IPAddress>();
+
+    /// <summary>
+    /// Optional IPv4 DNS sink written to the OS instead of <see cref="DnsServers"/>. Every address must be
+    /// a usable host inside the tunnel subnet and must not equal the tunnel address or any bypass address,
+    /// so OS DNS queries enter the TUN and are handled by the DNS interceptor and fake-IP allocator. The
+    /// upstream <see cref="DnsServers"/> stay the direct resolver targets and remain bypassed. Null (the
+    /// default) preserves the legacy behavior of writing <see cref="DnsServers"/> to the OS.
+    /// </summary>
+    public IReadOnlyList<IPAddress>? SystemDnsServers { get; init; }
 
     /// <summary>
     /// IPv4 addresses of relay endpoints that must keep using the pre-existing route. Required when a relay
@@ -68,6 +82,14 @@ public sealed class TunnelHostOptions
     /// <summary>Optional DNS policy rules for the built-in resolver.</summary>
     public IReadOnlyList<DnsPolicyRule>? DnsPolicyRules { get; init; }
 
+    /// <summary>
+    /// Action for DNS questions not matched by <see cref="DnsPolicyRules"/>. Defaults to the
+    /// fail-closed <see cref="DnsPolicyAction.Proxy"/>; a routing rule set ending in MATCH,DIRECT
+    /// must pass <see cref="DnsPolicyAction.Direct"/> here so unmatched names resolve to real
+    /// addresses instead of fake-IP answers that a direct socket cannot connect to.
+    /// </summary>
+    public DnsPolicyAction DnsPolicyDefaultAction { get; init; } = DnsPolicyAction.Proxy;
+
     public bool EnableFakeIp { get; init; } = true;
     public bool EnableIpv6 { get; init; }
 
@@ -90,6 +112,10 @@ public sealed class TunnelHostOptions
     public IDatagramTransport? ProxyUdpTransport { get; init; }
     public DirectUdpTransportOptions? DirectUdpOptions { get; init; }
     public ISocketProtector? SocketProtector { get; init; }
+    /// <summary>When true (default), the host asks the platform to construct a protector from captured upstream state.</summary>
+    public bool EnablePlatformSocketProtection { get; init; } = true;
+    /// <summary>Linux DNS backend. Defaults to resolvectl; ResolvConf atomically manages /etc/resolv.conf and is Linux-only.</summary>
+    public LinuxDnsBackend LinuxDnsBackend { get; init; } = LinuxDnsBackend.Resolvectl;
     public bool EnableDirectTcp { get; init; } = true;
     public bool EnableDirectUdpTransport { get; init; } = true;
     public TunPipelineOptions? PipelineOptions { get; init; }
@@ -100,6 +126,33 @@ public sealed class TunnelHostOptions
     public string? JournalPath { get; init; }
     public int LogCapacity { get; init; } = DefaultLogCapacity;
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// Returns the other usable host address of an IPv4 tunnel subnet, preferring TunnelAddress + 1.
+    /// The CLI uses this as its default in-tunnel DNS sink. Returns null when no peer host exists.
+    /// </summary>
+    public static IPAddress? GetTunnelPeerAddress(IPAddress tunnelAddress, int prefixLength)
+    {
+        ArgumentNullException.ThrowIfNull(tunnelAddress);
+        if (tunnelAddress.AddressFamily != AddressFamily.InterNetwork)
+            throw new ArgumentException("A non-null IPv4 tunnel address is required.", nameof(tunnelAddress));
+        if (prefixLength is < 1 or > 30)
+            throw new ArgumentOutOfRangeException(nameof(prefixLength), prefixLength, "PrefixLength must be in 1..30.");
+        uint value = BinaryPrimitives.ReadUInt32BigEndian(tunnelAddress.GetAddressBytes());
+        uint mask = uint.MaxValue << (32 - prefixLength);
+        uint network = value & mask;
+        uint broadcast = network | ~mask;
+        if (value == network || value == broadcast)
+            return null;
+        uint candidate = value + 1;
+        if (candidate >= broadcast)
+            candidate = value - 1;
+        if (candidate <= network || candidate >= broadcast)
+            return null;
+        Span<byte> bytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(bytes, candidate);
+        return new IPAddress(bytes);
+    }
 
     /// <summary>Validates all option invariants. Throws <see cref="ArgumentException"/> or <see cref="TunnelHostException"/>.</summary>
     public void Validate()
@@ -113,6 +166,9 @@ public sealed class TunnelHostOptions
 
         TunnelHostValidation.ValidateDnsServers(DnsServers, nameof(DnsServers));
         TunnelHostValidation.ValidateBypassAddresses(RelayBypassAddresses, nameof(RelayBypassAddresses));
+        TunnelHostValidation.ValidateSystemDnsServers(this);
+        if (!Enum.IsDefined(DnsPolicyDefaultAction))
+            throw new ArgumentException("DnsPolicyDefaultAction must be a defined DNS policy action.", nameof(DnsPolicyDefaultAction));
         if (RelayBypassAddresses.Any(a => a.Equals(TunnelAddress)) || DnsServers.Any(a => a.Equals(TunnelAddress)))
             throw new ArgumentException("The tunnel address must not also be a DNS server or relay bypass address.", nameof(TunnelAddress));
         if ((RelayClientFactory is not null || ProxyTcpConnector is not null) && RelayBypassAddresses.Count == 0)
@@ -139,6 +195,10 @@ public sealed class TunnelHostOptions
 
         if (!Enum.IsDefined(RoutingMode))
             throw new ArgumentOutOfRangeException(nameof(RoutingMode), RoutingMode, "Unknown routing mode.");
+        if (!Enum.IsDefined(LinuxDnsBackend))
+            throw new ArgumentOutOfRangeException(nameof(LinuxDnsBackend), LinuxDnsBackend, "Unknown Linux DNS backend.");
+        if (LinuxDnsBackend != LinuxDnsBackend.Resolvectl && !OperatingSystem.IsLinux())
+            throw new ArgumentException("LinuxDnsBackend other than Resolvectl is only supported on Linux.", nameof(LinuxDnsBackend));
 
         ArgumentNullException.ThrowIfNull(DeviceOptions);
         if (DeviceOptions.InterfaceName is not null && !string.Equals(DeviceOptions.InterfaceName, InterfaceName, StringComparison.Ordinal))

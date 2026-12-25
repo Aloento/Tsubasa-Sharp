@@ -1,4 +1,5 @@
 using System.Text.Json;
+using TsubasaSharp.Tun.Runtime;
 using Xunit;
 
 namespace TsubasaSharp.TunnelHost.Tests;
@@ -281,5 +282,32 @@ public sealed class LinuxTunnelPlatformTests
         Assert.Contains("exited with code 2", error.Message);
         Assert.Equal("permission denied for operation", error.Message[(error.Message.LastIndexOf(": ", StringComparison.Ordinal) + 2)..]);
         Assert.Single(failing.Calls);
+    }
+
+    [Fact]
+    public async Task Default_resolvectl_backend_snapshot_builds_an_interface_bound_protector_and_rejects_a_resolvconf_request()
+    {
+        var state = new LinuxFakeState();
+        var platform = new LinuxTunnelPlatform(state.Runner, _ => state.InterfaceExists);
+        TunnelPlatformRequest request = TestPlatformRequests.Create();
+        Assert.True(platform.SupportsSocketProtection);
+
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        TunnelPlatformSnapshot snapshotAgain = await platform.CaptureAsync(request);
+
+        var protector = Assert.IsType<LinuxInterfaceSocketProtector>(platform.CreateSocketProtector(snapshot, request));
+        Assert.Equal(LinuxFakeState.UpstreamDev, protector.UpstreamInterface);
+        Assert.Equal(LinuxFakeState.UpstreamDev, Assert.IsType<LinuxInterfaceSocketProtector>(platform.CreateSocketProtector(snapshotAgain, request)).UpstreamInterface);
+        Assert.StartsWith("{", snapshot.OriginalState.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("originalResolvConf", snapshot.OriginalState.GetRawText(), StringComparison.Ordinal);
+
+        state.Runner.Calls.Clear();
+        TunnelPlatformRequest resolvConf = request with { LinuxDnsBackend = LinuxDnsBackend.ResolvConf };
+        await Assert.ThrowsAsync<TunnelPlatformException>(async () => await platform.CaptureAsync(resolvConf));
+        TunnelPlatformException protectError = Assert.Throws<TunnelPlatformException>(() => platform.CreateSocketProtector(snapshot, resolvConf));
+        Assert.Contains("DNS backend does not match", protectError.Message);
+        await Assert.ThrowsAsync<TunnelPlatformException>(async () => await platform.ApplyAsync(snapshot, resolvConf));
+        await Assert.ThrowsAsync<TunnelPlatformException>(async () => await platform.RestoreAsync(snapshot, resolvConf));
+        Assert.Empty(state.Runner.Calls);
     }
 }

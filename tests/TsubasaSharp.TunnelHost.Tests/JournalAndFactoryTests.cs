@@ -206,4 +206,37 @@ public sealed class JournalAndFactoryTests
         cts.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(() => runner.RunAsync("tsubasa-command-that-must-never-start", ["--version"], cts.Token).AsTask().GetAwaiter().GetResult());
     }
+
+    [Fact]
+    public void Journal_roundtrips_the_linux_dns_backend_and_treats_a_missing_field_as_resolvectl()
+    {
+        using var folder = new TempFolder();
+        var store = new TunnelJournalStore(folder.JournalPath);
+        var platform = new FakeTunnelPlatform(folder.JournalPath);
+        TunnelHostOptions options = TestOptions.Create(platform, folder.JournalPath);
+        TunnelJournal baseline = TestOptions.CreateStaleJournal(options, platform.Id);
+        Assert.Equal(LinuxDnsBackend.Resolvectl, baseline.Request.LinuxDnsBackend);
+
+        store.Write(baseline);
+        string resolvectlRaw = File.ReadAllText(store.FilePath);
+        Assert.Contains("\"linuxDnsBackend\":0", resolvectlRaw);
+        store.Write(baseline with { Request = baseline.Request with { LinuxDnsBackend = LinuxDnsBackend.ResolvConf } });
+        string resolvConfRaw = File.ReadAllText(store.FilePath);
+        Assert.Contains("\"linuxDnsBackend\":1", resolvConfRaw);
+        TunnelJournal? roundtripped = store.Read();
+        Assert.NotNull(roundtripped);
+        Assert.Equal(LinuxDnsBackend.ResolvConf, roundtripped.Request.LinuxDnsBackend);
+        Assert.Equal(baseline.Request.InterfaceName, roundtripped.Request.InterfaceName);
+        Assert.Equal(baseline.Request.DnsServers.Select(static a => a.ToString()), roundtripped.Request.DnsServers.Select(static a => a.ToString()));
+
+        File.WriteAllText(store.FilePath, resolvectlRaw.Replace(",\"linuxDnsBackend\":0", string.Empty, StringComparison.Ordinal));
+        TunnelJournal? legacy = store.Read();
+        Assert.NotNull(legacy);
+        Assert.Equal(LinuxDnsBackend.Resolvectl, legacy.Request.LinuxDnsBackend);
+
+        File.WriteAllText(store.FilePath, resolvectlRaw.Replace("\"linuxDnsBackend\":0", "\"linuxDnsBackend\":99", StringComparison.Ordinal));
+        TunnelHostException corrupt = Assert.Throws<TunnelHostException>(() => store.Read());
+        Assert.Equal(TunnelHostErrorCode.JournalCorrupt, corrupt.Code);
+        Assert.Contains("journal is invalid", corrupt.Message);
+    }
 }

@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.TunnelHost;
 
@@ -41,7 +43,9 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             $stateText = ''
             $interfaceMetric = 0
             if ($null -ne $other) { $stateText = [string]$other.ConnectionState; $interfaceMetric = [int]$other.InterfaceMetric }
-            $defaults += [ordered]@{ gateway = [string]$route.NextHop; interfaceIndex = [int]$route.InterfaceIndex; interfaceAlias = [string]$route.InterfaceAlias; routeMetric = [int]$route.RouteMetric; interfaceMetric = $interfaceMetric; connectionState = $stateText }
+            [string[]]$localIPv4 = @(Get-NetIPAddress -InterfaceIndex ([int]$route.InterfaceIndex) -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { [string]$_.AddressState -eq 'Preferred' } | ForEach-Object { [string]$_.IPAddress })
+            [string[]]$localIPv6 = @(Get-NetIPAddress -InterfaceIndex ([int]$route.InterfaceIndex) -AddressFamily IPv6 -ErrorAction SilentlyContinue | Where-Object { [string]$_.AddressState -eq 'Preferred' } | ForEach-Object { [string]$_.IPAddress })
+            $defaults += [ordered]@{ gateway = [string]$route.NextHop; interfaceIndex = [int]$route.InterfaceIndex; interfaceAlias = [string]$route.InterfaceAlias; routeMetric = [int]$route.RouteMetric; interfaceMetric = $interfaceMetric; connectionState = $stateText; localIPv4Addresses = $localIPv4; localIPv6Addresses = $localIPv6 }
         }
         $covered = @()
         foreach ($address in $bypass) {
@@ -153,10 +157,33 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
     }
 
     public string Id => PlatformName;
+    public bool SupportsSocketProtection => true;
+
+    public ISocketProtector? CreateSocketProtector(TunnelPlatformSnapshot original, TunnelPlatformRequest request)
+    {
+        ValidateOriginal(original, request);
+        WindowsPlatformState state = ReadState(original);
+        ValidateStateAgainstRequest(state, request);
+        if (state.UpstreamLocalIPv4Addresses is null)
+            return null;
+        try
+        {
+            return new WindowsUpstreamSocketProtector(
+                state.UpstreamInterfaceIndex,
+                state.UpstreamLocalIPv4Addresses.Select(static value => IPAddress.Parse(value)).ToArray(),
+                state.UpstreamLocalIPv6Addresses?.Select(static value => IPAddress.Parse(value)).ToArray());
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
 
     public async ValueTask<TunnelPlatformSnapshot> CaptureAsync(TunnelPlatformRequest request, CancellationToken cancellationToken = default)
     {
         TunnelHostValidation.ValidatePlatformRequest(request);
+        if (request.LinuxDnsBackend != LinuxDnsBackend.Resolvectl)
+            throw Failure("the Linux resolv.conf DNS backend cannot be used on Windows.");
         cancellationToken.ThrowIfCancellationRequested();
         string script = Fill(
             CaptureTemplate,
@@ -216,6 +243,8 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
                 DefaultRoutes = defaultRoutes,
                 UpstreamGateway = upstream.Gateway,
                 UpstreamInterfaceIndex = upstream.InterfaceIndex,
+                UpstreamLocalIPv4Addresses = upstream.LocalIPv4Addresses,
+                UpstreamLocalIPv6Addresses = upstream.LocalIPv6Addresses,
                 CoveredBypass = bypass.Where(static b => b.Covered).Select(static b => b.Address).ToArray(),
                 BypassAddresses = bypass.Select(static b => b.Address).ToArray(),
             };
@@ -317,6 +346,8 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             throw Failure("snapshot interface does not match the request interface.");
         if (original.OriginalState.ValueKind != JsonValueKind.Object)
             throw Failure("snapshot original state must be a JSON object.");
+        if (request.LinuxDnsBackend != LinuxDnsBackend.Resolvectl)
+            throw Failure("the Linux resolv.conf DNS backend cannot be used on Windows.");
     }
 
     private WindowsPlatformState ReadState(TunnelPlatformSnapshot original)
@@ -334,6 +365,8 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
 
     private static void ValidateStateAgainstRequest(WindowsPlatformState state, TunnelPlatformRequest request)
     {
+        if (request.LinuxDnsBackend != LinuxDnsBackend.Resolvectl)
+            throw Failure("the Linux resolv.conf DNS backend cannot be used on Windows.");
         if (!string.Equals(state.InterfaceName, request.InterfaceName, StringComparison.Ordinal))
             throw Failure("snapshot state interface does not match the request interface.");
         if (state.Addresses is null || state.InterfaceRoutes is null || state.DnsServers is null || state.DefaultRoutes is null || state.CoveredBypass is null || state.BypassAddresses is null)
@@ -344,6 +377,18 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             throw Failure("snapshot state contains invalid interface metadata.");
         if (!IPAddress.TryParse(state.UpstreamGateway, out IPAddress? gateway) || gateway.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
             throw Failure("snapshot upstream gateway is not a valid IPv4 address.");
+        ValidateOptionalAddressArray(state.UpstreamLocalIPv4Addresses, AddressFamily.InterNetwork, "upstreamLocalIPv4Addresses");
+        ValidateOptionalAddressArray(state.UpstreamLocalIPv6Addresses, AddressFamily.InterNetworkV6, "upstreamLocalIPv6Addresses");
+        if (state.DefaultRoutes.Length != 0)
+        {
+            foreach (WindowsDefaultRouteState? route in state.DefaultRoutes)
+            {
+                if (route is null)
+                    throw Failure("snapshot default routes contain a null entry.");
+                ValidateOptionalAddressArray(route.LocalIPv4Addresses, AddressFamily.InterNetwork, "localIPv4Addresses");
+                ValidateOptionalAddressArray(route.LocalIPv6Addresses, AddressFamily.InterNetworkV6, "localIPv6Addresses");
+            }
+        }
         var expected = new HashSet<string>(request.BypassAddresses.Select(static a => a.ToString()), StringComparer.Ordinal);
         var captured = new HashSet<string>(state.BypassAddresses, StringComparer.Ordinal);
         if (!expected.SetEquals(captured))
@@ -374,6 +419,8 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             int routeMetric = RequiredInt(item, "routeMetric");
             int interfaceMetric = RequiredInt(item, "interfaceMetric");
             string stateText = OptionalString(item, "connectionState") ?? "Unknown";
+            string[]? localIPv4 = ReadOptionalAddressArray(item, "localIPv4Addresses", AddressFamily.InterNetwork);
+            string[]? localIPv6 = ReadOptionalAddressArray(item, "localIPv6Addresses", AddressFamily.InterNetworkV6);
             if (interfaceIndex <= 0 || routeMetric < 0 || interfaceMetric < 0)
                 throw Failure("capture returned invalid default-route metrics.");
             result.Add(new WindowsDefaultRouteState
@@ -384,6 +431,8 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
                 RouteMetric = routeMetric,
                 InterfaceMetric = interfaceMetric,
                 ConnectionState = stateText,
+                LocalIPv4Addresses = localIPv4,
+                LocalIPv6Addresses = localIPv6,
             });
         }
         return result.ToArray();
@@ -412,6 +461,35 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             }
         }
         return result.ToArray();
+    }
+
+    private static string[]? ReadOptionalAddressArray(JsonElement item, string name, AddressFamily family)
+    {
+        if (!item.TryGetProperty(name, out JsonElement array) || array.ValueKind == JsonValueKind.Null)
+            return null;
+        if (array.ValueKind != JsonValueKind.Array)
+            throw Failure($"capture response has a malformed {name} array.");
+        var result = new List<string>();
+        foreach (JsonElement entry in array.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.String
+                || !IPAddress.TryParse(entry.GetString(), out IPAddress? address)
+                || address.AddressFamily != family)
+                throw Failure($"capture response has an invalid {name} entry.");
+            result.Add(address.ToString());
+        }
+        return result.ToArray();
+    }
+
+    private static void ValidateOptionalAddressArray(string[]? values, AddressFamily family, string name)
+    {
+        if (values is null)
+            return;
+        foreach (string? value in values)
+        {
+            if (!IPAddress.TryParse(value, out IPAddress? address) || address.AddressFamily != family)
+                throw Failure($"snapshot {name} contains an invalid address.");
+        }
     }
 
     private static string RequiredString(JsonElement element, string name) =>

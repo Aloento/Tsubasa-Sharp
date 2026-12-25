@@ -11,6 +11,7 @@ internal sealed record TunnelPlatformRequestDocument
     public required int Mtu { get; init; }
     public required string[] DnsServers { get; init; }
     public required string[] BypassAddresses { get; init; }
+    public LinuxDnsBackend LinuxDnsBackend { get; init; }
 }
 
 internal sealed record TunnelPlatformSnapshotDocument
@@ -53,6 +54,8 @@ internal sealed record LinuxPlatformState
     public required string UpstreamGateway { get; init; }
     public required string UpstreamInterface { get; init; }
     public required LinuxBypassState[] Bypass { get; init; }
+    public LinuxDnsBackend DnsBackend { get; init; }
+    public LinuxResolvConfState? OriginalResolvConf { get; init; }
 }
 
 internal sealed record WindowsDefaultRouteState
@@ -63,6 +66,8 @@ internal sealed record WindowsDefaultRouteState
     public required int RouteMetric { get; init; }
     public required int InterfaceMetric { get; init; }
     public required string ConnectionState { get; init; }
+    public string[]? LocalIPv4Addresses { get; init; }
+    public string[]? LocalIPv6Addresses { get; init; }
 }
 
 internal sealed record WindowsAddressState
@@ -85,6 +90,8 @@ internal sealed record WindowsPlatformState
     public required int UpstreamInterfaceIndex { get; init; }
     public required string[] BypassAddresses { get; init; }
     public required string[] CoveredBypass { get; init; }
+    public string[]? UpstreamLocalIPv4Addresses { get; init; }
+    public string[]? UpstreamLocalIPv6Addresses { get; init; }
 }
 
 [JsonSourceGenerationOptions(

@@ -43,6 +43,8 @@ public readonly record struct TunnelHostSnapshot
     public bool JournalPresent { get; init; }
     public bool OsStateApplied { get; init; }
     public bool DataPlaneStarted { get; init; }
+    /// <summary>True when the current session composed direct sockets with an active socket protector.</summary>
+    public bool SocketProtectionActive { get; init; }
     public bool DataPlaneCompleted { get; init; }
     public bool PendingRestore { get; init; }
     public TunnelHostErrorCode? LastErrorCode { get; init; }

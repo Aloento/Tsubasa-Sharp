@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Tun;
+using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.TunnelHost.Tests;
 
@@ -178,6 +179,7 @@ internal sealed class FakeTunnelPlatform : ITunnelPlatform
     private int _applyCalls;
     private int _restoreCalls;
     private int _restoreFailuresRemaining;
+    private int _createSocketProtectorCalls;
 
     public FakeTunnelPlatform(string? journalPath = null, TestTrace? trace = null, string id = "fake-platform")
     {
@@ -199,6 +201,11 @@ internal sealed class FakeTunnelPlatform : ITunnelPlatform
     public bool JournalExistedAtApply { get; private set; }
     public int CaptureFailuresRemaining { get; set; }
     public int ApplyFailuresRemaining { get; set; }
+    public bool SupportsSocketProtection { get; set; }
+    public Func<TunnelPlatformSnapshot, TunnelPlatformRequest, ISocketProtector?>? SocketProtectorFactory { get; set; }
+    public Exception? SocketProtectorException { get; set; }
+    public TunnelPlatformRequest? LastCaptureRequest { get; private set; }
+    public int CreateSocketProtectorCalls => Volatile.Read(ref _createSocketProtectorCalls);
 
     public int RestoreFailuresRemaining
     {
@@ -244,6 +251,7 @@ internal sealed class FakeTunnelPlatform : ITunnelPlatform
             _captureCalls++;
             _calls.Add("capture");
             _trace?.Add("platform.capture");
+            LastCaptureRequest = request;
         }
         if (CaptureWaitsForCancellation)
             return CaptureCancelledAsync(cancellationToken);
@@ -314,5 +322,13 @@ internal sealed class FakeTunnelPlatform : ITunnelPlatform
             }
         }
         return ValueTask.CompletedTask;
+    }
+
+    public ISocketProtector? CreateSocketProtector(TunnelPlatformSnapshot original, TunnelPlatformRequest request)
+    {
+        Interlocked.Increment(ref _createSocketProtectorCalls);
+        if (SocketProtectorException is not null)
+            throw SocketProtectorException;
+        return SocketProtectorFactory?.Invoke(original, request);
     }
 }

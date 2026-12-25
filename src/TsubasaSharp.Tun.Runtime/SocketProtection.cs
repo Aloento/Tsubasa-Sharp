@@ -16,6 +16,21 @@ public interface ISocketProtector
     void Protect(Socket socket);
 }
 
+/// <summary>
+/// Thrown when a direct socket could not be pinned to the upstream path. Callers must treat this as a
+/// fail-closed flow failure: the socket is not connected and no direct payload is sent.
+/// </summary>
+public sealed class SocketProtectionException : Exception
+{
+    public SocketProtectionException(string message) : base(message)
+    {
+    }
+
+    public SocketProtectionException(string message, Exception innerException) : base(message, innerException)
+    {
+    }
+}
+
 /// <summary>Convenience <see cref="ISocketProtector"/> backed by a delegate.</summary>
 public sealed class DelegateSocketProtector : ISocketProtector
 {

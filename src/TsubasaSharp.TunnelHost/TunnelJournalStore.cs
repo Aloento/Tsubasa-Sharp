@@ -201,6 +201,7 @@ public sealed class TunnelJournalStore
             Mtu = document.Mtu,
             DnsServers = dns,
             BypassAddresses = bypass,
+            LinuxDnsBackend = document.LinuxDnsBackend,
         };
         TunnelHostValidation.ValidatePlatformRequest(request);
         return request;
@@ -262,6 +263,7 @@ public sealed class TunnelJournalStore
                 Mtu = request.Mtu,
                 DnsServers = request.DnsServers.Select(static a => a.ToString()).ToArray(),
                 BypassAddresses = request.BypassAddresses.Select(static a => a.ToString()).ToArray(),
+                LinuxDnsBackend = request.LinuxDnsBackend,
             },
         };
     }

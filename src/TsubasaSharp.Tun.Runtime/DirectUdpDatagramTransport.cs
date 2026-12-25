@@ -46,8 +46,9 @@ public readonly record struct DirectUdpTransportSnapshot
 /// <summary>
 /// Direct UDP datagram transport for the pipeline's DIRECT NAT path. For every NAT-allocated local
 /// port it creates one ephemeral UDP socket of the remote family, runs the optional
-/// <see cref="ISocketProtector"/>, binds it to the wildcard address (kernel-chosen port), connects
-/// it to the fixed remote endpoint so replies from other senders are filtered, and starts a receive
+/// <see cref="ISocketProtector"/>, binds it to the wildcard address (kernel-chosen port) when the
+/// protector has not already bound it, connects it to the fixed remote endpoint so replies from other
+/// senders are filtered, and starts a receive
 /// pump. Replies are copied into a bounded channel tagged with the NAT local port and original
 /// remote endpoint. A send failure closes and removes that session; the NAT may retry by sending
 /// again, which recreates a socket. No payload or destination is logged. Sessions persist until send
@@ -258,8 +259,11 @@ public sealed class DirectUdpDatagramTransport : IDatagramTransport, IAsyncDispo
         try
         {
             _protector?.Protect(socket);
-            IPAddress any = address.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
-            socket.Bind(new IPEndPoint(any, 0));
+            if (!socket.IsBound)
+            {
+                IPAddress any = address.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
+                socket.Bind(new IPEndPoint(any, 0));
+            }
             socket.Connect(new IPEndPoint(address, remotePort));
             return new Session(this, localPort, remote, socket);
         }

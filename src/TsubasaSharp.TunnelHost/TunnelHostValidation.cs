@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using TsubasaSharp.Rules;
@@ -82,6 +83,39 @@ internal static class TunnelHostValidation
         return result;
     }
 
+    /// <summary>
+    /// Validates the optional OS DNS sink. The sink must be an address inside the tunnel subnet so the
+    /// OS routes queries into the TUN, and it must not collide with the tunnel address or a bypass target.
+    /// </summary>
+    public static void ValidateSystemDnsServers(TunnelHostOptions options)
+    {
+        IReadOnlyList<IPAddress>? servers = options.SystemDnsServers;
+        if (servers is null)
+            return;
+        ValidateDnsServers(servers, nameof(TunnelHostOptions.SystemDnsServers));
+        uint mask = uint.MaxValue << (32 - options.PrefixLength);
+        uint tunnel = BinaryPrimitives.ReadUInt32BigEndian(options.TunnelAddress.GetAddressBytes());
+        uint network = tunnel & mask;
+        uint broadcast = network | ~mask;
+        var bypass = new HashSet<IPAddress>(EffectiveBypass(options));
+        foreach (IPAddress server in servers)
+        {
+            if (server.Equals(options.TunnelAddress))
+                throw new ArgumentException(
+                    "SystemDnsServers must not include the tunnel address itself; use an address routed into the TUN.",
+                    nameof(TunnelHostOptions.SystemDnsServers));
+            if (bypass.Contains(server) || options.RelayBypassAddresses.Contains(server))
+                throw new ArgumentException(
+                    "SystemDnsServers must not overlap upstream DnsServers or relay bypass addresses; DNS sent over a bypass route cannot reach the TUN.",
+                    nameof(TunnelHostOptions.SystemDnsServers));
+            uint value = BinaryPrimitives.ReadUInt32BigEndian(server.GetAddressBytes());
+            if (value <= network || value >= broadcast)
+                throw new ArgumentException(
+                    "Every SystemDnsServers address must be a usable host address inside the tunnel subnet so OS DNS queries are routed to the TUN interface.",
+                    nameof(TunnelHostOptions.SystemDnsServers));
+        }
+    }
+
     public static TunDeviceOptions BuildDeviceOptions(TunnelHostOptions options)
     {
         TunDeviceOptions source = options.DeviceOptions;
@@ -107,20 +141,24 @@ internal static class TunnelHostValidation
             throw new ArgumentOutOfRangeException(nameof(options.Mtu), "Mtu is out of range.");
         ValidateDnsServers(options.DnsServers, nameof(options.DnsServers));
         ValidateBypassAddresses(options.RelayBypassAddresses, nameof(options.RelayBypassAddresses));
+        ValidateSystemDnsServers(options);
         return new TunnelPlatformRequest
         {
             InterfaceName = options.InterfaceName,
             TunnelAddress = options.TunnelAddress,
             PrefixLength = options.PrefixLength,
             Mtu = options.Mtu,
-            DnsServers = options.DnsServers.ToArray(),
+            DnsServers = (options.SystemDnsServers ?? options.DnsServers).ToArray(),
             BypassAddresses = EffectiveBypass(options),
+            LinuxDnsBackend = options.LinuxDnsBackend,
         };
     }
 
     public static void ValidatePlatformRequest(TunnelPlatformRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (!Enum.IsDefined(request.LinuxDnsBackend))
+            throw new ArgumentOutOfRangeException(nameof(request.LinuxDnsBackend), request.LinuxDnsBackend, "Unknown Linux DNS backend.");
         ValidateInterfaceName(request.InterfaceName, nameof(request.InterfaceName));
         ValidateTunnelAddress(request.TunnelAddress, nameof(request.TunnelAddress));
         if (request.PrefixLength is < 1 or > 30)

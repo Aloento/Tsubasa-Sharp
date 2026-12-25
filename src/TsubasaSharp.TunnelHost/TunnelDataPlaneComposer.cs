@@ -28,7 +28,17 @@ internal sealed class NonOwningTunDevice(ITunDevice inner) : ITunDevice
 
 internal static class TunnelDataPlaneComposer
 {
-    public static TunDataPlaneOptions CreateOptions(TunnelHostOptions options, ITunDevice device)
+    public static TunDataPlaneOptions CreateOptions(TunnelHostOptions options, ITunDevice device) =>
+        CreateOptionsCore(options, device, options.SocketProtector, gateDirectOnProtector: false);
+
+    public static TunDataPlaneOptions CreateOptions(TunnelHostOptions options, ITunDevice device, ISocketProtector? resolvedProtector) =>
+        CreateOptionsCore(options, device, resolvedProtector, gateDirectOnProtector: true);
+
+    private static TunDataPlaneOptions CreateOptionsCore(
+        TunnelHostOptions options,
+        ITunDevice device,
+        ISocketProtector? resolvedProtector,
+        bool gateDirectOnProtector)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(device);
@@ -56,6 +66,7 @@ internal static class TunnelDataPlaneComposer
                 FakeIpEnabled = options.EnableFakeIp,
                 Ipv6Enabled = options.EnableIpv6,
                 PolicyRules = options.DnsPolicyRules ?? Array.Empty<DnsPolicyRule>(),
+                DefaultPolicyAction = options.DnsPolicyDefaultAction,
                 DirectTransports = directTransports,
                 ProxyTransports = Array.Empty<IDnsTransport>(),
             });
@@ -74,15 +85,17 @@ internal static class TunnelDataPlaneComposer
             DnsInterceptor = interceptor,
             PipelineOptions = options.PipelineOptions,
             TcpTerminatorOptions = options.TcpTerminatorOptions,
-            SocketProtector = options.SocketProtector,
+            SocketProtector = resolvedProtector,
             DirectTcpConnector = options.DirectTcpConnector,
             ProxyTcpConnector = options.ProxyTcpConnector,
             RelayClientFactory = options.RelayClientFactory,
             DirectUdpTransport = options.DirectUdpTransport,
             ProxyUdpTransport = options.ProxyUdpTransport,
             DirectUdpOptions = options.DirectUdpOptions,
-            EnableDirectTcp = options.EnableDirectTcp,
-            EnableDirectUdpTransport = options.EnableDirectUdpTransport,
+            EnableDirectTcp = options.EnableDirectTcp
+                && (!gateDirectOnProtector || resolvedProtector is not null || options.DirectTcpConnector is not null),
+            EnableDirectUdpTransport = options.EnableDirectUdpTransport
+                && (!gateDirectOnProtector || resolvedProtector is not null || options.DirectUdpTransport is not null),
             Clock = options.Clock,
         };
     }

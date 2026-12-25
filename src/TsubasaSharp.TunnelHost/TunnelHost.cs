@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TsubasaSharp.Client.Net;
+using TsubasaSharp.Rules;
 using TsubasaSharp.Tun;
 using TsubasaSharp.Tun.Runtime;
 
@@ -28,6 +29,7 @@ public sealed class TunnelHost : IAsyncDisposable
     private bool _dataPlaneStarted;
     private bool _dataPlaneCompleted;
     private bool _pendingRestore;
+    private bool _socketProtectionActive;
     private TunnelHostErrorCode? _lastErrorCode;
     private string? _lastError;
     private long _generation;
@@ -400,6 +402,7 @@ public sealed class TunnelHost : IAsyncDisposable
                 JournalPresent = journalPresent,
                 OsStateApplied = _osStateApplied,
                 DataPlaneStarted = _dataPlaneStarted,
+                SocketProtectionActive = _socketProtectionActive,
                 DataPlaneCompleted = _dataPlaneCompleted,
                 PendingRestore = _pendingRestore,
                 LastErrorCode = _lastErrorCode,
@@ -506,6 +509,7 @@ public sealed class TunnelHost : IAsyncDisposable
             _dataPlaneStarted = false;
             _dataPlaneCompleted = false;
             _pendingRestore = false;
+            _socketProtectionActive = false;
             _lastErrorCode = null;
             _lastError = null;
             _transitionedAtUtc = Now();
@@ -547,6 +551,39 @@ public sealed class TunnelHost : IAsyncDisposable
             }
             AddLog(TunnelHostLogLevel.Debug, "PlatformCaptured", "The prior OS network state was captured.");
 
+            stage = TunnelHostErrorCode.SocketProtectionUnavailable;
+            cancellationToken.ThrowIfCancellationRequested();
+            ISocketProtector? protector;
+            try
+            {
+                protector = ResolveSocketProtector(platform, snapshot);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new TunnelPlatformException(
+                    SafePlatformId(platform),
+                    "Socket protection could not be constructed from the captured upstream state: " + ex.Message,
+                    ex);
+            }
+            if (protector is null && RequiresSocketProtection(_options))
+            {
+                throw new TunnelPlatformException(
+                    SafePlatformId(platform),
+                    "DIRECT rules require an active socket protector, but none could be constructed from the captured upstream state; no tunnel was started.");
+            }
+            lock (_sync)
+                _socketProtectionActive = protector is not null;
+            AddLog(
+                protector is not null ? TunnelHostLogLevel.Debug : TunnelHostLogLevel.Warning,
+                protector is not null ? "SocketProtectionResolved" : "SocketProtectionUnavailable",
+                protector is not null
+                    ? "Direct sockets will be pinned to the captured upstream path."
+                    : "No socket protector is active; built-in DIRECT paths are disabled and DIRECT flows fail closed.");
+
             stage = TunnelHostErrorCode.JournalWriteFailed;
             cancellationToken.ThrowIfCancellationRequested();
             _journal.Write(new TunnelJournal
@@ -567,7 +604,7 @@ public sealed class TunnelHost : IAsyncDisposable
 
             stage = TunnelHostErrorCode.DataPlaneStartFailed;
             cancellationToken.ThrowIfCancellationRequested();
-            TunDataPlaneOptions dataPlaneOptions = TunnelDataPlaneComposer.CreateOptions(_options, device);
+            TunDataPlaneOptions dataPlaneOptions = TunnelDataPlaneComposer.CreateOptions(_options, device, protector);
             plane = new TunDataPlane(dataPlaneOptions);
             runCts = new CancellationTokenSource();
             lock (_sync)
@@ -677,6 +714,7 @@ public sealed class TunnelHost : IAsyncDisposable
             _sessionRequest = null;
             _sessionPlatform = null;
             _sessionPlane = null;
+            _socketProtectionActive = false;
             if (_sessionRunCts is not null)
             {
                 try
@@ -722,6 +760,7 @@ public sealed class TunnelHost : IAsyncDisposable
                 return !_pendingRestore;
             _state = TunnelHostState.Stopping;
             _transitionedAtUtc = Now();
+            _socketProtectionActive = false;
         }
         AddLog(TunnelHostLogLevel.Info, "Stopping", "Tunnel session teardown started.");
 
@@ -858,6 +897,7 @@ public sealed class TunnelHost : IAsyncDisposable
         {
             _pendingRestore = false;
             _osStateApplied = false;
+            _socketProtectionActive = false;
             _sessionPlatform = null;
             _sessionSnapshot = null;
             _sessionRequest = null;
@@ -980,6 +1020,7 @@ public sealed class TunnelHost : IAsyncDisposable
             _sessionSnapshot = null;
             _sessionRequest = null;
             _sessionPlatform = null;
+            _socketProtectionActive = false;
         }
         if (runCts is not null)
         {
@@ -1054,6 +1095,28 @@ public sealed class TunnelHost : IAsyncDisposable
         {
             throw new TunnelHostException(TunnelHostErrorCode.RecoveryFailed, FailureMessage(TunnelHostErrorCode.RecoveryFailed), ex);
         }
+    }
+
+    private ISocketProtector? ResolveSocketProtector(ITunnelPlatform platform, TunnelPlatformSnapshot snapshot)
+    {
+        if (_options.SocketProtector is not null)
+            return _options.SocketProtector;
+        if (!_options.EnablePlatformSocketProtection)
+            return null;
+        return platform.CreateSocketProtector(snapshot, _request);
+    }
+
+    private static bool RequiresSocketProtection(TunnelHostOptions options)
+    {
+        if (options.Router is not null)
+            return false;
+        if (options.RoutingMode == RoutingMode.Direct)
+            return true;
+        RuleEngine? engine = options.RuleEngine;
+        if (engine is null && options.RuleText is not null)
+            engine = TunnelHostValidation.CompileRules(options.RuleText);
+        return engine is not null
+            && engine.Rules.Any(static rule => rule.Action.Kind == RuleActionKind.Direct);
     }
 
     private bool HasSessionResourcesLocked()
@@ -1173,6 +1236,7 @@ public sealed class TunnelHost : IAsyncDisposable
         TunnelHostErrorCode.RestoreFailed => "OS state restoration did not complete; the recovery journal was retained for retry or RecoverAsync.",
         TunnelHostErrorCode.RecoveryFailed => "OS state could not be restored from the recovery journal.",
         TunnelHostErrorCode.DataPlaneExited => "The TUN data plane exited unexpectedly.",
+        TunnelHostErrorCode.SocketProtectionUnavailable => "DIRECT traffic needs an active socket protector, but the platform could not construct one from the captured upstream state.",
         _ => "The tunnel host operation failed.",
     };
 }

@@ -1,5 +1,7 @@
+using System.Net;
 using System.Text;
 using System.Text.Json;
+using TsubasaSharp.Tun.Runtime;
 using Xunit;
 
 namespace TsubasaSharp.TunnelHost.Tests;
@@ -197,6 +199,99 @@ public sealed class WindowsTunnelPlatformTests
         cts.Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await platform.CaptureAsync(TestPlatformRequests.Create(), cts.Token));
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Capture_records_connected_upstream_local_addresses_and_builds_a_protector_from_the_snapshot()
+    {
+        const string withAddresses = "\"connectionState\":\"Connected\"}";
+        string captureJson = CleanCaptureJson.Replace(
+            withAddresses,
+            "\"connectionState\":\"Connected\",\"localIPv4Addresses\":[\"192.0.2.20\",\"192.0.2.21\"],\"localIPv6Addresses\":[\"2001:db8::20\"]}",
+            StringComparison.Ordinal);
+        Assert.NotEqual(CleanCaptureJson, captureJson);
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(captureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.Create();
+
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+
+        JsonElement original = snapshot.OriginalState;
+        Assert.Equal(
+            new[] { "192.0.2.20", "192.0.2.21" },
+            original.GetProperty("upstreamLocalIPv4Addresses").EnumerateArray().Select(static e => e.GetString()).ToArray());
+        Assert.Equal(
+            new[] { "2001:db8::20" },
+            original.GetProperty("upstreamLocalIPv6Addresses").EnumerateArray().Select(static e => e.GetString()).ToArray());
+        JsonElement route = original.GetProperty("defaultRoutes")[0];
+        Assert.Equal("192.0.2.20", route.GetProperty("localIPv4Addresses")[0].GetString());
+        Assert.Equal("2001:db8::20", route.GetProperty("localIPv6Addresses")[0].GetString());
+        string script = DecodeScript(Assert.Single(runner.Calls));
+        Assert.Contains("Get-NetIPAddress", script);
+        Assert.Contains("Preferred", script);
+
+        Assert.True(platform.SupportsSocketProtection);
+        WindowsUpstreamSocketProtector protector = Assert.IsType<WindowsUpstreamSocketProtector>(platform.CreateSocketProtector(snapshot, request));
+        Assert.Equal(4, protector.UpstreamInterfaceIndex);
+        Assert.Equal(IPAddress.Parse("192.0.2.20"), protector.LocalIPv4Address);
+        Assert.Equal(IPAddress.Parse("2001:db8::20"), protector.LocalIPv6Address);
+        Assert.Single(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Snapshot_without_local_addresses_or_with_no_usable_ipv4_returns_no_protector()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.Create();
+
+        TunnelPlatformSnapshot legacyShape = await platform.CaptureAsync(request);
+
+        Assert.False(legacyShape.OriginalState.TryGetProperty("upstreamLocalIPv4Addresses", out _));
+        Assert.False(legacyShape.OriginalState.TryGetProperty("upstreamLocalIPv6Addresses", out _));
+        Assert.True(platform.SupportsSocketProtection);
+        Assert.Null(platform.CreateSocketProtector(legacyShape, request));
+        Assert.Single(runner.Calls);
+
+        const string connected = "\"connectionState\":\"Connected\"}";
+        string noUsableIpv4 = CleanCaptureJson.Replace(
+            connected,
+            "\"connectionState\":\"Connected\",\"localIPv4Addresses\":[\"127.0.0.1\"]}",
+            StringComparison.Ordinal);
+        runner.Handler = (_, _) => FakeTunnelProcessRunner.Ok(noUsableIpv4);
+        TunnelPlatformSnapshot unusable = await platform.CaptureAsync(request);
+        Assert.Null(platform.CreateSocketProtector(unusable, request));
+    }
+
+    [Fact]
+    public async Task Capture_rejects_malformed_local_addresses_and_linux_resolvconf_backend()
+    {
+        const string connected = "\"connectionState\":\"Connected\"}";
+        string malformed = CleanCaptureJson.Replace(
+            connected,
+            "\"connectionState\":\"Connected\",\"localIPv4Addresses\":[\"not-an-address\"]}",
+            StringComparison.Ordinal);
+        var malformedRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(malformed) };
+        TunnelPlatformException malformedError = await Assert.ThrowsAsync<TunnelPlatformException>(async () =>
+            await new WindowsTunnelPlatform(malformedRunner).CaptureAsync(TestPlatformRequests.Create()));
+        Assert.Contains("invalid", malformedError.Message, StringComparison.OrdinalIgnoreCase);
+
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest resolvectl = TestPlatformRequests.Create();
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(resolvectl);
+        runner.Calls.Clear();
+        TunnelPlatformRequest resolvConf = resolvectl with { LinuxDnsBackend = LinuxDnsBackend.ResolvConf };
+
+        TunnelPlatformException captureError = await Assert.ThrowsAsync<TunnelPlatformException>(async () => await platform.CaptureAsync(resolvConf));
+        Assert.Contains("resolv.conf DNS backend cannot be used on Windows", captureError.Message);
+        TunnelPlatformException protectError = Assert.Throws<TunnelPlatformException>(() => platform.CreateSocketProtector(snapshot, resolvConf));
+        Assert.Contains("resolv.conf DNS backend cannot be used on Windows", protectError.Message);
+        TunnelPlatformException applyError = await Assert.ThrowsAsync<TunnelPlatformException>(async () => await platform.ApplyAsync(snapshot, resolvConf));
+        Assert.Contains("resolv.conf DNS backend cannot be used on Windows", applyError.Message);
+        TunnelPlatformException restoreError = await Assert.ThrowsAsync<TunnelPlatformException>(async () => await platform.RestoreAsync(snapshot, resolvConf));
+        Assert.Contains("resolv.conf DNS backend cannot be used on Windows", restoreError.Message);
         Assert.Empty(runner.Calls);
     }
 }

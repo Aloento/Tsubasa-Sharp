@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.TunnelHost;
 
@@ -10,9 +11,12 @@ public sealed record TunnelPlatformRequest
     public required IPAddress TunnelAddress { get; init; }
     public required int PrefixLength { get; init; }
     public required int Mtu { get; init; }
+    /// <summary>DNS servers written to the OS for this TUN interface (the in-tunnel sink when configured).</summary>
     public required IReadOnlyList<IPAddress> DnsServers { get; init; }
     /// <summary>Effective non-loopback IPv4 addresses that must bypass the two half-default routes.</summary>
     public required IReadOnlyList<IPAddress> BypassAddresses { get; init; }
+    /// <summary>DNS ownership backend for Linux platforms; defaults to resolvectl. Other platforms require Resolvectl.</summary>
+    public LinuxDnsBackend LinuxDnsBackend { get; init; } = LinuxDnsBackend.Resolvectl;
 }
 
 /// <summary>
@@ -45,6 +49,15 @@ public interface ITunnelPlatform
 
     /// <summary>Restores the captured state, tolerating already-removed items after a partial apply or crash.</summary>
     ValueTask RestoreAsync(TunnelPlatformSnapshot original, TunnelPlatformRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>True when this backend can construct a socket protector from captured upstream state.</summary>
+    bool SupportsSocketProtection => false;
+
+    /// <summary>
+    /// Builds a direct-socket protector from a captured snapshot without mutating OS state. Returning null
+    /// means the captured upstream identifiers are insufficient; callers must keep DIRECT paths fail-closed.
+    /// </summary>
+    ISocketProtector? CreateSocketProtector(TunnelPlatformSnapshot original, TunnelPlatformRequest request) => null;
 }
 
 /// <summary>Actionable failure from a platform adapter.</summary>
