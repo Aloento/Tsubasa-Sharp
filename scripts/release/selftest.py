@@ -6,7 +6,10 @@ Run from anywhere:
 
 All keys, archives and release inputs are generated in temporary directories.
 Platform-specific tests that cannot run on the current host are reported as SKIP;
---require-complete turns any skip into a failing exit for CI.
+--require-complete fails on skipped tests other than the two POSIX-only installer
+tests that a Windows host legitimately cannot run. It is used by both CI operating
+systems, so a missing PowerShell on Windows also fails rather than silently skipping
+the Windows installer coverage.
 The suite exercises the pure-Python P-256 implementation, canonical JSON, schema
 validation, both signed documents, archive safety, platform packagers, Android
 signing preconditions and the release bundle aggregator.
@@ -47,6 +50,10 @@ import update_feed
 
 TESTS = []
 _UNSET = object()
+_WINDOWS_EXPECTED_POSIX_SKIPS = frozenset({
+    "linux_desktop_installer_roundtrip_manifest_and_quoting",
+    "macos_installer_validates_stages_and_rolls_back",
+})
 
 
 class _SkipTest(Exception):
@@ -86,6 +93,14 @@ def assert_raises(exc_type, function, *args, **kwargs):
 
 
 def _run_command(command, *, env=None, cwd=None):
+    if os.name == "nt" and command and os.path.basename(str(command[0])).lower() == "powershell.exe":
+        # When this harness is launched from PowerShell 7 its PSModulePath points at
+        # pwsh modules. Windows PowerShell 5.1 inherits that variable and then cannot
+        # autoload inbox modules such as Get-FileHash. Drop the inherited override so
+        # the child computes its own default module path.
+        env = dict(os.environ if env is None else env)
+        for key in [key for key in env if key.lower() == "psmodulepath"]:
+            del env[key]
     return subprocess.run(
         command, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace", timeout=240,
@@ -1260,6 +1275,7 @@ def main(argv=None) -> int:
     failed = 0
     passed = 0
     skipped = 0
+    skipped_names = []
     for function in TESTS:
         try:
             function()
@@ -1267,6 +1283,7 @@ def main(argv=None) -> int:
             print(f"PASS  {function.__name__}")
         except _SkipTest as exc:
             skipped += 1
+            skipped_names.append(function.__name__)
             print(f"SKIP  {function.__name__}: {exc}")
         except Exception as exc:
             failed += 1
@@ -1278,8 +1295,12 @@ def main(argv=None) -> int:
     if failed:
         return 1
     if skipped and require_complete:
-        print("ERROR  --require-complete: required platform tooling was unavailable; see SKIP lines above.")
-        return 1
+        allowed = _WINDOWS_EXPECTED_POSIX_SKIPS if os.name == "nt" else frozenset()
+        unexpected = [name for name in skipped_names if name not in allowed]
+        if unexpected:
+            print("ERROR  --require-complete: required platform tooling was unavailable for: " + ", ".join(unexpected))
+            return 1
+        print(f"note: {len(skipped_names)} POSIX-only installer test(s) skipped on Windows as expected")
     return 0
 
 

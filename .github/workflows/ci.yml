@@ -212,7 +212,7 @@ jobs:
       # real Windows host. Two POSIX-only tests are reported as SKIP on Windows.
       - name: Release tooling self-test (Windows)
         if: runner.os == 'Windows'
-        run: python scripts/release/selftest.py
+        run: python scripts/release/selftest.py --require-complete
 
   desktop-sanity:
     name: Desktop app sanity
