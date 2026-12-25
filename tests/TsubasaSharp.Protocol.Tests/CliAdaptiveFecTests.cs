@@ -22,6 +22,23 @@ public sealed class CliAdaptiveFecTests
         return data;
     }
 
+    private static void FeedReplies(Session client, Session server, TunnelDatagramReceiver receiver, uint generation, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            byte[] probe = SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
+            receiver.AcceptFast(client, server.Send(probe), _ => { });
+        }
+    }
+
+    private static uint TakeNextRequest(Session server, TunnelDatagramReceiver serverReceiver, List<byte[]> wires)
+    {
+        byte[] requestWire = Assert.Single(wires);
+        wires.Clear();
+        serverReceiver.Accept(server, requestWire);
+        return Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
+    }
+
     [Fact]
     public void CommandLine_DefaultsToAdaptiveForTunnelCommands_AndBasicDisablesIt()
     {
@@ -36,7 +53,7 @@ public sealed class CliAdaptiveFecTests
     }
 
     [Fact]
-    public async Task AdaptiveMonitor_NoReplies_EnablesFecAndHarqAfterDeadline()
+    public void AdaptiveMonitor_ZeroRepliesAreInconclusive_ThenTwoSevereRoundsEnableFec()
     {
         var (client, server) = NewSessions();
         using var _c = client; using var _s = server;
@@ -44,36 +61,30 @@ public sealed class CliAdaptiveFecTests
         var sender = new TunnelDatagramSender(client, w => wires.Add(w), sendWireFast: w => wires.Add(w.ToArray()), adaptive: true);
         var clientReceiver = new TunnelDatagramReceiver();
         var serverReceiver = new TunnelDatagramReceiver();
-        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1));
+        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1));
         monitor.Tick(TimeSpan.FromSeconds(1));
-        Assert.False(sender.FecEnabled);
-        byte[] requestWire = Assert.Single(wires);
-        serverReceiver.Accept(server, requestWire);
-        SizeProbeRequest request = Assert.Single(serverReceiver.TakeProbeRequests());
-        Assert.Equal(1u, request.Generation);
-        SizeProbeSpec spec = Assert.Single(request.Specs);
-        Assert.Equal(AdaptivePathMonitor.ProbeWireSize, spec.Size);
-        Assert.Equal(AdaptivePathMonitor.ProbeCount, spec.Count);
-        monitor.Tick(TimeSpan.FromSeconds(1.5));
-        Assert.False(sender.FecEnabled);
+        Assert.Equal(1u, TakeNextRequest(server, serverReceiver, wires));
+        Assert.Equal(1135, AdaptivePathMonitor.ProbeWireSize); // 28B tunnel overhead + 7B DATA header + 1100B payload
         monitor.Tick(TimeSpan.FromSeconds(2.0));
-        Assert.False(sender.FecEnabled); // zero replies are inconclusive: the request itself may have been lost
+        Assert.False(sender.FecEnabled); // lost PROBEREQ is inconclusive
         Assert.Equal(1, monitor.CompletedRounds);
-        wires.Clear();
         monitor.Tick(TimeSpan.FromSeconds(2.2));
-        serverReceiver.Accept(server, Assert.Single(wires));
-        Assert.Equal(2u, Assert.Single(serverReceiver.TakeProbeRequests()).Generation);
-        for (int i = 0; i < 8; i++)
-        {
-            byte[] probe = SizeProbeCodec.BuildProbe(2, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
-            clientReceiver.AcceptFast(client, server.Send(probe), _ => { });
-        }
-        monitor.Tick(TimeSpan.FromSeconds(3.3));
+        uint second = TakeNextRequest(server, serverReceiver, wires);
+        Assert.Equal(2u, second);
+        FeedReplies(client, server, clientReceiver, second, 8);
+        monitor.Tick(TimeSpan.FromSeconds(3.2));
+        Assert.False(sender.FecEnabled); // first severe round only confirms a signal
+        Assert.Equal(2, monitor.CompletedRounds);
+        wires.Clear();
+        monitor.Tick(TimeSpan.FromSeconds(3.4));
+        uint third = TakeNextRequest(server, serverReceiver, wires);
+        Assert.Equal(3u, third);
+        FeedReplies(client, server, clientReceiver, third, 8);
+        monitor.Tick(TimeSpan.FromSeconds(4.4));
         Assert.True(sender.FecEnabled);
         Assert.True(sender.HarqEnabled);
         Assert.Equal(1, monitor.Triggers);
-        Assert.Equal(2, monitor.CompletedRounds);
-        wires.Clear();
+        Assert.Equal(3, monitor.CompletedRounds);
         sender.Send(Payload(1100));
         sender.Flush();
         Assert.Contains(wires, wire =>
@@ -91,7 +102,7 @@ public sealed class CliAdaptiveFecTests
     [Theory]
     [InlineData(8, true)]
     [InlineData(9, false)]
-    public async Task AdaptiveMonitor_ReplyRatioControlsTrigger(int replyCount, bool expectTrigger)
+    public void AdaptiveMonitor_SevereDeliveryMustRepeatConsecutively(int replyCount, bool expectTrigger)
     {
         var (client, server) = NewSessions();
         using var _c = client; using var _s = server;
@@ -99,20 +110,53 @@ public sealed class CliAdaptiveFecTests
         var sender = new TunnelDatagramSender(client, w => wires.Add(w), sendWireFast: w => wires.Add(w.ToArray()), adaptive: true);
         var clientReceiver = new TunnelDatagramReceiver();
         var serverReceiver = new TunnelDatagramReceiver();
-        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1));
+        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1));
         monitor.Tick(TimeSpan.FromSeconds(1));
-        serverReceiver.Accept(server, Assert.Single(wires));
-        uint generation = Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
-        for (int i = 0; i < replyCount; i++)
-        {
-            byte[] probe = SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
-            byte[] replyWire = server.Send(probe);
-            clientReceiver.AcceptFast(client, replyWire, _ => { });
-        }
-        monitor.Tick(TimeSpan.FromSeconds(2));
-        Assert.Equal(replyCount, monitor.ProbeReplies);
+        uint first = TakeNextRequest(server, serverReceiver, wires);
+        FeedReplies(client, server, clientReceiver, first, replyCount);
+        monitor.Tick(TimeSpan.FromSeconds(2.0));
+        Assert.False(sender.FecEnabled);
+        Assert.Equal(1, monitor.CompletedRounds);
+        monitor.Tick(TimeSpan.FromSeconds(2.2));
+        uint second = TakeNextRequest(server, serverReceiver, wires);
+        Assert.Equal(2u, second);
+        FeedReplies(client, server, clientReceiver, second, replyCount);
+        monitor.Tick(TimeSpan.FromSeconds(3.2));
+        Assert.Equal(replyCount * 2, monitor.ProbeReplies);
         Assert.Equal(expectTrigger, sender.FecEnabled);
         Assert.Equal(expectTrigger, monitor.FecTriggered);
+        Assert.Equal(2, monitor.CompletedRounds);
+    }
+
+    [Fact]
+    public void AdaptiveMonitor_SingleSevereRoundFollowedByCleanDoesNotTrigger()
+    {
+        var (client, server) = NewSessions();
+        using var _c = client; using var _s = server;
+        var wires = new List<byte[]>();
+        var sender = new TunnelDatagramSender(client, w => wires.Add(w), sendWireFast: w => wires.Add(w.ToArray()), adaptive: true);
+        var clientReceiver = new TunnelDatagramReceiver();
+        var serverReceiver = new TunnelDatagramReceiver();
+        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1));
+        monitor.Tick(TimeSpan.FromSeconds(1));
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 8);
+        monitor.Tick(TimeSpan.FromSeconds(2.0));
+        Assert.False(sender.FecEnabled);
+        monitor.Tick(TimeSpan.FromSeconds(2.2));
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 9);
+        monitor.Tick(TimeSpan.FromSeconds(3.2));
+        Assert.False(sender.FecEnabled); // clean round clears the severe streak
+        monitor.Tick(TimeSpan.FromSeconds(3.4));
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 8);
+        monitor.Tick(TimeSpan.FromSeconds(4.4));
+        Assert.False(sender.FecEnabled); // one severe round is not enough again
+        monitor.Tick(TimeSpan.FromSeconds(4.6));
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 9);
+        monitor.Tick(TimeSpan.FromSeconds(5.6));
+        Assert.False(sender.FecEnabled);
+        Assert.Equal(0, monitor.Triggers);
+        Assert.Equal(4, monitor.CompletedRounds);
+        Assert.Equal(8 + 9 + 8 + 9, monitor.ProbeReplies);
     }
 
     [Fact]
@@ -126,26 +170,20 @@ public sealed class CliAdaptiveFecTests
         var serverReceiver = new TunnelDatagramReceiver();
         var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(750));
         monitor.Tick(TimeSpan.FromSeconds(1));
-        serverReceiver.Accept(server, Assert.Single(wires));
-        uint generation = Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
-        // Trigger FEC/HARQ once with 8 of 16 replies (the 50% threshold is inclusive).
-        for (int i = 0; i < 8; i++)
-        {
-            byte[] probe = SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
-            clientReceiver.AcceptFast(client, server.Send(probe), _ => { });
-        }
-        TimeSpan triggerAt = TimeSpan.FromSeconds(2);
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 8);
+        monitor.Tick(TimeSpan.FromSeconds(1.75));
+        Assert.False(sender.FecEnabled);
+        monitor.Tick(TimeSpan.FromSeconds(1.95));
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 8);
+        TimeSpan triggerAt = TimeSpan.FromSeconds(2.7);
         monitor.Tick(triggerAt);
         Assert.True(sender.FecEnabled);
         Assert.True(sender.HarqEnabled);
         Assert.Equal(1, monitor.Triggers);
-        Assert.Equal(1, monitor.CompletedRounds);
-        Assert.Equal(8, monitor.ProbeReplies);
+        Assert.Equal(2, monitor.CompletedRounds);
+        Assert.Equal(16, monitor.ProbeReplies);
         uint latchedGeneration = monitor.CurrentGeneration;
         wires.Clear();
-        // Even if the path becomes perfectly clean, the session stays latched.
-        // Advance through two simulated hours of 50 ms ticks and inject healthy
-        // replies for the old generation to prove they are ignored after the latch.
         for (int i = 1; i <= 144_000; i++)
         {
             TimeSpan now = triggerAt + TimeSpan.FromMilliseconds(i * 50);
@@ -160,11 +198,10 @@ public sealed class CliAdaptiveFecTests
         Assert.True(sender.HarqEnabled);
         Assert.True(monitor.FecTriggered);
         Assert.Equal(1, monitor.Triggers);
-        Assert.Equal(1, monitor.CompletedRounds);
-        Assert.Equal(8, monitor.ProbeReplies);
+        Assert.Equal(2, monitor.CompletedRounds);
+        Assert.Equal(16, monitor.ProbeReplies);
         Assert.Equal(latchedGeneration, monitor.CurrentGeneration);
-        Assert.Empty(wires); // no new PROBEREQ/PROBE control traffic from this latched monitor
-        // Application egress still uses the latched FEC/HARQ pipeline after the long run.
+        Assert.Empty(wires);
         sender.Send(Payload(1100));
         sender.Flush();
         var openedFrames = new List<byte>();
@@ -190,8 +227,10 @@ public sealed class CliAdaptiveFecTests
         byte[] request = SizeProbeCodec.BuildProbeRequest(77, new[] { new SizeProbeSpec(AdaptivePathMonitor.ProbeWireSize, 4) });
         byte[] requestWire = client.Send(request);
         serverReceiver.Accept(server, requestWire);
-        monitor.Tick(TimeSpan.FromSeconds(1));
-        // Tick also starts this side's own next probe round, so count only the sized replies.
+        TimeSpan t = TimeSpan.FromSeconds(1);
+        monitor.Tick(t);
+        // One reply per 40 ms; Tick also starts this side's own small PROBEREQ.
+        for (int i = 1; i <= 3; i++) monitor.Tick(t + TimeSpan.FromMilliseconds(i * AdaptivePathMonitor.DefaultResponseSpacingMs));
         byte[][] responses = wires.Where(w => w.Length == AdaptivePathMonitor.ProbeWireSize).ToArray();
         Assert.Equal(4, responses.Length);
         Assert.Equal(4, monitor.ResponseFramesSent);
@@ -236,13 +275,11 @@ public sealed class CliAdaptiveFecTests
         serverReceiver.Accept(server, requestWire);
         TimeSpan t = TimeSpan.FromSeconds(1);
         monitor.Tick(t);
-        Assert.Equal(AdaptivePathMonitor.ResponseBurstSize, wires.Count(w => w.Length == AdaptivePathMonitor.ProbeWireSize));
-        Assert.Equal(AdaptivePathMonitor.ResponseBurstSize, monitor.ResponseFramesSent);
-        monitor.Tick(t + TimeSpan.FromMilliseconds(49));
-        Assert.Equal(4, wires.Count(w => w.Length == AdaptivePathMonitor.ProbeWireSize));
-        monitor.Tick(t + TimeSpan.FromMilliseconds(50));
-        Assert.Equal(8, wires.Count(w => w.Length == AdaptivePathMonitor.ProbeWireSize));
-        monitor.Tick(t + TimeSpan.FromMilliseconds(100));
+        Assert.Equal(1, wires.Count(w => w.Length == AdaptivePathMonitor.ProbeWireSize));
+        Assert.Equal(1, monitor.ResponseFramesSent);
+        monitor.Tick(t + TimeSpan.FromMilliseconds(39));
+        Assert.Equal(1, wires.Count(w => w.Length == AdaptivePathMonitor.ProbeWireSize));
+        for (int i = 1; i <= 11; i++) monitor.Tick(t + TimeSpan.FromMilliseconds(i * AdaptivePathMonitor.DefaultResponseSpacingMs));
         Assert.Equal(12, wires.Count(w => w.Length == AdaptivePathMonitor.ProbeWireSize));
         Assert.Equal(12, monitor.ResponseFramesSent);
         monitor.Tick(t + TimeSpan.FromSeconds(2));
@@ -258,13 +295,13 @@ public sealed class CliAdaptiveFecTests
         var clientSender = new TunnelDatagramSender(client, w => clientWires.Add(w), sendWireFast: w => clientWires.Add(w.ToArray()), adaptive: true);
         var clientReceiver = new TunnelDatagramReceiver();
         var serverReceiver = new TunnelDatagramReceiver();
-        var clientMonitor = new AdaptivePathMonitor(clientSender, clientReceiver, "client");
+        var clientMonitor = new AdaptivePathMonitor(clientSender, clientReceiver, "client", TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1));
         clientMonitor.Tick(TimeSpan.FromSeconds(1));
-        serverReceiver.Accept(server, Assert.Single(clientWires));
-        uint generation = Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
-        for (int i = 0; i < 8; i++)
-            clientReceiver.AcceptFast(client, server.Send(SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead)), _ => { });
-        clientMonitor.Tick(TimeSpan.FromSeconds(2));
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, clientWires), 8);
+        clientMonitor.Tick(TimeSpan.FromSeconds(2.0));
+        clientMonitor.Tick(TimeSpan.FromSeconds(2.2));
+        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, clientWires), 8);
+        clientMonitor.Tick(TimeSpan.FromSeconds(3.2));
         Assert.True(clientSender.FecEnabled);
         clientWires.Clear();
         clientSender.Send(Payload(1100));
@@ -275,7 +312,7 @@ public sealed class CliAdaptiveFecTests
         var serverWires = new List<byte[]>();
         var serverSender = new TunnelDatagramSender(server, w => serverWires.Add(w), adaptive: true);
         var serverMonitor = new AdaptivePathMonitor(serverSender, serverReceiver, "server");
-        serverMonitor.Tick(TimeSpan.FromSeconds(2.1));
+        serverMonitor.Tick(TimeSpan.FromSeconds(3.3));
         Assert.True(serverSender.FecEnabled);
         Assert.True(serverSender.HarqEnabled);
         Assert.Equal(1, serverMonitor.Triggers);
