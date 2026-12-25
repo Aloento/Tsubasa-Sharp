@@ -579,6 +579,7 @@ def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
     ios = job(jobs, "ios-sanity")
     assert_gate("ios-sanity", "ios")
     report.check("scripts/ci/check-mobile-metadata.py ios" in run_text(ios), "CI iOS sanity validates the iOS project metadata")
+    report.check("scripts/ci/validate_ios_tunnel.py" in run_text(ios), "CI iOS sanity validates the packet tunnel extension, entitlements and source contracts")
 
     gvisor = job(jobs, "gvisor")
     assert_gate("gvisor", "gvisor")
@@ -660,12 +661,15 @@ def check_ci_change_detection(report: Report, root: Path) -> None:
         ("desktop-only app file triggers only desktop", ("src/TsubasaSharp.App.Avalonia/Program.cs",), {"desktop", "checks"}),
         ("shared client core triggers every dependent", ("src/TsubasaSharp.Client.Core/ClientOptions.cs",), {"core", "desktop", "android", "ios", "checks"}),
         ("shared app file triggers all app heads without core build", ("src/TsubasaSharp.App.Avalonia/MainWindow.axaml",), {"desktop", "android", "ios", "checks"}),
-        ("Android data-plane dependency triggers Android and core", ("src/TsubasaSharp.Dns/DnsClient.cs",), {"core", "android", "checks"}),
+        ("data-plane dependency triggers every tunnel head and core", ("src/TsubasaSharp.Dns/DnsClient.cs", "src/TsubasaSharp.Tun.Runtime/TunRuntime.cs"), {"core", "desktop", "android", "ios", "checks"}),
+        ("linked iOS tunnel source triggers its desktop test project", ("src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs",), {"core", "ios", "checks"}),
+        ("linked Android rule source triggers its desktop test project", ("src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptions.cs",), {"core", "android", "checks"}),
         ("desktop-only dependency does not trigger mobile", ("src/TsubasaSharp.SystemProxy/WindowsProxy.cs",), {"core", "desktop", "checks"}),
         ("docs-only change builds no code", ("docs/en/development.md", "README.md"), {"docs", "checks"}),
         ("packaging change is documentation-only", ("packaging/linux/install.sh",), {"docs", "checks"}),
         ("workflow tooling change only runs checks", (".github/workflows/ci.yml",), {"checks"}),
-        ("native Crypto input triggers core and Android", ("native/linux-x64/libtsubasa_awslc.so",), {"core", "android", "checks"}),
+        ("native Crypto input triggers core and every tunnel head", ("native/linux-x64/libtsubasa_awslc.so",), {"core", "desktop", "android", "ios", "checks"}),
+        ("rule data triggers core, every tunnel head, docs and checks", ("data/rule-data/manifest.json",), {"core", "desktop", "android", "ios", "docs", "checks"}),
         ("gVisor helper source and binaries trigger helper/core/desktop", ("native/gvisor-helper/main.go", "native/win-x64/gvisor-helper.exe"), {"core", "desktop", "gvisor", "checks"}),
         ("gVisor build script triggers only helper checks", ("scripts/native/build-gvisor-helper.sh",), {"gvisor", "checks"}),
         ("unknown path falls back to full coverage", ("benchmarks/oracle/go.mod",), all_components),
@@ -871,6 +875,7 @@ def scope_files(root: Path) -> List[Path]:
         "scripts/ci/check-package.py",
         "scripts/ci/affected.py",
         "scripts/ci/check-mobile-metadata.py",
+        "scripts/ci/validate_ios_tunnel.py",
         "scripts/ci/test-affected.py",
     ):
         path = root / rel

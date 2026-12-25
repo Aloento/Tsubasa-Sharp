@@ -18,6 +18,7 @@ CLI examples:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import posixpath
 import re
@@ -172,6 +173,7 @@ class Graph:
     edges: Dict[str, Tuple[str, ...]]
     reverse: Dict[str, Tuple[str, ...]]
     connected_projects: frozenset
+    linked_sources: Tuple[Tuple[str, Tuple[str, ...]], ...]
 
 
 def _discover_projects(root: Path) -> Tuple[str, ...]:
@@ -206,15 +208,21 @@ def _resolve_reference(project_path: str, include: str, known: Set[str]) -> Opti
     return resolved if resolved in known else None
 
 
+def _external_include_path(include: str, project_directory: str) -> Optional[str]:
+    value = include.strip().replace("\\", "/")
+    if not value or "$(" in value or value.startswith("/") or re.match(r"^[A-Za-z]:/", value):
+        return None
+    return posixpath.normpath(posixpath.join(project_directory, value))
+
+
 def _external_owners(
     include: str,
     project_directory: str,
     find_owner,
 ) -> Set[str]:
-    value = include.strip().replace("\\", "/")
-    if not value or "$(" in value or value.startswith("/") or re.match(r"^[A-Za-z]:/", value):
+    joined = _external_include_path(include, project_directory)
+    if joined is None:
         return set()
-    joined = posixpath.normpath(posixpath.join(project_directory, value))
     prefix = _glob_prefix(joined)
     if prefix == project_directory or prefix.startswith(project_directory + "/"):
         return set()
@@ -240,6 +248,7 @@ def load_graph(root: Path | str = ROOT) -> Graph:
         return None
 
     edges: Dict[str, Set[str]] = {}
+    linked: Dict[str, Set[str]] = {}
     for rel, info in projects.items():
         if rel == APP_PROJECT:
             for target, node in APP_TARGET_NODES.items():
@@ -259,7 +268,13 @@ def load_graph(root: Path | str = ROOT) -> Graph:
             if resolved:
                 deps.add(resolved)
         for include in _iter_includes(info.xml, SOURCE_ITEM_TAGS, {}):
-            deps.update(_external_owners(include, info.directory, find_owner))
+            external = _external_owners(include, info.directory, find_owner)
+            if APP_PROJECT in external:
+                pattern = _external_include_path(include, info.directory)
+                if pattern is not None:
+                    linked.setdefault(pattern, set()).add(rel)
+            else:
+                deps.update(external)
         deps.discard(rel)
         edges[rel] = deps
 
@@ -295,6 +310,7 @@ def load_graph(root: Path | str = ROOT) -> Graph:
         edges={node: tuple(sorted(deps)) for node, deps in edges.items()},
         reverse={node: tuple(sorted(deps)) for node, deps in reverse.items()},
         connected_projects=connected_projects,
+        linked_sources=tuple((pattern, tuple(sorted(consumers))) for pattern, consumers in sorted(linked.items())),
     )
 
 
@@ -405,6 +421,9 @@ def _classify_file(path: str, graph: Graph) -> Tuple[bool, Set[str], bool, bool]
             relative = path[len(prefix):] if path.startswith(prefix) else path
             for target in _app_targets_for_file(relative):
                 seeds.add(APP_TARGET_NODES[target])
+            for pattern, consumers in graph.linked_sources:
+                if fnmatch.fnmatchcase(path, pattern):
+                    seeds.update(consumers)
         else:
             seeds.add(owner)
         return docs, seeds, False, False

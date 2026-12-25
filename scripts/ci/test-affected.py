@@ -48,9 +48,14 @@ class AffectedComponentsTests(unittest.TestCase):
     def test_client_core_change_triggers_every_dependent(self) -> None:
         self.assertComponents(("src/TsubasaSharp.Client.Core/ClientOptions.cs",), {"core", "desktop", "android", "ios", "checks"})
 
-    def test_android_data_plane_dependency_triggers_android_and_core_tests(self) -> None:
-        self.assertComponents(("src/TsubasaSharp.Dns/DnsClient.cs",), {"core", "android", "checks"})
-        self.assertComponents(("src/TsubasaSharp.Tun.Runtime/TunRuntime.cs",), {"core", "android", "checks"})
+    def test_data_plane_dependency_triggers_every_tunnel_head_and_core_tests(self) -> None:
+        for path in ("src/TsubasaSharp.Dns/DnsClient.cs", "src/TsubasaSharp.Tun.Runtime/TunRuntime.cs"):
+            self.assertComponents((path,), {"core", "desktop", "android", "ios", "checks"})
+
+    def test_linked_app_sources_trigger_their_core_test_projects(self) -> None:
+        self.assertComponents(("src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs",), {"core", "ios", "checks"})
+        self.assertComponents(("src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosTunnelSessionMapping.cs",), {"core", "ios", "checks"})
+        self.assertComponents(("src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptions.cs",), {"core", "android", "checks"})
 
     def test_desktop_only_dependency_does_not_trigger_mobile(self) -> None:
         self.assertComponents(("src/TsubasaSharp.SystemProxy/WindowsProxy.cs",), {"core", "desktop", "checks"})
@@ -68,8 +73,8 @@ class AffectedComponentsTests(unittest.TestCase):
         self.assertComponents(("packaging/linux/install.sh",), {"docs", "checks"})
 
     def test_native_crypto_and_rule_data_follow_the_graph(self) -> None:
-        self.assertComponents(("native/linux-x64/libtsubasa_awslc.so",), {"core", "android", "checks"})
-        self.assertComponents(("data/rule-data/manifest.json",), {"core", "android", "docs", "checks"})
+        self.assertComponents(("native/linux-x64/libtsubasa_awslc.so",), {"core", "desktop", "android", "ios", "checks"})
+        self.assertComponents(("data/rule-data/manifest.json",), {"core", "desktop", "android", "ios", "docs", "checks"})
 
     def test_gvisor_helper_source_and_binaries_trigger_helper_core_desktop_only(self) -> None:
         self.assertComponents(("native/gvisor-helper/main.go", "native/gvisor-helper/go.mod"), {"core", "desktop", "gvisor", "checks"})
@@ -125,11 +130,15 @@ class AffectedComponentsTests(unittest.TestCase):
     def test_app_project_edges_match_real_targets(self) -> None:
         edges = self.graph.edges
         self.assertNotIn(affected.APP_PROJECT, edges)
+        tun_runtime = "src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj"
+        ios_extension = "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Extension/TsubasaSharp.App.iOS.Extension.csproj"
         self.assertIn("src/TsubasaSharp.SystemProxy/TsubasaSharp.SystemProxy.csproj", edges["app:desktop"])
-        self.assertNotIn("src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj", edges["app:desktop"])
-        self.assertIn("src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj", edges["app:android"])
+        self.assertIn(tun_runtime, edges["app:desktop"])
+        self.assertIn(tun_runtime, edges["app:android"])
         self.assertIn("src/TsubasaSharp.Presentation/TsubasaSharp.Presentation.csproj", edges["app:ios"])
-        self.assertNotIn("src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj", edges["app:ios"])
+        self.assertIn(ios_extension, edges["app:ios"])
+        self.assertIn(tun_runtime, edges[ios_extension])
+        self.assertNotIn(tun_runtime, edges["app:ios"])
 
     def test_git_diff_between_identical_commits_is_empty(self) -> None:
         self.assertEqual(affected.read_git_diff(ROOT, "HEAD", "HEAD"), [])

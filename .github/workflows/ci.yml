@@ -271,6 +271,9 @@ jobs:
       - name: Validate iOS project metadata
         run: python3 scripts/ci/check-mobile-metadata.py ios
 
+      - name: Validate iOS packet tunnel extension and entitlements
+        run: python3 scripts/ci/validate_ios_tunnel.py
+
   gvisor:
     name: gVisor helper build
     needs: changes
