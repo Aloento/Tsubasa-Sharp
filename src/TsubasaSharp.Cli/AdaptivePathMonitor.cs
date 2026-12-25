@@ -262,6 +262,18 @@ internal sealed class AdaptivePathMonitor
             if (pending.Remaining == 0)
             {
                 _pendingResponses.RemoveAt(i);
+                bool sameGenerationPending = false;
+                for (int j = 0; j < _pendingResponses.Count; j++)
+                {
+                    if (_pendingResponses[j].Generation == pending.Generation)
+                    {
+                        sameGenerationPending = true;
+                        break;
+                    }
+                }
+                // Keep long clean sessions bounded: arrival counts are needed only
+                // while replies of that generation are still being paced out.
+                if (!sameGenerationPending) _peerRequestCounts.Remove(pending.Generation);
             }
             else
             {
