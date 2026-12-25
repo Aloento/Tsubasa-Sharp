@@ -20,6 +20,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     private readonly ICapturePreferencesStore _store;
     private readonly ICaptureElevationService? _elevation;
     private readonly Action<Action> _dispatch;
+    private readonly Action? _onElevationHandoffCompleted;
     private readonly OSPlatform _platform;
     private readonly SemaphoreSlim _mutationGate = new(1, 1);
     private readonly object _stateLock = new();
@@ -40,7 +41,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         ICaptureElevationService? elevation = null,
         Action<Action>? dispatch = null,
         TimeProvider? timeProvider = null,
-        OSPlatform? platform = null)
+        OSPlatform? platform = null,
+        Action? onElevationHandoffCompleted = null)
     {
         ArgumentNullException.ThrowIfNull(proxySession);
         ArgumentNullException.ThrowIfNull(proxyControl);
@@ -52,6 +54,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         _store = store;
         _elevation = elevation;
         _dispatch = dispatch ?? (static action => action());
+        _onElevationHandoffCompleted = onElevationHandoffCompleted;
         _time = timeProvider ?? TimeProvider.System;
         _platform = platform ?? CapturePreferences.CurrentPlatform;
 
@@ -345,7 +348,17 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     {
         if (_elevation is null) return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
         if (_elevation.IsElevated) return ElevationRequestResult.Success;
-        try { return await _elevation.RequestElevationAsync(ct).ConfigureAwait(false); }
+        try
+        {
+            ElevationRequestResult result = await _elevation.RequestElevationAsync(ct).ConfigureAwait(false);
+            if (!result.Succeeded) return result;
+            // The elevated copy has opened its main window and reported readiness. Ask the desktop
+            // shell to retire this original instance so two windows cannot control capture at once.
+            // A shell callback failure must not turn a successful handoff into an apparent failure.
+            try { _onElevationHandoffCompleted?.Invoke(); }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { }
+            return result;
+        }
         catch (OperationCanceledException) { return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or PlatformNotSupportedException)
         {

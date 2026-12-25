@@ -12,10 +12,13 @@ internal static class Program
         // switch or environment variable. Strip it here and apply the override before the Avalonia app
         // (and therefore AppComposition and every AppPaths consumer) is created. Invalid or absent
         // overrides leave the ordinary per-user location unchanged; never log the path.
-        string[] launchArguments = DesktopElevationDataPath.ApplyStartupOverride(
-            args,
+        string[] launchArguments = DesktopElevationHandoff.ConsumeStartupArguments(args, out DesktopElevationHandoffClient? handoff);
+        App.PendingElevationHandoff = handoff;
+        launchArguments = DesktopElevationDataPath.ApplyStartupOverride(
+            launchArguments,
             Environment.GetEnvironmentVariable(DesktopElevationDataPath.EnvironmentVariable));
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(launchArguments);
+        try { BuildAvaloniaApp().StartWithClassicDesktopLifetime(launchArguments); }
+        finally { App.PendingElevationHandoff = null; }
     }
 
     public static AppBuilder BuildAvaloniaApp() =>

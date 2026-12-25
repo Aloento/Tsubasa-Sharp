@@ -1,0 +1,189 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace TsubasaSharp.Presentation;
+
+/// <summary>
+/// One-shot readiness channel between the non-elevated desktop app and the elevated copy it starts.
+/// The parent creates a private temporary directory and a random challenge; the configured handoff
+/// switch is stripped from startup arguments. Only after its main window opens does the child write
+/// the challenge to ready.txt. The parent waits for that proof instead of closing its own window
+/// immediately, so a cancelled or failed elevation leaves the original window usable.
+/// </summary>
+public sealed class DesktopElevationHandoff : IDisposable
+{
+    private const string HandoffSwitch = "--tsubasa-elevation-handoff";
+    private const string RequestFileName = "request.txt";
+    private const string ReadyFileName = "ready.txt";
+    private const int ChallengeLength = 64;
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(50);
+    private readonly string _directory;
+    private readonly string _challenge;
+    private bool _disposed;
+
+    private DesktopElevationHandoff(string directory, string challenge)
+    {
+        _directory = directory;
+        _challenge = challenge;
+    }
+
+    /// <summary>Creates a fresh user-private handoff directory and random 256-bit challenge.</summary>
+    public static DesktopElevationHandoff Create()
+    {
+        string directory = Directory.CreateTempSubdirectory("tsubasa-elevation-").FullName;
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            string challenge = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            File.WriteAllText(Path.Combine(directory, RequestFileName), challenge, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            return new DesktopElevationHandoff(directory, challenge);
+        }
+        catch
+        {
+            TryDeleteDirectory(directory);
+            throw;
+        }
+    }
+
+    /// <summary>Internal switches that must be appended to the elevated child's public startup arguments.</summary>
+    public IReadOnlyList<string> Arguments => new[] { HandoffSwitch, _directory };
+
+    /// <summary>
+    /// Removes all handoff switches from child startup arguments and loads the challenge written by
+    /// the parent. A missing, malformed or unreadable descriptor produces a null client without
+    /// failing startup; the switches are still removed so they never reach Avalonia.
+    /// </summary>
+    public static string[] ConsumeStartupArguments(IEnumerable<string> arguments, out DesktopElevationHandoffClient? client)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        var source = new List<string>(arguments);
+        var remaining = new List<string>(source.Count);
+        string? handoffDirectory = null;
+        for (int i = 0; i < source.Count; i++)
+        {
+            string argument = source[i];
+            if (string.Equals(argument, HandoffSwitch, StringComparison.Ordinal))
+            {
+                if (i + 1 >= source.Count) continue;
+                string candidate = source[++i];
+                if (candidate.StartsWith('-')) { remaining.Add(candidate); continue; }
+                handoffDirectory = candidate;
+                continue;
+            }
+            if (argument.StartsWith(HandoffSwitch + "=", StringComparison.Ordinal))
+            {
+                handoffDirectory = argument[(HandoffSwitch.Length + 1)..];
+                continue;
+            }
+            remaining.Add(argument);
+        }
+        client = handoffDirectory is null ? null : TryCreateClient(handoffDirectory);
+        return remaining.ToArray();
+    }
+
+    /// <summary>
+    /// Polls for the child's ready signal until it arrives, the optional child process exits, the
+    /// timeout elapses, or <paramref name="cancellationToken"/> is cancelled.
+    /// </summary>
+    public async Task<bool> WaitForReadyAsync(Func<bool>? hasExited, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        if (timeout <= TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
+            throw new ArgumentOutOfRangeException(nameof(timeout));
+        long started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (IsReady()) return true;
+            if (hasExited?.Invoke() == true) return false;
+            if (timeout != Timeout.InfiniteTimeSpan && Stopwatch.GetElapsedTime(started) >= timeout) return false;
+            await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private bool IsReady()
+    {
+        try
+        {
+            string ready = Path.Combine(_directory, ReadyFileName);
+            var info = new FileInfo(ready);
+            if (!info.Exists || info.Length != ChallengeLength) return false;
+            string? content = File.ReadAllText(ready, Encoding.ASCII).Trim();
+            return string.Equals(content, _challenge, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
+
+    private static DesktopElevationHandoffClient? TryCreateClient(string directory)
+    {
+        try
+        {
+            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            if (!Directory.Exists(full)) return null;
+            string request = Path.Combine(full, RequestFileName);
+            var info = new FileInfo(request);
+            if (!info.Exists || info.Length != ChallengeLength) return null;
+            string challenge = File.ReadAllText(request, Encoding.ASCII).Trim();
+            if (challenge.Length != ChallengeLength || !challenge.All(Uri.IsHexDigit)) return null;
+            return new DesktopElevationHandoffClient(full, challenge);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Deletes the temporary handoff directory after the handshake completes or fails.</summary>
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        TryDeleteDirectory(_directory);
+    }
+
+    private static void TryDeleteDirectory(string directory)
+    {
+        try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException) { }
+    }
+}
+
+/// <summary>Child side of <see cref="DesktopElevationHandoff"/>: writes the one-time ready marker.</summary>
+public sealed class DesktopElevationHandoffClient
+{
+    private const string ReadyFileName = "ready.txt";
+    private readonly string _directory;
+    private readonly string _challenge;
+    private int _signaled;
+
+    internal DesktopElevationHandoffClient(string directory, string challenge)
+    {
+        _directory = directory;
+        _challenge = challenge;
+    }
+
+    /// <summary>
+    /// Publishes readiness atomically at most once. IO failures are swallowed so a missing handoff
+    /// directory can never crash the elevated UI; the waiting parent will report the failed launch.
+    /// </summary>
+    public bool TrySignalReady()
+    {
+        if (Interlocked.Exchange(ref _signaled, 1) != 0) return true;
+        string temporary = Path.Combine(_directory, "ready-" + Guid.NewGuid().ToString("N") + ".tmp");
+        try
+        {
+            File.WriteAllText(temporary, _challenge, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporary, Path.Combine(_directory, ReadyFileName), overwrite: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
+        {
+            try { File.Delete(temporary); } catch (Exception) { }
+            return false;
+        }
+    }
+}

@@ -269,6 +269,28 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RequestElevation_InvokesHandoffCallbackOnlyAfterAnElevatedChildSignalled()
+    {
+        var store = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json"));
+        var elevation = new Elevation();
+        int handoffs = 0;
+        var service = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, elevation,
+            onElevationHandoffCompleted: () => handoffs++);
+
+        Assert.False((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(0, handoffs);
+
+        elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Success);
+        Assert.True((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(1, handoffs);
+
+        elevation.IsElevated = true;
+        Assert.True((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(1, handoffs);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
     public async Task Settings_ShowsTunDefault_AndSavesModeAndOptions()
     {
         var (service, _, _, control, elevation, store) = Create();

@@ -55,7 +55,7 @@ public sealed class AppComposition : IDisposable
     public ShellViewModel Shell { get; }
     public FileUiPreferencesStore Preferences { get; }
 
-    public static AppComposition Create()
+    public static AppComposition Create(Action? onElevatedHandoffCompleted = null)
     {
         LocalizationService loc = LocalizationService.Shared;
         FileUiPreferencesStore preferences = FileUiPreferencesStore.CreateDefault();
@@ -147,7 +147,8 @@ public sealed class AppComposition : IDisposable
             tunService,
             captureStore,
             elevation,
-            action => Dispatcher.UIThread.Post(action));
+            action => Dispatcher.UIThread.Post(action),
+            onElevationHandoffCompleted: onElevatedHandoffCompleted);
         session = captureService;
 #endif
         // Android implicit usings bring Android.App.Application into scope; qualify Avalonia explicitly.
