@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text;
 using Xunit;
 
 namespace TsubasaSharp.Dns.Tests;
@@ -127,47 +126,182 @@ public sealed class DnsResolverTests
         Assert.Null(stats.LastProxyDnsFailure);
     }
 
-    [Fact]
-    public async Task FakeIpMode_NonAddressQueryUsesProxyTransport_AndNeverAllocatesFakeIp()
+    // SVCB and HTTPS are IANA RR types 64 and 65; DnsType currently names only a subset of RR types.
+    private const ushort SvcbTypeCode = 64;
+    private const ushort HttpsTypeCode = 65;
+
+    [Theory]
+    [InlineData((ushort)DnsType.TXT)]
+    [InlineData((ushort)DnsType.SRV)]
+    [InlineData(SvcbTypeCode)]
+    [InlineData(HttpsTypeCode)]
+    public async Task FakeIpMode_NonAddressQueryReturnsEmptyWithoutInvokingTransportsOrCache(ushort rawType)
     {
+        DnsType type = (DnsType)rawType;
         var direct = Direct("direct", Throwing("direct transport must not be called"));
-        var proxy = Proxy("proxy", q => q.Questions[0].Type == DnsType.TXT
-            ? DnsMessage.CreateResponse(q, DnsRCode.NoError, [DnsResourceRecord.Txt(q.Questions[0].Name, 120, "hello", "world")])
-            : DnsTestData.AResponse(q, 60, "203.0.113.8"));
+        var proxy = Proxy("proxy", Throwing("proxy transport must not be called"));
         var allocator = new FakeIpAllocator(new FakeIpOptions { Cidr = "198.18.0.0/16" });
         var resolver = NewResolver(
             new DnsResolverOptions { DirectTransports = [direct], ProxyTransports = [proxy] }, allocator: allocator);
 
-        DnsResolution txt = await resolver.ResolveAsync(DnsTestData.Query("txt.example.test", DnsType.TXT, 0x4200));
-        Assert.Equal(DnsQueryOutcome.Success, txt.Outcome);
-        Assert.Equal(DnsQuerySource.Proxy, txt.Source);
-        Assert.Equal(DnsType.TXT, txt.Response.Questions[0].Type);
-        DnsResourceRecord record = txt.Response.FirstAnswer(DnsType.TXT)!;
-        Assert.NotNull(record);
-        Assert.Equal(["hello", "world"], record.TxtChunks!.Select(chunk => Encoding.ASCII.GetString(chunk)).ToArray());
-        Assert.Equal(1, proxy.CallCount);
+        DnsResolution first = await resolver.ResolveAsync(DnsTestData.Query("metadata.example.test", type, 0x4200));
+        Assert.Equal(DnsQueryOutcome.Empty, first.Outcome);
+        Assert.Equal(DnsQuerySource.FakeIp, first.Source);
+        Assert.Equal(DnsRCode.NoError, first.RCode);
+        Assert.False(first.IsFailure);
+        Assert.Empty(first.Response.Answers);
+        Assert.Equal(0x4200, first.Response.Id);
+        Assert.Equal(type, Assert.Single(first.Response.Questions).Type);
         Assert.Equal(0, direct.CallCount);
+        Assert.Equal(0, proxy.CallCount);
         Assert.Equal(0, allocator.Count);
+        Assert.Equal(0, resolver.Cache.Count);
 
-        DnsResolution txtCached = await resolver.ResolveAsync(DnsTestData.Query("txt.example.test", DnsType.TXT, 0x4201));
-        Assert.Equal(DnsQuerySource.Cache, txtCached.Source);
-        Assert.Equal(DnsQueryOutcome.Success, txtCached.Outcome);
-        Assert.Equal(1, proxy.CallCount);
-        Assert.Equal(0, allocator.Count);
+        // The empty answer is local and is not entered in the negative cache.
+        DnsResolution second = await resolver.ResolveAsync(DnsTestData.Query("metadata.example.test", type, 0x4201));
+        Assert.Equal(DnsQueryOutcome.Empty, second.Outcome);
+        Assert.Equal(DnsQuerySource.FakeIp, second.Source);
+        Assert.Equal(0x4201, second.Response.Id);
+        Assert.Equal(0, proxy.CallCount);
+        Assert.Equal(0, direct.CallCount);
+        Assert.Equal(0, resolver.Cache.Count);
 
         DnsResolution a = await resolver.ResolveAsync(DnsTestData.Query("a.example.test", DnsType.A, 0x4202));
         Assert.Equal(DnsQueryOutcome.Success, a.Outcome);
         Assert.Equal(DnsQuerySource.FakeIp, a.Source);
         Assert.Equal("198.18.0.1", a.Response.FirstAnswer(DnsType.A)!.Address!.ToString());
-        Assert.Equal(1, proxy.CallCount);
+        Assert.Equal(0, proxy.CallCount);
         Assert.Equal(0, direct.CallCount);
         Assert.Equal(1, allocator.Count);
 
         DnsResolverStatistics stats = resolver.GetStatistics();
         Assert.Equal(3, stats.Queries);
-        Assert.Equal(1, stats.ProxyAnswers);
+        Assert.Equal(2, stats.EmptyAnswers);
         Assert.Equal(1, stats.FakeIpAnswers);
-        Assert.Equal(1, stats.CacheHits);
+        Assert.Equal(0, stats.ProxyAnswers);
+        Assert.Equal(0, stats.CacheHits);
+        Assert.Equal(0, stats.Failures);
+        Assert.Null(stats.LastProxyDnsFailure);
+        Assert.Equal(
+            new DnsQueryLogEntry(FixedNow, "metadata.example.test.", type, DnsQueryOutcome.Empty, DnsQuerySource.FakeIp),
+            resolver.GetQueryLog()[0]);
+    }
+
+    [Theory]
+    [InlineData((ushort)DnsType.TXT)]
+    [InlineData((ushort)DnsType.SRV)]
+    [InlineData(SvcbTypeCode)]
+    [InlineData(HttpsTypeCode)]
+    public async Task FakeIpProxy_NonAddressQueryWithoutTransports_ReturnsNoErrorEmpty(ushort rawType)
+    {
+        DnsType type = (DnsType)rawType;
+        const ushort id = 0x4A00;
+        var resolver = NewResolver(new DnsResolverOptions { FakeIpEnabled = true });
+        DnsMessage query = DnsTestData.Query("metadata.example.test", type, id);
+
+        DnsResolution result = await resolver.ResolveAsync(query);
+
+        Assert.Equal(DnsQueryOutcome.Empty, result.Outcome);
+        Assert.Equal(DnsQuerySource.FakeIp, result.Source);
+        Assert.Equal(DnsRCode.NoError, result.RCode);
+        Assert.False(result.IsFailure);
+        Assert.False(result.IsBlocked);
+        Assert.Empty(result.Response.Answers);
+        Assert.Empty(result.Response.Authorities);
+        Assert.Equal(id, result.Response.Id);
+        Assert.True(result.Response.IsResponse);
+        Assert.True(result.Response.RecursionDesired);
+        Assert.True(result.Response.RecursionAvailable);
+        Assert.Equal(query.Questions[0], Assert.Single(result.Response.Questions));
+
+        DnsResolverStatistics stats = resolver.GetStatistics();
+        Assert.Equal(1, stats.Queries);
+        Assert.Equal(1, stats.EmptyAnswers);
+        Assert.Equal(0, stats.Failures);
+        Assert.Equal(0, stats.FakeIpAnswers);
+        Assert.Equal(0, stats.ProxyAnswers);
+        Assert.Equal(0, stats.DirectAnswers);
+        Assert.Equal(0, stats.CacheHits);
+        Assert.Null(stats.LastProxyDnsFailure);
+        Assert.Equal(0, resolver.Allocator.Count);
+        Assert.Equal(0, resolver.Cache.Count);
+        Assert.Equal(
+            new DnsQueryLogEntry(FixedNow, "metadata.example.test.", type, DnsQueryOutcome.Empty, DnsQuerySource.FakeIp),
+            Assert.Single(resolver.GetQueryLog()));
+    }
+
+    [Theory]
+    [InlineData((ushort)DnsType.TXT)]
+    [InlineData((ushort)DnsType.SRV)]
+    [InlineData(SvcbTypeCode)]
+    [InlineData(HttpsTypeCode)]
+    public async Task NonFakeIpProxy_NonAddressQueryWithoutTransports_FailsClosedWithServfail(ushort rawType)
+    {
+        DnsType type = (DnsType)rawType;
+        const ushort id = 0x4B00;
+        var resolver = NewResolver(new DnsResolverOptions { FakeIpEnabled = false });
+        DnsMessage query = DnsTestData.Query("metadata.example.test", type, id);
+
+        DnsResolution result = await resolver.ResolveAsync(query);
+
+        Assert.Equal(DnsQueryOutcome.Failure, result.Outcome);
+        Assert.Equal(DnsQuerySource.Proxy, result.Source);
+        Assert.Equal(DnsRCode.ServerFailure, result.RCode);
+        Assert.True(result.IsFailure);
+        Assert.Empty(result.Response.Answers);
+        Assert.Equal(id, result.Response.Id);
+        Assert.Equal(query.Questions[0], Assert.Single(result.Response.Questions));
+
+        DnsResolverStatistics stats = resolver.GetStatistics();
+        Assert.Equal(1, stats.Queries);
+        Assert.Equal(1, stats.Failures);
+        Assert.Equal(0, stats.EmptyAnswers);
+        Assert.Equal(0, stats.ProxyAnswers);
+        Assert.Equal(0, stats.FakeIpAnswers);
+        Assert.Equal(0, resolver.Cache.Count);
+        DnsProxyDnsFailure failure = Assert.IsType<DnsProxyDnsFailure>(stats.LastProxyDnsFailure);
+        Assert.Equal("metadata.example.test.", failure.Domain);
+        Assert.Equal(type, failure.Type);
+        Assert.Null(failure.Transport);
+        Assert.Null(failure.Error);
+        Assert.Null(failure.RCode);
+        Assert.Equal("No DNS transports are configured for this tier", failure.Detail);
+        Assert.Equal(
+            new DnsQueryLogEntry(FixedNow, "metadata.example.test.", type, DnsQueryOutcome.Failure, DnsQuerySource.Proxy),
+            Assert.Single(resolver.GetQueryLog()));
+    }
+
+    [Theory]
+    [InlineData((ushort)DnsType.TXT)]
+    [InlineData((ushort)DnsType.SRV)]
+    [InlineData(SvcbTypeCode)]
+    [InlineData(HttpsTypeCode)]
+    public async Task NonFakeIpProxy_NonAddressQueryWithoutFakeIp_StillUsesProxyTransport(ushort rawType)
+    {
+        DnsType type = (DnsType)rawType;
+        var direct = Direct("direct", Throwing("direct transport must not be called"));
+        var proxy = Proxy("proxy", q => DnsMessage.CreateResponse(q, DnsRCode.NoError));
+        var resolver = NewResolver(new DnsResolverOptions
+        {
+            FakeIpEnabled = false,
+            DirectTransports = [direct],
+            ProxyTransports = [proxy],
+        });
+
+        DnsResolution result = await resolver.ResolveAsync(DnsTestData.Query("metadata.example.test", type, 0x4C00));
+
+        Assert.Equal(DnsQueryOutcome.Empty, result.Outcome);
+        Assert.Equal(DnsQuerySource.Proxy, result.Source);
+        Assert.Equal(DnsRCode.NoError, result.RCode);
+        Assert.Empty(result.Response.Answers);
+        Assert.Equal(1, proxy.CallCount);
+        Assert.Equal(0, direct.CallCount);
+        DnsResolverStatistics stats = resolver.GetStatistics();
+        Assert.Equal(1, stats.ProxyAnswers);
+        Assert.Equal(1, stats.EmptyAnswers);
+        Assert.Equal(0, stats.Failures);
+        Assert.Equal(0, stats.FakeIpAnswers);
+        Assert.Null(stats.LastProxyDnsFailure);
     }
 
     [Fact]
