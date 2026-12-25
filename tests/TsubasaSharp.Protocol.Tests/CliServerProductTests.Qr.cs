@@ -118,7 +118,7 @@ public sealed partial class CliServerProductTests
         });
         Assert.Equal(0, text.ExitCode);
         Assert.Equal(string.Empty, text.Stderr);
-        string stdout = text.Stdout;
+        string stdout = text.Stdout.Replace("\r\n", "\n", StringComparison.Ordinal);
         int firstWarning = stdout.IndexOf("warning: ", StringComparison.Ordinal);
         int uriLine = stdout.IndexOf("shareUri: ", StringComparison.Ordinal);
         Assert.True(firstWarning >= 0 && uriLine > firstWarning, stdout);
@@ -334,7 +334,7 @@ public sealed partial class CliServerProductTests
         CliResult result = await RunCliAsync(new[] { "share", "qr", "--uri", uri });
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(string.Empty, result.Stderr);
-        string stdout = result.Stdout;
+        string stdout = result.Stdout.Replace("\r\n", "\n", StringComparison.Ordinal);
         Assert.Contains("schema: tsubasa-sharp.share.qr", stdout, StringComparison.Ordinal);
         Assert.Contains("containsSecret: true", stdout, StringComparison.Ordinal);
         Assert.Contains("terminalQr: true", stdout, StringComparison.Ordinal);
@@ -481,8 +481,9 @@ public sealed partial class CliServerProductTests
         Assert.Equal(0, both.ExitCode);
         Assert.Equal(string.Empty, both.Stderr);
         string qr = QrCodeRenderer.RenderTerminal(uri);
-        Assert.Contains(qr, both.Stdout, StringComparison.Ordinal);
-        Assert.Contains("terminalQr: true", both.Stdout, StringComparison.Ordinal);
+        string bothStdout = both.Stdout.Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains(qr, bothStdout, StringComparison.Ordinal);
+        Assert.Contains("terminalQr: true", bothStdout, StringComparison.Ordinal);
         Assert.Contains("pngWritten: true", both.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain(uri, both.Stdout, StringComparison.Ordinal);
         Assert.Equal(QrCodeRenderer.RenderPng(uri), await File.ReadAllBytesAsync(terminalPng));
