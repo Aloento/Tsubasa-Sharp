@@ -27,7 +27,9 @@
     <TsubasaNativeDir>$(MSBuildProjectDirectory)/../../native/$(TsubasaNativeRid)</TsubasaNativeDir>
     <TsubasaNativeLibrary>$(TsubasaNativeDir)/libtsubasa_awslc.$(TsubasaNativeSuffix)</TsubasaNativeLibrary>
   </PropertyGroup>
-  <ItemGroup Condition="Exists('$(TsubasaNativeLibrary)')">
+  <!-- Mobile heads bundle only their own app payload. Their referenced projects build without a
+       device RuntimeIdentifier, so the host-RID fallback above must not copy desktop native files. -->
+  <ItemGroup Condition="'$(TsubasaMobile)' != 'true' and Exists('$(TsubasaNativeLibrary)')">
     <Content Include="$(TsubasaNativeLibrary)">
       <Link>libtsubasa_awslc.$(TsubasaNativeSuffix)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -35,7 +37,7 @@
       <Visible>false</Visible>
     </Content>
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(TsubasaMobile)' != 'true'">
     <Content Include="$(TsubasaNativeDir)/LICENSE.aws-lc" Condition="Exists('$(TsubasaNativeDir)/LICENSE.aws-lc')">
       <Link>LICENSE.aws-lc</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

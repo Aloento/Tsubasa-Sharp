@@ -34,7 +34,9 @@
     <TsubasaGvisorFileName Condition="'$(TsubasaGvisorFileName)' == ''">gvisor-helper</TsubasaGvisorFileName>
     <TsubasaGvisorPath>$(MSBuildProjectDirectory)/../../native/$(TsubasaGvisorRid)/$(TsubasaGvisorFileName)</TsubasaGvisorPath>
   </PropertyGroup>
-  <ItemGroup Condition="Exists('$(TsubasaGvisorPath)')">
+  <!-- The gVisor helper is a desktop TUN payload. Mobile extensions use the shared data plane
+       without launching this process, so they must not copy the host RID's helper into the app. -->
+  <ItemGroup Condition="'$(TsubasaMobile)' != 'true' and Exists('$(TsubasaGvisorPath)')">
     <Content Include="$(TsubasaGvisorPath)">
       <Link>$(TsubasaGvisorFileName)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

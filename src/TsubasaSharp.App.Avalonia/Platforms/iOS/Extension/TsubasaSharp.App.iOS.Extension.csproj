@@ -16,6 +16,9 @@
     <!-- Entitlements.plist sits at the project root, so the Apple SDK would otherwise select it
          automatically even for an ad-hoc build whose signing has no provisioning profile. -->
     <EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
+    <!-- The shared runtime brings desktop TUN packages (BouncyCastle, VpnHood) whose trim analysis
+         reports IL2104. The extension uses the managed data plane and does not invoke desktop TUN. -->
+    <NoWarn>$(NoWarn);IL2104</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
