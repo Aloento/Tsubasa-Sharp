@@ -1,6 +1,5 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -23,7 +22,7 @@ public partial class MainShellView : UserControl
     private CancellationTokenSource? _logsCopyFeedbackCts;
     private CancellationTokenSource? _logsExportFeedbackCts;
     private CancellationTokenSource? _shareCopyFeedbackCts;
-    private bool _logsExportInProgress;
+    private LogExportWorkflow? _logExportWorkflow;
     private bool _narrowLayoutApplied;
 
     public MainShellView()
@@ -58,6 +57,7 @@ public partial class MainShellView : UserControl
         }
 
         _shell = shell;
+        _logExportWorkflow = null;
         if (shell is null)
             return;
 
@@ -312,55 +312,15 @@ public partial class MainShellView : UserControl
 
     private async void OnSaveLogsClick(object? sender, RoutedEventArgs e)
     {
-        if (_shell is null || _logsExportInProgress)
+        if (_shell is null)
             return;
 
         LogsViewModel logs = _shell.Logs;
-        int count = logs.FilteredLogs.Count;
-        if (count == 0)
+        LogExportWorkflow workflow = _logExportWorkflow ??= new LogExportWorkflow(logs, PickLogExportStreamAsync);
+        LogExportResult result = await workflow.SaveAsync(_shell.Localization[LocKeys.LogsExport], DateTimeOffset.Now);
+        if (!result.HasFeedback)
             return;
 
-        string text = logs.BuildCopyText();
-        bool saved = false;
-        _logsExportInProgress = true;
-        try
-        {
-            IStorageProvider? storage = TopLevel.GetTopLevel(this)?.StorageProvider;
-            if (storage is not null)
-            {
-                IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
-                {
-                    Title = _shell.Localization[LocKeys.LogsExport],
-                    SuggestedFileName = LogsViewModel.BuildExportFileName(DateTimeOffset.Now),
-                    DefaultExtension = "txt",
-                    FileTypeChoices = new[]
-                    {
-                        new FilePickerFileType(_shell.Localization[LocKeys.LogsExport])
-                        {
-                            Patterns = new[] { "*.txt" },
-                            MimeTypes = new[] { "text/plain" },
-                        },
-                    },
-                });
-                if (file is null)
-                    return;
-
-                await using Stream stream = await file.OpenWriteAsync();
-                await stream.WriteAsync(Encoding.UTF8.GetBytes(text));
-                await stream.FlushAsync();
-                saved = true;
-            }
-        }
-        catch (Exception)
-        {
-            saved = false;
-        }
-        finally
-        {
-            _logsExportInProgress = false;
-        }
-
-        logs.ReportExportResult(saved, count);
         _logsExportFeedbackCts?.Cancel();
         _logsExportFeedbackCts?.Dispose();
         var cts = new CancellationTokenSource();
@@ -374,6 +334,36 @@ public partial class MainShellView : UserControl
         {
             // A newer save result replaces this one.
         }
+    }
+
+    private async Task<Stream?> PickLogExportStreamAsync(string title, string suggestedFileName, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IStorageProvider? storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (storage is null)
+            throw new InvalidOperationException("The platform save dialog is unavailable.");
+
+        IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = suggestedFileName,
+            DefaultExtension = "txt",
+            FileTypeChoices = new[]
+            {
+                new FilePickerFileType(title)
+                {
+                    Patterns = new[] { "*.txt" },
+                    MimeTypes = new[] { "text/plain" },
+                },
+            },
+        });
+        if (file is null)
+            return null;
+
+        string? path = file.TryGetLocalPath();
+        if (string.IsNullOrEmpty(path))
+            throw new IOException("The chosen save location is not a local file.");
+        return LogExportWorkflow.OpenFileForOverwrite(path);
     }
 
     private void ApplyResponsiveLayout(double width)
