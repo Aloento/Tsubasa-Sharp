@@ -113,16 +113,16 @@ public sealed class AppComposition : IDisposable
             ? bundledCli
             : null;
         var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor, CliPath = cliOverride };
-        // Capture method and TUN options persist across restarts; TUN is the default for a fresh install.
+        // Capture method and TUN options persist across restarts; TUN is the fresh-install default only on platforms with a TUN host.
         FileCapturePreferencesStore captureStore = FileCapturePreferencesStore.CreateDefault();
         CapturePreferences capturePreferences = CapturePreferences.Default;
         try
         {
-            capturePreferences = captureStore.Load().Normalize();
+            capturePreferences = captureStore.Load().NormalizeForPlatform(CapturePreferences.CurrentPlatform);
         }
         catch (Exception)
         {
-            // A broken or unreadable capture preferences file falls back to the TUN default.
+            // A broken or unreadable capture preferences file falls back to the platform default capture method.
         }
         var elevation = new DesktopElevationService();
         var systemProxy = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));

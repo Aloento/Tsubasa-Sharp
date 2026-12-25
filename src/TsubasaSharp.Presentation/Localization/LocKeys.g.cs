@@ -640,6 +640,7 @@ public static class LocKeys
     public const string SettingsCaptureHint = "Settings.Capture.Hint";
     public const string SettingsCaptureTun = "Settings.Capture.Tun";
     public const string SettingsCaptureTunHint = "Settings.Capture.TunHint";
+    public const string SettingsCaptureTunUnavailable = "Settings.Capture.TunUnavailable";
     public const string SettingsCaptureSystemProxy = "Settings.Capture.SystemProxy";
     public const string SettingsCaptureSystemProxyHint = "Settings.Capture.SystemProxyHint";
     public const string SettingsCaptureNone = "Settings.Capture.None";
