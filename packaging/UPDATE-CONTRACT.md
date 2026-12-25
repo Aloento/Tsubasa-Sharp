@@ -36,9 +36,9 @@ and client integration.
   (`ephemeral-demo`) or a feed signed with any other `RELEASE_SIGNING_KEY_ID`
   will not verify against `Default`. Callers may pin the bundle's
   `release-signing-public.pem` with its key id only after obtaining that key
-  through an independently trusted channel; maintainers must provision and pin
-  a production key before a default trust store can accept CI feeds. Never read
-  the trust key from the feed.
+  through an independently trusted channel. No production release key is
+  provisioned or pinned in the default trust store, so a CI feed requires an
+  explicit caller-supplied pin. Never read the trust key from the feed.
   For the CLI, an operator can explicitly pin a different key for a single
   invocation with `--public-key FILE --key-id ID` (or the paired
   `TSUBASA_UPDATE_PUBLIC_KEY` and `TSUBASA_UPDATE_KEY_ID` environment variables).
@@ -84,7 +84,7 @@ on non-Android assets.
 `scripts/release/dotnet_interop.py` checks Python/C# interoperability: a feed
 with `minVersion` and non-ASCII `releaseNotes` verifies in `UpdateFeedVerifier`
 and both sides produce the same canonical payload SHA-256 (the manifest was
-likewise checked with `ReleaseManifestVerifier`). A future producer changing
+likewise checked with `ReleaseManifestVerifier`). Any producer change to
 escaping or fields must rerun that check.
 
 ## 3. `update-feed.json` schema (`tsubasa.update-feed`, `schemaVersion: 1`)
@@ -146,11 +146,11 @@ release notes, signing material and checksums. Only the 11 artifacts in the
 table above are listed in `update-feed.json`; the iOS IPA and the standalone
 installer scripts are not part of the update feed.
 
-## 4. Feed endpoint and file contract (to be hosted later)
+## 4. Feed endpoint and file contract
 
-No update host is configured in this repository. A
-future publisher should serve this layout over HTTPS from a stable origin, for
-example (illustrative placeholder only):
+No update host is configured in this repository. The contract assumes a
+publisher serving this layout over HTTPS from a stable origin; the URL below is
+an illustrative example only:
 
 ```text
 https://updates.example.com/tsubasa-sharp/<channel>/latest.json   # signed feed
@@ -165,12 +165,12 @@ https://updates.example.com/tsubasa-sharp/<channel>/<file>        # each asset i
 - Publication is atomic in effect: upload assets first, then the feed; never replace a feed before all referenced assets return the right bytes.
 - The release workflow publishes the signed feed and its assets as GitHub Release assets; it does not deploy to an update host. Deployment credentials and hosting are out of scope.
 
-## 5. Client flow and current boundaries (CLI check/download wired; no automatic install)
+## 5. Client flow and boundaries (CLI check/download; no automatic install)
 
 1. Choose channel from local configuration (`--channel`, else `TSUBASA_UPDATE_CHANNEL`, default `stable`); reject a channel mismatch between the requested and signed feed.
 2. Fetch `latest.json` with strict size limit; parse JSON with duplicate-key rejection; verify envelope/signature against the pinned trust set before using any field.
 3. Validate schema. Accept a release only when its SemVer `version` is greater than the installed version and satisfies `minVersion` gating; reject same/older versions and build metadata. Downgrades require a separate explicit action and are not covered by this feed contract.
-4. Select assets for the local platform. CLI and desktop are separate `kind`s; Android currently has one APK asset (manual install / store distribution, no in-app update path).
+4. Select assets for the local platform. CLI and desktop are separate `kind`s; Android has one APK asset with manual installation and no in-app update path.
 5. `update download` downloads into a private staging directory and enforces the exact byte count and SHA-256 while streaming. It persists non-secret state and never executes, unpacks, or installs the file. `update check` stops before downloading.
 6. Not implemented: automatic installation or handoff. Windows, macOS, Linux, Android, and iOS updates are installed manually from a release; there is no update UI, startup check, background polling, or rollback in the client. A verified staged file is not an installed update.
 
@@ -181,7 +181,7 @@ Rollout remains a separate mechanism for the Linux CLI/server:
 the same canonical JSON and signature envelope but **not** the feed schema;
 `Rollout` must not be asked to parse `update-feed.json`.
 
-## 6. Producer, tooling and integration points
+## 6. Producer and tooling
 
 Producer and tooling in this scope:
 
@@ -206,11 +206,11 @@ Not present in the current client or front ends:
 - No production release public key is checked in; no real HTTPS endpoint is hosted or configured; no publisher/deployment job exists; no Android in-app updater or key-rotation runbook exists.
 - The CI feed signs `commit`; the library's assets list carries relative names and per-asset hashes, but no end-to-end app download/install test exists.
 
-Integration points for desktop/mobile update work:
+Current front-end boundaries:
 
-- Add a caller-owned pinned trust store and feed URI to the desktop/mobile front ends only after deciding the production key distribution and update policy; the CLI's explicit flags are not a background trust mechanism.
-- Add an opt-in manual/background check, surface version/notes, require user consent, then verify size/SHA-256 during download and call a concrete installer once one exists; add rollback and staging cleanup.
-- Add a separate publisher job with hosting credentials once an HTTPS endpoint exists; keep publication atomic (assets before `latest.json`).
+- The desktop and mobile front ends have no update UI, startup or background check, or caller-owned pinned trust store/feed URI. Only an explicit CLI invocation runs the update library; the CLI flags are not a background trust mechanism.
+- No concrete installer handoff, rollback, or automatic staging cleanup exists. A verified staged file is not an installed update; installation is manual.
+- The repository contains no production HTTPS update endpoint, hosting-credential publisher job, or Android in-app updater/key-rotation runbook. Publication is an operator/external responsibility.
 
 ## 7. Commands
 

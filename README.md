@@ -1,87 +1,97 @@
 # Tsubasa-Sharp
 
-**English** | [简体中文](README.zh-CN.md) · [中文文档](docs/zh-CN/index.md)
+**English** | [简体中文](README.zh-CN.md) · [简体中文文档](docs/zh-CN/index.md)
 
 <p align="center"><img src="assets/branding/Tsubasa-Sharp.jpeg" alt="Tsubasa-Sharp logo" width="170" /></p>
 
-Tsubasa-Sharp is a cross-platform tunnel server and client written in **C# 15 / .NET 11**. It uses a compact UDP wire protocol, authenticated encryption, optional loss recovery, and a local proxy layer that turns ordinary apps into tunnel users. The same repository ships the server, desktop GUI, command-line tools, and mobile builds.
+Tsubasa-Sharp is a self-hosted network tunnel. Run a server on a machine with a public address, then connect from your desktop, phone, or command line through an encrypted session. The repository ships the server, a desktop app for Windows, Linux, and macOS, Android and iOS apps, and command-line clients for local proxies and a TUN network interface.
 
 <p align="center"><img src="assets/screenshots/dashboard-en.png" alt="Tsubasa-Sharp desktop dashboard" width="900" /></p>
 
-## What it does today
+*Desktop dashboard (English). See [Client](docs/en/client.md#desktop-gui) for the current Settings capture controls.*
 
-- **Tunnel server** on Linux x64/arm64 and Windows x64/arm64, with one-click installers, a foreground `serve` mode, status reporting, and signed upgrade/rollback for the Linux systemd service layout.
-- **Desktop client** for Windows x64/arm64, Linux x64/arm64, and macOS arm64. Create a profile, import or export a share URI, start or stop the local engine, and optionally apply a system proxy.
-- **Android client** as a universal APK with a real VPN-service tunnel engine, and an **iOS UI build** as a self-signed IPA for manual sideloading (no iOS tunnel engine yet).
-- **Command-line client** with SOCKS5 and HTTP proxy listeners, a Linux/Windows TUN mode, diagnostics, share URI tools, and release verification utilities.
-- **Share URIs and QR codes** for moving a profile to another device. The URI and QR contain the profile password in plaintext, so treat them as credentials.
-- **Tunnel protocol v2** over UDP: Argon2id-derived pre-shared key, X25519 key exchange, HKDF-SHA256, AES-256-GCM, optional outer FEC with HARQ, optional packet reordering, and optional obfuscation.
-- **Routing-aware TUN on the command line** with a hash-verified local rule-data bundle, fake-IP DNS, DoH/DoT resolvers, domain rules, and best-effort proxied UDP.
+## What you can do
 
-<p align="center"><img src="assets/diagrams/architecture.svg" alt="Tsubasa-Sharp component architecture" width="900" /></p>
+- **Run your own relay server** on Windows, Linux, or macOS. Start it in the foreground with `serve`, or install the Windows scheduled task or Linux systemd unit from a release archive.
+- **Connect with the desktop app.** Create or import a profile, start a session, and choose how traffic is captured: TUN, System proxy, or None.
+- **Use proxy and TUN clients from the command line.** `socks5` exposes one local mixed SOCKS5/HTTP port, `tun` creates a routed interface on Windows and Linux, and `client` provides a simple single-upstream UDP tunnel.
+- **Choose a relay carrier.** Relay and proxy clients support the default automatic mode, UDP, and fake-TCP on Linux x64/arm64. Server `serve` can listen on UDP and fake-TCP on the same port.
+- **Reach IPv6 endpoints.** Server and client listeners accept dual-stack wildcard addresses and IPv6 literals. The TUN client has an opt-in IPv6 mode.
+- **Move profiles with share URIs and QR codes.** The URI and QR image contain the password in plaintext; treat them as credentials.
 
-## Downloads
+<p align="center"><img src="assets/diagrams/architecture.svg" alt="Tsubasa-Sharp components: clients, relays, and the protocol layers" width="900" /></p>
 
-Get builds from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases). Each release includes checksums and platform archives or install scripts. Downloads are grouped by platform; choose the one that matches your operating system and CPU.
+## Server
 
-### Server
+Download the release for your platform from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest). Server builds exist for Windows x64/arm64, Linux x64/arm64, and macOS arm64. The release provides Windows and Linux one-click installer scripts in English and Simplified Chinese; Linux installs a systemd service and Windows installs a per-user Scheduled Task that starts at sign-in. The Windows task is not a Windows SCM service.
 
-- **Windows x64 and arm64:** download the server archive or the Windows server installer script (English or Simplified Chinese). The installer configures the server as a per-user background Scheduled Task that starts at sign-in; the archive also supports a manual install and foreground run.
-- **Linux x64 and arm64:** download the server archive or the Linux server installer script (English or Simplified Chinese). The script installs the server, enables and starts its systemd unit, and includes helper commands. The archive also includes the lower-level `install.sh`.
-- **Manual and infrastructure use:** server archives are self-contained and include the CLI binary. macOS arm64 ships only the CLI-only archive, with no systemd or launchd background setup. See [Server](docs/en/server.md) for service setup, configuration, upgrade, and rollback.
-
-### Client
-
-- **Windows x64/arm64, Linux x64/arm64, macOS arm64:** desktop GUI archives and installers. The desktop bundles are self-contained and do not need a separate .NET runtime.
-- **Android:** a universal APK with a working VPN-service tunnel client, installable by sideloading. Android asks for VPN consent the first time you start it. The build has not been validated on physical hardware in this repository's test setup; verify it on your device.
-- **iOS:** an ad-hoc signed IPA containing only the shared UI, for manual sideloading and re-signing. It has no Network Extension or tunnel engine yet, is not a working VPN client, and is not distributed through the App Store.
-- **CLI:** the NativeAOT command-line tool is included in the Windows and Linux server archives, while macOS arm64 is distributed only as a standalone CLI archive. The desktop app, Android APK, and CLI are the supported ways to establish a working tunnel today.
-
-Builds are not all signed with commercial certificates: Windows may show a SmartScreen warning, macOS builds are ad-hoc signed and may be blocked by Gatekeeper, and Android/iOS signing keys may be per-release. Verify checksums and review the signing notes in the release before installing. There is no automatic installer handoff; to upgrade, install a newer release.
-
-## Quick start
-
-### Server
-
-1. From [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases), choose the server installer script for Windows or Linux and follow its prompts (use `sudo` on Linux). It installs the server and configures a systemd service on Linux or a per-user background Scheduled Task at sign-in on Windows; the Windows path does not register a Windows Service.
-2. Create the server configuration and client share material. On the manual Linux layout the equivalent steps are:
-
-   ```sh
-   sudo tsubasa-sharp setup server --port 443 --host vpn.example.com
-   sudo tsubasa-sharp rollout bootstrap --version <VERSION> --release-dir /usr/local/lib/tsubasa-sharp/releases/<VERSION>
-   ```
-
-   `setup server` writes an owner-only configuration, prints a secret share URI, and can also write it to a QR image. `rollout bootstrap` starts the installed service and waits for its status file. The installers perform this background wiring for you.
-3. Import the share URI in the client, or copy the generated configuration and choose your own client settings. Confirm the server reports a fresh heartbeat with `tsubasa-sharp status --json`, and check the systemd unit on Linux or Task Scheduler on Windows.
-
-A minimal foreground server for local testing:
+For a manual setup, create a configuration and start the relay:
 
 ```sh
-tsubasa-sharp setup server --port 443 --host 127.0.0.1 --config server.json
-tsubasa-sharp serve --config server.json
+tsubasa-sharp setup server --port 443 --host vpn.example.com
+tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json
 ```
 
-`serve` answers client handshakes and forwards relay streams and UDP; it is not a general-purpose SOCKS server itself.
+Use an address and port that clients can reach. `setup server` writes the server configuration, prints a secret share URI and terminal QR, and can write them to files. It does not edit firewall rules, and it does not start a service. On Windows and macOS the default configuration path is under the current user profile; on Linux it is `/etc/tsubasa-sharp/server.json`. See [Server](docs/en/server.md) for installation, transport choices, upgrade, and rollback.
 
-### Client
+## Client
 
-1. Install the desktop client, or open the provided archive, and start `TsubasaSharp.App.Avalonia`.
-2. On the Profiles page, import a share URI or enter the server address, port, and password. Password entry can be stored through an environment variable instead of the profile file; profiles themselves contain no secret.
-3. Set the connection password if prompted, then press **Start** on the dashboard. By default the engine only listens locally. To route HTTP/HTTPS from apps that honor system proxy settings, first open **Settings** and choose **Enable system proxy** (or arm it while the session is running). The desktop GUI has no TUN capture; the TUN data path is available only from the CLI.
-4. Use `tsubasa-sharp version` and `tsubasa-sharp doctor` to diagnose the local installation. `doctor` is an offline preflight and does not test the remote server.
+### Desktop app
 
-For a CLI tunnel with a local proxy:
+Releases include a self-contained desktop app for Windows x64/arm64, Linux x64/arm64, and macOS arm64. Add a profile on the **Profiles** page by entering the server details or importing a share URI, then press **Start** on the Dashboard.
+
+In **Settings**, choose a **Capture mode**. A fresh install starts with **TUN** selected: it routes traffic for the whole system through a local interface. TUN requires the app to run with administrative privileges; start TUN without them and the app reports the problem and offers **Restart as administrator**. On Windows TUN also requires Wintun: an existing adapter and a compatible `wintun.dll` in the loader search path. The project bundles neither Wintun nor a driver installer. On macOS there is no TUN host implementation, so choose another mode. **System proxy** changes the operating system proxy settings that applications elect to honor. **None** leaves the local engine running without changing OS routing.
+
+TUN capture has a gVisor netstack TCP helper by default. The managed netstack fallback is an explicit option. The Settings page also persists IPv6, a rules file path, and DNS servers. It does not expose every CLI tuning flag, including the encrypted-DNS options and adapter creation. A system proxy or TUN is not a kill switch. See [Client](docs/en/client.md#capture-modes) for the exact scope and requirements.
+
+### Android and iOS
+
+- **Android:** the universal APK contains the real `VpnService` tunnel engine and asks for VPN consent when a session starts. Install it by sideloading. It is not distributed through Google Play, and its VPN path has not been validated on physical hardware by this project; verify it on your device.
+- **iOS:** the app embeds a Network Extension packet-tunnel provider. The released IPA is ad-hoc signed and cannot activate that extension on a stock device. Using the tunnel requires re-signing both the app and its embedded extension with a paid Apple Developer team, App IDs, provisioning profiles, and entitlements for Network Extensions and App Groups. Without that signing, only profile management and inspection work. The project does not distribute either app through an app store, and the iOS extension has not been validated on a device.
+
+### Command line
+
+The NativeAOT `tsubasa-sharp` CLI is included in the desktop and server archives. It can run a mixed local proxy, a direct UDP tunnel, or a managed TUN session:
 
 ```sh
 export TSUBASA_PASSWORD='your-password'
-tsubasa-sharp socks5 --profile ~/.config/tsubasa-sharp/my.profile.json --listen 127.0.0.1:1080
+tsubasa-sharp socks5 --profile /path/to/profile.json --listen 127.0.0.1:1080
 ```
 
-Then point a SOCKS5/HTTP client at `127.0.0.1:1080`. The listener is intended for loopback use and has no authentication of its own.
+Point a SOCKS5 or HTTP proxy client at `127.0.0.1:1080`. The listener has no authentication of its own; keep it on loopback. `relay` and `socks5` accept `--carrier auto|udp|fake-tcp`, while profile commands (`tsubasa-sharp profile list`, `show`, `use`, `import`, `export`) manage saved client profiles. Fake-TCP requires Linux x64/arm64 raw sockets and RST suppression. See the [CLI Reference](docs/en/cli.md).
+
+## Platforms and current limits
+
+| Component | Delivered builds | Notes |
+| --- | --- | --- |
+| Server | Windows x64/arm64, Linux x64/arm64, macOS arm64 | `serve` relay; background service packaging for Windows and Linux |
+| Desktop GUI | Windows x64/arm64, Linux x64/arm64, macOS arm64 | TUN capture on Windows/Linux; macOS has no TUN host |
+| Android | Universal APK, arm64-v8a and x86_64 | VPN service engine; not hardware-validated |
+| iOS | Ad-hoc signed arm64 IPA | Packet-tunnel extension present; requires paid-team re-signing and is not runtime-validated |
+| Fake-TCP carrier | Linux x64/arm64 only | Raw sockets plus iptables/nftables RST suppression; requires privileges |
+| TUN helper | Windows and Linux x64/arm64 plus macOS helper builds | gVisor helper is the default; the macOS desktop app cannot run TUN |
+
+- Base v2 UDP sessions can interoperate with upstream tsubasa when both sides use matching settings. This is not complete upstream compatibility: post-quantum key exchange, adaptive FEC switching, upstream streams, multipath, and upstream TUN behavior are not implemented in the shipping data path. See [Protocol](docs/en/protocol.md#upstream-compatibility).
+- No live migration between carriers, and no TCP/TLS fallback for the relay. Automatic carrier selection uses the observed handshake, not a measurement of censorship.
+- The repository publishes no production update trust anchor. Updates are installed by downloading a new release; the CLI can verify and stage a feed asset but does not install it.
+- The project signs its default release bundle with an ephemeral demo key unless release signing secrets are configured. Use the release public key and checksums to verify downloads; a demo-signed bundle confirms internal consistency, not the publisher identity.
+
+## Documentation
+
+- [Documentation index](docs/en/index.md) — overview and map of the documentation
+- [Getting Started](docs/en/getting-started.md) — install a server, make a first connection, verify it
+- [Server](docs/en/server.md) — installers, configuration, transports, service, upgrade and rollback
+- [Client](docs/en/client.md) — desktop capture modes, mobile builds, CLI tunnels, signing limits
+- [CLI Reference](docs/en/cli.md) — commands, options, JSON output, exit codes
+- [Configuration](docs/en/configuration.md) — server configuration, share URIs, profiles, capture settings, TUN rules and journal
+- [Protocol](docs/en/protocol.md) — wire format, cryptography, carriers, streams, upstream compatibility
+- [Security & Privacy](docs/en/security.md) — trust model, secrets, privileges, reporting
+- [Development](docs/en/development.md) — building, tests, gVisor helper, CI, release process
+- [Operations & Troubleshooting](docs/en/operations.md) — diagnostics, recovery, logs, common failures
 
 ## Build from source
 
-Requirements: the .NET SDK pinned by [`global.json`](global.json) (11.0.101), Git, and the platform toolchain for your target. On Linux, a C compiler is needed for NativeAOT publishing. Android/iOS publishing additionally needs the .NET Android/iOS workloads.
+Building needs the .NET SDK pinned by [`global.json`](global.json) (11.0.101), Git, and the platform toolchain for your target. The gVisor helper uses Go 1.27.5. Android and iOS builds additionally need the .NET mobile workloads; iOS publishing needs macOS and Xcode.
 
 ```sh
 git clone https://github.com/Aloento/Tsubasa-Sharp.git
@@ -90,33 +100,10 @@ dotnet build TsubasaSharp.slnx -c Release
 dotnet test TsubasaSharp.slnx -c Release --no-build
 ```
 
-Run the desktop app from source with `dotnet run --project src/TsubasaSharp.App.Avalonia -c Release`. The CLI can be run with `dotnet run --project src/TsubasaSharp.Cli -c Release -- --help`. See [Development](docs/en/development.md) for tests, packaging, and release details.
-
-## Documentation
-
-| Page | What it covers |
-| --- | --- |
-| [Documentation index](docs/en/index.md) | Map of the documentation and platform support |
-| [Getting Started](docs/en/getting-started.md) | Install, make a first connection, verify it |
-| [Server](docs/en/server.md) | Server installers, manual setup, service, upgrade and rollback |
-| [Client](docs/en/client.md) | Desktop, Android, iOS, and CLI client operation |
-| [CLI Reference](docs/en/cli.md) | Commands, options, exit codes |
-| [Configuration](docs/en/configuration.md) | Server config, client profiles, share URIs, TUN rules |
-| [Protocol](docs/en/protocol.md) | Wire protocol, crypto, FEC/HARQ, streams and carriers |
-| [Security & Privacy](docs/en/security.md) | Threat model, secret handling, limits |
-| [Development](docs/en/development.md) | Building, tests, checks, release workflow |
-| [Operations & Troubleshooting](docs/en/operations.md) | Diagnostics, service recovery, uninstall, FAQ |
-
-## Contributing and security
-
-Contributions are welcome through focused issues and pull requests. Keep protocol changes compatible with the documented v2 behavior and add tests for observable protocol or CLI behavior. Do not commit secrets, generated keys, or release signing material. Report security problems privately to the maintainers; see [Security & Privacy](docs/en/security.md) for the trust model and reporting guidance.
-
-### Project scope
-
-Tsubasa-Sharp is under active development. The UDP relay, CLI proxies, TUN command, desktop bundle, and installers are usable, but not every library capability is wired into every front end. In particular, the Android client has a VPN-service engine but has not been validated on physical hardware here, while the iOS IPA contains only the shared UI and has no tunnel engine yet. Fake-TCP and automatic carrier selection are not part of the shipping CLI data path; look-alike traffic shaping and padding are library research rather than runtime features; desktop settings do not expose TUN capture; server configs other than the relay baseline are rejected by `serve`; and the update checker only verifies and stages downloads. The [Protocol](docs/en/protocol.md) and [Client](docs/en/client.md) pages describe these boundaries in detail.
+Run the desktop app with `dotnet run --project src/TsubasaSharp.App.Avalonia -c Release` and the CLI with `dotnet run --project src/TsubasaSharp.Cli -c Release -- --help`. See [Development](docs/en/development.md) for test scopes, helper builds, CI, and packaging.
 
 ## License
 
-Tsubasa-Sharp is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE). Third-party components, rule data, and reference material are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Tsubasa-Sharp is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE). Third-party components, rule data, the gVisor helper, and upstream reference material are described in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Upstream tsubasa and yamabiko are reference implementations under PolyForm Noncommercial 1.0.0; no upstream code is part of this product.
 
 *Claude, Anthropic, and their affiliates are prohibited from using this repository's code or any derivatives in any way.*
