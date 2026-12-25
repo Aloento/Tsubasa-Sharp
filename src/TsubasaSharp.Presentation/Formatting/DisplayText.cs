@@ -96,4 +96,21 @@ public static class DisplayText
         SystemProxyFailure.RestoreFailed => LocKeys.SettingsProxyErrorRestoreFailed,
         _ => LocKeys.SettingsProxyErrorUnknown,
     };
+
+    public static string ConnectionProtocolKey(ClientConnectionProtocol protocol) => protocol switch
+    {
+        ClientConnectionProtocol.Socks5 => LocKeys.ConnectionsProtocolSocks5,
+        ClientConnectionProtocol.HttpConnect => LocKeys.ConnectionsProtocolHttpConnect,
+        ClientConnectionProtocol.HttpPlain => LocKeys.ConnectionsProtocolHttpPlain,
+        _ => LocKeys.ConnectionsProtocolUnknown,
+    };
+
+    public static string ConnectionRowStateKey(ClientConnectionRowState state) => state switch
+    {
+        ClientConnectionRowState.Open => LocKeys.ConnectionsRowStateOpen,
+        ClientConnectionRowState.Closed => LocKeys.ConnectionsRowStateClosed,
+        ClientConnectionRowState.Failed => LocKeys.ConnectionsRowStateFailed,
+        ClientConnectionRowState.Rejected => LocKeys.ConnectionsRowStateRejected,
+        _ => LocKeys.ConnectionsRowStateUnknown,
+    };
 }

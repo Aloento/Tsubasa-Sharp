@@ -186,13 +186,53 @@
                 <Border Classes="card">
                     <StackPanel Spacing="10">
                         <TextBlock Classes="eyebrow" Text="{ui:Loc Connections.DetailTitle}" />
-                        <Border Classes="dashed">
+                        <TextBlock Classes="caption" Text="{Binding SourceNote}" TextWrapping="Wrap" />
+                        <Border Classes="dashed" IsVisible="{Binding ShowEmptyState}">
                             <StackPanel Spacing="6" HorizontalAlignment="Center" MaxWidth="520">
-                                <TextBlock Classes="section" Text="{ui:Loc Connections.EmptyTitle}" HorizontalAlignment="Center" />
-                                <TextBlock Classes="body" TextAlignment="Center" Text="{ui:Loc Connections.EmptyBody}" />
-                                <TextBlock Classes="caption" TextAlignment="Center" Text="{ui:Loc Connections.EmptyHint}" />
+                                <TextBlock Classes="section" Text="{Binding EmptyTitle}" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" />
+                                <TextBlock Classes="body" TextAlignment="Center" TextWrapping="Wrap" Text="{Binding EmptyBody}" />
+                                <TextBlock Classes="caption" TextAlignment="Center" TextWrapping="Wrap" Text="{Binding EmptyHint}" />
                             </StackPanel>
                         </Border>
+                        <ItemsControl ItemsSource="{Binding ConnectionRows}" IsVisible="{Binding HasRows}" AutomationProperties.Name="{ui:Loc Connections.RowsAccessible}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ConnectionRowViewModel">
+                                    <Border Classes="card" Padding="14,12" Margin="0,0,0,8">
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Classes="value" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding TargetText}" />
+                                                    <TextBlock Classes="caption" Text="{Binding ProtocolText}" />
+                                                </StackPanel>
+                                                <Border Grid.Column="1" Classes="pill" VerticalAlignment="Top">
+                                                    <TextBlock Text="{Binding StateText}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                                </Border>
+                                            </Grid>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <StackPanel Spacing="2" Width="130">
+                                                    <TextBlock Classes="label" Text="{ui:Loc Connections.Up}" />
+                                                    <TextBlock Classes="value" Text="{Binding BytesUpText}" />
+                                                </StackPanel>
+                                                <StackPanel Spacing="2" Width="130">
+                                                    <TextBlock Classes="label" Text="{ui:Loc Connections.Down}" />
+                                                    <TextBlock Classes="value" Text="{Binding BytesDownText}" />
+                                                </StackPanel>
+                                            </WrapPanel>
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <TextBlock Classes="caption" Text="{Binding TimeLabel}" />
+                                                <TextBlock Classes="caption" Text="{Binding TimeText}" />
+                                            </StackPanel>
+                                            <Border Classes="error" IsVisible="{Binding HasError}">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Classes="label" Text="{ui:Loc Connections.ErrorLabel}" />
+                                                    <TextBlock Classes="body" TextWrapping="Wrap" Text="{Binding ErrorText}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </Border>
             </StackPanel>

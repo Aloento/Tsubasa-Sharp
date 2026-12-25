@@ -89,6 +89,27 @@ public static class LocKeys
     /// <summary><c>Connections.EmptyTitle</c></summary>
     /// <summary><c>Connections.EmptyBody</c></summary>
     /// <summary><c>Connections.EmptyHint</c></summary>
+    /// <summary><c>Connections.NoRowsTitle</c></summary>
+    /// <summary><c>Connections.NoRowsBody</c></summary>
+    /// <summary><c>Connections.NoRowsHint</c></summary>
+    /// <summary><c>Connections.SourceNote</c></summary>
+    /// <summary><c>Connections.RowsAccessible</c></summary>
+    /// <summary><c>Connections.Column.Target</c></summary>
+    /// <summary><c>Connections.Column.Protocol</c></summary>
+    /// <summary><c>Connections.Column.Time</c></summary>
+    /// <summary><c>Connections.ErrorLabel</c></summary>
+    /// <summary><c>Connections.TargetUnknown</c></summary>
+    /// <summary><c>Connections.Protocol.Unknown</c></summary>
+    /// <summary><c>Connections.Protocol.Socks5</c></summary>
+    /// <summary><c>Connections.Protocol.HttpConnect</c></summary>
+    /// <summary><c>Connections.Protocol.HttpPlain</c></summary>
+    /// <summary><c>Connections.RowState.Open</c></summary>
+    /// <summary><c>Connections.RowState.Closed</c></summary>
+    /// <summary><c>Connections.RowState.Failed</c></summary>
+    /// <summary><c>Connections.RowState.Rejected</c></summary>
+    /// <summary><c>Connections.RowState.Unknown</c></summary>
+    /// <summary><c>Connections.TimeLabel.Connected</c></summary>
+    /// <summary><c>Connections.TimeLabel.Ended</c></summary>
     /// <summary><c>Logs.FilterTitle</c></summary>
     /// <summary><c>Logs.LevelFilter</c></summary>
     /// <summary><c>Logs.Level.All</c></summary>
@@ -320,6 +341,27 @@ public static class LocKeys
     public const string ConnectionsEmptyTitle = "Connections.EmptyTitle";
     public const string ConnectionsEmptyBody = "Connections.EmptyBody";
     public const string ConnectionsEmptyHint = "Connections.EmptyHint";
+    public const string ConnectionsNoRowsTitle = "Connections.NoRowsTitle";
+    public const string ConnectionsNoRowsBody = "Connections.NoRowsBody";
+    public const string ConnectionsNoRowsHint = "Connections.NoRowsHint";
+    public const string ConnectionsSourceNote = "Connections.SourceNote";
+    public const string ConnectionsRowsAccessible = "Connections.RowsAccessible";
+    public const string ConnectionsColumnTarget = "Connections.Column.Target";
+    public const string ConnectionsColumnProtocol = "Connections.Column.Protocol";
+    public const string ConnectionsColumnTime = "Connections.Column.Time";
+    public const string ConnectionsErrorLabel = "Connections.ErrorLabel";
+    public const string ConnectionsTargetUnknown = "Connections.TargetUnknown";
+    public const string ConnectionsProtocolUnknown = "Connections.Protocol.Unknown";
+    public const string ConnectionsProtocolSocks5 = "Connections.Protocol.Socks5";
+    public const string ConnectionsProtocolHttpConnect = "Connections.Protocol.HttpConnect";
+    public const string ConnectionsProtocolHttpPlain = "Connections.Protocol.HttpPlain";
+    public const string ConnectionsRowStateOpen = "Connections.RowState.Open";
+    public const string ConnectionsRowStateClosed = "Connections.RowState.Closed";
+    public const string ConnectionsRowStateFailed = "Connections.RowState.Failed";
+    public const string ConnectionsRowStateRejected = "Connections.RowState.Rejected";
+    public const string ConnectionsRowStateUnknown = "Connections.RowState.Unknown";
+    public const string ConnectionsTimeLabelConnected = "Connections.TimeLabel.Connected";
+    public const string ConnectionsTimeLabelEnded = "Connections.TimeLabel.Ended";
     public const string LogsFilterTitle = "Logs.FilterTitle";
     public const string LogsLevelFilter = "Logs.LevelFilter";
     public const string LogsLevelAll = "Logs.Level.All";
