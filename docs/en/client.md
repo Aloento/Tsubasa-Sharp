@@ -20,14 +20,14 @@ Each installer has its own help text for install location, PATH, shortcut, and v
 2. Go to **Profiles**. Either create a profile or paste/import a `tsubasa-sharp://v1/share?...` URI from the server.
 3. Fill in the server host, port, and protocol tuning. A profile references a password environment variable (default `TSUBASA_PASSWORD`). Passwords typed in the UI are held only in memory and are not saved into profile JSON. An imported share URI creates a profile and keeps its password in memory for the current session.
 4. Select the profile and press **Start**. The connection controller starts the local engine, performs a health check, and shows a running, failed, or stopped state. A health check is a local lifecycle signal, not an internet reachability test.
-5. Choose **System proxy** instead of **None** when applications should use the local mixed HTTP/SOCKS5 proxy. The client records the original proxy settings in a ledger and restores them on stop. If restoration fails, proxy capture is left disabled for the next start so it will not silently overwrite settings again.
+5. To send HTTP/HTTPS from applications that honor system proxy settings through the local mixed proxy, open **Settings** and choose **Enable system proxy**. The toggle can be armed before a session starts or while one is running; without it the engine only listens locally. The client records the original proxy settings in a ledger and restores them on stop. If restoration fails, proxy capture is left disabled for the next start so it will not silently overwrite settings again.
 
-Desktop profiles are local files. They contain no password. The Settings window can export a share URI only when the password is present in memory; the exported URI is a secret. QR images can be generated in the CLI, but the desktop UI does not scan QR codes or save QR images.
+Desktop profiles are local files. They contain no password. The Dashboard can export a share URI only when the password is present in memory; the exported URI is a secret. QR images can be generated in the CLI, but the desktop UI does not scan QR codes or save QR images.
 
 ### Capture and system proxy boundaries
 
-- **None:** the engine runs and listens locally, but the GUI does not change OS traffic routing by itself. You can point an app at its local port if a profile flow exposes one, or use the CLI proxy.
-- **System proxy:** writes the operating system's proxy settings for the roles the platform backend supports. Windows configures HTTP/HTTPS through WinINet only. macOS and GNOME desktop environments expose all-protocol proxy settings. Unsupported environments report no usable backend.
+- **No system proxy (default):** the engine runs and listens locally, but the GUI does not change OS traffic routing by itself. You can point an app at its local port if a profile flow exposes one, or use the CLI proxy.
+- **System proxy (Settings toggle):** writes the operating system's proxy settings for the roles the platform backend supports. Windows configures HTTP/HTTPS through WinINet only. macOS and GNOME desktop environments expose all-protocol proxy settings. Unsupported environments report no usable backend.
 - **TUN:** not selectable in the desktop GUI. The TUN data path is available only through the privileged CLI `tun` command.
 - A system proxy is not a VPN or kill switch. Apps that ignore system proxy settings, traffic to non-HTTP protocols on Windows, and UDP are not covered. Some Windows applications use WinINet only for certain protocols. Verify the applications you need.
 

@@ -67,7 +67,7 @@ tsubasa-sharp serve --config server.json
 
 1. Install the desktop client, or open the provided archive, and start `TsubasaSharp.App.Avalonia`.
 2. On the Profiles page, import a share URI or enter the server address, port, and password. Password entry can be stored through an environment variable instead of the profile file; profiles themselves contain no secret.
-3. Choose a capture mode and press **Start**. The desktop GUI currently offers **None** and **System proxy**. With the system proxy active, supported apps send HTTP/HTTPS traffic through the local mixed proxy; the TUN data path is currently available from the CLI only.
+3. Set the connection password if prompted, then press **Start** on the dashboard. By default the engine only listens locally. To route HTTP/HTTPS from apps that honor system proxy settings, first open **Settings** and choose **Enable system proxy** (or arm it while the session is running). The desktop GUI has no TUN capture; the TUN data path is available only from the CLI.
 4. Use `tsubasa-sharp version` and `tsubasa-sharp doctor` to diagnose the local installation. `doctor` is an offline preflight and does not test the remote server.
 
 For a CLI tunnel with a local proxy:

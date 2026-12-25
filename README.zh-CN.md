@@ -67,7 +67,7 @@ tsubasa-sharp serve --config server.json
 
 1. 安装桌面客户端，或打开提供的归档包，并启动 `TsubasaSharp.App.Avalonia`。
 2. 在 Profiles（配置档案）页面中导入分享 URI，或输入服务器地址、端口与密码。密码也可以通过环境变量提供，而不必保存到配置档案文件；配置档案本身不包含机密。
-3. 选择捕获模式并按下 **Start（启动）**。桌面 GUI 目前提供 **None（无）** 与 **System proxy（系统代理）** 两种模式。启用系统代理后，受支持的应用会通过本地混合代理发送 HTTP/HTTPS 流量；TUN 数据通路目前只能通过 CLI 使用。
+3. 如果提示，请先设置连接口令，然后在仪表盘按下 **Start（启动）**。默认情况下引擎只在本地监听。如果希望遵守系统代理设置的应用通过本地混合代理发送 HTTP/HTTPS 流量，请先在**设置**中点击**启用系统代理**（也可以在会话运行期间启用）。桌面 GUI 不提供 TUN 捕获；TUN 数据通路目前只能通过 CLI 使用。
 4. 使用 `tsubasa-sharp version` 与 `tsubasa-sharp doctor` 诊断本地安装。`doctor` 是离线预检，不会测试远程服务器。
 
 通过本地代理建立 CLI 隧道：

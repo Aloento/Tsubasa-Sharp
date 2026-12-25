@@ -72,7 +72,7 @@ The generated `server.json` includes a random password. Treat that file as a sec
 1. Start the desktop app and open **Profiles**.
 2. Import the share URI from the server, or create a profile and enter the server host, port, and password.
 3. The password can be typed into the masked field, or supplied later through the environment variable named by the profile (by default `TSUBASA_PASSWORD`). The profile file itself never stores the password.
-4. Select the profile and choose **Start** with the capture mode set to **None** for a first check, or **System proxy** to route HTTP/HTTPS through the client's local proxy.
+4. Select the profile and press **Start** for a local-only first check. To route HTTP/HTTPS through the client's local proxy, first open **Settings** and choose **Enable system proxy** (it can also be armed while a session is running); there is no separate capture-mode selector before Start.
 5. Check the dashboard or connection log for a running engine. If system proxy setup fails, the client reports the error and restores its prior proxy configuration.
 
 The desktop GUI does not currently offer TUN capture. See [Client](client.md) for what each capture mode does and does not cover.

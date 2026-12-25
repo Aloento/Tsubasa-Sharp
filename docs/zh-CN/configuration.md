@@ -130,7 +130,7 @@ DNS 选项见 [CLI 参考](cli.md)，用于选择明文 UDP 或 TCP 解析器，
 
 ## 更新源与发布清单
 
-更新源是对规范化 JSON 文档的 ECDSA P-256 签名。客户端在信任版本、通道或资源字段之前先校验签名，要求 HTTPS，并检查下载文件的大小与 SHA-256。没有内置的更新源 URL，没有配置的生产信任锚，也没有安装步骤。`update` 只暂存已校验的文件并记录其状态。实际运营时，请提供一种更新源，并让你的工具链显式信任其签名密钥；不要从更新源自身派生信任。参见 [CLI 参考](cli.md)。
+更新源是对规范化 JSON 文档的 ECDSA P-256 签名。客户端在信任版本、通道或资源字段之前先校验签名，要求 HTTPS，并检查下载文件的大小与 SHA-256。没有内置的更新源 URL，也没有安装步骤；`update` 只暂存已校验的文件并记录其状态。当前发布的 CLI 只使用仓库内置的演示信任锚（`UpdateTrustStore.Default`）校验更新源，并未提供配置其他信任密钥的选项。在接入真实信任锚之前，请不要把暂存的资源当作生产可信发布版本。参见 [CLI 参考](cli.md)。
 
 Linux rollout 清单使用 `tsubasa.release-manifest` v1 架构：`version`、`runtimeIdentifier`、制品名称与 SHA-256、`publishedAt`、`signature`，以及可选的 `minVersion` 与 `releaseNotes`。`upgrade` 会用你放在 `/etc/tsubasa-sharp/release-public.pem` 或通过 `--public-key` 传入的公钥校验它。清单不会被自动获取，CLI 也不携带发布签名密钥。生成与轮换签名密钥由运维人员负责。
 
