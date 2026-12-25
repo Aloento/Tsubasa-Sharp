@@ -467,8 +467,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode) && !ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
                 {
                     // A stale ICMP unreachable error (for example before a UDP relay has bound) is
-                    // consumed by this receive. Keep waiting within the current attempt.
-                    continue;
+                    // consumed by this receive. Do not immediately issue another receive: Linux can
+                    // keep reporting the pending error synchronously, which would spin the attempt
+                    // without ever letting its timer or the overall deadline run. Wait for the attempt
+                    // timer instead and then start the next retry with the normal backoff.
+                    try { await Task.Delay(Timeout.InfiniteTimeSpan, time, attemptCts.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { }
                 }
                 catch (SocketException) when (!ct.IsCancellationRequested && attemptCts.IsCancellationRequested)
                 {

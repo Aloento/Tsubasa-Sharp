@@ -169,10 +169,22 @@ public sealed class ClientSessionControllerCommandTests
         controller.Changed += () =>
         {
             Interlocked.Increment(ref changedCalls);
-            // If Changed were raised while holding the controller lock, this cross-thread
-            // Snapshot read would block until the handler returned and the wait would fail.
-            Task<ClientSessionSnapshot> read = Task.Run(() => controller.Snapshot);
-            if (read.Wait(TimeSpan.FromSeconds(2)))
+            // If Changed were raised while holding the controller lock, this independent-thread
+            // Snapshot read would block until the handler returned and the join would fail. Use a
+            // dedicated thread rather than the shared thread pool, which can be saturated by other
+            // tests on CI and produce a false lock-contention failure.
+            bool readCompleted = false;
+            var reader = new Thread(() =>
+            {
+                _ = controller.Snapshot;
+                readCompleted = true;
+            })
+            {
+                IsBackground = true,
+                Name = "ClientSessionControllerChangedLockProbe",
+            };
+            reader.Start();
+            if (reader.Join(TimeSpan.FromSeconds(5)) && readCompleted)
             {
                 Interlocked.Increment(ref lockFreeReads);
             }
