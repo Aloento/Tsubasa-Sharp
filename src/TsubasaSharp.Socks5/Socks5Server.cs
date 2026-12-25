@@ -18,6 +18,7 @@ public sealed class Socks5Server : IAsyncDisposable
     private readonly Socket _listener;
     private readonly Socks5Connector _connector;
     private readonly Action<string>? _log;
+    private readonly Socks5Counters? _counters;
     private readonly IPEndPoint _boundEndPoint;
     private readonly object _gate = new();
     private readonly HashSet<Task> _connections = [];
@@ -32,12 +33,14 @@ public sealed class Socks5Server : IAsyncDisposable
     /// Creates a server and binds its TCP listener socket (without accepting until <see cref="StartAsync"/>).
     /// <see cref="BoundEndPoint"/> is therefore already resolved for an ephemeral port.
     /// </summary>
-    public Socks5Server(IPEndPoint listen, Socks5Connector connector, Action<string>? log = null)
+    /// <param name="counters">Optional connection and payload counters. When null, counting is skipped.</param>
+    public Socks5Server(IPEndPoint listen, Socks5Connector connector, Action<string>? log = null, Socks5Counters? counters = null)
     {
         ArgumentNullException.ThrowIfNull(listen);
         ArgumentNullException.ThrowIfNull(connector);
         _connector = connector;
         _log = log;
+        _counters = counters;
 
         _listener = new Socket(listen.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         try
@@ -301,6 +304,19 @@ public sealed class Socks5Server : IAsyncDisposable
 
     private async Task HandleClientAsync(Socket acceptedSocket, CancellationToken lifetimeToken)
     {
+        _counters?.ConnectionAccepted();
+        try
+        {
+            await HandleClientCoreAsync(acceptedSocket, lifetimeToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _counters?.ConnectionClosed();
+        }
+    }
+
+    private async Task HandleClientCoreAsync(Socket acceptedSocket, CancellationToken lifetimeToken)
+    {
         await using var client = new TcpSocks5Connection(acceptedSocket);
         using var setupCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         setupCts.CancelAfter(HandshakeTimeout);
@@ -380,7 +396,7 @@ public sealed class Socks5Server : IAsyncDisposable
 
             // Setup, including connector setup, is complete: do not let the short setup deadline expire later relays.
             setupCts.CancelAfter(Timeout.InfiniteTimeSpan);
-            await RelayAsync(client, remote, lifetimeToken).ConfigureAwait(false);
+            await RelayAsync(client, remote, lifetimeToken, _counters).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested)
         {
@@ -436,7 +452,7 @@ public sealed class Socks5Server : IAsyncDisposable
         }
     }
 
-    private static async Task RelayAsync(TcpSocks5Connection client, ISocks5Connection remote, CancellationToken lifetimeToken)
+    private static async Task RelayAsync(TcpSocks5Connection client, ISocks5Connection remote, CancellationToken lifetimeToken, Socks5Counters? counters)
     {
         using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         CancellationToken ct = abortCts.Token;
@@ -444,8 +460,10 @@ public sealed class Socks5Server : IAsyncDisposable
         byte[] remoteBuffer = ArrayPool<byte>.Shared.Rent(PumpBufferSize);
         try
         {
-            Task clientToRemote = PumpAsync(client, remote, clientBuffer, abortCts, ct);
-            Task remoteToClient = PumpAsync(remote, client, remoteBuffer, abortCts, ct);
+            // bytesUp counts what was read from the local client after the SOCKS5 handshake;
+            // bytesDown counts what was successfully written back to that client socket.
+            Task clientToRemote = PumpAsync(client, remote, clientBuffer, abortCts, ct, counters, isClientSource: true, isClientDestination: false);
+            Task remoteToClient = PumpAsync(remote, client, remoteBuffer, abortCts, ct, counters, isClientSource: false, isClientDestination: true);
             await Task.WhenAll(clientToRemote, remoteToClient).ConfigureAwait(false);
         }
         finally
@@ -460,7 +478,10 @@ public sealed class Socks5Server : IAsyncDisposable
         ISocks5Connection destination,
         byte[] buffer,
         CancellationTokenSource abortCts,
-        CancellationToken ct)
+        CancellationToken ct,
+        Socks5Counters? counters,
+        bool isClientSource,
+        bool isClientDestination)
     {
         try
         {
@@ -479,7 +500,17 @@ public sealed class Socks5Server : IAsyncDisposable
                     throw new IOException("The SOCKS5 connection returned an invalid byte count.");
                 }
 
+                if (isClientSource)
+                {
+                    counters?.AddBytesUp(read);
+                }
+
                 await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+
+                if (isClientDestination)
+                {
+                    counters?.AddBytesDown(read);
+                }
             }
         }
         catch

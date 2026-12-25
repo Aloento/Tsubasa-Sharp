@@ -1,0 +1,908 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using TsubasaSharp.Cli;
+using TsubasaSharp.Client.Core;
+using TsubasaSharp.Obfs;
+using TsubasaSharp.Socks5;
+
+namespace TsubasaSharp.Protocol.Tests;
+
+public sealed class CliSocks5ControlTests
+{
+    private const string ProfileEnvName = "TSUBASA_M6_PROFILE_PW";
+    private const string ProfileEnvValue = "m6-profile-env-value";
+    private const string FallbackEnvName = "TSUBASA_PASSWORD";
+    private const string FallbackEnvValue = "m6-fallback-value-not-used";
+    private static readonly TimeSpan EventTimeout = TimeSpan.FromSeconds(30);
+
+    private static ClientProfile Profile(int serverPort, string envName, ObfsPrefix obfs = ObfsPrefix.Off, bool harq = false, bool reorder = false, int repairs = 8) => new()
+    {
+        Name = "m6-profile",
+        ServerHost = "127.0.0.1",
+        ServerPort = serverPort,
+        PasswordEnvironmentVariable = envName,
+        FecGeneration = 16,
+        FecRepairs = repairs,
+        Harq = harq,
+        Reorder = reorder,
+        ObfsPrefix = obfs,
+    };
+
+    private static string SaveProfile(TempDir dir, ClientProfile profile, string fileName = "profile.json")
+    {
+        string path = Path.Combine(dir.Path, fileName);
+        new ProfileStore(path).Save(profile);
+        return path;
+    }
+
+    private static RunOptions Parse(string[] args, IReadOnlyDictionary<string, string?> environment)
+        => CommandLine.Parse(args, name => environment.TryGetValue(name, out string? value) ? value : null);
+
+    private static RunOptions Parse(string[] args, params (string Name, string? Value)[] environment)
+    {
+        var lookup = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var pair in environment) lookup[pair.Name] = pair.Value;
+        return Parse(args, lookup);
+    }
+
+    [Fact]
+    public void Profile_SuppliesServerObfsPasswordAndDefaultListen()
+    {
+        using var dir = new TempDir();
+        string path = SaveProfile(dir, Profile(42000, ProfileEnvName, ObfsPrefix.Tls, harq: true, reorder: true));
+        var requested = new List<string>();
+        RunOptions options = CommandLine.Parse(new[] { "socks5", "--profile", path }, name =>
+        {
+            requested.Add(name);
+            return name == ProfileEnvName ? ProfileEnvValue : "wrong-fallback-value";
+        });
+
+        Assert.Equal("socks5", options.Command);
+        Assert.Equal(new IPEndPoint(IPAddress.Loopback, 1080), options.Listen);
+        Assert.Equal(new IPEndPoint(IPAddress.Loopback, 42000), options.Target);
+        Assert.Equal(ProfileEnvValue, options.Password);
+        Assert.Equal(ObfsPrefixStyle.TlsRecord, options.Obfs);
+        Assert.False(options.Control);
+        Assert.False(options.AdaptiveFec);
+        Assert.Equal(new[] { ProfileEnvName }, requested);
+        Assert.NotNull(options.ProfileWarning);
+        Assert.Contains("m6-profile", options.ProfileWarning);
+        Assert.Contains("fecGeneration=16", options.ProfileWarning);
+        Assert.Contains("fecRepairs=8", options.ProfileWarning);
+        Assert.Contains("harq=true", options.ProfileWarning);
+        Assert.Contains("reorder=true", options.ProfileWarning);
+        Assert.Contains("do not apply in socks5 stream mode", options.ProfileWarning);
+        Assert.Contains("ignored", options.ProfileWarning);
+    }
+
+    [Fact]
+    public void Profile_ExplicitFlagsOverrideProfileAndControlIsAccepted()
+    {
+        using var dir = new TempDir();
+        string path = SaveProfile(dir, Profile(42000, ProfileEnvName, ObfsPrefix.Tls, harq: true, reorder: true));
+        RunOptions options = Parse(new[]
+        {
+            "socks5", "--profile", path, "--listen", "127.0.0.1:0", "--server", "127.0.0.1:43000",
+            "--password", "cli-flag-value", "--obfs", "--obfs-prefix", "random", "--control",
+        });
+        Assert.Equal(IPAddress.Loopback, options.Listen.Address);
+        Assert.Equal(0, options.Listen.Port);
+        Assert.Equal(43000, options.Target!.Port);
+        Assert.Equal("cli-flag-value", options.Password);
+        Assert.Equal(ObfsPrefixStyle.Random, options.Obfs);
+        Assert.True(options.Control);
+        Assert.NotNull(options.ProfileWarning);
+    }
+
+    [Fact]
+    public void Profile_ObfsPrecedenceFollowsDocumentedRules()
+    {
+        using var dir = new TempDir();
+        string tlsPath = SaveProfile(dir, Profile(42000, ProfileEnvName, ObfsPrefix.Tls), "tls.json");
+        string randomPath = SaveProfile(dir, Profile(42000, ProfileEnvName, ObfsPrefix.Random), "random.json");
+        string offPath = SaveProfile(dir, Profile(42000, ProfileEnvName, ObfsPrefix.Off), "off.json");
+        var env = new Dictionary<string, string?> { [ProfileEnvName] = ProfileEnvValue };
+
+        Assert.Equal(ObfsPrefixStyle.TlsRecord, Parse(new[] { "socks5", "--profile", tlsPath }, env).Obfs);
+        Assert.Equal(ObfsPrefixStyle.TlsRecord, Parse(new[] { "socks5", "--profile", tlsPath, "--obfs" }, env).Obfs);
+        Assert.Equal(ObfsPrefixStyle.Random, Parse(new[] { "socks5", "--profile", tlsPath, "--obfs-prefix", "random" }, env).Obfs);
+        Assert.Equal(ObfsPrefixStyle.Random, Parse(new[] { "socks5", "--profile", randomPath }, env).Obfs);
+        Assert.Equal(ObfsPrefixStyle.Random, Parse(new[] { "socks5", "--profile", randomPath, "--obfs-prefix", "none" }, env).Obfs);
+        Assert.Null(Parse(new[] { "socks5", "--profile", offPath }, env).Obfs);
+        Assert.Equal(ObfsPrefixStyle.Random, Parse(new[] { "socks5", "--profile", offPath, "--obfs" }, env).Obfs);
+        Assert.Equal(ObfsPrefixStyle.TlsRecord, Parse(new[] { "socks5", "--profile", offPath, "--obfs", "--obfs-prefix", "tls" }, env).Obfs);
+
+        CommandLineException ex = Assert.Throws<CommandLineException>(() => Parse(new[] { "socks5", "--profile", offPath, "--obfs-prefix", "tls" }, env));
+        Assert.Contains("--obfs-prefix requires --obfs", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void Profile_MissingPasswordEnvironmentVariable_IsClearAndNeverFallsBack(string? envValue)
+    {
+        using var dir = new TempDir();
+        string path = SaveProfile(dir, Profile(42000, ProfileEnvName));
+        var requested = new List<string>();
+        CommandLineException ex = Assert.Throws<CommandLineException>(() => CommandLine.Parse(
+            new[] { "socks5", "--profile", path, "--control" },
+            name =>
+            {
+                requested.Add(name);
+                return name == FallbackEnvName ? FallbackEnvValue : envValue;
+            }));
+
+        Assert.Contains("m6-profile", ex.Message);
+        Assert.Contains(ProfileEnvName, ex.Message);
+        Assert.Contains("not set or empty", ex.Message);
+        Assert.DoesNotContain(FallbackEnvValue, ex.Message);
+        Assert.DoesNotContain(ProfileEnvValue, ex.Message);
+        Assert.Equal(new[] { ProfileEnvName }, requested);
+    }
+
+    [Fact]
+    public void Profile_MissingOrMalformedFile_IsReportedAsCommandLineError()
+    {
+        using var dir = new TempDir();
+        string missing = Path.Combine(dir.Path, "does-not-exist.json");
+        CommandLineException missingEx = Assert.Throws<CommandLineException>(() => Parse(new[] { "socks5", "--profile", missing }, new Dictionary<string, string?>()));
+        Assert.Contains("--profile", missingEx.Message);
+        Assert.Contains(missing, missingEx.Message);
+
+        string malformed = Path.Combine(dir.Path, "malformed.json");
+        File.WriteAllText(malformed, "{ not json");
+        CommandLineException malformedEx = Assert.Throws<CommandLineException>(() => Parse(new[] { "socks5", "--profile", malformed }, new Dictionary<string, string?>()));
+        Assert.Contains("--profile", malformedEx.Message);
+        Assert.Contains(malformed, malformedEx.Message);
+
+        string blank = Path.Combine(dir.Path, "blank.json");
+        File.WriteAllText(blank, "   ");
+        Assert.Throws<CommandLineException>(() => Parse(new[] { "socks5", "--profile", blank }, new Dictionary<string, string?>()));
+    }
+
+    [Fact]
+    public void ControlAndProfile_AreSocks5Only_AndDefaultsWithoutProfileAreUnchanged()
+    {
+        var legacyEnv = new Dictionary<string, string?> { [FallbackEnvName] = FallbackEnvValue };
+        CommandLineException controlEx = Assert.Throws<CommandLineException>(() => Parse(
+            new[] { "client", "--listen", "127.0.0.1:41000", "--server", "127.0.0.1:42000", "--password", "x", "--control" }, legacyEnv));
+        Assert.Contains("unknown option '--control'", controlEx.Message);
+        CommandLineException relayEx = Assert.Throws<CommandLineException>(() => Parse(
+            new[] { "relay", "--listen", "127.0.0.1:41000", "--password", "x", "--profile", "unused.json" }, legacyEnv));
+        Assert.Contains("unknown option '--profile'", relayEx.Message);
+
+        RunOptions legacy = Parse(new[] { "socks5", "--listen", "127.0.0.1:41000", "--server", "127.0.0.1:42000" }, legacyEnv);
+        Assert.Equal(FallbackEnvValue, legacy.Password);
+        Assert.False(legacy.Control);
+        Assert.Null(legacy.ProfileWarning);
+        Assert.Null(legacy.Obfs);
+        Assert.Equal(41000, legacy.Listen.Port);
+        Assert.False(legacy.AdaptiveFec);
+
+        Assert.Throws<CommandLineException>(() => Parse(new[] { "socks5", "--server", "127.0.0.1:42000" }, legacyEnv));
+
+        RunOptions ephemeral = Parse(new[] { "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000" }, legacyEnv);
+        Assert.Equal(0, ephemeral.Listen.Port);
+        CommandLineException clientZero = Assert.Throws<CommandLineException>(() => Parse(
+            new[] { "client", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", "x" }, legacyEnv));
+        Assert.Contains("port must be 1..65535", clientZero.Message);
+
+        CommandLineException controlValue = Assert.Throws<CommandLineException>(() => Parse(new[] { "socks5", "--control=1" }, legacyEnv));
+        Assert.Contains("--control takes no value", controlValue.Message);
+    }
+
+    [Fact]
+    public void Help_DocumentsControlProfileAndMeasurementContract()
+    {
+        var socks = new StringWriter();
+        CommandLine.WriteSocks5(socks);
+        string text = socks.ToString();
+        foreach (string expected in new[]
+        {
+            "--profile", "--control", "Precedence", "every 500 ms", "bytesUp", "bytesDown",
+            "activeConnections", "totalConnections", "timestampMs", "stopped", "127.0.0.1:1080",
+            "ignored", "do not apply in socks5 stream mode", "payload bytes", "OS-assigned port",
+        })
+        {
+            Assert.Contains(expected, text);
+        }
+
+        var general = new StringWriter();
+        CommandLine.WriteGeneral(general);
+        Assert.Contains("--profile", general.ToString());
+        Assert.Contains("--control", general.ToString());
+    }
+
+    [Fact]
+    public void Counters_TrackConnectionsAndBytes()
+    {
+        var counters = new Socks5Counters();
+        Assert.Equal(new Socks5Statistics(0, 0, 0, 0), counters.Snapshot());
+        counters.ConnectionAccepted();
+        counters.ConnectionAccepted();
+        counters.ConnectionClosed();
+        counters.AddBytesUp(1024);
+        counters.AddBytesUp(0);
+        counters.AddBytesUp(-5);
+        counters.AddBytesDown(512);
+        counters.AddBytesDown(0);
+        Assert.Equal(new Socks5Statistics(1, 2, 1024, 512), counters.Snapshot());
+        counters.ConnectionClosed();
+        Assert.Equal(0, counters.Snapshot().ActiveConnections);
+        Assert.Equal(2, counters.Snapshot().TotalConnections);
+    }
+
+    [Fact]
+    public async Task Counters_SnapshotsStayCoherentUnderConcurrentUpdates()
+    {
+        const int workers = 4;
+        const int iterations = 1500;
+        const int bytesPerIteration = 3;
+        var counters = new Socks5Counters();
+        using var start = new ManualResetEventSlim(false);
+        Task[] writers = Enumerable.Range(0, workers).Select(_ => Task.Run(() =>
+        {
+            start.Wait();
+            for (int i = 0; i < iterations; i++)
+            {
+                counters.ConnectionAccepted();
+                counters.AddBytesUp(bytesPerIteration);
+                counters.AddBytesDown(bytesPerIteration);
+                counters.ConnectionClosed();
+            }
+        })).ToArray();
+        Task<int>[] readers = Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+        {
+            int samples = 0;
+            start.Wait();
+            while (!writers.All(task => task.IsCompleted))
+            {
+                Socks5Statistics snapshot = counters.Snapshot();
+                Assert.InRange(snapshot.ActiveConnections, 0, snapshot.TotalConnections);
+                Assert.True(snapshot.BytesUp >= snapshot.BytesDown, $"bytesUp={snapshot.BytesUp} bytesDown={snapshot.BytesDown}");
+                Assert.True(snapshot.BytesUp <= snapshot.TotalConnections * bytesPerIteration, $"bytesUp={snapshot.BytesUp} total={snapshot.TotalConnections}");
+                samples++;
+            }
+            return samples;
+        })).ToArray();
+        start.Set();
+        await Task.WhenAll(writers);
+        int[] samples = await Task.WhenAll(readers);
+        Assert.True(samples.Sum() > 0, "readers did not sample concurrently with writers");
+        Socks5Statistics final = counters.Snapshot();
+        Assert.Equal(0, final.ActiveConnections);
+        Assert.Equal(workers * iterations, final.TotalConnections);
+        Assert.Equal(workers * iterations * (long)bytesPerIteration, final.BytesUp);
+        Assert.Equal(final.BytesUp, final.BytesDown);
+    }
+
+    [Fact]
+    public async Task SpawnedCli_ProfileWithMissingPassword_FailsCleanlyWithoutStdoutOrSecretLeak()
+    {
+        using var dir = new TempDir();
+        string path = SaveProfile(dir, Profile(41111, ProfileEnvName));
+        await using ChildCli child = ChildCli.Start(
+            new[] { "socks5", "--profile", path, "--control" },
+            new Dictionary<string, string?> { [ProfileEnvName] = null, [FallbackEnvName] = FallbackEnvValue });
+        int exitCode = await child.WaitForExitAsync(TimeSpan.FromSeconds(30));
+        Assert.NotEqual(0, exitCode);
+        Assert.Empty(child.StdoutSnapshot());
+        string stderr = child.StderrText();
+        Assert.Contains(ProfileEnvName, stderr);
+        Assert.Contains("not set or empty", stderr);
+        Assert.DoesNotContain(FallbackEnvValue, stderr);
+        Assert.DoesNotContain(ProfileEnvValue, stderr);
+    }
+
+    [Fact]
+    public async Task SpawnedCli_MissingOrMalformedProfile_ExitsNonzeroWithStderrOnly()
+    {
+        using var dir = new TempDir();
+        string missing = Path.Combine(dir.Path, "no-such-profile.json");
+        await using (ChildCli child = ChildCli.Start(new[] { "socks5", "--profile", missing, "--control" }, new Dictionary<string, string?>()))
+        {
+            Assert.NotEqual(0, await child.WaitForExitAsync(TimeSpan.FromSeconds(30)));
+            Assert.Empty(child.StdoutSnapshot());
+            Assert.Contains("--profile", child.StderrText());
+            Assert.Contains(missing, child.StderrText());
+        }
+
+        string malformed = Path.Combine(dir.Path, "malformed.json");
+        File.WriteAllText(malformed, "{ not json");
+        await using (ChildCli child = ChildCli.Start(new[] { "socks5", "--profile", malformed, "--control" }, new Dictionary<string, string?>()))
+        {
+            Assert.NotEqual(0, await child.WaitForExitAsync(TimeSpan.FromSeconds(30)));
+            Assert.Empty(child.StdoutSnapshot());
+            Assert.Contains("--profile", child.StderrText());
+            Assert.Contains(malformed, child.StderrText());
+        }
+    }
+
+    [Fact]
+    public async Task SpawnedCli_ControlEventsAndEchoPath_ReportCoherentCounters()
+    {
+        using var dir = new TempDir();
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk(ProfileEnvValue);
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        await using var echo = new EchoServer();
+        try
+        {
+            string path = SaveProfile(dir, Profile(relayPort, ProfileEnvName, harq: true, reorder: true));
+            await using ChildCli child = ChildCli.Start(
+                new[] { "socks5", "--profile", path, "--listen", "127.0.0.1:0", "--control" },
+                new Dictionary<string, string?> { [ProfileEnvName] = ProfileEnvValue, [FallbackEnvName] = "m6-wrong-fallback-value" });
+
+            (int readyIndex, JsonElement ready) = await child.WaitForEventAsync("ready", 0, null, EventTimeout);
+            Assert.Equal(1, ready.GetProperty("v").GetInt32());
+            Assert.Equal("socks5", ready.GetProperty("command").GetString());
+            string listen = ready.GetProperty("listen").GetString()!;
+            Assert.True(listen.StartsWith("127.0.0.1:", StringComparison.Ordinal), listen);
+            Assert.True(IPEndPoint.TryParse(listen, out IPEndPoint? listenEndPoint), listen);
+            Assert.NotNull(listenEndPoint);
+            Assert.NotEqual(0, listenEndPoint!.Port);
+            Assert.Equal($"127.0.0.1:{relayPort}", ready.GetProperty("server").GetString());
+            AssertJsonPropertyNames(ready, "v", "event", "command", "listen", "server");
+
+            (int immediateIndex, JsonElement immediate) = await child.WaitForEventAsync("stats", readyIndex + 1, null, TimeSpan.FromSeconds(5));
+            Assert.Equal(readyIndex + 1, immediateIndex);
+            Assert.Equal(0, immediate.GetProperty("activeConnections").GetInt64());
+            Assert.Equal(0, immediate.GetProperty("totalConnections").GetInt64());
+            Assert.Equal(0, immediate.GetProperty("bytesUp").GetInt64());
+            Assert.Equal(0, immediate.GetProperty("bytesDown").GetInt64());
+            Assert.True(immediate.GetProperty("timestampMs").GetInt64() > 1_700_000_000_000L);
+            AssertJsonPropertyNames(immediate, "v", "event", "timestampMs", "activeConnections", "totalConnections", "bytesUp", "bytesDown");
+
+            (_, string warningLine) = await child.WaitForStderrAsync(
+                line => line.Contains("warning", StringComparison.Ordinal) && line.Contains("do not apply in socks5 stream mode", StringComparison.Ordinal),
+                EventTimeout);
+            Assert.Contains("m6-profile", warningLine);
+            Assert.Contains("fecGeneration=", warningLine);
+            Assert.Contains("fecRepairs=", warningLine);
+            Assert.Contains("harq=", warningLine);
+            Assert.Contains("reorder=", warningLine);
+
+            byte[] payload = new byte[4096];
+            for (int i = 0; i < payload.Length; i++) payload[i] = (byte)((i * 31) + 7);
+            int activeIndex;
+            using (TcpClient client = await ConnectSocks5Async(listenEndPoint.Port, echo.Port))
+            {
+                NetworkStream stream = client.GetStream();
+                await stream.WriteAsync(payload, CancellationToken.None);
+                byte[] echoed = new byte[payload.Length];
+                await stream.ReadExactlyAsync(echoed, CancellationToken.None);
+                Assert.Equal(payload, echoed);
+
+                JsonElement activeStats;
+                (activeIndex, activeStats) = await child.WaitForEventAsync(
+                    "stats", immediateIndex + 1,
+                    root => root.GetProperty("activeConnections").GetInt64() == 1,
+                    EventTimeout);
+                Assert.Equal(1, activeStats.GetProperty("totalConnections").GetInt64());
+                Assert.Equal((long)payload.Length, activeStats.GetProperty("bytesUp").GetInt64());
+                Assert.Equal((long)payload.Length, activeStats.GetProperty("bytesDown").GetInt64());
+            }
+
+            (_, JsonElement closedStats) = await child.WaitForEventAsync(
+                "stats", activeIndex + 1,
+                root => root.GetProperty("activeConnections").GetInt64() == 0 && root.GetProperty("totalConnections").GetInt64() == 1,
+                EventTimeout);
+            Assert.Equal((long)payload.Length, closedStats.GetProperty("bytesUp").GetInt64());
+            Assert.Equal((long)payload.Length, closedStats.GetProperty("bytesDown").GetInt64());
+
+            long[] stamps = child.StatsTimestamps();
+            Assert.True(stamps.Length >= 3, $"expected ready-time, active and closed stats events, saw {stamps.Length}");
+            for (int i = 1; i < stamps.Length; i++)
+            {
+                long gap = stamps[i] - stamps[i - 1];
+                Assert.True(gap >= 400, $"stats gap {i} was {gap} ms; the timer period is 500 ms");
+                Assert.True(gap < 10_000, $"stats gap {i} was {gap} ms; timer appears stalled");
+            }
+
+            child.AssertOnlyDocumentedEvents();
+            int warningCount = child.StderrLinesSnapshot().Count(line => line.Contains("warning", StringComparison.Ordinal));
+            Assert.Equal(1, warningCount);
+            Assert.Contains("ready listen=", string.Join("\n", child.StderrLinesSnapshot()));
+        }
+        finally
+        {
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    [Fact]
+    public async Task SpawnedCli_WithoutControl_LeavesStdoutEmpty()
+    {
+        using var dir = new TempDir();
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk(ProfileEnvValue);
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        try
+        {
+            string path = SaveProfile(dir, Profile(relayPort, ProfileEnvName));
+            await using ChildCli child = ChildCli.Start(
+                new[] { "socks5", "--profile", path, "--listen", "127.0.0.1:0" },
+                new Dictionary<string, string?> { [ProfileEnvName] = ProfileEnvValue });
+            (_, string readyLine) = await child.WaitForStderrAsync(
+                line => line.Contains("ready listen=", StringComparison.Ordinal), EventTimeout);
+            Assert.Contains("listen=127.0.0.1:", readyLine);
+            await child.WaitForStderrAsync(line => line.Contains("warning", StringComparison.Ordinal), EventTimeout);
+            await Task.Delay(300);
+            Assert.Empty(child.StdoutSnapshot());
+            Assert.Equal(1, child.StderrLinesSnapshot().Count(line => line.Contains("warning", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    [Fact]
+    public async Task RunSocks5Async_ControlStream_EmitsFinalStatsAndStoppedOnCancellation()
+    {
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk(ProfileEnvValue);
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        await using var echo = new EchoServer();
+        using var proxyCts = new CancellationTokenSource();
+        var capture = new CaptureStream();
+        Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
+            new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+            proxyCts.Token, obfs: null, control: true, controlStream: capture));
+        try
+        {
+            await WaitUntilAsync(
+                () => ParseControlEvents(capture.Text).Any(root => EventName(root) == "ready"),
+                EventTimeout, () => $"no ready event on the injected control stream: {capture.Text}");
+            List<JsonElement> initial = ParseControlEvents(capture.Text);
+            Assert.Equal("ready", EventName(initial[0]));
+            Assert.Equal("stats", EventName(initial[1]));
+            Assert.Equal(0, initial[1].GetProperty("totalConnections").GetInt64());
+            IPEndPoint listenEndPoint = IPEndPoint.Parse(initial[0].GetProperty("listen").GetString()!);
+
+            byte[] payload = new byte[2048];
+            for (int i = 0; i < payload.Length; i++) payload[i] = (byte)((i * 17) + 3);
+            using (TcpClient client = await ConnectSocks5Async(listenEndPoint.Port, echo.Port))
+            {
+                NetworkStream stream = client.GetStream();
+                await stream.WriteAsync(payload, CancellationToken.None);
+                byte[] echoed = new byte[payload.Length];
+                await stream.ReadExactlyAsync(echoed, CancellationToken.None);
+                Assert.Equal(payload, echoed);
+                await WaitUntilAsync(
+                    () => ParseControlEvents(capture.Text).Any(root => EventName(root) == "stats" && root.GetProperty("activeConnections").GetInt64() == 1),
+                    EventTimeout, () => $"no active stats event on the injected control stream: {capture.Text}");
+            }
+
+            proxyCts.Cancel();
+            Assert.Equal(0, await proxyTask.WaitAsync(TimeSpan.FromSeconds(20)));
+            List<JsonElement> events = ParseControlEvents(capture.Text);
+            Assert.Equal("stopped", EventName(events[^1]));
+            JsonElement finalStats = events[^2];
+            Assert.Equal("stats", EventName(finalStats));
+            Assert.Equal(0, finalStats.GetProperty("activeConnections").GetInt64());
+            Assert.Equal(1, finalStats.GetProperty("totalConnections").GetInt64());
+            Assert.Equal((long)payload.Length, finalStats.GetProperty("bytesUp").GetInt64());
+            Assert.Equal((long)payload.Length, finalStats.GetProperty("bytesDown").GetInt64());
+            Assert.Equal(2, events.Count(root => EventName(root) == "stats" && root.GetProperty("bytesUp").GetInt64() == payload.Length));
+            Assert.Single(events, root => EventName(root) == "ready");
+            Assert.Single(events, root => EventName(root) == "stopped");
+            Assert.Equal(1, events[^1].GetProperty("v").GetInt32());
+            AssertJsonPropertyNames(events[^1], "v", "event");
+        }
+        finally
+        {
+            proxyCts.Cancel();
+            await WaitQuietlyAsync(proxyTask);
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        public TempDir()
+        {
+            Path = Directory.CreateTempSubdirectory("tsubasa-m6-").FullName;
+        }
+
+        public string Path { get; }
+
+        public void Dispose()
+        {
+            try { Directory.Delete(Path, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static int GetFreeUdpPort()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        return ((IPEndPoint)socket.LocalEndPoint!).Port;
+    }
+
+    private static async Task WaitQuietlyAsync(Task task)
+    {
+        try { await task.WaitAsync(TimeSpan.FromSeconds(15)).ConfigureAwait(false); }
+        catch (Exception) { }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, Func<string> describe)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (stopwatch.Elapsed >= timeout) throw new TimeoutException(describe());
+            await Task.Delay(20).ConfigureAwait(false);
+        }
+    }
+
+    private static void AssertJsonPropertyNames(JsonElement element, params string[] expected)
+    {
+        string[] actual = element.EnumerateObject().Select(property => property.Name).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        string[] wanted = expected.OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        Assert.Equal(wanted, actual);
+    }
+
+    private static string EventName(JsonElement element)
+        => element.TryGetProperty("event", out JsonElement value) ? value.GetString() ?? string.Empty : string.Empty;
+
+    private static List<JsonElement> ParseControlEvents(string text)
+    {
+        var events = new List<JsonElement>();
+        int start = 0;
+        while (true)
+        {
+            int newline = text.IndexOf('\n', start);
+            if (newline < 0) break;
+            string line = text[start..newline];
+            start = newline + 1;
+            if (line.Length == 0) continue;
+            using var doc = JsonDocument.Parse(line);
+            events.Add(doc.RootElement.Clone());
+        }
+        return events;
+    }
+
+    private static async Task<TcpClient> ConnectSocks5Async(int proxyPort, int targetPort)
+    {
+        var client = new TcpClient();
+        try
+        {
+            await client.ConnectAsync(IPAddress.Loopback, proxyPort, CancellationToken.None);
+            NetworkStream stream = client.GetStream();
+            await stream.WriteAsync(new byte[] { 5, 1, 0 }, CancellationToken.None);
+            byte[] greeting = new byte[2];
+            await stream.ReadExactlyAsync(greeting, CancellationToken.None);
+            Assert.Equal(new byte[] { 5, 0 }, greeting);
+            byte[] request = { 5, 1, 0, 1, 127, 0, 0, 1, (byte)(targetPort >> 8), (byte)(targetPort & 0xFF) };
+            await stream.WriteAsync(request, CancellationToken.None);
+            byte[] replyHead = new byte[4];
+            await stream.ReadExactlyAsync(replyHead, CancellationToken.None);
+            Assert.Equal(new byte[] { 5, 0, 0, 1 }, replyHead);
+            byte[] replyTail = new byte[6];
+            await stream.ReadExactlyAsync(replyTail, CancellationToken.None);
+            return client;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    private sealed class EchoServer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _acceptLoop;
+
+        public EchoServer()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _acceptLoop = Task.Run(AcceptLoopAsync);
+        }
+
+        public int Port { get; }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try
+                {
+                    client = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { break; }
+                catch (ObjectDisposedException) { break; }
+                catch (SocketException)
+                {
+                    if (_cts.IsCancellationRequested) break;
+                    continue;
+                }
+                _ = Task.Run(() => EchoAsync(client));
+            }
+        }
+
+        private async Task EchoAsync(TcpClient client)
+        {
+            CancellationToken token = _cts.Token;
+            using (client)
+            {
+                try
+                {
+                    NetworkStream stream = client.GetStream();
+                    byte[] buffer = new byte[8192];
+                    while (true)
+                    {
+                        int read = await stream.ReadAsync(buffer, token).ConfigureAwait(false);
+                        if (read == 0) return;
+                        await stream.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+                {
+                }
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _cts.Cancel();
+            _listener.Stop();
+            try { await _acceptLoop.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    private sealed class CaptureStream : Stream
+    {
+        private readonly object _sync = new();
+        private readonly MemoryStream _buffer = new();
+
+        public string Text
+        {
+            get
+            {
+                lock (_sync) return Encoding.UTF8.GetString(_buffer.GetBuffer(), 0, checked((int)_buffer.Length));
+            }
+        }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            lock (_sync) _buffer.Write(buffer, offset, count);
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            lock (_sync) _buffer.Write(buffer);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Write(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ChildCli : IAsyncDisposable
+    {
+        private readonly Process _process;
+        private readonly object _sync = new();
+        private readonly List<string> _stdout = new();
+        private readonly List<string> _stderr = new();
+        private readonly Task _stdoutPump;
+        private readonly Task _stderrPump;
+
+        private ChildCli(Process process)
+        {
+            _process = process;
+            _stdoutPump = PumpAsync(process.StandardOutput, _stdout);
+            _stderrPump = PumpAsync(process.StandardError, _stderr);
+        }
+
+        public static ChildCli Start(string[] args, IReadOnlyDictionary<string, string?> environment)
+        {
+            string exe = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "TsubasaSharp.Cli.exe" : "TsubasaSharp.Cli");
+            if (!File.Exists(exe)) throw new InvalidOperationException($"CLI host not found next to the test assembly: {exe}");
+            var info = new ProcessStartInfo(exe)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+                StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            };
+            foreach (string arg in args) info.ArgumentList.Add(arg);
+            info.Environment.Remove("TSUBASA_PASSWORD");
+            foreach (var pair in environment)
+            {
+                if (pair.Value is null) info.Environment.Remove(pair.Key);
+                else info.Environment[pair.Key] = pair.Value;
+            }
+            Process process = Process.Start(info) ?? throw new InvalidOperationException("failed to spawn the CLI process");
+            return new ChildCli(process);
+        }
+
+        private async Task PumpAsync(StreamReader reader, List<string> target)
+        {
+            try
+            {
+                while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
+                {
+                    lock (_sync) target.Add(line);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+            {
+            }
+        }
+
+        public IReadOnlyList<string> StdoutSnapshot()
+        {
+            lock (_sync) return _stdout.ToArray();
+        }
+
+        public IReadOnlyList<string> StderrLinesSnapshot()
+        {
+            lock (_sync) return _stderr.ToArray();
+        }
+
+        public string StderrText() => string.Join("\n", StderrLinesSnapshot());
+
+        private string Describe(string message)
+        {
+            bool exited;
+            int exitCode = -1;
+            try
+            {
+                exited = _process.HasExited;
+                if (exited) exitCode = _process.ExitCode;
+            }
+            catch (InvalidOperationException)
+            {
+                exited = false;
+            }
+            return $"{message}\nexited={exited} exitCode={exitCode}\nstdout:\n{string.Join("\n", StdoutSnapshot())}\nstderr:\n{StderrText()}";
+        }
+
+        public async Task<(int Index, JsonElement Event)> WaitForEventAsync(string eventName, int afterIndex, Func<JsonElement, bool>? predicate, TimeSpan timeout)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            while (true)
+            {
+                lock (_sync)
+                {
+                    for (int i = afterIndex; i < _stdout.Count; i++)
+                    {
+                        JsonDocument doc;
+                        try { doc = JsonDocument.Parse(_stdout[i]); }
+                        catch (JsonException) { continue; }
+                        using (doc)
+                        {
+                            JsonElement root = doc.RootElement;
+                            if (root.TryGetProperty("event", out JsonElement evt) && evt.GetString() == eventName && (predicate is null || predicate(root)))
+                                return (i, root.Clone());
+                        }
+                    }
+                }
+                if (stopwatch.Elapsed >= timeout)
+                    throw new TimeoutException(Describe($"timed out waiting for JSON event '{eventName}' after stdout index {afterIndex}"));
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+        }
+
+        public async Task<(int Index, string Line)> WaitForStderrAsync(Func<string, bool> predicate, TimeSpan timeout)
+        {
+            var stopwatch = Stopwatch.StartNew();
+            while (true)
+            {
+                lock (_sync)
+                {
+                    for (int i = 0; i < _stderr.Count; i++)
+                        if (predicate(_stderr[i])) return (i, _stderr[i]);
+                }
+                if (stopwatch.Elapsed >= timeout)
+                    throw new TimeoutException(Describe("timed out waiting for the expected stderr line"));
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+        }
+
+        public async Task<int> WaitForExitAsync(TimeSpan timeout)
+        {
+            try { await _process.WaitForExitAsync().WaitAsync(timeout).ConfigureAwait(false); }
+            catch (TimeoutException) { throw new TimeoutException(Describe($"CLI process did not exit within {timeout}")); }
+            try { await Task.WhenAll(_stdoutPump, _stderrPump).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            return _process.ExitCode;
+        }
+
+        public long[] StatsTimestamps()
+        {
+            var stamps = new List<long>();
+            lock (_sync)
+            {
+                foreach (string line in _stdout)
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    JsonElement root = doc.RootElement;
+                    if (root.TryGetProperty("event", out JsonElement evt) && evt.GetString() == "stats")
+                        stamps.Add(root.GetProperty("timestampMs").GetInt64());
+                }
+            }
+            return stamps.ToArray();
+        }
+
+        public void AssertOnlyDocumentedEvents()
+        {
+            foreach (string line in StdoutSnapshot())
+            {
+                using var doc = JsonDocument.Parse(line);
+                JsonElement root = doc.RootElement;
+                Assert.Equal(1, root.GetProperty("v").GetInt32());
+                string eventName = EventName(root);
+                switch (eventName)
+                {
+                    case "ready":
+                        AssertJsonPropertyNames(root, "v", "event", "command", "listen", "server");
+                        Assert.Equal("socks5", root.GetProperty("command").GetString());
+                        break;
+                    case "stats":
+                        AssertJsonPropertyNames(root, "v", "event", "timestampMs", "activeConnections", "totalConnections", "bytesUp", "bytesDown");
+                        break;
+                    case "stopped":
+                        AssertJsonPropertyNames(root, "v", "event");
+                        break;
+                    default:
+                        Assert.Fail($"undocumented control event '{eventName}' on stdout: {line}");
+                        break;
+                }
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                if (!_process.HasExited) _process.Kill(entireProcessTree: true);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+            {
+            }
+            try { await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            try { await Task.WhenAll(_stdoutPump, _stderrPump).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            _process.Dispose();
+        }
+    }
+}

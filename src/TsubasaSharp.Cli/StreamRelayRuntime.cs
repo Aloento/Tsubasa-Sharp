@@ -22,7 +22,7 @@ internal static class StreamRelayRuntime
     private const int StreamHeaderSize = 7;
     private const int MaxStreamPacket = 1000;
 
-    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null)
+    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var wire = UdpSupport.Connect(server);
@@ -30,6 +30,9 @@ internal static class StreamRelayRuntime
         StreamMux? mux = null;
         Socks5Server? listener = null;
         Task? receive = null;
+        var counters = new Socks5Counters();
+        Socks5ControlOutput? controlOutput = null;
+        Task? statsLoop = null;
         try
         {
             CliLog.Info("socks5", $"connecting relay={server} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
@@ -46,8 +49,16 @@ internal static class StreamRelayRuntime
             listener = new Socks5Server(
                 listen,
                 (target, token) => ConnectMuxAsync(activeMux, target, token),
-                message => CliLog.Info("socks5", message));
+                message => CliLog.Info("socks5", message),
+                counters);
             await listener.StartAsync(link.Token).ConfigureAwait(false);
+            if (control)
+            {
+                controlOutput = controlStream is null ? Socks5ControlOutput.OpenStandardOutput() : new Socks5ControlOutput(controlStream);
+                controlOutput.WriteReady(listener.BoundEndPoint, server);
+                controlOutput.WriteStats(counters.Snapshot());
+                statsLoop = RunStatsLoopAsync(counters, controlOutput, link.Token);
+            }
             CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} caps=0x{session.NegotiatedCapabilities:x} stream=TSMS/1");
             // Socks5Server.StartAsync returns once its accept loop is started; the
             // tunnel receive loop is the long-lived task that governs this command.
@@ -61,6 +72,11 @@ internal static class StreamRelayRuntime
         finally
         {
             link.Cancel();
+            if (statsLoop != null)
+            {
+                try { await statsLoop.ConfigureAwait(false); }
+                catch (Exception ex) { CliLog.Error("socks5", $"stats loop cleanup: {ex.Message}"); }
+            }
             if (listener != null)
             {
                 try { await listener.DisposeAsync().ConfigureAwait(false); }
@@ -78,7 +94,28 @@ internal static class StreamRelayRuntime
                 catch (Exception ex) { CliLog.Error("socks5", $"receive cleanup: {ex.Message}"); }
             }
             session?.Dispose();
+            if (controlOutput != null)
+            {
+                // Best-effort final snapshot: the listener has been disposed and tracked clients completed,
+                // so activeConnections is zero and the totals are final.
+                controlOutput.WriteStats(counters.Snapshot());
+                controlOutput.WriteStopped();
+                await controlOutput.DisposeAsync().ConfigureAwait(false);
+            }
             CliLog.Info("socks5", "stopped");
+        }
+    }
+
+    private static async Task RunStatsLoopAsync(Socks5Counters counters, Socks5ControlOutput output, CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+                output.WriteStats(counters.Snapshot());
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
         }
     }
 

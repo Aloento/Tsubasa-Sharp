@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using TsubasaSharp.Client.Core;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 
@@ -11,7 +12,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null);
 
 internal static class CommandLine
 {
@@ -31,7 +32,8 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW");
-        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW");
+        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--control]");
+        writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--control]");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 are the M3 first-slice local proxy experiment: relay terminates a");
         writer.WriteLine("v2 UDP session with capabilities=0x8 and accepts the provisional TSMS/1 stream");
@@ -48,6 +50,8 @@ internal static class CommandLine
         writer.WriteLine("  --server HOST:PORT     Server UDP address (client only).");
         writer.WriteLine("  --upstream HOST:PORT   Target UDP address for decrypted datagrams (server only).");
         writer.WriteLine("  --password PW          Password; if omitted, TSUBASA_PASSWORD is used.");
+        writer.WriteLine("  --profile PATH         (socks5 only) Load a version-1 client profile; supplies server, obfs prefix and password environment variable.");
+        writer.WriteLine("  --control              (socks5 only) Emit newline-delimited JSON ready/stats/stopped events on stdout; logs stay on stderr.");
         writer.WriteLine("  --basic                Disable the adaptive loss-probe default; use fixed plain DATA/FRAG (no FEC).");
         writer.WriteLine("  --fec[=N]              Explicit fixed outer FEC with N repairs per generation (default N=1).");
         writer.WriteLine("  --fec-repairs N        Repairs per generation, 0..256; 0 disables FEC and adaptive probing.");
@@ -118,15 +122,54 @@ internal static class CommandLine
 
     public static void WriteSocks5(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW]");
+        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--obfs [--obfs-prefix STYLE]] [--control]");
+        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--obfs] [--obfs-prefix STYLE] [--control]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen TCP as a no-auth SOCKS5 CONNECT proxy. Streams are multiplexed with");
         writer.WriteLine("provisional TSMS/1 over a v2 UDP session (capabilities=0x8) to a relay command.");
         writer.WriteLine("Supports IPv4, IPv6 and domain CONNECT targets; BIND and UDP ASSOCIATE are refused.");
         writer.WriteLine("With --obfs, the UDP link to the relay is wrapped in the PSK obfuscation layer.");
+        writer.WriteLine("");
+        writer.WriteLine("Options:");
+        writer.WriteLine("  --profile PATH         Strictly load an existing version-1 client profile (Client.Core ProfileStore).");
+        writer.WriteLine("                         Supplies --server host/port, the obfs prefix style and the name of the password");
+        writer.WriteLine("                         environment variable. --listen then defaults to 127.0.0.1:1080. --listen accepts port 0");
+        writer.WriteLine("                         for an OS-assigned port (the actual endpoint is reported by --control ready).");
+        writer.WriteLine("  --password PW          Use this password instead of the profile environment variable or TSUBASA_PASSWORD.");
+        writer.WriteLine("  --control              Write newline-delimited UTF-8 JSON events to stdout (one flushed object per line).");
+        writer.WriteLine("                         Human-readable logs and the profile warning stay on stderr.");
+        writer.WriteLine("  --obfs                 Enable PSK obfuscation; a profile with obfsPrefix tls/random enables it implicitly.");
+        writer.WriteLine("  --obfs-prefix STYLE    none/random (default) or tls; overrides the profile's obfsPrefix style.");
+        writer.WriteLine("");
+        writer.WriteLine("Precedence: explicit CLI flags override values derived from --profile. --server overrides the");
+        writer.WriteLine("profile endpoint, --listen overrides the default bind address, --password PW overrides the profile's");
+        writer.WriteLine("password environment variable, --obfs enables obfuscation (a profile tls/random style is used when");
+        writer.WriteLine("--obfs-prefix is omitted), and --obfs-prefix overrides the style. Without --profile, obfuscation");
+        writer.WriteLine("still requires --obfs and the password falls back to TSUBASA_PASSWORD as before.");
+        writer.WriteLine("");
+        writer.WriteLine("Profile notes: the password is read only from the environment variable named by the profile");
+        writer.WriteLine("(when --password is absent); a missing or empty variable is an error naming that variable.");
+        writer.WriteLine("The profile is still validated in full, but its FEC, HARQ and reorder fields do not apply in socks5 stream mode yet;");
+        writer.WriteLine("one warning on stderr names the ignored fields (fecGeneration, fecRepairs, harq, reorder).");
+        writer.WriteLine("");
+        writer.WriteLine("--control event contract (v=1):");
+        writer.WriteLine("  after the SOCKS5 listener is bound:");
+        writer.WriteLine("    {\"v\":1,\"event\":\"ready\",\"command\":\"socks5\",\"listen\":\"HOST:PORT\",\"server\":\"HOST:PORT\"}");
+        writer.WriteLine("    listen is the actual bound endpoint; server is the resolved relay endpoint.");
+        writer.WriteLine("  immediately after ready and then every 500 ms:");
+        writer.WriteLine("    {\"v\":1,\"event\":\"stats\",\"timestampMs\":1740000000000,\"activeConnections\":0,\"totalConnections\":0,\"bytesUp\":0,\"bytesDown\":0}");
+        writer.WriteLine("  best effort at shutdown after the final stats: {\"v\":1,\"event\":\"stopped\"}");
+        writer.WriteLine("  timestampMs is Unix epoch milliseconds. No other events are emitted.");
+        writer.WriteLine("  activeConnections = accepted SOCKS connections still open; totalConnections = accepted since start.");
+        writer.WriteLine("  bytesUp = payload bytes read from local SOCKS clients and accepted for the tunnel (after the SOCKS handshake).");
+        writer.WriteLine("  bytesDown = payload bytes successfully written back to local SOCKS clients.");
+        writer.WriteLine("  All counters are taken from one coherent snapshot at each stats event.");
+        writer.WriteLine("Without --control stdout is unused and all diagnostics go to stderr.");
     }
 
-    public static RunOptions Parse(string[] args)
+    public static RunOptions Parse(string[] args) => Parse(args, name => Environment.GetEnvironmentVariable(name));
+
+    internal static RunOptions Parse(string[] args, Func<string, string?> environment)
     {
         string command = args[0];
         bool isClient = command == "client";
@@ -147,6 +190,8 @@ internal static class CommandLine
         bool obfsEnabled = false;
         bool prefixSpecified = false;
         ObfsPrefixStyle obfsPrefix = ObfsPrefixStyle.Random;
+        string? profilePath = null;
+        bool control = false;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -187,6 +232,13 @@ internal static class CommandLine
                     break;
                 case "--password":
                     password = TakeValue();
+                    break;
+                case "--profile" when command == "socks5":
+                    profilePath = TakeValue();
+                    break;
+                case "--control" when command == "socks5":
+                    if (inline != null) throw new CommandLineException("--control takes no value");
+                    control = true;
                     break;
                 case "--basic" when isTunnel:
                     if (inline != null) throw new CommandLineException("--basic takes no value");
@@ -251,12 +303,60 @@ internal static class CommandLine
             }
         }
 
+        ClientProfile? profile = null;
+        if (profilePath != null)
+        {
+            if (profilePath.Length == 0) throw new CommandLineException("--profile requires a non-empty path");
+            try
+            {
+                profile = new ProfileStore(profilePath).Load();
+            }
+            catch (ProfileStoreException ex)
+            {
+                throw new CommandLineException($"--profile '{profilePath}': {ex.Message}");
+            }
+            catch (ArgumentException ex)
+            {
+                throw new CommandLineException($"--profile: {ex.Message}");
+            }
+        }
+
+        if (listen == null && profile != null) listen = "127.0.0.1:1080";
         if (string.IsNullOrEmpty(listen)) throw new CommandLineException("missing required option --listen HOST:PORT");
+        if (needsTarget && string.IsNullOrEmpty(target) && profile != null)
+        {
+            target = profile.ServerHost.Contains(':', StringComparison.Ordinal)
+                ? $"[{profile.ServerHost}]:{profile.ServerPort}"
+                : $"{profile.ServerHost}:{profile.ServerPort}";
+        }
         if (needsTarget && string.IsNullOrEmpty(target))
             throw new CommandLineException(isClient ? "missing required option --server HOST:PORT" : command == "server" ? "missing required option --upstream HOST:PORT" : "missing required option --server HOST:PORT");
-        if (password == null) password = Environment.GetEnvironmentVariable("TSUBASA_PASSWORD");
+        if (password == null)
+        {
+            password = profile != null ? environment(profile.PasswordEnvironmentVariable) : environment("TSUBASA_PASSWORD");
+        }
         if (string.IsNullOrEmpty(password))
-            throw new CommandLineException("missing password: pass --password PW or set TSUBASA_PASSWORD");
+        {
+            throw new CommandLineException(profile != null
+                ? $"missing password: environment variable {profile.PasswordEnvironmentVariable} named by profile '{profile.Name}' is not set or empty (or pass --password PW)"
+                : "missing password: pass --password PW or set TSUBASA_PASSWORD");
+        }
+
+        if (profile != null)
+        {
+            ObfsPrefixStyle? profileObfs = profile.ObfsPrefix switch
+            {
+                ObfsPrefix.Tls => ObfsPrefixStyle.TlsRecord,
+                ObfsPrefix.Random => ObfsPrefixStyle.Random,
+                _ => null,
+            };
+            if (profileObfs != null)
+            {
+                obfsEnabled = true;
+                if (!prefixSpecified) obfsPrefix = profileObfs.Value;
+            }
+        }
+
         if (harq && fecRepairs <= 0)
             throw new CommandLineException("--harq requires outer FEC: pass --fec or --fec-repairs N with N greater than 0");
         if (prefixSpecified && !obfsEnabled)
@@ -265,9 +365,13 @@ internal static class CommandLine
             ? new ReorderConfig(reorderDepth, TimeSpan.FromMilliseconds(reorderHoldMs), TimeSpan.FromMilliseconds(reorderLateMs))
             : null;
 
+        string? profileWarning = profile == null
+            ? null
+            : $"profile '{profile.Name}' sets fecGeneration={profile.FecGeneration}, fecRepairs={profile.FecRepairs}, harq={(profile.Harq ? "true" : "false")}, reorder={(profile.Reorder ? "true" : "false")}; FEC, HARQ and reorder do not apply in socks5 stream mode and are ignored";
+
         return new RunOptions(
             command,
-            ParseEndpoint(listen, "--listen"),
+            ParseEndpoint(listen, "--listen", allowPortZero: command == "socks5"),
             needsTarget ? ParseEndpoint(target!, command == "server" ? "--upstream" : "--server") : null,
             password,
             fecRepairs,
@@ -275,10 +379,12 @@ internal static class CommandLine
             harq,
             obfsEnabled ? obfsPrefix : null,
             reorder,
-            isTunnel && !basic && !fecSpecified);
+            isTunnel && !basic && !fecSpecified,
+            control,
+            profileWarning);
     }
 
-    public static IPEndPoint ParseEndpoint(string value, string optionName)
+    public static IPEndPoint ParseEndpoint(string value, string optionName, bool allowPortZero = false)
     {
         string host;
         string portText;
@@ -300,8 +406,8 @@ internal static class CommandLine
             if (host.Contains(':', StringComparison.Ordinal))
                 throw new CommandLineException($"{optionName}: bracket IPv6 hosts, e.g. [::1]:port");
         }
-        if (!ushort.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out ushort port) || port == 0)
-            throw new CommandLineException($"{optionName}: port must be 1..65535");
+        if (!ushort.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out ushort port) || (port == 0 && !allowPortZero))
+            throw new CommandLineException(allowPortZero ? $"{optionName}: port must be 0..65535" : $"{optionName}: port must be 1..65535");
         if (host == "*") host = "0.0.0.0";
         if (IPAddress.TryParse(host, out var address)) return new IPEndPoint(address, port);
         try
