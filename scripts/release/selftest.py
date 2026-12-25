@@ -1045,6 +1045,20 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
         launched = _run_command([bash, str(wrapper)], env=env)
         assert launched.returncode == 0 and "desktop-app-ok" in launched.stdout, launched
 
+        # Reinstalling the same version must produce exactly the new payload, not
+        # merge over a directory that still contains files from an earlier install.
+        stale = dest / "runtimes" / "linux-x64" / "native" / "removed-in-this-release.so"
+        stale.write_bytes(b"stale")
+        reinstalled = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(prefix), "--bin-dir", str(bin_dir)], env=env)
+        assert reinstalled.returncode == 0, f"{reinstalled.stdout}\n{reinstalled.stderr}"
+        assert not stale.exists(), "same-version reinstall preserved a removed payload file"
+        assert (dest / "runtimes" / "linux-x64" / "native" / "runtime.so").read_bytes() == b"native"
+        assert (prefix / "client" / "current").resolve() == dest.resolve()
+        assert (dest / "install.sh").is_file() and ((dest / "TsubasaSharp.App.Avalonia").stat().st_mode & 0o111) != 0
+        relaunched = _run_command([bash, str(wrapper)], env=env)
+        assert relaunched.returncode == 0 and "desktop-app-ok" in relaunched.stdout, relaunched
+        assert not list((prefix / "client").glob(".install-*")) and not list((prefix / "client").glob(".previous-*"))
+
         desktop = root / "data" / "applications" / "tsubasa-sharp.desktop"
         entries = {}
         for line in desktop.read_text(encoding="utf-8").splitlines():

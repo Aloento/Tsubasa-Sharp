@@ -75,21 +75,43 @@ client_root="$PREFIX/client"
 dest="$client_root/$version"
 current="$client_root/current"
 mkdir -p "$client_root" "$BIN_DIR"
+staging=""
+backup=""
+cleanup() {
+  local status=$?
+  if [ -n "${staging:-}" ] && [ -d "$staging" ]; then rm -rf -- "$staging" || true; fi
+  if [ -n "${backup:-}" ] && [ -d "$backup" ]; then
+    if [ -e "$backup/old" ] && [ ! -e "$dest" ]; then mv -- "$backup/old" "$dest" || true; fi
+    rm -rf -- "$backup" || true
+  fi
+  return "$status"
+}
+trap cleanup EXIT
 
 if [ -e "$current" ] && [ ! -L "$current" ]; then
   echo "$SELF: $current exists and is not a symlink; refusing to replace it" >&2
   exit 1
 fi
-if [ -e "$dest" ] && [ ! -d "$dest" ]; then
-  echo "$SELF: $dest exists and is not a directory" >&2
+if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then
+  echo "$SELF: $dest exists and is not a plain directory; refusing to replace it" >&2
   exit 1
 fi
-mkdir -p "$dest"
-# Copy the complete staged payload tree (nested directories, assets and
-# dotfiles included) so nested runtime files and every SHA256SUMS entry are
-# present in the installed version directory.
-cp -Rp "$SCRIPT_DIR"/. "$dest"/
-chmod 0755 "$dest/$APP_BIN"
+# Stage the complete payload tree (nested directories, assets and dotfiles
+# included), then replace any prior directory for the same version. Copying
+# over an existing tree would leave files that were removed from this release.
+staging=$(mktemp -d "$client_root/.install-$version.XXXXXX")
+cp -Rp "$SCRIPT_DIR"/. "$staging"/
+chmod 0755 "$staging/$APP_BIN"
+if [ -e "$dest" ]; then
+  backup=$(mktemp -d "$client_root/.previous-$version.XXXXXX")
+  mv -- "$dest" "$backup/old"
+fi
+mv -- "$staging" "$dest"
+staging=""
+if [ -n "$backup" ]; then
+  rm -rf -- "$backup"
+  backup=""
+fi
 cp -p "$SCRIPT_DIR/uninstall.sh" "$client_root/uninstall.sh"
 chmod 0755 "$client_root/uninstall.sh"
 cp -p "$SCRIPT_DIR/install.sh" "$client_root/install.sh"
