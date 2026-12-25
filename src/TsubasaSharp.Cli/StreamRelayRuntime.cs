@@ -325,7 +325,7 @@ internal static class StreamRelayRuntime
                 {
                     wire.Send(obfs is null ? init : obfs.Wrap(init), SocketFlags.None);
                 }
-                catch (SocketException ex) when (IsTransientTunnelReceiveError(ex.SocketErrorCode))
+                catch (SocketException ex) when (IsTransientHandshakeError(ex.SocketErrorCode))
                 {
                     // A connected UDP send can surface the previous datagram's ICMP error. It only means
                     // this relay endpoint is not bound yet (or just restarted); keep the fresh-init retry.
@@ -355,7 +355,7 @@ internal static class StreamRelayRuntime
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
             }
-            catch (SocketException ex) when (!ct.IsCancellationRequested && IsTransientTunnelReceiveError(ex.SocketErrorCode))
+            catch (SocketException ex) when (!ct.IsCancellationRequested && IsTransientHandshakeError(ex.SocketErrorCode))
             {
                 // Linux reports ECONNREFUSED on the next connected UDP receive after an ICMP
                 // port-unreachable; Windows reports WSAECONNRESET. A relay that is still starting (or
@@ -377,6 +377,12 @@ internal static class StreamRelayRuntime
         MuxStream stream = await mux.OpenAsync(target.Host, target.Port, ct).ConfigureAwait(false);
         return new MuxConnection(stream);
     }
+
+    // During the pre-session handshake only the connected-UDP ICMP port-unreachable pair means the
+    // relay is not listening yet. Permanent routing failures (host/network down or unreachable) must
+    // fail instead of retrying forever with an ever-growing backoff.
+    internal static bool IsTransientHandshakeError(SocketError error) =>
+        error is SocketError.ConnectionReset or SocketError.ConnectionRefused;
 
     // A connected UDP socket reports an ICMP port-unreachable (for example after a relay restart) on a
     // later receive: ECONNREFUSED on Unix and WSAECONNRESET on Windows. Those indications describe the

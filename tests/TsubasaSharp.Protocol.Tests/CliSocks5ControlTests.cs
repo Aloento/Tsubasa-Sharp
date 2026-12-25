@@ -738,6 +738,28 @@ public sealed class CliSocks5ControlTests
         Assert.False(StreamRelayRuntime.IsTransientTunnelReceiveError(error));
     }
 
+    [Theory]
+    [InlineData(SocketError.ConnectionReset)]
+    [InlineData(SocketError.ConnectionRefused)]
+    public void HandshakeRetriesOnlyPortUnreachableIndications(SocketError error)
+    {
+        Assert.True(StreamRelayRuntime.IsTransientHandshakeError(error));
+    }
+
+    [Theory]
+    [InlineData(SocketError.HostDown)]
+    [InlineData(SocketError.HostUnreachable)]
+    [InlineData(SocketError.NetworkDown)]
+    [InlineData(SocketError.NetworkReset)]
+    [InlineData(SocketError.NetworkUnreachable)]
+    [InlineData(SocketError.OperationAborted)]
+    [InlineData(SocketError.TimedOut)]
+    [InlineData(SocketError.AccessDenied)]
+    public void HandshakePermanentSocketErrorsFailImmediately(SocketError error)
+    {
+        Assert.False(StreamRelayRuntime.IsTransientHandshakeError(error));
+    }
+
     [Fact]
     public async Task RelayServer_NegotiatesDatagramCapability_AndRejectsLoopbackUdpOpen()
     {
