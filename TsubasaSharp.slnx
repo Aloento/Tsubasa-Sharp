@@ -44,4 +44,6 @@
   <Project Path="tests/TsubasaSharp.Tun.Tests/TsubasaSharp.Tun.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Routing/TsubasaSharp.Routing.csproj" />
   <Project Path="tests/TsubasaSharp.Routing.Tests/TsubasaSharp.Routing.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj" />
+  <Project Path="tests/TsubasaSharp.TcpStack.Tests/TsubasaSharp.TcpStack.Tests.csproj" />
 </Solution>

@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>TsubasaSharp.TcpStack</RootNamespace>
+    <AssemblyName>TsubasaSharp.TcpStack</AssemblyName>
+    <!-- VpnHood.Net.TcpStack is pinned here rather than in the shared central package file. -->
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="VpnHood.Net.TcpStack" Version="9.1.908" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Client.Net/TsubasaSharp.Client.Net.csproj" />
+  </ItemGroup>
+
+</Project>
+
