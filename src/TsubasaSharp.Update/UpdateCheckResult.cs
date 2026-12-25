@@ -27,6 +27,11 @@ public enum UpdateCheckError
     Timeout,
     NetworkError,
     MinimumVersionNotMet,
+    FeedNotConfigured,
+    InvalidChannel,
+    InvalidFeedUrl,
+    ChannelMismatch,
+    InternalError,
 }
 
 /// <summary>Result of a single update check. Error messages are fixed, sanitized templates; feed bodies are never echoed.</summary>

@@ -2,16 +2,17 @@
 
 Client auto-update foundation: verify a signed `tsubasa.update-feed` v1 document, decide whether an update is available, download an asset into a private staging store with a streaming SHA-256 check, and hand a safe descriptor to a future platform installer. **Nothing in this library executes, extracts, elevates or replaces files.**
 
-Target: `net11.0`, no package references, `IsAotCompatible`/`IsTrimmable` with AOT and trim analyzers enabled. Wired into the solution and the CLI by the lead (see [Wiring](#wiring)).
+Target: `net11.0`, no package references, `IsAotCompatible`/`IsTrimmable` with AOT and trim analyzers enabled. Wired into the solution and the CLI (see [Wiring](#wiring)).
 
 ## Build and test
 
 ```powershell
-dotnet build src/TsubasaSharp.Update/TsubasaSharp.Update.csproj -v:minimal
-dotnet test tests/TsubasaSharp.Update.Tests/TsubasaSharp.Update.Tests.csproj -v:minimal
+dotnet build src/TsubasaSharp.Update/TsubasaSharp.Update.csproj -c Release -v:minimal
+dotnet test tests/TsubasaSharp.Update.Tests/TsubasaSharp.Update.Tests.csproj -c Release -v:minimal
+dotnet test tests/TsubasaSharp.Protocol.Tests/TsubasaSharp.Protocol.Tests.csproj -c Release -v:minimal --filter FullyQualifiedName~UpdateCommandTests
 ```
 
-Current test result: **78 passed, 0 failed, 0 skipped** (Debug, `net11.0`, Windows). Tests include a feed signed by the repository's Python release signer (`scripts/release/update_feed.py`) with an ephemeral P-256 key and compare its canonical bytes byte-for-byte. No private key is written to the repository.
+Verified test result (Release, `net11.0`, Windows): **89 passed, 0 failed, 0 skipped** in `TsubasaSharp.Update.Tests`, and **11 passed, 0 failed, 0 skipped** in the filtered `UpdateCommandTests` (real CLI host dispatch included). Tests include a feed signed by the repository's Python release signer (`scripts/release/update_feed.py`) with an ephemeral P-256 key and compare its canonical bytes byte-for-byte. No private key is written to the repository.
 
 ## Trust
 
@@ -150,6 +151,62 @@ catch (UpdateDownloadException ex)
 - Asset final names are sanitized basenames; path separators, `..`, control characters, Windows-reserved device names, collisions with `state.json`, and overlong names are rejected as invalid descriptors. Feed text never becomes an arbitrary path, and the asset `file` field is not used for staging paths.
 - Nothing downloaded is executed, extracted, loaded or installed. No archive extraction is performed by this library.
 
+## Product workflow and CLI
+
+`UpdateWorkflow` combines checking and staging with the product rules the CLI needs. It checks the requested
+channel after signature/schema verification and hides verified feed metadata on a channel mismatch. `CheckAsync`
+returns `UpdateCheckResult`; `StageAsync` returns `UpdateStageResult` with `Outcome`
+(`Staged`, `UpToDate`, `NoReleaseForPlatform`, `Error`), the original `Check`, optional `StagedUpdate`,
+`DownloadError` and a fixed sanitized `Message`. A download error keeps `Outcome = Error`, reports the download
+failure, and leaves the check's unchanged `Feed`/`Asset` fields. Caller cancellation propagates as
+`OperationCanceledException`; unexpected failures become `InternalError` without exception text. The workflow
+uses `UpdateTrustStore.Default` unless `UpdateWorkflowOptions.TrustStore` is supplied, and the library has no
+built-in feed URL or startup network activity.
+
+`UpdateWorkflowOptions` carries `FeedUrl` (or leave it null to get the explicit `FeedNotConfigured` error),
+`Channel` (default `stable`), `AssetKind`, `CurrentVersion`, `Platform`, `RuntimeIdentifier`, `AndroidAbis`,
+`TrustStore`, optional `FeedFetch`, request/download sizes and timeouts, `UpdatesRoot`, an optional clock, and
+`AllowInsecureLoopbackForTests` for tests only. `UpdateWorkflow.OptionsFromEnvironment()` reads only
+`TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` (trimmed; default channel `stable`); the CLI applies its own
+command-line overrides first. `GetDefaultUpdatesRoot()` uses per-user `LocalApplicationData/TsubasaSharp/updates`.
+
+CLI (implemented in `src/TsubasaSharp.Cli/UpdateCommand.cs`):
+
+```text
+tsubasa-sharp update check    [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--json]
+tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk]
+                              [--updates-dir DIR] [--json]
+tsubasa-sharp update --help
+```
+
+- `check` verifies the feed and reports `upToDate`, `available` or `noReleaseForPlatform` without downloading.
+- `download` performs the same check, then streams and SHA-256-verifies the selected asset into the private
+  staging root. Success reports `staged` with `stagedPath`, `statePath`, hash, size and `stagedAt`; `executed` and
+  `installed` are always `false`. An up-to-date or platform-missing result exits 0 with `staged = false` and does
+  not fetch the asset. Nothing is executed, extracted, elevated or installed.
+- Feed URL comes from `--feed` else `TSUBASA_UPDATE_FEED`; channel from `--channel` else
+  `TSUBASA_UPDATE_CHANNEL` else `stable`. Default asset kind is `cli`; desktop platform/RID/ABI detection uses
+  `RuntimeInformation`. `--asset-kind installer` on Windows needs an installer asset in the signed feed; an absent
+  slot is honestly `noReleaseForPlatform`. Default staging root is `GetDefaultUpdatesRoot()` unless
+  `--updates-dir` is given.
+- Exit codes: `0` for honest non-error outcomes (check: `upToDate`/`available`/`noReleaseForPlatform`; download:
+  `staged`/`upToDate`/`noReleaseForPlatform`), `1` for an error or cancellation, `2` for usage errors. Usage
+  errors go to stderr (stdout stays empty); with `--json`, runtime success/error results are one compact JSON
+  object on stdout and stderr stays empty for errors. Human success goes to stdout; human errors use stderr with
+  `tsubasa-sharp: update: <code>: <message>`.
+- JSON schemas: `tsubasa-sharp.update.check` v1 fields `schema`, `v`, `ok`, `status`, `currentVersion`,
+  `latestVersion`, `channel`, `platform`, `assetKind`, `asset` (`platform`, `kind`, `file`, `sha256`,
+  `sizeBytes`, `rid`, `abis`) or null, `releaseNotes` or null, `error` (`code`, `message`) or null.
+  `tsubasa-sharp.update.stage` v1 fields `schema`, `v`, `ok`, `status`, `staged`, `currentVersion`, `version`,
+  `channel`, `platform`, `assetKind`, `sha256`, `sizeBytes`, `stagedAt`, `stagedPath`, `statePath`, `executed`,
+  `installed`, `error`. Failed checks hide verified notes and assets; a verified `noReleaseForPlatform` may still
+  include the release notes. URLs, feed bodies, exception text and secrets are never echoed. Error codes are
+  documented in `UpdateCommand.HelpLines` (for example `feedNotConfigured`, `channelMismatch`, `invalidSignature`,
+  `hashMismatch`, `cancelled`). Full help is available with `tsubasa-sharp update --help`.
+- Output is written with `Utf8JsonWriter` (no reflection serialization) to stay AOT-friendly. Staged paths and
+  state paths are absolute paths under the chosen app-owned staging root; callers must treat them as local
+  metadata, not something to render from untrusted feed text. Downloaded content is never handed to a shell.
+
 ## Installation seam (future UI / platform work)
 
 ```csharp
@@ -183,12 +240,12 @@ public sealed class WindowsUpdateInstaller : IUpdateInstaller
 
 ## Wiring
 
-Lead-owned steps (not changed by the updater work):
+Wiring now in place:
 
-1. Add `src/TsubasaSharp.Update/TsubasaSharp.Update.csproj` and `tests/TsubasaSharp.Update.Tests/TsubasaSharp.Update.Tests.csproj` to `TsubasaSharp.slnx` (solution folder layout is lead's choice).
-2. Add to `src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj`: `<ProjectReference Include="../TsubasaSharp.Update/TsubasaSharp.Update.csproj" />`.
-3. CLI/UI later: add an update command that parses an HTTPS feed URL (and optional channel-specific feed URL chosen by the app), constructs `UpdateChecker`, calls `CheckAsync` with a user cancellation token and shows `Status`/`Message`. For `Available`, show verified `Version`, notes and size, ask for consent, call `UpdateDownloader.DownloadAsync(feed, asset, progress, ct)`, then surface the staged descriptor. Handle `OperationCanceledException` as cancellation, `UpdateDownloadException.Error/Message` as a safe failure, and never print raw feed/HTTP bodies or private data. `UpdateCommand.cs` was not added; CLI command wiring remains lead-owned.
-4. UI should not call `IUpdateInstaller.InstallAsync` unless a real platform implementation has been reviewed and the user confirms; this foundation intentionally does not self-replace.
+1. `src/TsubasaSharp.Update/TsubasaSharp.Update.csproj` and `tests/TsubasaSharp.Update.Tests/TsubasaSharp.Update.Tests.csproj` are in `TsubasaSharp.slnx` (added by the lead).
+2. `src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj` has the `TsubasaSharp.Update` project reference; `Program.cs` dispatches the `update` verb to `UpdateCommand.RunAsync` with Ctrl+C cancellation; `CommandLine.cs` lists the verb and short guidance in general help. `UpdateCommand.cs` implements `update check` and `update download` with the schemas, exit codes and sanitization described above.
+3. Desktop UI integration is not present yet. A future UI should call `UpdateWorkflow.CheckAsync`/`StageAsync` only from an explicit user action (no startup check), show the verified version/notes or the honest error, show staging paths after download, and never imply installation. Pass its own trusted `UpdateWorkflowOptions.FeedUrl`/`TrustStore`; do not bake a test fixture or trust store override into production. Handle `OperationCanceledException` as cancellation and use only the fixed error/message already sanitized by the workflow.
+4. UI should not call `IUpdateInstaller.InstallAsync` unless a real platform implementation has been reviewed and the user confirms; this foundation intentionally does not self-replace. No exit code or CLI message claims installation occurred.
 
 ## Tests
 
@@ -198,9 +255,11 @@ Lead-owned steps (not changed by the updater work):
 - `UpdateCheckerTests`: available/up-to-date/error/no-release statuses, semantic version ordering (`1.10.0 > 1.9.0`), prereleases, platform/RID/kind/Android ABI matching, minimum-version rejection, invalid current version without network access, sanitized HTTP/tamper failures, declared and chunked oversized feeds, redirect-downgrade rejection, HTTPS redirect final URI and redirect limit, insecure initial URI policy and explicit loopback test opt-in, injected fetch delegate, timeout vs caller cancellation.
 - `UpdateDownloaderTests`: successful staging with state JSON/documentation fields/progress; hash mismatch; declared/actual/chunked size limits; absolute-cap rejection before network; foreign asset rejection; caller cancellation cleanup; timeout cleanup; retry cleanup; downgrade rejection and allowed HTTPS redirect; loopback opt-in.
 - `StagingAndMiscTests`: SemVer precedence/invalid input, product-version fallback, platform helpers, state listing order and pruning, hash-verification filtering, tampered state/path-traversal rejection, external forged descriptor removal refusal, incomplete-tree cleanup, sanitized asset filenames, inert installer seam and Android descriptor.
+- `UpdateWorkflowTests`: workflow-level signed check and stage, channel mismatch rejection without asset fetch, invalid/missing configuration without network or echoed secrets, sanitized unexpected failures, up-to-date and no-release outcomes, hash mismatch cleanup, caller cancellation cleanup, pre-cancelled token propagation.
+- `tests/TsubasaSharp.Protocol.Tests/UpdateCommandTests.cs`: JSON and human CLI contracts, up-to-date/no-release exit 0, tampered signature and sanitized error output, environment and CLI precedence, channel mismatch/missing feed/credential URL/invalid channel, usage and help without argument leaks, staged file/state/path output, hash mismatch, traversal-safe feed names, caller cancellation, and real `TsubasaSharp.Cli` host dispatch of `update --help`/missing-feed error.
 
 Fixtures live under `tests/TsubasaSharp.Update.Tests/Fixtures/` (`python-signed-feed.json`, `python-signed-public.pem`, `python-signed-canonical.json`, `generate_python_feed_fixture.py`); the generator uses `scripts/release` and writes no private key. The signed fixture's key is an ephemeral test key, unrelated to the embedded demo key.
 
 ## Non-goals in v1
 
-Channel selection, multi-feed merging, incremental/delta updates, archive extraction, signature revocation/expiry policy beyond keyId lookup, platform installation, GUI/CLI command integration, and a separate `tools/ReleaseSigner` executable. Signing stays in `scripts/release`; verification in this library must stay byte-compatible with it.
+Multi-feed merging, incremental/delta updates, archive extraction, signature revocation/expiry policy beyond keyId lookup, platform installation, GUI integration, automatic installation, and a separate `tools/ReleaseSigner` executable. Signing stays in `scripts/release`; verification in this library must stay byte-compatible with it. Channel selection is limited to checking that the verified feed matches the requested channel; there is no built-in published feed URL and no startup network activity.
