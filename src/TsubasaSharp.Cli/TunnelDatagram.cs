@@ -24,7 +24,6 @@ internal sealed class TunnelDatagramSender
     private readonly TunnelWireSink? _sendWireFast;
     private OuterFecSender? _fec;
     private bool _harq;
-    private int _fecPayloadBytes = MaxDataPayload;
     private byte[] _fields;
     private readonly bool _adaptive;
     private readonly object _gate = new();
@@ -82,15 +81,13 @@ internal sealed class TunnelDatagramSender
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromMilliseconds(20);
 
     /// <summary>Switches an adaptive basic tunnel to FEC+HARQ without renegotiating the session.</summary>
-    public bool EnableAdaptiveFec(int repairs = AdaptivePathMonitor.DefaultRepairs, int generation = AdaptivePathMonitor.DefaultGeneration, int payloadBytes = AdaptivePathMonitor.DefaultFecPayloadBytes)
+    public bool EnableAdaptiveFec(int repairs = AdaptivePathMonitor.DefaultRepairs, int generation = AdaptivePathMonitor.DefaultGeneration)
     {
         if (!_adaptive) throw new InvalidOperationException("sender was not created in adaptive mode");
         ArgumentOutOfRangeException.ThrowIfLessThan(repairs, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(repairs, 256);
         ArgumentOutOfRangeException.ThrowIfLessThan(generation, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(generation, 256);
-        ArgumentOutOfRangeException.ThrowIfLessThan(payloadBytes, TunnelFrameCodec.FragHeaderSize + 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(payloadBytes, MaxDataPayload);
         lock (_gate)
         {
             if (_fec != null) return false;
@@ -103,7 +100,6 @@ internal sealed class TunnelDatagramSender
                 OuterFecHarqOptions.Default,
                 fields);
             _harq = true;
-            _fecPayloadBytes = payloadBytes;
             return true;
         }
     }
@@ -123,7 +119,6 @@ internal sealed class TunnelDatagramSender
             uint seq = _sequence++;
             int fieldReserve = _harq ? FecFieldConfig.WireOverhead : 0;
             int dataBudget = _fec == null ? MaxDataPayload : MaxDataPayload - OuterFecSender.FecDataHeaderSize - OuterFecSender.RepairWireReserve - fieldReserve;
-            if (_fec != null) dataBudget = Math.Min(dataBudget, _fecPayloadBytes);
             if (datagram.Length <= dataBudget)
             {
                 byte[] frame = TunnelFrameCodec.BuildData(datagram, seq);
@@ -134,7 +129,6 @@ internal sealed class TunnelDatagramSender
             ushort messageId = _nextMessageId++;
             ushort total = (ushort)datagram.Length;
             int fragmentBudget = _fec == null ? MaxFragmentPayload : MaxFragmentPayload - OuterFecSender.FecDataHeaderSize - OuterFecSender.RepairWireReserve - fieldReserve;
-            if (_fec != null) fragmentBudget = Math.Min(fragmentBudget, _fecPayloadBytes - (TunnelFrameCodec.FragHeaderSize - TunnelFrameCodec.DataHeaderSize) - (OuterFecSender.FecRepairHeaderSize - OuterFecSender.FecDataHeaderSize));
             for (int offset = 0; offset < datagram.Length; offset += fragmentBudget)
             {
                 int length = Math.Min(fragmentBudget, datagram.Length - offset);
