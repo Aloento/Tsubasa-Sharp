@@ -50,7 +50,7 @@ v2 会话用 Argon2id（salt `tsubasa-psk-v1`，`t=3`、`m=64 MiB`、`p=4`）从
 
 `tun` 与桌面 GUI 的 TUN 捕获需要管理员/root 权限，并会修改路由与 DNS。Linux 需要 `CAP_NET_ADMIN`（或 root）、iproute2、`resolvectl`（或 `resolvconf`），直连规则还需要 `CAP_NET_RAW`；Windows 需要已有的 Wintun 适配器与兼容的 `wintun.dll`（或 `--create-adapter`），本项目不捆绑 Wintun 或驱动安装文件。macOS 没有 TUN 宿主实现。
 
-桌面 GUI 默认以当前用户运行；未提权时启动 TUN 会失败并说明原因，仪表盘与设置页提供**以管理员身份重启**按钮：Windows 通过 UAC `runas` 重启自身，Linux 通过 `pkexec`（转发 `DISPLAY`、`WAYLAND_DISPLAY`、`XAUTHORITY`、`XDG_RUNTIME_DIR` 与 D-Bus 地址；缺少 pkexec 时提示从终端用 sudo 启动），macOS 通过 `osascript` 的管理员权限提示。这些操作系统提权提示未在本地做过端到端验证。提权后的桌面子进程通过内部覆盖继续使用调用者的数据目录；由提权进程写入的文件可能归 root 或管理员所有。原窗口等待提权副本仅在主窗口打开后写入的一次性挑战，收到后原窗口才退出；取消或超时则保留原窗口。该交接由合成通道测试覆盖，并非真实系统提权提示验证。
+桌面 GUI 默认以当前用户运行；未提权时启动 TUN 会失败并说明原因，仪表盘与设置页提供**以管理员身份重启**按钮：Windows 通过 UAC `runas` 重启自身，Linux 通过 `pkexec`（转发 `DISPLAY`、`WAYLAND_DISPLAY`、`XAUTHORITY`、`XDG_RUNTIME_DIR` 与 D-Bus 地址；缺少 pkexec 时提示从终端用 sudo 启动），macOS 通过 `osascript` 的管理员权限提示。这些操作系统提权提示未在本地做过端到端验证。提权后的桌面子进程通过内部覆盖继续使用调用者的数据目录；由提权进程写入的文件可能归 root 或管理员所有。原窗口等待提权副本仅在主窗口打开后写入的一次性挑战，收到后原窗口才退出；取消或提权进程在就绪前退出则保留原窗口。只要子进程仍存活，就绪等待不设置超时，避免报告失败后又出现第二个窗口。子进程拒绝 UNC 与重解析点交接目录，并对暂时的标记写入失败重试；由于尚未实现目录所有者校验，这只能收窄而不能完全消除文件系统竞争。该交接由合成通道测试覆盖，并非真实系统提权提示验证。
 
 GUI 把非机密参数放在临时目录的 `profile.json` 中，密码只通过子进程环境变量传递，不出现在命令行参数或日志中；会话结束或失败后清理临时文件。TUN 子进程继承提权。GUI 不暴露全部高级选项（如自定义 Wintun 路径、恢复日志、规则清单、DoH/DoT 等）。
 
