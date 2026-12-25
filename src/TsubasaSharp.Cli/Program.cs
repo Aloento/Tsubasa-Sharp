@@ -20,6 +20,54 @@ internal static class Program
                 CommandLine.WriteGeneral(Console.Out);
                 return 0;
             }
+            if (args[0] is "version" or "--version")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    CliVersionCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                try
+                {
+                    return CliVersionCommand.Run(args.AsSpan(1), Console.Out);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("version", ex);
+                }
+            }
+            if (args[0] == "doctor")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    DoctorCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                try
+                {
+                    return DoctorCommand.Run(args.AsSpan(1), Console.Out);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("doctor", ex);
+                }
+            }
+            if (args[0] == "status")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    StatusCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                try
+                {
+                    return StatusCommand.Run(args.AsSpan(1), Console.Out);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("status", ex);
+                }
+            }
             if (args[0] == "client")
             {
                 if (CommandLine.HasHelpFlag(args.AsSpan(1)))
@@ -106,5 +154,12 @@ internal static class Program
             if (Environment.GetEnvironmentVariable("TSUBASA_DEBUG") == "1") Console.Error.WriteLine(ex);
             return 1;
         }
+    }
+
+    private static int WriteOperationalUsageError(string command, CommandLineException ex)
+    {
+        Console.Error.WriteLine($"tsubasa-sharp: {ex.Message}");
+        Console.Error.WriteLine($"Try 'tsubasa-sharp {command} --help'.");
+        return 2;
     }
 }

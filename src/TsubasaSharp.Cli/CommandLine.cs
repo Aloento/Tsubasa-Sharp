@@ -34,6 +34,16 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW");
         writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--control]");
         writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--control]");
+        writer.WriteLine("  tsubasa-sharp version [--json]");
+        writer.WriteLine("  tsubasa-sharp --version [--json]                 (same as version --json)");
+        writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]");
+        writer.WriteLine("  tsubasa-sharp status [--json] [--state-file PATH]");
+        writer.WriteLine("");
+        writer.WriteLine("Operational baseline: version prints build/runtime metadata (--version --json is the PLAN form);");
+        writer.WriteLine("doctor runs offline preflight checks and lists runtime-only/unavailable checks in notRun;");
+        writer.WriteLine("status reports stopped/running/unknown from a service state file with explicit evidence sources.");
+        writer.WriteLine("doctor exit codes: 0 all executed checks pass, 1 any executed check fails, 2 usage error;");
+        writer.WriteLine("status returns 0 for any reported state (including unknown) and 2 for usage. See command --help for schemas.");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 are the M3 first-slice local proxy experiment: relay terminates a");
         writer.WriteLine("v2 UDP session with capabilities=0x8 and accepts the provisional TSMS/1 stream");
