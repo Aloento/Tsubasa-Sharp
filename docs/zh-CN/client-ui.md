@@ -1,12 +1,12 @@
 # 客户端界面与当前可用操作
 
-> 最后更新：2026-12-25 · 状态：`fac46c2` 的共享 UI 预览壳；仅部分 Windows 冒烟，真实操作系统代理与真机验收未通过
+> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：共享 UI 预览；仅部分 Windows 冒烟与选择性 Windows live 代理检查；没有浏览器/HTTPS E2E、Linux/macOS 实机检查或设备验收
 
 **简体中文** · [English](../en/client-ui.md)
 
 ## 范围
 
-Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`）与 Light 主题，可选英文（`en-US`）、Dark、System。五个页面：**Dashboard、节点与档案、连接、日志、设置**。本页描述已提交控件与边界，不把 [PLAN](../PLAN.md) 的完整客户端当作已交付行为。
+Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`）与 Light 主题，可选英文（`en-US`）、Dark、System。五个页面：**Dashboard、节点与档案、连接、日志、设置**。在 `c2a23b1` 基线，UI 不扫码、不渲染 QR，没有 TUN/DNS/规则 UI，也不启动 CLI `tun`。本页描述已提交控件与边界，不把 [PLAN](../PLAN.md) 的完整客户端当作已交付行为。
 
 构建与启动见[安装](installation.md)。启动会话需要 UI 能找到本地构建的 CLI（见[配置：界面如何找到 CLI](configuration.md#界面如何找到-cli)）。UI 启动 `socks5 --profile … --control`，其监听器在同一端口提供 SOCKS5 与 HTTP。它没有 TUN 开关或路由接管。share URI 导入与分享链接复制（`07c7488`）现在是已提交的 UI 功能，见下文。
 
@@ -18,7 +18,7 @@ Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`�
 | 节点与档案 | 列出有效档案并显示无效文件；新建/编辑/删除（需确认）；设为活动档案、重新载入；测量到节点端口的延迟；打开分享导入 | 导入只接受严格的 Tsubasa share URI 文本/文件（不支持 Clash/订阅/YAML/二维码扫描）；不能从 QR 图片导入；档案修改和活动切换在下次启动会话时生效 |
 | 连接 | 显示当前会话总量、生命周期/捕获状态和最后更新时间 | **无单连接明细**；混合监听器的 control 事件只有总量 |
 | 日志 | 按级别/文本筛选、自动滚动、清空；查看当前会话控制器产生的受限日志 | 最多 **500 条**，每条最多 **1024 字符**；这是控制面事件日志，不是抓包或完整调试日志 |
-| 设置 | 切换并保存语言/主题；桌面可查看/启用/禁用/刷新系统代理与恢复通知；查看 app/运行时/UI 框架/OS 信息 | 系统代理开关是显式捕获选项；真实 OS 行为未验证（仅假后端/ViewModel 测试）；无 TUN、DNS 或规则设置 |
+| 设置 | 切换并保存语言/主题；桌面可查看/启用/禁用/刷新系统代理与恢复通知；查看 app/运行时/UI 框架/OS 信息 | 系统代理开关是显式捕获选项；已有假后端/ViewModel 测试与选择性真实 WinINet 设置/恢复、回环 HTTP GET 检查，但无浏览器/HTTPS E2E 或 Linux/macOS 实机验证；无 TUN、DNS 或规则设置 |
 
 ### Dashboard、密码与生命周期
 
@@ -51,19 +51,19 @@ Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`�
 设置提供系统代理状态、启用/禁用、刷新、已应用端点、后端名称和恢复通知。已提交协调器（`6c93eb5`、`48d7033`）把系统代理当作**显式捕获模式**，不是默认，也不由 `EngineReady` 隐含：
 
 - 停止状态下启用只会为下次会话**预置**；本地引擎就绪后启用会立即尝试应用系统代理；禁用会尝试恢复。协调器在停止、失败和 dispose 时恢复捕获。默认初始捕获模式是 None。
-- 桌面后端报告它为混合监听器能提供的角色：HTTP、HTTPS、SOCKS。`SystemProxyRoleSet.RequiredForProtection` 为 HTTP+HTTPS，覆盖检查针对这些角色。这修正了早先审计中只报告 SOCKS、未覆盖 OS proxy 所需 HTTP 的不匹配；仍只是模型/源码修正，不是实机验收。
+- 桌面只报告平台代理栈能编程的角色：Windows WinINet 后端支持 HTTP 与 HTTPS，不支持 SOCKS5；macOS 与 GNOME 后端报告 All。`SystemProxyRoleSet.RequiredForProtection` 为 HTTP+HTTPS，覆盖检查针对两者。这修正了早先审计中只报告 SOCKS、未覆盖 OS proxy 所需 HTTP 的不匹配。
 - 修改 OS 代理前，管理器把原值记入本地恢复账本，并在之后读状态或禁用时尝试恢复。若其他程序已改过原设置，会保留用户较新的设置。崩溃或手动恢复规则见[卸载、清理与恢复](uninstall-recovery.md)。
-- **尚未在真实操作系统上实测启用/禁用/恢复**；只有假后端与 ViewModel 测试。系统代理只影响遵循它的应用，不是所有应用或 DNS。不要把它当成已验收的生产行为或防泄漏保护。
+- **live 验证仅限选择性 Windows 检查**：证据记录两个真实 WinINet 设置/恢复测试，以及一个经 WinINet → 真实 CLI relay + 混合监听的回环 HTTP GET，之后均已恢复。没有浏览器/HTTPS E2E、Linux/macOS 实机测试或泄漏证明。系统代理只影响遵循它的应用，不是所有应用或 DNS。不要把它当成已验收的生产行为或防泄漏保护。恢复失败不会在下次 Start 静默重新武装系统代理（`d5e11ab`）。
 
 ## 会话与退出
 
 - UI 通过选定本地 CLI 以混合模式启动 `socks5`，读取 stdout 的 `ready`/`stats`/`stopped` NDJSON；日志和错误来自 stderr。字段见 [CLI control 事件](cli.md#control-事件)。
-- 会话启动有 10 秒就绪超时；失败或提前退出会显示错误。正常停止尝试结束子进程并释放本地端口。协调器在停止/失败/退出时尝试恢复已应用的系统代理设置，并有本地单元测试。若 app 被杀、后端失败或真实 OS 行为与测试替身不同，仍按[恢复指南](uninstall-recovery.md)手工检查；这不是崩溃恢复或真实 OS 验收。
+- 会话启动有 10 秒就绪超时；失败或提前退出会显示错误。正常停止尝试结束子进程并释放本地端口。协调器在停止/失败/退出时尝试恢复已应用的系统代理设置，并有本地单元测试与上面的 Windows 回环检查。若 app 被杀、后端失败或真实 OS 行为与测试替身不同，仍按[恢复指南](uninstall-recovery.md)手工检查；这不是崩溃恢复或一般真实 OS 验收。
 - 没有托盘图标、启动项、自动更新、规则/DNS 页、节点组、已交付的自动 carrier 切换、QR 扫描或 TUN 捕获。Android 已提交 VpnService 宿主，但没有注册引擎（按源码报告 `Blocked`/`EngineUnavailable`，永不 `Running`），没有 UI 集成或真机验收，不是可工作的手机 VPN。见[已知限制](limitations-roadmap.md)。
 
 ## 尚未验收
 
-只有部分 Windows 桌面启动/页面冒烟；最终密码输入改动后的每次交互尚未全部复测。未运行 macOS/Linux 桌面。Android 宿主没有引擎工厂、UI 接线、真机 TUN 验证或可安装 APK。无障碍、缩放、对比度、焦点与性能仍未验收。`315c431` 的 1906 切片测试快照包含 166 个 Presentation 测试，不含后续提交；本分支更早一次本地更新跑了 170 个 Presentation 测试。这些是单元/ViewModel 测试，不是实机 UI 验收。见[验证状态](verification.md)。
+只有部分 Windows 桌面启动/页面冒烟与选择性 Windows 代理回环检查；最终密码输入改动后的每次交互尚未全部复测。未运行 macOS/Linux 桌面。Android 宿主没有引擎工厂、UI 接线、真机 TUN 验证或可安装 APK。无障碍、缩放、对比度、焦点与性能仍未验收。最新进度证据记录 190 个 Presentation 测试；这些是单元/ViewModel 测试，不是实机 UI 验收。见[验证状态](verification.md)。
 
 ---
 

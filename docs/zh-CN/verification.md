@@ -1,111 +1,96 @@
 # 验证状态与证据阅读
 
-> 最后更新：2026-12-25 · 状态：证据快照；本地切片验证，不等于产品验收
+> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：证据快照；本地切片验证，不是产品验收
 
 **简体中文** · [English](../en/verification.md)
 
-## 先看结论
+## 结论
 
-当前是**可构建、可做本地切片验证的预览源码**，不是已通过 v1.0 闸门的可发布隧道产品。M6/M7 最近一份集成证据（2026-12-25，对应快照 `315c431`）记录：解决方案 Release 构建 0 警告、0 错误；16 个测试项目共 **1906 通过、1 跳过、0 失败**。这只证明这些测试覆盖的库/局部路径，不能推导真实网络、真实 TUN、真实操作系统代理、Android 真机或完整 M6/M7 已验收。该快照**不包含**之后加入的 HTTP/混合监听、CLI 诊断、Share/QR 库、FakeTcp/Carrier、VpnService 宿主、生命周期协调、TUN 适配器或当前未提交的在研改动。
+这是**可构建的预览源码，带本地切片验证**，不是已通过 v1.0 门槛的可发布隧道产品。已提交的 [2026-12-25 进度证据](../dev/evidence/plan-progress-2026-12-25-zh.md)（测试快照 `c2a23b1`）记录 Release 构建 0 警告 0 错误，**25 个本地测试项目 2951 通过、4 跳过、0 失败**。G0–G14 没有任何门槛全部通过。
 
-权威明细：[M6/M7 客户端切片集成证据](../dev/evidence/m6-m7-slices-zh.md)（中文）。项目目标见 [PLAN](../PLAN.md)。
+后文记录哪些已执行、哪些仍是假平台/静态/未验证。通过数只证明其本地场景，不证明真实网络、真实 TUN、真实 OS 系统代理（除列出的 Windows 选择性回环测试外）、Android 设备或端到端验收。
 
-## 证据快照中的测试分布
+权威细节：[2026-12-25 进度证据](../dev/evidence/plan-progress-2026-12-25-zh.md)、更早 `315c431` 快照的 [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)，以及 [PLAN](../PLAN.md)。
 
-| 测试项目 | 通过 | 跳过 | 它不能单独证明什么 |
-|---|---:|---:|---|
-| Protocol | 158 | 0 | 完整上游 streams 数据面或真实网络 |
-| Socks5 | 44 | 0 | 生产级转发的性能/安全，或 Clash 兼容 |
-| Crypto | 51 | 0 | 密码学审计或抗量子能力 |
-| Obfs | 24 | 0 | 完整 TLS、不可检测或抗流量分析 |
-| FakeTcp | 83 | 0 | 生产载体接入、真实 TUN 或跨主机性能 |
-| Look | 117 | 0 | 完整 QUIC/TLS 握手或浏览器仿真 |
-| Config | 94 | 0 | 产品 CLI 验收、安装/升级流程或完整客户端 Profile |
-| UpstreamStreams | 22 | 0 | CLI/SOCKS5 已接上游 streams |
-| Streams | 26 | 0 | 完整流控或压缩能力 |
-| Carrier | 45 | 0 | 运行时载体切换或 G8 通过 |
-| Client.Net | 139 | 0 | 真实 TUN、完整 IPv6 或跨平台路由 |
-| Dns | 132 | 0 | 真实 DoH/DoT/TLS 网络或 53 端口接管 |
-| Rules | 342 | 0 | 远程数据集下载或已接入会话分流 |
-| SystemProxy | 201 | 1 | 真实 OS 代理修改/恢复；唯一跳过项为环境门控冒烟 |
-| Client.Core | 262 | 0 | 端到端连接成功，或密码以外的持久化保险 |
-| Presentation | 166 | 0 | 三桌面/Android 真机 UI、可访问性或 G14 通过 |
-| **合计（16 个项目）** | **1906** | **1** | 本地 Release、单元/假实现/临时文件场景 |
+## 最新本地 Release 证据（`c2a23b1` 测试运行，`c2a23b1` 打包基线）
 
-跳过项没有被计入通过数。分离的 M1–M5 切片结果请分别查看各证据页，不要与此表的 1906 简单相加当作产品通过数。
+| 测试项目 | 通过 | 跳过 |
+|---|---:|---:|
+| Protocol | 225 | 0 |
+| Socks5 | 102 | 0 |
+| Crypto | 51 | 0 |
+| Obfs | 24 | 0 |
+| Config | 94 | 0 |
+| Share | 338 | 0 |
+| Qr | 47 | 0 |
+| Look | 117 | 0 |
+| Client.Net | 139 | 0 |
+| Dns | 132 | 0 |
+| Rules | 342 | 0 |
+| Tun | 86 | 0 |
+| TcpStack | 28 | 0 |
+| Routing | 56 | 0 |
+| Client.Relay | 27 | 0 |
+| Client.Core | 277 | 1 |
+| UpstreamStreams | 22 | 0 |
+| Streams | 26 | 0 |
+| FakeTcp | 84 | 0 |
+| Carrier | 82 | 0 |
+| Tun.Runtime | 30 | 0 |
+| TunnelHost | 43 | 0 |
+| SystemProxy | 210 | 3 |
+| Presentation | 190 | 0 |
+| Rollout | 179 | 0 |
+| **合计（25 项）** | **2951** | **4** |
 
-## 快照之后、尚未计入这张表的工作
+默认跳过的 4 项是选择性 live/E2E 场景。证据另行记录：2026-12-25 在 Windows 启用后它们**通过**：`SystemProxy` `WindowsLiveSmokeTests`（2）修改并恢复真实 WinINet 设置；`WindowsLiveEngineE2ETests`（1）经 WinINet 驱动真实 CLI relay + 混合 SOCKS5/HTTP 监听做回环 HTTP GET，并恢复注册表/ledger；`Client.Core` `ClientSessionControllerE2ETests`（1）启动真实 CLI 进程、使用回环 relay 并检查清理。开关为 `TSUBASA_SYSTEM_PROXY_LIVE=1` / `TSUBASA_CLI_E2E=1`。它们不计入 2951，也不是浏览器/HTTPS 或一般真实网络验收。证据还报告 `check-privacy` 0 项发现、`check-package` PASS（仅静态/辅助检查）。
 
-本表是 `315c431` 时点的 M6/M7 切片证据，不是当前工作树的完整测试汇总。此后合入的功能提交包括：
+先前的 `315c431` 16 项快照（1906 通过、1 跳过）是历史记录，**不是**当前总数。该快照的 [PLAN 缺口审计](../dev/evidence/plan-gap-audit-zh.md) 列出当时缺口；之后的工作没有关闭这些门槛。
 
-- `caf2e57`：HTTP 代理桥与 SOCKS5/HTTP 混合监听库；
-- `a1e69ed`：`version`、离线 `doctor` 与只读 `status` CLI 基线；
-- `6aa92d5`：Share 库的版本化 URI、密码生成与去密导入/导出；
-- `2956168`：CLI 的本地引擎监听改为提供 SOCKS5 与 HTTP 混合服务；
-- `fa9739a`：FakeTcp 生产连接改经可靠端点（库/测试）；
-- `0b76dc1`：有状态 UDP/fake-TCP Carrier 协调器（库/测试，阻塞时 fail-closed）；
-- `5fa8d0a`：Android VpnService 宿主，含同意、前台通知、TUN 生命周期与引擎接缝；未注册引擎；
-- `6c93eb5` 与 `48d7033`：诚实的客户端生命周期/系统代理捕获协调及混合监听实际角色报告；
-- `068704c`：分享 URI 的终端/PNG 二维码渲染库；
-- `c2801e4`：Linux TUN 与 Windows Wintun 设备适配器库及单元测试。
-- `fe7104a`：CLI 的 `setup server`、`serve`、`share inspect/export`；
-- `07c7488`：UI 的 share URI/文件导入、首次运行入口，以及仅在密码位于内存中时的仪表盘复制；
-- `c8668f7`：setup 选择可达主机、默认监听 `0.0.0.0`、终端 QR 与仅所有者可读的 `--uri-file`/`--qr-png`，JSON 不含机密；
-- `294c6c0`：连接 Rules/Dns/Client.Net 的 Routing 适配器（库；提交说明称 56 个离线测试）；
-- `9b6dff8`：位于 `Client.Net` 终止器边界之后的 VpnHoodTcpTerminator 适配器（库/测试）；
-- `1bd98fd`：基于 UDP relay 的 Client.Relay 已认证 TCP 流客户端（库/测试）；
-- `fac46c2`：Linux 服务器打包脚本、加固的 systemd 单元、卸载器与静态包检查器（本次文档环境未在 OS 上执行；NativeAOT 发布未在此验证）；
-- `b0dcf22` 与 `14d2db3`：Android 前台通知 API 守卫与 CLI AOT 混合代理冒烟测试调整，不是产品验收。
-- `2e0d50a`（本次同步时的当前 HEAD）：CI workflow 新增运行双语文档与 Linux 打包静态检查的步骤；无产品能力变更，本次文档环境未验证该 CI 运行结果。
+## 最新切片证明了什么、没证明什么
 
-这些提交不在上表的 1906 次通过里，也没有因此新增任何 v1.0 闸门通过结论。后续库有各自已提交的单元测试，但未完成端到端验收：Android 宿主没有已注册数据面引擎，按源码永不进入 `Running`；生命周期/系统代理协调只有假后端/ViewModel 测试，真实 OS 未验证。TUN 设备适配器、TcpStack 适配器、Routing 桥和 Client.Relay 都停留在库级，未接入产品会话。Linux 打包切片在这里只有静态检查，安装与 systemd 未在真实 OS 上执行。本次同步只更新文档并运行文档检查器，不声称对这些更晚提交做了新的 .NET 测试运行。
+| 领域 | 证据中已执行 | 未证明 / 边界 |
+|---|---|---|
+| 混合本地代理 + 生命周期 | CLI `relay` + `socks5` 单端口 SOCKS5 CONNECT 与有限 HTTP；协调器、角色报告、恢复与假后端测试；上面列出的真实 Windows 回环 HTTP E2E | 没有 HTTP keep-alive/HTTPS 纯代理 E2E、真实浏览器套件、Linux/macOS 实机代理或无泄漏保证 |
+| Setup/serve/share | CLI setup server 配置/URI/QR、serve 配置/状态心跳、share inspect/export/qr 测试 | 没有已发布下载、服务安装器实跑、防火墙修改、look-site 检查、秘密加密、扫码器，或不需要 `--uri-file` 的秘密自动化 |
+| TUN 命令与库 | CLI help/校验/组合/错误测试；`TunnelHost`/`Tun`/`Dns`/`Rules`/`TcpStack`/Routing/Tun.Runtime 测试（注入或假平台） | **没有真实提权 TUN 运行**（Linux `/dev/net/tun` 或 Windows Wintun）；没有真实 OS 路由/DNS 接管或崩溃恢复证明；仅 IPv4 TCP relay；所有 DIRECT 规则拒绝；无代理 UDP |
+| 签名 rollout + Linux 打包 | Rollout 单元测试（manifest/签名/摘要/ledger/锁/恢复/健康）、包静态/辅助检查、`check-package` PASS | 没有真实 systemd 安装/升级/回滚/恢复、本机生成 NativeAOT 归档、发布签名密钥/manifest、真实密钥配置或 OS 验收 |
+| FakeTcp / Carrier / Client.Relay | 库测试；Carrier 协调器状态机（确定性假对象） | 未接入产品数据面，没有真实适配器/G8/G2 验收或产品内自动载体切换 |
+| Android VpnService host | consent、通知、生命周期与引擎接缝的源码/测试 | 没有注册生产引擎工厂；按源码报告 `Blocked`/`EngineUnavailable`，永不 `Running`；没有 UI 集成、APK 验收或设备测试；不是可工作的手机 VPN |
+| 系统代理 | 协调器显式捕获；Windows 后端 HTTP/HTTPS；上面列出的回环 live 检查 | 没有浏览器/HTTPS E2E、Linux/macOS 真实 OS 验证；只有遵守代理的应用受影响，无 kill switch |
 
-本次同步之前的文档抽查（在 `c2801e4` 基线上、`fac46c2` 同步之前）曾对已提交项目运行定向 Release 测试：Client.Core **275**、Presentation **170**、SystemProxy **201 通过 / 1 跳过**、Carrier **82**、FakeTcp **84**、Share **338**、Tun **86** 通过，0 失败（SystemProxy 的唯一跳过受环境开关控制）。这些是独立的本地抽查，不是 1906 的集成记录，不覆盖后续提交，也不关闭闸门。真实 OS 代理、Android 真机和其他边界见下文“闸门和未验证范围”。
+## 性能：目标，不是已达成结论
 
-`315c431` 的[PLAN 缺口审计](../dev/evidence/plan-gap-audit-zh.md)记录了当时的 G0–G14 缺口；上述后续提交没有关闭这些闸门。判断某份工作树结果能否代表当前状态时，请同时核对提交号、测试范围与日期。
+README/PLAN 目标是有效吞吐几何平均 ≥110%、CPU s/GB ≤90%（80% 档）且 p99 不退化。**它们没有全面达到。**
 
-## 如何复跑
+- G0 加密基准：C# 热循环 3.028 GB/s 对 Go 4.752 GB/s = **63.73%**，低于 ≥110% 目标；该测量 0 托管字节分配；300 s 浸泡工作集 27.25→32.64 MB。不是 G0 通过。
+- [公网链路 v19 基准](../dev/benchmarks/public-links-v19-zh.md)：最终三轮中位有效吞吐只有 3/6 路径不低于上游（NL–E1、NL–HK 持平，CN–NL 约 +4.25%；E1–E2 99.93%、CN–HK 98.25%、CN–E1 99.33%）。CPU/延迟没有一致变好；G1/G4/G5 与性能目标未通过。
+- [M6 Client.Core 切片证据](../dev/evidence/m6-client-core-slice.md)：CN–NL `fec8noharq` 中位有效吞吐 2.7353 对 2.6239 Mbit/s（约 104.25%），RTT p50 218.57 对 194.65 ms、客户端 CPU 1.22 对 0.91 s，两者更差。预设只是候选，不是全局最优。
 
-按[安装页](installation.md)准备 .NET SDK 11.0.101。在仓库根目录，`~/.dotnet/dotnet.exe` 可替换为 PATH 中的 `dotnet`：
+## 门槛与未验证范围
+
+没有 v1.0 门槛被标记完成。G0–G14 都有未满足的证据要求；尤其 G12（真实 TUN/DNS/规则/代理集成）、G13（TUN 性能）、G14（UI/UX 与移动生命周期）**未通过**。不要把本地测试通过当作门槛结论。M0–M5 的开放证据项仍未关闭。
+
+同样未验证：`tun` 的真实 OS 路由/DNS 变更或崩溃恢复；Linux/systemd 安装/升级/回滚/恢复；NativeAOT 发布归档；实际发布密钥配置；Dns 真实 DoH/DoT/TLS 网络与 53 端口接管；完整 DNS 泄漏测试；完整 IPv6；浏览器级代理行为；Android 真实数据面；iOS（未实现）；安全审计或反审查保证。自动化测试与 CI 只证明其测试的提交和场景。
+
+## 复现与阅读结果
+
+按[安装](installation.md)准备 .NET SDK 11.0.101，然后在仓库根目录（若 `dotnet` 在 PATH 可直接用 `dotnet`）：
 
 ```bash
-# 以下命令仅用于本仓库的 Release 源码验证
 ~/.dotnet/dotnet.exe build TsubasaSharp.slnx -c Release --nologo -v q
 ~/.dotnet/dotnet.exe test TsubasaSharp.slnx -c Release --no-build --nologo -v q
+python scripts/ci/check-docs.py
 ```
 
-如果并行代理占用了 `obj/`/`bin/`，为单个测试项目指定独立输出目录或在锁释放后重试，不要终止他人的进程。独立复跑一个项目样例：
+单个项目（并行代理占用 bin/obj 锁时有用；重试或使用独立输出目录；不要杀其他进程）：
 
 ```powershell
 & "$env:USERPROFILE\.dotnet\dotnet.exe" test tests/TsubasaSharp.Client.Core.Tests/TsubasaSharp.Client.Core.Tests.csproj -c Release
 ```
 
-文档链接与镜像检查（Python 3 标准库，不构建）：
-
-```bash
-python scripts/ci/check-docs.py
-```
-
-## 性能结果：这是目标，不是已达成结论
-
-PLAN 与 [README](../../README.md) 要求相对上游代理的吞吐、CPU、尾延迟和可靠性不退化，长期目标包括 goodput 几何平均 ≥110%、CPU s/GB ≤90%（80% 目标档）以及 p99 不更差。**这些是验收目标，当前没有证据表明全部达成。**
-
-- [公开链路 v19 基准](../dev/benchmarks/public-links-v19-zh.md)：最终三轮本地结果中，中位 goodput 不低于上游的仅 3/6（NL–E1、NL–HK 打平，CN–NL 约 +4.25%；E1–E2 99.93%、CN–HK 98.25%、CN–E1 99.33%）。CPU 与延迟也并非处处更好，G1/G4/G5 和性能目标未通过。
-- [M6 Client.Core 切片证据](../dev/evidence/m6-client-core-slice.md)：CN–NL 的 `fec8noharq` 中位 goodput 为 2.7353 对 2.6239 Mbit/s（约 104.25%），但 RTT p50 为 218.57 对 194.65 ms，客户端 CPU 为 1.22 对 0.91 s，后两项更差。因此该配置只是候选，不是全局最优，也不是所有网络下的默认保证。
-- Android 模拟器冒烟与 CI 构建通过不等于真机验收；没有新的 TUN 性能（G13）数据。
-
-## 闸门和未验证范围
-
-没有把任一 v1.0 闸门标为全部完成；G12（真实 TUN/DNS/规则/系统代理集成）、G13（TUN 性能）与 G14（UI/UX 与移动生命周期）**未通过**，G0–G11 中仍开放的 M0–M5 证据项也保持开放。证据页列出的限制包括：
-
-- 没有已接入产品的 TUN 适配器、产品级 VpnHood/用户态 TCP 终止或真实系统路由/helper 端到端链路。TUN 设备适配器（`c2801e4`）、VpnHoodTcpTerminator 适配器（`9b6dff8`）、Routing 桥（`294c6c0`）、TcpStack 以及 FakeTcp/Carrier 仍是带测试的库，不是已接线会话。
-- 没有真实 OS 系统代理启用/关闭/恢复实测；没有真实 DoH/DoT TLS 网络测试、完整 DNS 泄漏测试或 53 端口接管。
-- 仅做过 Windows 桌面部分冒烟；没有三桌面壳交付验收、Android 真机或 iOS 实现。
-- 没有完整引擎端到端、吞吐/丢包/延迟验证，也没有安全审计或反审查保证。
-- 自动化测试、隐私扫描与 CI 只能证明所测提交和场景；不覆盖用户的私有网络、第三方软件兼容性或未测试的失败模式。
-
-最新状态以 `docs/dev/evidence/` 和 PLAN 闸门记录为准；本页的日期与测试数字不是对未来提交的承诺。
+默认跳过的 4 个 live/E2E 测试需要显式环境变量与真实 Windows 设施（见上）；永远不要把跳过算作通过。文档检查器只用 Python 3 标准库，不构建也不抓取外部 URL。当前状态请查看 `docs/dev/evidence/` 与 PLAN 门槛记录；本页计数只描述所述快照，不是对未来提交的承诺。
 
 ---
 
-[简体中文](verification.md) · [English](../en/verification.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](verification.md) · [English](../en/verification.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [2026-12-25 进度证据](../dev/evidence/plan-progress-2026-12-25-zh.md)

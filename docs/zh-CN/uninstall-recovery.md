@@ -1,17 +1,17 @@
 # 卸载、清理与恢复
 
-> 最后更新：2026-12-25 · 状态：Linux 服务端打包现在带卸载脚本（本环境未执行 OS 验证）；没有 Windows/macOS 卸载器或 upgrade/rollback，源码预览仍需手工清理
+> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：Linux 服务端打包带卸载脚本与签名 rollout 命令（本环境未执行 OS 验证）；没有 Windows/macOS 卸载器或已发布安装器，源码预览仍需手工清理
 
 **简体中文** · [English](../en/uninstall-recovery.md)
 
 ## 有什么、没有什么
 
-尚未发布正式桌面或移动安装器。`fac46c2` 的 `packaging/linux/` 切片包含服务端 `install.sh`、`uninstall.sh` 与 systemd unit，但本环境未在 Linux 上执行它们；没有对应的 Windows 卸载程序、macOS 帮助工具、Android 应用卸载流程或签名发行。没有 `upgrade`/`rollback`、自动更新、实时 look-site 检查、签名或产品 TUN 恢复。`version`、离线 `doctor` 与状态文件 `status` 只是诊断，不检测系统代理残留也不回滚。对纯源码预览，按以下顺序停止进程、检查系统代理并手工清理本地数据。
+尚未发布正式桌面或移动安装器。`packaging/linux/` 切片包含服务端 `install.sh`、`uninstall.sh`、加固 systemd unit，以及签名 rollout 命令 `upgrade`/`rollback`/`rollout status|recover|bootstrap`；本环境未在 Linux 上执行它们。没有对应的 Windows 卸载程序、macOS 帮助工具、Android 应用卸载流程或已发布签名发行。自动更新、实时 look-site 检查、发布密钥生成与一般产品恢复仍不可用。`version`、离线 `doctor` 与状态文件 `status` 只是诊断，不检测系统代理残留也不回滚。对纯源码预览，按以下顺序停止进程、检查系统代理并手工清理本地数据。
 
 ## 1. 先停止会话和进程
 
 1. 在桌面预览的仪表盘点击**停止**，等待状态回到未连接。
-2. 正常关闭应用窗口，让应用尝试停止它启动的子进程并停用由它启用的系统代理。已提交的 `6c93eb5` 协调器会在停止、失败和释放时尝试恢复，但只有假后端/ViewModel 测试；请随后自行核对子进程与真实系统代理是否已停止/恢复。
+2. 正常关闭应用窗口，让应用尝试停止它启动的子进程并停用由它启用的系统代理。协调器会在停止、失败和释放时尝试恢复；测试包含假后端/ViewModel 以及下面的选择性 Windows WinINet 检查。请随后自行核对子进程与真实系统代理是否已停止/恢复。
 3. 对终端中直接启动的 `relay`、`socks5`、`client` 或 `server`，在该终端按 **Ctrl+C** 等待正常退出。
 4. 确认没有残留的、由你启动的 `TsubasaSharp.Cli` 或 `tsuba-sharp` 进程，且本地端口不再监听。不要用“结束所有 dotnet 进程”的方式清理，它会误伤其他项目。
 
@@ -26,7 +26,7 @@
 - 损坏、版本不符或属于其他后端的账本会报错并**保留文件**，不会被静默覆盖。此时应先手工检查系统代理设置并保留账本副本，再决定如何处理；不要未做判断就删除它。
 - 如果应用被强制结束而没有正常恢复，重启应用并打开设置页读取状态，管理器的首次恢复会再试一次。若无法触发或恢复报错，请在操作系统网络设置中手工关闭指向本机预览端口的代理/恢复原设置；具体界面因 OS 版本而异，本文不提供危险的注册表或网络脚本。
 
-**未验证风险：** 系统代理后端在 Windows 注册表/WinINet、Linux gsettings、macOS networksetup 上只有假后端/ViewModel 单元测试，**没有真实 OS 启用/停用/恢复实测**。旧审计发现 OS HTTP 代理角色与当时仅 SOCKS5 引擎不匹配；`48d7033` 与 `6c93eb5` 在源码层修正角色报告与生命周期协调，但真实 OS 捕获/恢复仍未验收。清理后必须自己确认系统代理不再指向已退出的本地端点。
+**验证边界：** 最新证据记录选择性 Windows live 检查通过：两个真实 WinINet 设置/恢复用例，以及一个经 WinINet → 真实 CLI relay + 混合监听的回环 HTTP GET，之后注册表/ledger 已恢复。Linux gsettings 与 macOS networksetup 后端仍只有假后端/ViewModel 测试；没有浏览器/HTTPS E2E 或一般真实 OS 验收。恢复失败会使代理保持停用，且不会在下次 Start 自动重新武装（`d5e11ab`）。清理后必须自己确认系统代理不再指向已退出的本地端点。
 
 ## 3. 清理本地数据
 
@@ -55,8 +55,8 @@ UI 输入的口令只在当前进程内存中，退出即丢失，**不在** `pr
 由 `packaging/linux/install.sh` 安装的包会记录 `/usr/local/lib/tsubasa-sharp/tsubasa-sharp`、`/usr/local/bin/tsubasa-sharp` 符号链接、已安装的 `uninstall.sh` 副本与 `/etc/systemd/system/tsubasa-sharp.service`。根据已提交脚本与 `packaging/linux/INSTALL.txt`（没有真实 OS 验证）：
 
 - 运行 `sudo /usr/local/lib/tsubasa-sharp/uninstall.sh`（或解包归档里的 `uninstall.sh`）。有 `systemctl` 时它会停止/禁用 unit、移除 unit 并重载 systemd，移除符号链接、二进制和卸载器副本，目录为空时也移除安装目录。因为服务器密码在默认配置目录里，它默认保留 `/etc/tsubasa-sharp`；也不动 `setup server --config` 指定的自定义配置路径。
-- `sudo .../uninstall.sh --purge` 还会移除 `/etc/tsubasa-sharp`，有 `systemctl` 且服务仍激活时会拒绝执行。`/run/tsubasa-sharp` 下的运行态由 systemd 管理，干净停止服务会清除。`--root DIR` 只在测试前缀下做同样的移除，从不调用 `systemctl`。
-- 卸载器不会移除已生成的 `--uri-file`、`--qr-png` 或复制到上述目录之外的 share URI；这些是机密，需要你自行查找并删除/撤销。没有内置密钥轮换、升级或回滚。
+- `sudo .../uninstall.sh --purge` 还会移除默认 `/etc/tsubasa-sharp`，有 `systemctl` 且服务仍激活时会拒绝执行。它**始终保留 rollout 状态与备份**，即使使用 `--purge`。`/run/tsubasa-sharp` 下的运行态由 systemd 管理，干净停止服务会清除。`--root DIR` 只在测试前缀下做同样的移除，从不调用 `systemctl`。
+- 卸载器不会移除已生成的 `--uri-file`、`--qr-png` 或复制到上述目录之外的 share URI；这些是机密，需要你自行查找并删除/撤销。没有内置密钥轮换。升级与回滚只适用于[安装](installation.md)与 [CLI](cli.md)描述的签名 Linux 服务端 rollout 布局，不适用于桌面/移动安装。
 - 本检出的测试记录没有在真实 systemd 主机上安装或移除该包。运行 OS 命令前自行确认实际 unit、路径与配置；见[安装](installation.md)与[安装说明](../../packaging/linux/INSTALL.txt)。
 
 ## 5. 源码构建产物
@@ -71,7 +71,8 @@ dotnet clean TsubasaSharp.slnx -c Release
 
 ## 6. 回退与故障恢复边界
 
-- 没有 `rollback` 命令，也没有自动把二进制、配置或系统代理恢复到旧版本的功能。若必须回退源码，可在独立目录中构建已知可用的源码版本；这是开发者的手工操作，不保证兼容或数据迁移。
+- 签名 `rollback` 只适用于 Linux 打包服务端 rollout 布局：验证并健康检查后恢复唯一保留的 previous release，不恢复桌面应用、源码构建、配置或系统代理。若必须回退源码，可在独立目录中构建已知可用的源码版本；这是开发者的手工操作，不保证兼容或数据迁移。事务恢复用 `rollout recover`；`rollout bootstrap` 失败后没有事务日志，应重跑 `rollout bootstrap`。用 `rollout status` 查看 ledger。
+- TUN 残留：干净停止 `tun` 会恢复路由/DNS。若报告 pending restore 或进程崩溃，修复原因后用相同日志/接口重跑 `tun --profile PATH`，让 `TunnelHost` 在启动前恢复过期日志；没有独立 `tun recover` 命令。不要删除 pending 日志或手改 OS 路由/DNS，除非你知道如何恢复。`tun` 仅 CLI；这里没有真实特权 TUN 实跑或崩溃恢复验收。
 - 档案仅支持 v1；没有 v0/v2 迁移。损坏或字段无效的档案由 UI 报错/跳过，不会静默覆盖。恢复前先保留原文件，修正或从副本还原；没有内置档案历史版本。
 - 会话启动失败或残留子进程：先尝试 UI 停止、正常退出，再结束你启动的具体 CLI 进程；不要急删本地数据，否则会丢失排障线索与档案。
 - 系统代理残留：先按上一节尝试从设置页停用或重启触发恢复；如果仍不确定，按操作系统方式手工检查并恢复代理。`doctor` 是离线预检，不检查或修复系统代理残留。

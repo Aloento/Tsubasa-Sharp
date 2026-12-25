@@ -1,6 +1,6 @@
 # 安全与隐私
 
-> 最后更新：2026-12-25 · 状态：开发预览；没有独立安全评审，不提供“不可检测”或完整防泄漏承诺
+> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：开发预览；没有独立安全评审，不提供“不可检测”或完整防泄漏承诺
 
 **简体中文** · [English](../en/security-privacy.md)
 
@@ -16,7 +16,7 @@
 | 流量分析 | 不提供流量时序、包长或访问模式匿名化，不保证隐藏“正在使用隧道”的事实，也没有“不可检测”“任何网络都能用”的承诺 |
 | 移动端 | 目标设计中 Android 只支持 UDP、不提供 fake-TCP。`5fa8d0a` 已提交 Android VpnService 宿主（同意/通知/TUN 生命周期）与引擎接缝，但未注册引擎：按源码报告 Blocked/EngineUnavailable 且永不 Running。无真机验收或可安装 APK，不是可用手机 VPN。iOS 是 v1.1 条件范围 |
 | 无低速兜底 | 当前没有自动切换到真正 TCP/TLS 的慢速兜底；UDP 被封锁时实验链路可能不可用，不会悄悄换协议绕过你的预期 |
-| 全局捕获 | 没有已接线的 TUN、系统 DNS 接管或自动 fail-closed；未配置代理的应用仍可直连，DNS 泄漏保护未实现。系统代理只影响遵守它的应用，且真实 OS 行为未实测；旧审计发现代理角色不匹配，`48d7033`/`6c93eb5` 提交角色报告与生命周期协调，但仍只是本地状态/假后端结果，不是真实 OS 验收 |
+| 全局捕获 | CLI `tun --profile` 路径接管 IPv4 OS 路由/DNS 并写恢复日志，但**没有真实特权 TUN 运行**或真实 OS 恢复验收；桌面 UI 没有 TUN，Android 没有引擎。它只转发 TCP 并拒绝每条 DIRECT 规则；没有代理 UDP。无自动 fail-closed 或完整 DNS 泄漏保护；应用可绕过、IPv6 不受管理、系统代理只影响遵守它的应用。Windows 有选择性真实 WinINet 回环检查，但没有浏览器/HTTPS E2E、Linux/macOS 实机验证或 kill switch。`6c93eb5`/`48d7033` 增加显式捕获、角色报告与恢复协调；`d5e11ab` 避免恢复失败后静默重新武装 |
 
 ## 本地代理与共享口令
 
@@ -30,7 +30,8 @@
 - 档案只保存口令的**环境变量名**，不保存口令明文；不要把真实口令写进档案或示例。档案写入使用同目录临时文件和移动，但不保证父目录 `fsync`、跨进程写锁或网络文件系统语义。
 - UI 控制面日志最多保留 500 条、每条最长 1024 字符，并会按控制器已知模式脱敏；这不是对任意秘密、URL、域名或载荷的完全净化。CLI 日志写到 stderr，可能包含端点与错误说明。分享日志前请人工检查并删减真实地址、口令和个人信息。
 - 本地 HTTP 桥会解析单请求的请求行与头、改写转发并传递请求体与响应；这不是流量留存或 TLS MITM。`CONNECT` 隧道内的 TLS 内容不被解密，流仍走临时 TSMS/1。请不要在不可信网络或共享账户上依赖未经审计的预览处理敏感流量。
-- **Share/QR/服务端机密：** 分享 URI 含明文口令，不要写入日志、截图或发到公开渠道。UI 复制/导入与 `share qr` 会在内存/系统剪贴板或终端/PNG 输出中处理它们；UI share 导入校验后会写入一个派生 ID 的档案。`setup server` 写入仅所有者可读、含口令的服务端配置，以及终端/输出 URI 或仅所有者可读的 `--uri-file`/`--qr-png` 文件（Unix 0600；Windows 尽力应用仅当前用户的 ACL）。`serve` 读取该配置，日志不含口令/URI。setup/share 的 `--json` 有意省略 URI、口令与 QR 载荷。QR 与 URI 文件没有加密，不再需要时请删除。`share inspect/export` 脱敏，不含口令。
+- **TUN 日志：** `tun --profile` 默认把 OS 路由/DNS 恢复日志写到 `LocalApplicationData/TsubasaSharp/tunnel-host.journal.json`（`--journal PATH` 覆盖；打包/提权布局可选其他路径）。日志上限 1 MiB，保存请求 ID 与平台拥有的接口/路由元数据，有意不保存规则文本、口令、包载荷或 relay 密钥。pending 日志是敏感运行状态：不要删除或手改；损坏或已锁定的日志会 fail-closed。**Rollout 状态：** 签名 `upgrade`/`rollback`/`rollout` 在 rollout 根（Linux 包 `/var/lib/tsubasa-sharp/rollout`）保存 ledger、版本化 payload、一份 previous、备份与事务状态。这些记录含版本、artifact SHA-256、路径与健康状态，不含分享口令；请保护权限。Manifest 签名验证使用运维预置的受信任公钥；仓库不生成签名密钥或 manifest。公钥是公开数据，但把它替换成攻击者密钥会绕过验证。
+- **Share/QR/服务端机密：** 分享 URI 含明文口令，不要写入日志、截图或发到公开渠道。UI 复制/导入与 `share qr` 会在内存/系统剪贴板或终端/PNG 输出中处理它们；UI share 导入校验后会写入一个派生 ID 的档案。`setup server` 写入仅所有者可读、含口令的服务端配置，以及终端/输出 URI 或仅所有者可读的 `--uri-file`/`--qr-png` 文件（Unix 0600；Windows 尽力应用仅当前用户的 ACL）。`serve` 读取该配置，日志不含口令/URI。setup/share 的 `--json` 有意省略 URI、口令与 QR 载荷。QR、URI 文件与服务端配置均未加密，不再需要时请删除。`share inspect/export` 脱敏，不含口令。`tun --password` 会出现在进程参数/进程列表中；优先用 profile 的环境变量。
 
 ## 协议与依赖边界
 

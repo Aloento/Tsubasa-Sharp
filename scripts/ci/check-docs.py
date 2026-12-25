@@ -41,8 +41,8 @@ REQUIRED_TITLES = {
         "en": "Quick start and preview scope",
     },
     "installation.md": {
-        "zh-CN": "安装（当前仅从源码构建）",
-        "en": "Installation (source build only)",
+        "zh-CN": "安装（源码运行、Linux 安装包与边界）",
+        "en": "Installation (source run, Linux installer, and limits)",
     },
     "client-ui.md": {
         "zh-CN": "客户端界面与当前可用操作",
@@ -57,8 +57,8 @@ REQUIRED_TITLES = {
         "en": "Proxy modes and limits",
     },
     "tun-dns-rules.md": {
-        "zh-CN": "TUN、DNS 与分流规则：当前仅库/未接入",
-        "en": "TUN, DNS, and rules: libraries only, not wired",
+        "zh-CN": "TUN、DNS 与分流规则：CLI 入口与边界",
+        "en": "TUN, DNS, and rules: CLI entry point and limits",
     },
     "cli.md": {
         "zh-CN": "CLI 命令参考",

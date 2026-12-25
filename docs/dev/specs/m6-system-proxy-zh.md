@@ -1,5 +1,7 @@
 # M6 系统代理宿主与可逆还原账本（跨平台库切片）
 
+> 后续更新（2026-12-25 收尾）：本页正文保留为首片规范；系统代理已接入 UI 生命周期，后续实机验证（WinINet HTTP、真实 CLI 引擎/relay，均为 opt-in）已通过。Windows 后端现在仅声明 Http|Https 角色并使用 per-protocol `http=...;https=...`；macOS/GNOME 报 All。以代码和 [全计划推进证据](../evidence/plan-progress-2026-12-25-zh.md) 为准。
+
 > 状态：纯新增库与测试切片，**未接入 UI / 控制器，未做真机系统设置变更验证**。本切片新增 `TsubasaSharp.SystemProxy`、`TsubasaSharp.SystemProxy.Tests` 与本规范。解决方案清单（`TsubasaSharp.slnx`）与 CI 条目由主任务补充；没有改动任何既有文件、中央包版本或 `docs/PLAN.md`。
 
 ## 1. 范围与结论

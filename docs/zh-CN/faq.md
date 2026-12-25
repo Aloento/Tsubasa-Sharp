@@ -8,7 +8,7 @@
 
 ### 有正式安装器、应用商店包或一键脚本吗？
 
-没有已发布的安装器或签名发布归档；验证当前预览的路径仍是[从源码构建](installation.md)。提交 `fac46c2` 新增 Linux 服务器打包切片（`packaging/linux`：构建脚本、校验 SHA256SUMS 的 `install.sh`、加固 systemd 单元、`uninstall.sh`）；这里只做了静态检查，未在真实 OS 上执行，也不包含客户端安装器。CLI 的已提交代码提供 `setup server` 与 `serve`：`setup server` 写入仅所有者可读的严格服务器配置并输出分享 URI/QR（或 `--uri-file`/`--qr-png`），`serve` 按该配置在前台运行转发并写服务状态文件。它们都不安装、启用、启动或管理系统服务，不改防火墙，也不检查公网可达性。没有顶层 `setup`、`upgrade` 或产品回滚流程（见 [CLI 命令参考](cli.md)）。
+没有公开安装器或签名发布归档；验证当前预览的路径仍是[从源码构建](installation.md)。Linux 服务器打包切片（`packaging/linux`：构建脚本、校验 SHA256SUMS 的 `install.sh`、加固 systemd 单元、`uninstall.sh`）只有静态/辅助检查，未在真实 OS 上执行，也不包含客户端安装器。CLI 提供 `setup server` 与 `serve`：`setup server` 写入仅所有者可读的严格服务器配置并输出分享 URI/QR（或 `--uri-file`/`--qr-png`），`serve` 按该配置在前台运行转发并写服务状态文件。它们都不安装、启用或启动系统服务，不改防火墙，也不检查公网可达性。同一 Linux 打包服务端布局还有签名 `upgrade`、`rollback` 与 `rollout status|recover|bootstrap` 命令（本地 manifest/受信任公钥由运维提供；本环境未做实机 systemd 验证）。没有顶层安装命令、桌面更新器或自动下载/发布签名服务（见 [CLI](cli.md) 与[安装](installation.md)）。
 
 ### 我能直接导入 Clash/Mihomo/sing-box 配置或订阅吗？
 
@@ -20,17 +20,17 @@ Tsubasa 的分享 URI 含连接设置和明文密码。UI 的分享对话框可�
 
 ### 现在能开启 TUN 或接管系统 DNS 吗？
 
-不能。TUN 数据包管线、DNS 库和规则引擎是可测试的库，尚未接入会话，也没有 `tun` CLI 命令（见 [TUN/DNS/规则页](tun-dns-rules.md)）。`c2801e4` 已提交 Linux TUN 与 Windows Wintun 设备适配器，`9b6dff8` 提交 VpnHoodTcpTerminator 适配器，`294c6c0` 提交 Routing 桥；它们仍是带测试的库，不是产品 TUN、系统路由或 DNS 接管。`5fa8d0a` 已提交 Android VpnService 宿主，但没有注册引擎：按源码报告 Blocked/EngineUnavailable 且永不 Running，不能当作可用手机 VPN。iOS 未实现。
+桌面 UI 或手机上不能。但已提交前台提权 CLI `tun --profile PATH`（见 [TUN/DNS/规则页](tun-dns-rules.md)）：它组合 TUN 设备适配器、TunnelHost 的 OS 路由/DNS 所有权与恢复日志、VpnHood TCP terminator 适配器、Routing 与 DNS 策略桥。只支持 IPv4，只经 relay 转发 TCP，**所有 DIRECT 规则都被拒绝**（`E_TUN_RULES_UNSUPPORTED`），没有代理 UDP，只接受窄 PROXY/REJECT 规则类型。**本环境尚未执行真实特权 TUN**——只有 help/校验/组合/错误与假平台测试——所以真实 OS 路由、DNS 接管与崩溃恢复未验收。Android 有 VpnService 宿主但没有注册引擎：按源码报告 Blocked/EngineUnavailable 且永不 Running；没有 UI 集成或可用手机 VPN。iOS 未实现。
 
 ### 系统代理设置页能用吗？
 
-接线存在，但真实 OS 的系统代理启用/关闭/恢复**尚未验证**。旧审计发现代理角色不匹配；`48d7033` 改为报告混合监听实际提供的 HTTP/HTTPS/SOCKS 角色，`6c93eb5` 新增协调捕获：停止时开启只是武装，只有显式启用捕获且引擎就绪后才应用，停止/失败/释放时尝试恢复。`Running` 需捕获激活、覆盖 HTTP/HTTPS 且收到近期 stats 健康证据；这些是本地/假后端/ViewModel 测试，不是真实 OS 验收。可以按[代理模式页](proxy-modes.md)手工配置本地 SOCKS5/HTTP 代理；若软件已手工改过系统设置，恢复账本不会强行覆盖。不要把它当成稳定的系统级 VPN。
+它作为**显式**捕获选项已接线，但验收有限。Windows WinINet 后端只支持 HTTP/HTTPS（不支持 SOCKS5）；macOS/GNOME 报告 All。停止时开启只是武装，只有引擎就绪才应用，停止/失败/释放时尝试恢复。`Running` 需要捕获激活、覆盖 HTTP+HTTPS 且有近期 stats/健康证据，不只是 `EngineReady`。最新证据记录选择性 Windows live WinINet 设置/恢复与回环 HTTP GET 检查通过；Linux/macOS 只有假后端/ViewModel 测试，没有浏览器/HTTPS E2E。恢复失败会让捕获保持停用，且不会在下次 Start 自动重新武装（`d5e11ab`）。若其他程序改过 OS 设置，账本不会强行覆盖。见[代理模式](proxy-modes.md)与[安全与隐私](security-privacy.md)；这不是稳定系统级 VPN 或 kill switch。
 
 ## 连接、配置与性能
 
 ### 为什么 `socks5` 没有按档案里的 FEC/HARQ/重排参数工作？
 
-`socks5` 读取档案的服务器、端口与密码设置，但 FEC/HARQ/reorder 尚未用于本地 SOCKS5/HTTP 代理流路径；CLI 会给出忽略警告。这些配置只在相应的 `client`/`server` UDP 路径生效，不能据此改善本地代理延迟。
+`socks5` 与 `tun` 读取档案的服务器/端口/密码设置，但 FEC/HARQ/reorder 未用于其 TCP 流路径；CLI 给出忽略警告。这些配置只在相应的 `client`/`server` UDP 路径生效，不能据此改善本地代理延迟。`serve` 只接受 relay 基线 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，其他调优以 `E_SERVE_PROFILE_UNSUPPORTED` 拒绝。
 
 ### 默认自适应 FEC 是不是已经证明更快？
 
@@ -52,7 +52,7 @@ SOCKS5 CONNECT 的命令行解析接受 IPv4、IPv6 字面量与域名；这不�
 
 ### Android 或 iOS 现在能作为手机 VPN 使用吗？
 
-不能。Android 有构建/模拟器冒烟切片，`5fa8d0a` 已提交带同意、通知、TUN 生命周期与引擎接缝的 VpnService 宿主。没有注册引擎：按源码设计报告 Blocked/EngineUnavailable 且永不 Running。没有已验收手机 VPN、真机验收或可安装 APK；移动端 fake-TCP 不在目标内。iOS 没有实现。Windows 桌面仅有部分冒烟，macOS/Linux 桌面未验收。
+不能。Android 有构建/模拟器冒烟切片，`5fa8d0a` 已提交带同意、通知、TUN 生命周期与引擎接缝的 VpnService 宿主。没有注册引擎：按源码设计报告 Blocked/EngineUnavailable 且永不 Running。没有已验收手机 VPN、真机验收或可安装 APK；移动端 fake-TCP 不在目标内。iOS 没有实现。Windows 桌面有部分冒烟及上面的选择性 WinINet 回环检查；macOS/Linux 桌面尚未运行、未验收。
 
 ### `version`、`doctor`、`status` 能替代安装前检查或系统服务状态吗？
 
@@ -64,7 +64,7 @@ SOCKS5 CONNECT 的命令行解析接受 IPv4、IPv6 字面量与域名；这不�
 
 ### 如何卸载并清理？
 
-如果用过 Linux 打包切片，先停止服务再运行 `uninstall.sh`；它默认保留 `/etc/tsubasa-sharp`，`--purge` 会在服务不活跃时删除默认配置。源码构建则停止程序，仅删除自己构建的产物、本地数据目录中创建的档案与偏好即可；如果曾实验性启用系统代理，先恢复代理。完整步骤见[卸载、清理与恢复](uninstall-recovery.md)。不要把别人的配置或系统代理设置一并删除。
+如果用过 Linux 打包切片，先停止服务再运行 `uninstall.sh`；它默认保留 `/etc/tsubasa-sharp`，`--purge` 会在服务不活跃时删除默认配置，但始终保留 rollout 状态与备份。遇 TUN 残留时，用相同日志/接口重跑 `tun --profile`；不要删除 pending 日志。源码构建则停止程序，仅删除自己构建的产物、本地数据目录中创建的档案与偏好即可；如果曾实验性启用系统代理，先恢复代理。完整步骤见[卸载、清理与恢复](uninstall-recovery.md)。不要把别人的配置或系统代理设置一并删除。
 
 ### 有隐私问题或严重连接失败时，应该附什么信息？
 

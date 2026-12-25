@@ -8,7 +8,7 @@
 
 ### Is there a formal installer, app-store package, or one-click script?
 
-No published installer or signed release archive exists; the verified route to try the current preview is still to [build from source](installation.md). Commit `fac46c2` adds a Linux server packaging slice (`packaging/linux`: build, checksum-checking `install.sh`, hardened systemd unit, `uninstall.sh`); it has static checks only and was not executed on a live OS here, and it does not bundle a client installer. The CLI exposes `setup server` and `serve` in committed code: `setup server` writes an owner-only strict server config plus a share URI/QR (or `--uri-file`/`--qr-png`), and `serve` runs a foreground relay from that config and writes a service-state file. Neither installs, enables, starts, or manages a system service, changes the firewall, or checks whether the server is reachable from the internet. There is no top-level `setup`, `upgrade`, or product rollback flow (see the [CLI command reference](cli.md)).
+No public installer or signed release archive exists; the verified route to try the current preview is still to [build from source](installation.md). The Linux server packaging slice (`packaging/linux`: build, checksum-checking `install.sh`, hardened systemd unit, `uninstall.sh`) has static/helper checks only, was not executed on a live OS here, and does not bundle a client installer. The CLI exposes `setup server` and `serve`: `setup server` writes an owner-only strict server config plus a share URI/QR (or `--uri-file`/`--qr-png`), and `serve` runs a foreground relay from that config and writes a service-state file. Neither installs, enables, or starts a service, changes the firewall, or checks public reachability. The same Linux packaged server layout has signed `upgrade`, `rollback`, and `rollout status|recover|bootstrap` commands (local manifests/trusted keys are operator-supplied; no live systemd verification here). There is no top-level install command, desktop updater, or auto-download/release signing service (see [CLI](cli.md) and [Installation](installation.md)).
 
 ### Can I import a Clash/Mihomo/sing-box configuration or subscription directly?
 
@@ -20,17 +20,17 @@ A Tsubasa share URI contains the connection settings and a plaintext password. U
 
 ### Can I turn on TUN or take over system DNS now?
 
-No. The TUN packet pipeline, DNS library, and rule engine are testable libraries not yet wired to a session, and there is no `tun` CLI command (see [TUN/DNS/rules](tun-dns-rules.md)). `c2801e4` commits Linux TUN and Windows Wintun device adapters, `9b6dff8` a VpnHoodTcpTerminator adapter, and `294c6c0` Routing bridges; all remain library-level with tests, not a product TUN, OS route, or DNS takeover. `5fa8d0a` commits an Android VpnService host with no registered engine: by source it reports Blocked/EngineUnavailable and never Running; it is not a working phone VPN. iOS is unimplemented.
+Not in the desktop UI or on a phone. There **is** a committed foreground, elevated CLI `tun --profile PATH` (see [TUN/DNS/rules](tun-dns-rules.md)); it composes the TUN device adapters, TunnelHost OS route/DNS ownership and recovery journal, VpnHood TCP terminator adapter, Routing and DNS policy bridge. It supports IPv4 only, forwards only TCP through relay, rejects **every DIRECT rule** (`E_TUN_RULES_UNSUPPORTED`), has no proxy UDP, and accepts only narrow PROXY/REJECT rule types. **No real privileged TUN run has been executed here**—only help/validation/composition/error and fake-platform tests—so real OS routing, DNS takeover and crash recovery are unaccepted. Android has a VpnService host with no registered engine: by source it reports Blocked/EngineUnavailable and never Running; no UI integration or working phone VPN. iOS is unimplemented.
 
 ### Does the system-proxy settings page work?
 
-The wiring exists, but enabling/disabling/restoring a real OS system proxy is **not validated**. An earlier audit found a proxy-role mismatch; `48d7033` reports the HTTP/HTTPS/SOCKS roles the mixed listener actually serves, and `6c93eb5` adds coordinated capture: enabling while stopped arms, a ready engine applies only when you explicitly enable capture, and stop/failure/dispose attempts restore. `Running` needs capture active, HTTP/HTTPS covered, and fresh stats health; these are local/fake-backend/ViewModel tests, not real-OS acceptance. You can manually configure a local SOCKS5/HTTP proxy as on the [Proxy modes page](proxy-modes.md). If software has already changed its own system settings, restore-ledger handling does not force an overwrite. Do not treat this as a stable system-wide VPN.
+It is wired as an **explicit** capture choice, but acceptance is limited. The Windows WinINet backend supports HTTP/HTTPS only (not SOCKS5); macOS/GNOME report All. Enabling while stopped arms capture, a ready engine applies it, and stop/failure/dispose attempts restore. `Running` needs capture active, HTTP+HTTPS covered, and fresh stats/health evidence, not merely `EngineReady`. The latest evidence records opt-in Windows live WinINet settings/restore and loopback HTTP GET checks passing; Linux/macOS have fake-backend/ViewModel tests only, with no browser/HTTPS E2E. A failed restore keeps capture disabled and does not re-arm on the next Start (`d5e11ab`). If another program changed OS settings, the ledger does not force an overwrite. See [Proxy modes](proxy-modes.md) and [Security and privacy](security-privacy.md); this is not a stable system-wide VPN or kill switch.
 
 ## Connections, configuration, and performance
 
 ### Why doesn't `socks5` use the profile's FEC/HARQ/reorder settings?
 
-`socks5` reads the profile's server, port, and password settings, but FEC/HARQ/reorder are not yet applied to the local SOCKS5/HTTP proxy stream path and the CLI emits an ignored-field warning. These settings only take effect on the corresponding `client`/`server` UDP paths; they must not be expected to improve local proxy latency.
+`socks5` and `tun` read the profile's server/port/password settings, but FEC/HARQ/reorder are not applied to their TCP stream paths; the CLI emits an ignored-field warning. These settings only take effect on the corresponding `client`/`server` UDP paths; they must not be expected to improve local proxy latency. `serve` accepts only relay-baseline `fecGeneration=16`, `fecRepairs=0`, `harq=false`, `reorder=false` and rejects other tuning with `E_SERVE_PROFILE_UNSUPPORTED`.
 
 ### Is adaptive FEC enabled by default proven to be faster?
 
@@ -52,7 +52,7 @@ The profile stores only an environment-variable **name**. A password entered in 
 
 ### Can Android or iOS be used as a phone VPN now?
 
-No. Android has build/emulator-smoke slices, and `5fa8d0a` commits a VpnService host with consent, notification, and TUN lifecycle plus an engine seam. No engine is registered: by source design it reports Blocked/EngineUnavailable and never Running. There is no accepted phone VPN or device acceptance, and no installable APK; mobile fake-TCP is out of scope. iOS is not implemented. Windows desktop has partial smoke only; macOS/Linux desktop is not accepted.
+No. Android has build/emulator-smoke slices, and `5fa8d0a` commits a VpnService host with consent, notification, and TUN lifecycle plus an engine seam. No engine is registered: by source design it reports Blocked/EngineUnavailable and never Running. There is no accepted phone VPN or device acceptance, and no installable APK; mobile fake-TCP is out of scope. iOS is not implemented. Windows desktop has partial smoke plus the opt-in WinINet loopback checks above; macOS/Linux desktop has not been run and is not accepted.
 
 ### Can `version`, `doctor`, or `status` replace a pre-install check or system-service status?
 
@@ -64,7 +64,7 @@ Control events from the mixed listener currently provide aggregate totals across
 
 ### How do I uninstall and clean up?
 
-If you used the Linux packaging slice, stop the service and run `uninstall.sh`; it keeps `/etc/tsubasa-sharp` by default, while `--purge` removes the default config when the service is inactive. For source builds, stop the program and delete only outputs you produced and profiles/preferences created in your local data directory. If you experimentally enabled the system proxy, restore it first. See [Uninstall, cleanup, and recovery](uninstall-recovery.md) for full steps. Do not remove other people's configuration or system-proxy settings.
+If you used the Linux packaging slice, stop the service and run `uninstall.sh`; it keeps `/etc/tsubasa-sharp` by default, while `--purge` removes the default config when the service is inactive. It always preserves rollout state and backups, even with `--purge`. For TUN residue, rerun `tun --profile` with the same journal/interface; do not delete a pending journal. For source builds, stop the program and delete only outputs you produced and profiles/preferences created in your local data directory. If you experimentally enabled the system proxy, restore it first. See [Uninstall, cleanup, and recovery](uninstall-recovery.md) for full steps. Do not remove other people's configuration or system-proxy settings.
 
 ### What should I include when reporting a privacy issue or severe connection failure?
 

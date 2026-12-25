@@ -1,12 +1,12 @@
 # Client UI and current actions
 
-> Last updated: 2026-12-25 · Status: shared UI preview shell at `fac46c2`; partial Windows smoke only, real-OS proxy and device acceptance not passed
+> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: shared UI preview; partial Windows smoke and opt-in Windows live proxy checks only; no browser/HTTPS E2E, Linux/macOS live check, or device acceptance
 
 [简体中文](../zh-CN/client-ui.md) · **English**
 
 ## Scope
 
-The Avalonia 12 shell is the shared desktop client preview. It defaults to Simplified Chinese (`zh-Hans`) and Light, with English (`en-US`), Dark, and System options. It has five pages: **Dashboard, Nodes & profiles, Connections, Logs, and Settings**. This page describes the committed controls and their boundaries, not the complete client in [PLAN](../PLAN.md) as delivered behavior.
+The Avalonia 12 shell is the shared desktop client preview. It defaults to Simplified Chinese (`zh-Hans`) and Light, with English (`en-US`), Dark, and System options. It has five pages: **Dashboard, Nodes & profiles, Connections, Logs, and Settings**. At the `c2a23b1` baseline it does not scan or render QR codes, has no TUN/DNS/rules UI, and does not start the CLI `tun` command. This page describes the committed controls and their boundaries, not the complete client in [PLAN](../PLAN.md) as delivered behavior.
 
 Build and launch instructions are in [Installation](installation.md). To start a session the UI needs a locally built CLI it can discover (see [Configuration: how the UI finds the CLI](configuration.md#how-the-ui-finds-the-cli)). The UI starts `socks5 --profile … --control`, whose listener serves SOCKS5 and HTTP on one port. It has no TUN switch or route takeover. Share URI import and share-link copy (`07c7488`) are now committed UI features; see below.
 
@@ -18,7 +18,7 @@ Build and launch instructions are in [Installation](installation.md). To start a
 | Nodes & profiles | List valid profiles and show invalid files; create/edit/delete (with confirmation); set active, reload; measure latency to the node port; open share import | Import is strict Tsubasa share URI text/file only (no Clash/subscription/YAML/QR scan); there is no QR image import; profile edits and active changes apply when the session is next started |
 | Connections | Show current-session total counters, lifecycle/capture state, and last-update time | **Per-connection details are unavailable**; mixed-listener control events report totals only |
 | Logs | Filter by level/text, auto-scroll, clear; view bounded logs from the current session controller | At most **500 entries**, each up to **1024 characters**; control-plane event logs, not packet captures or complete debug logs |
-| Settings | Switch/save language and theme; on desktop view/enable/disable/refresh system proxy and recovery notices; view app/runtime/UI framework/OS information | System-proxy switch is an explicit capture choice; real-OS behavior is untested (fake-backend/ViewModel tests only); no TUN, DNS, or rule settings |
+| Settings | Switch/save language and theme; on desktop view/enable/disable/refresh system proxy and recovery notices; view app/runtime/UI framework/OS information | System-proxy switch is an explicit capture choice; fake-backend/ViewModel tests plus opt-in real WinINet settings/restore and loopback HTTP GET checks exist, but no browser/HTTPS E2E or Linux/macOS live validation; no TUN, DNS, or rule settings |
 
 ### Dashboard, password, and lifecycle
 
@@ -51,19 +51,19 @@ Language changes update UI text immediately without affecting a running session.
 Settings exposes system-proxy status, enable/disable, refresh, applied endpoint, backend name, and recovery notices. The committed coordinator (`6c93eb5`, `48d7033`) treats system proxy as an **explicit capture mode**, not the default and not implied by `EngineReady`:
 
 - Enabling while stopped only **arms** the next session; enabling after local engine readiness tries to apply the system proxy immediately; disabling tries to restore it. The coordinator restores capture on stop, failure, and dispose. Default initial capture mode is None.
-- The desktop backend reports the roles it can serve for the mixed listener: HTTP, HTTPS, and SOCKS. `SystemProxyRoleSet.RequiredForProtection` is HTTP+HTTPS, and coverage checks those roles. This fixes the earlier audit mismatch where only SOCKS was reported while OS proxy settings expected HTTP; it is still only model/source correction, not live acceptance.
+- The desktop reports only the proxy roles the platform stack can program: Windows WinINet backend supports HTTP and HTTPS but not SOCKS5; macOS and GNOME backends report All. `SystemProxyRoleSet.RequiredForProtection` is HTTP+HTTPS, and coverage checks both roles. This fixes the earlier audit mismatch where only SOCKS was reported while OS proxy settings expected HTTP.
 - Before changing OS proxy settings, the manager records original values in a local restore ledger and attempts to restore them on a later status read or on disable. If another program changed the originals, it preserves the newer user settings. For crash or manual recovery rules see [Uninstall, cleanup, and recovery](uninstall-recovery.md).
-- **There has been no live enable/disable/restore test on a real operating system**; only fake-backend and ViewModel tests. System proxy affects only apps that honor it, not all apps or DNS. Do not treat it as accepted production behavior or leak protection.
+- **Live verification is limited to the opt-in Windows checks**: the evidence records two real WinINet settings/restore tests and one loopback HTTP GET through WinINet -> real CLI relay + mixed listener, all restored afterwards. There has been no browser/HTTPS E2E, no Linux/macOS live test, and no leak proof. System proxy affects only apps that honor it, not all apps or DNS. Do not treat it as accepted production behavior or leak protection. A restore failure does not silently re-arm system proxy on the next Start (`d5e11ab`).
 
 ## Sessions and exit
 
 - The UI starts `socks5` in mixed mode through the selected local CLI and reads stdout `ready`/`stats`/`stopped` NDJSON; logs and errors come from stderr. Fields are in [CLI control events](cli.md#control-events).
-- Session start has a 10-second ready timeout; failure or early exit shows an error. Normal stop tries to end the child and release the local port. The coordinator tries to restore system-proxy settings it applied on stop/failure/exit and has local unit tests. If the app is killed, the backend fails, or real OS behavior differs from test doubles, check manually with the [recovery guide](uninstall-recovery.md); this is not crash-recovery or live OS acceptance.
+- Session start has a 10-second ready timeout; failure or early exit shows an error. Normal stop tries to end the child and release the local port. The coordinator tries to restore system-proxy settings it applied on stop/failure/exit; it has local unit tests and the Windows loopback checks above. If the app is killed, the backend fails, or real OS behavior differs from test doubles, check manually with the [recovery guide](uninstall-recovery.md); this is not crash-recovery or general live OS acceptance.
 - No tray icon, startup item, auto-update, rule/DNS page, node groups, delivered automatic carrier switching, QR scan, or TUN capture exists. Android commits a VpnService host with no registered engine (source reports `Blocked`/`EngineUnavailable` and never `Running`), no UI integration, and no device acceptance: it is not a working phone VPN. See [Known limitations](limitations-roadmap.md).
 
 ## Not yet accepted
 
-Only partial Windows desktop launch/page smoke testing exists; not every interaction has been rechecked after the final password-input change. macOS/Linux desktop has not been run. The Android host has no engine factory, UI wiring, real-device TUN validation, or installable APK. Accessibility, scaling, contrast, focus, and performance remain unaccepted. The 1906 slice-test snapshot at `315c431` includes 166 Presentation tests and excludes later commits; an earlier local update on this branch ran 170 Presentation tests. These are unit/ViewModel tests, not live UI acceptance. See [Verification status](verification.md).
+Only partial Windows desktop launch/page smoke testing and the opt-in Windows proxy loopback checks exist; not every interaction has been rechecked after the final password-input change. macOS/Linux desktop has not been run. The Android host has no engine factory, UI wiring, real-device TUN validation, or installable APK. Accessibility, scaling, contrast, focus, and performance remain unaccepted. The latest progress evidence records 190 Presentation tests; these are unit/ViewModel tests, not live UI acceptance. See [Verification status](verification.md).
 
 ---
 

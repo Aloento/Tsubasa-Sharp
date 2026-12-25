@@ -1,18 +1,18 @@
 # 故障排查
 
-> 最后更新：2026-12-25 · 状态：手动预览排障；`doctor` 是离线预检，`status` 只读 `serve` 写的状态文件，**没有自动诊断或自动修复**
+> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：手动预览排障；有离线 `doctor`、只读 `status` 与签名 Linux rollout 命令，**没有自动诊断或自动修复**
 
 **简体中文** · [English](../en/troubleshooting.md)
 
 ## 先判断在哪一层
 
-这个预览不安装系统服务、TUN 或系统 helper；Linux 打包脚本没有在本环境执行。`doctor` 只做离线预检，`status` 只读 `serve` 写的状态文件，都不检查服务或实时网络。先判断问题在 SDK 构建、CLI 参数、档案校验、UI 子进程启动、本地 SOCKS5/HTTP/relay 网络、系统代理管理器，还是 setup/serve/状态文件。用下面的检查；不要手建 TUN 路由或防火墙规则让预览假装是成品。
+CLI 包含 `setup server`/`serve`、前台提权 `tun --profile` 与签名 rollout 命令，但不安装或启动系统服务，Linux 打包脚本也没有在本环境执行。`doctor` 只做离线预检，`status` 只读 `serve` 写的状态文件，都不检查服务或实时网络。先判断问题在 SDK 构建、CLI 参数、档案校验、UI 子进程启动、本地 SOCKS5/HTTP/relay 网络、系统代理管理器、setup/serve/状态文件、提权 TUN，还是签名 rollout。用下面的检查；不要手建 TUN 路由或防火墙规则让预览假装是成品。
 
 ## 常见症状
 
 | 症状 | 先检查 | 行动/边界 |
 |---|---|---|
-| `unknown command '…'` 或记错命令 | 已提交：`client`、`server`、`relay`、`socks5`、`version`（或 `--version`）、`doctor`、`status`、`setup server`、`serve`、`share inspect`、`share export`、`share qr` | 运行 `--help`。没有顶层安装命令、`upgrade`、`rollback`、`bench` 或 `tun`；`setup server` 只写文件 |
+| `unknown command '…'` 或记错命令 | 已提交：`client`、`server`、`relay`、`socks5`、`tun`、`version`（或 `--version`）、`doctor`、`status`、`setup server`、`serve`、`share inspect|export|qr`、`upgrade`、`rollback`、`rollout status|recover|bootstrap` | 运行 `--help` 查看当前用法。没有顶层安装命令或 `bench`；`setup server` 只写文件；rollout/TUN 需要权限、本地信任材料或打包输入 |
 | 退出码 `2` | 缺必填选项、未知选项、端口/数字无效、缺密码、参数格式错误 | 先读第一条 stderr 错误与通用帮助；IPv6 写 `[host]:port` |
 | 退出码 `1` | 运行期致命错误（端口占用、缺密码、档案无效、网络/监听失败），或任一已执行的 `doctor` 检查失败；`setup` 创建失败；`share` 校验失败；`serve` 配置/监听/状态/运行失败 | 读 stderr；`--json` 模式查看 error schema/code。只诊断时短暂设 `TSUBASA_DEBUG=1` 打印异常栈；不要发布未经审查的日志或机密 |
 | 构建失败 | `dotnet --version` 是否在 [global.json](../../global.json) 选择的 11.0.101 特性带？ | 用匹配 SDK；`dotnet` 不在 PATH 时调用实际路径。Linux 打包还需 clang/zlib 头文件 |
@@ -24,8 +24,8 @@
 | `serve` 退出 1 或 `status` 说 `unknown` | 配置严格性、端口权限/占用、状态文件路径可写性、PID 新鲜度 | 前台运行 `serve` 并读 stderr；检查状态文件与 `status --json`；`running` 需要新鲜心跳且 PID 存活匹配。`unknown`/`stopped` 是状态文件报告，不是网络探测 |
 | share 导入/QR 失败 | URI 完整性/版本/标志、文件 UTF-8 与大小、输出冲突、QR 2331 字节上限 | UI 只接受粘贴文本或单 URI UTF-8 文件（64 KiB）；仅对命名的 ID 确认覆盖。CLI `--json` 省略机密；`share qr --png` 除非 `--force` 拒绝已有文件。不要把真实 URI 粘贴进报告 |
 | 本地 SOCKS5/HTTP 客户端连上但站点失败 | relay 在运行吗？UDP 可达吗？密码/混淆一致吗？app 真在用代理吗？目标类型/端口？ | SOCKS5 只支持 CONNECT；HTTP 支持 CONNECT 或单个 absolute-form 明文 HTTP 请求，无 keep-alive/升级。DNS 不被接管；UDP 被阻断的路径可能不可用。见[代理模式](proxy-modes.md) |
-| 设置页系统代理报错或状态异常 | 后端受支持吗？账本损坏吗？其他程序改过 OS 代理吗？捕获已武装但等待引擎就绪吗？ | 不要手删账本；按[恢复说明](uninstall-recovery.md)操作，检查 OS 实际设置。真实 OS 行为未实测 |
-| 没有 TUN/DNS/规则开关 | 没有产品接线 | 见 [TUN、DNS 与规则](tun-dns-rules.md)；没有隐藏选项可开启 |
+| 设置页系统代理报错或状态异常 | 后端受支持吗？账本损坏吗？其他程序改过 OS 代理吗？捕获已武装但等待引擎就绪吗？ | 不要手删账本；按[恢复说明](uninstall-recovery.md)操作，检查 OS 实际设置。Windows 有选择性真实 WinINet 回环检查；Linux/macOS 未实测，无浏览器/HTTPS E2E |
+| 桌面 UI 没有 TUN/DNS/规则开关 | 未接入 UI | 前台提权 CLI `tun --profile` 是唯一 TUN 入口，未做真实特权运行验收。见 [TUN、DNS 与规则](tun-dns-rules.md) |
 
 ## 诊断步骤
 
@@ -77,12 +77,12 @@ UI 的启动命令通过 CLI 发现机制启动本地 `socks5 --profile … --co
 ### 6. 检查 setup、serve 与 share 状态
 
 - `setup server` 在严格服务端配置（`tsubasa-sharp.server.config` v1）里生成随机 32 字节密码，文本模式还会显示 share URI 和终端 QR。已有配置/URI/PNG 路径除非 `--force` 否则拒绝；config、URI、PNG 必须是三个不同路径；URI 超过 2331 字节会在写入前失败。`--json` 永不含 URI、密码、QR 或载荷，因此自动化需要机密时用 `--uri-file PATH`。`setup` 不安装/启动服务、不改防火墙、不探测 look-site。如果通告主机回退到 `127.0.0.1`，文本警告会说明仅本机；远端可达需显式 `--host`/`--listen`。见 [CLI 参考](cli.md)。
-- `serve --config PATH [--state-file PATH]` 载入严格配置 v1，用 Argon2id 派生 PSK，并在前台运行 UDP relay 直到 Ctrl+C。退出 1 可能表示配置无效、绑定/权限失败、状态文件写入失败或运行失败。状态文件写入失败会停止 relay，不会继续声称 running。Linux 默认状态路径 `/run/tsubasa-sharp/status.json` 通常需要打包 systemd unit 的 `RuntimeDirectory`；源码运行可用自己有权限的 `--state-file`。没有运行中心跳或 PID/启动时间不匹配时，`status` 报告 `unknown`/`stopped`，不是实时探测。本检出的测试记录没有真实 systemd 执行或 look-site 验证。
+- `serve --config PATH [--state-file PATH]` 载入严格配置 v1，用 Argon2id 派生 PSK，并在前台运行 UDP relay 直到 Ctrl+C。退出 1 可能表示配置无效、绑定/权限失败、状态文件写入失败或运行失败。状态文件写入失败会停止 relay，不会继续声称 running。它只接受 relay 基线 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`；其他调优以 `E_SERVE_PROFILE_UNSUPPORTED` 退出 1。Linux 默认状态路径 `/run/tsubasa-sharp/status.json` 通常需要打包 systemd unit 的 `RuntimeDirectory`；源码运行可用自己有权限的 `--state-file`。没有运行中心跳或 PID/启动时间不匹配时，`status` 报告 `unknown`/`stopped`，不是实时探测。本检出的测试记录没有真实 systemd 执行或 look-site 验证。
 - `share inspect`/`share export` 无机密，校验失败退出 1（JSON 错误用 `tsubasa-sharp.share.error`）。`share qr` 有意在终端 QR 和/或 PNG 里打印完整 URI。非 JSON 错误可能给出 `E_SHARE_QR_TOO_LARGE`、`E_SHARE_QR_PNG_EXISTS`、`E_SHARE_QR_PNG_WRITE_FAILED` 等代码；只对准备替换的 PNG 使用 `--force`。`setup --json` 输出里没有 share URI 是预期；从显式文本输出或 `--uri-file` 取得，绝不要从日志找。
 
 ### 7. 系统代理错误与恢复
 
-在已提交协调器中，停止时启用只是为下一会话武装捕获；本地引擎就绪后应用，停止/失败/释放时尝试恢复。状态 Unsupported 表示此构建/环境没有可用后端。遇到恢复通知或错误，按[卸载、清理与恢复](uninstall-recovery.md)处理：**不要直接删除 `system-proxy-ledger.json`**。损坏账本会被保留并报错；若其他程序改过原设置，恢复会跳过并保留用户设置。真实 OS 启用/禁用/恢复尚未实测，只有假后端/ViewModel 测试；预览不能证明 OS 代理总会恢复。`48d7033` 与 `6c93eb5` 修正源码层角色报告与生命周期协调，但“supported”状态仍不等于真实系统代理已验收。`Running` 要求活动捕获覆盖 HTTP/HTTPS 且有近期 stats 健康，不只是本地端点。
+在已提交协调器中，停止时启用只是为下一会话武装捕获；本地引擎就绪后应用，停止/失败/释放时尝试恢复。状态 Unsupported 表示此构建/环境没有可用后端。遇到恢复通知或错误，按[卸载、清理与恢复](uninstall-recovery.md)处理：**不要直接删除 `system-proxy-ledger.json`**。损坏账本会被保留并报错；若其他程序改过原设置，恢复会跳过并保留用户设置。最新证据记录选择性 Windows WinINet 设置/恢复与回环 HTTP GET 检查通过；Linux/macOS 只有假后端/ViewModel 测试，没有浏览器/HTTPS E2E。恢复失败会让捕获保持停用，且不会在下次 Start 重新武装（`d5e11ab`）。`Running` 要求活动捕获覆盖 HTTP/HTTPS 且有近期 stats/健康证据，不只是本地端点。
 
 ### 8. 日志与隐私
 

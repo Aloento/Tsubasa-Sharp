@@ -1,6 +1,6 @@
 # 配置与本地数据
 
-> 最后更新：2026-12-25 · 状态：客户端预览档案 v1，另有独立的服务端配置 v1；不是完整客户端配置模型
+> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：客户端预览档案 v1，另有独立的服务端配置 v1；不是完整客户端配置模型
 
 **简体中文** · [English](../en/configuration.md)
 
@@ -64,7 +64,7 @@ UI 数据根目录是操作系统 `LocalApplicationData` 下的 `TsubasaSharp`�
 
 ## 预设不是默认值
 
-- `client`/`server` 未加 `--basic` 或显式 FEC 时使用自适应丢包探测：若一轮探测回复返回不足 80%，该发送方启用外层 FEC（generation 16、repairs 8）+ HARQ。无丢包路径保持 basic。`socks5` 忽略档案的 FEC/HARQ/reorder 字段并警告。
+- `client`/`server` 未加 `--basic` 或显式 FEC 时使用自适应丢包探测：若一轮探测回复返回不足 80%，该发送方启用外层 FEC（generation 16、repairs 8）+ HARQ。无丢包路径保持 basic。`socks5` 与 `tun` 忽略档案的 FEC/HARQ/reorder 字段并警告。`serve` 更严格：只接受 relay 基线 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，其他调优以 `E_SERVE_PROFILE_UNSUPPORTED` 拒绝。
 - 新建档案表单使用候选预设 `china-lossy-v1` 默认值：`fecGeneration=16`、`fecRepairs=8`、`harq=false`、`reorder=false`、`obfsPrefix=off`。它来自 v19 公网基准 CN–NL 路径唯一 goodput 为正的配置；**不是**全局最优、无损方案、自动策略或性能验收。数据见 [v19 报告](../dev/benchmarks/public-links-v19-zh.md)。
 - 预设不会自动接管会话。仍需创建/选择活动档案、提供密码并显式启动。没有自动 carrier 切换或默认 TUN。
 
@@ -82,6 +82,8 @@ UI 数据根目录是操作系统 `LocalApplicationData` 下的 `TsubasaSharp`�
 ## CLI 使用档案时的优先级
 
 `socks5 --profile PATH` 从档案读取默认服务器主机/端口、混淆前缀和密码环境变量名。显式 `--server`、`--listen`、`--password`、`--obfs`、`--obfs-prefix` 覆盖对应档案值。没有 `--listen` 时默认 `127.0.0.1:1080`；`--listen` 接受端口 0。档案仍会完整校验，但流模式下其 FEC、HARQ、reorder 字段被**忽略**并给出一条 stderr 警告。全部选项见 [CLI 命令参考](cli.md)。
+
+`tun --profile PATH` 用同一严格档案提供服务器主机/端口、密码环境变量名与混淆前缀；显式 `--password`/`--obfs`/`--obfs-prefix` 覆盖。规则、DNS、接口、MTU 与日志是独立 CLI 选项，不是档案字段；它忽略档案 FEC/HARQ/reorder 并警告。`serve` 使用独立的严格服务器配置 v1，不是客户端档案。
 
 `doctor --profile PATH` 复用严格档案校验但只检查文件：不连接、不读取/打印命名密码环境变量、不检查系统服务。见 [doctor](cli.md#doctor离线预检)。
 
@@ -106,11 +108,11 @@ UI 数据根目录是操作系统 `LocalApplicationData` 下的 `TsubasaSharp`�
 
 ## 服务端配置（由 `setup server` 生成）
 
-服务端配置**不是**客户端档案，也不由 UI 使用。`setup server` 创建严格 UTF-8 JSON schema `tsubasa-sharp.server.config`、version `1`、mode `relay`，字段 `schema`、`version`、`mode`、`listen`、`advertise`、`name`、`password`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`。`serve` 拒绝未知/重复/缺失字段；文件含服务器密码且仅所有者可读写。默认 Linux 路径 `/etc/tsubasa-sharp/server.json`；Windows/macOS 用用户目录。`serve --config PATH` 是已提交读取者。见 [CLI 参考](cli.md)与 [Linux 打包切片](installation.md)。
+服务端配置**不是**客户端档案，也不由 UI 使用。`setup server` 创建严格 UTF-8 JSON schema `tsubasa-sharp.server.config`、version `1`、mode `relay`，字段 `schema`、`version`、`mode`、`listen`、`advertise`、`name`、`password`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`。`serve` 拒绝未知/重复/缺失字段；文件含服务器密码且仅所有者可读写。默认 Linux 路径 `/etc/tsubasa-sharp/server.json`；Windows/macOS 用用户目录。`serve --config PATH` 是已提交读取者；它只接受 relay 基线调优（`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`），并为 `status` 写状态文件。见 [CLI 参考](cli.md)、[安装](installation.md)与 [Linux 打包切片](installation.md)。
 
 ## 尚未实现的配置能力
 
-没有图形化规则/DNS 编辑器、TUN 路由、节点组、延迟组、进程规则、规则集下载、二维码扫描、Clash/订阅导入、加密备份、云同步或多配置生成。UI 不渲染 QR、不保存 share 文件。手改当前 v1 档案不能启用 PLAN 的目标行为。见[安全与隐私](security-privacy.md)。
+没有图形化规则/DNS 编辑器、UI TUN 控制、节点组、延迟组、进程规则、规则集下载、二维码扫描、Clash/订阅导入、加密备份、云同步或多配置生成。UI 不渲染 QR、不保存 share 文件。手改当前 v1 档案不能启用 PLAN 的目标行为。见[安全与隐私](security-privacy.md)。
 
 ---
 

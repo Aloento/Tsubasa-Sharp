@@ -1,17 +1,17 @@
 # Uninstall, cleanup, and recovery
 
-> Last updated: 2026-12-25 · Status: Linux server packaging now includes an uninstall script (not OS-executed here); no Windows/macOS uninstaller, no upgrade/rollback, manual source-preview cleanup below
+> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: Linux server packaging includes uninstall and signed rollout commands (not OS-executed here); no Windows/macOS uninstaller or published installer; manual source-preview cleanup below
 
 [简体中文](../zh-CN/uninstall-recovery.md) · **English**
 
 ## What exists and what does not
 
-No formal desktop or mobile installer has been published. The committed `packaging/linux/` slice at `fac46c2` contains a server `install.sh` and `uninstall.sh` plus a systemd unit, but this environment has not executed them on Linux; there is no matching Windows uninstaller, macOS helper, Android app-uninstall flow, or signed release. `upgrade`/`rollback`, automatic update, live look-site checks, signing, and product TUN recovery do not exist. `version`, offline `doctor`, and state-file `status` are diagnostics only: they detect no system-proxy residue and perform no rollback. For a source-only preview, stop processes, check the system proxy, and clean local data manually in this order.
+No formal desktop or mobile installer has been published. The committed `packaging/linux/` slice contains a server `install.sh` and `uninstall.sh`, a hardened systemd unit, and signed rollout commands `upgrade`/`rollback`/`rollout status|recover|bootstrap`; this environment has not executed them on Linux. There is no matching Windows uninstaller, macOS helper, Android app-uninstall flow, or published signed release. Automatic updates, live look-site checks, release-key generation, and general product recovery remain unavailable. `version`, offline `doctor`, and state-file `status` are diagnostics only: they detect no system-proxy residue and perform no rollback. For a source-only preview, stop processes, check the system proxy, and clean local data manually in this order.
 
 ## 1. Stop the session and processes first
 
 1. Click **Stop** on the desktop preview Dashboard and wait for the disconnected state.
-2. Close the app window normally so it can try to stop its child process and disable a system proxy that it enabled. The committed `6c93eb5` coordinator attempts restore on stop, failure, and dispose, backed by fake-backend/ViewModel tests only; afterward verify child processes and the real system proxy yourself.
+2. Close the app window normally so it can try to stop its child process and disable a system proxy that it enabled. The coordinator attempts restore on stop, failure, and dispose; tests include fake-backend/ViewModel plus the opt-in Windows WinINet checks below. Afterward verify child processes and the real system proxy yourself.
 3. For `relay`, `socks5`, `client`, or `server` started directly in a terminal, press **Ctrl+C** there and wait for a normal exit.
 4. Confirm no leftover `TsubasaSharp.Cli` or `tsuba-sharp` process that you started remains, and local ports are no longer listening. Do not "end every dotnet process": that can kill unrelated projects.
 
@@ -26,7 +26,7 @@ This is only needed if you enabled the system proxy from Settings. The safest or
 - A corrupt, wrong-version, or other-backend ledger is reported and **preserved**, never silently overwritten. Inspect OS proxy settings and keep a copy before deciding how to handle it; do not delete it without checking.
 - If the app was killed before restoring, relaunch it and open Settings so the manager's first-read recovery can try again. If that cannot run or fails, disable the proxy/restore your original settings manually in the OS network settings; the exact UI depends on OS version. This page gives no risky registry or network scripting.
 
-**Unverified risk:** the system-proxy backends for Windows registry/WinINet, Linux gsettings, and macOS networksetup have fake-backend/ViewModel unit tests only, **no live OS enable/disable/restore test**. An earlier audit found the OS HTTP-proxy role did not match the then SOCKS5-only engine; `48d7033` and `6c93eb5` fix role reporting and lifecycle coordination in source, but real-OS capture/restore remains unvalidated. After cleanup, verify yourself that the OS proxy no longer points at a stopped local endpoint.
+**Verification boundary:** the latest evidence records opt-in Windows live checks passing: two real WinINet settings/restore cases and one loopback HTTP GET through WinINet -> real CLI relay + mixed listener, with registry/ledger restored. The Linux gsettings and macOS networksetup backends still have fake-backend/ViewModel tests only; there is no browser/HTTPS E2E or general real-OS acceptance. A restore failure leaves the proxy disabled and does not re-arm automatically on the next Start (`d5e11ab`). After cleanup, verify yourself that the OS proxy no longer points at a stopped local endpoint.
 
 ## 3. Clean local data
 
@@ -55,8 +55,8 @@ To keep a profile, copy valid JSON files from `profiles/` (and preference files 
 A package installed by `packaging/linux/install.sh` records `/usr/local/lib/tsubasa-sharp/tsubasa-sharp`, a `/usr/local/bin/tsubasa-sharp` symlink, an installed `uninstall.sh` copy, and `/etc/systemd/system/tsubasa-sharp.service`. According to the committed scripts and `packaging/linux/INSTALL.txt` (without live OS verification):
 
 - Run `sudo /usr/local/lib/tsubasa-sharp/uninstall.sh` (or the `uninstall.sh` from the unpacked archive). It stops/disables the unit when `systemctl` is available, removes the unit and reloads systemd, removes the symlink, binary, and uninstaller copy, and removes the install directory if empty. It keeps `/etc/tsubasa-sharp` by default because the server password lives there; it does not touch custom config paths given to `setup server --config`.
-- `sudo .../uninstall.sh --purge` also removes `/etc/tsubasa-sharp`, refusing while the service is still active when `systemctl` is available. Run-time state under `/run/tsubasa-sharp` is managed by systemd and discarded by a clean service stop. `--root DIR` performs the same removals under a test prefix and never calls `systemctl`.
-- The uninstaller does not remove an already generated `--uri-file`, `--qr-png`, or copied share URI outside those directories; those are secrets you must find and delete/revoke yourself. There is no built-in key rotation, upgrade, or rollback.
+- `sudo .../uninstall.sh --purge` also removes the default `/etc/tsubasa-sharp` directory, refusing while the service is still active when `systemctl` is available. It **always preserves rollout state and backups**, even with `--purge`. Run-time state under `/run/tsubasa-sharp` is managed by systemd and discarded by a clean service stop. `--root DIR` performs the same removals under a test prefix and never calls `systemctl`.
+- The uninstaller does not remove an already generated `--uri-file`, `--qr-png`, or copied share URI outside those directories; those are secrets you must find and delete/revoke yourself. There is no built-in key rotation. Upgrade and rollback exist only for the signed Linux server rollout layout described in [Installation](installation.md) and [CLI](cli.md), not for desktop/mobile installs.
 - This package slice has not been installed or removed on a live systemd host in this checkout's test record. Verify the actual unit, paths, and config before running OS commands; see [Installation](installation.md) and the [install notes](../../packaging/linux/INSTALL.txt).
 
 ## 5. Source build outputs
@@ -71,7 +71,8 @@ If you also want to remove generated folders, manually handle only `bin`/`obj` a
 
 ## 6. Rollback and recovery boundaries
 
-- There is no `rollback` command and no automatic restoration of old binaries, configuration, or the OS proxy. If a source rollback is necessary, build a known-good source version in a separate directory; this is a developer manual operation with no compatibility or migration guarantee.
+- Signed `rollback` exists only for the Linux packaged server rollout layout: it restores the single retained previous release after verification and health checks, not desktop apps, source builds, configuration, or the OS proxy. If a source rollback is necessary, build a known-good source version in a separate directory; this is a developer manual operation with no compatibility or migration guarantee. For transaction recovery use `rollout recover`; after a failed `rollout bootstrap` there is no journal, so rerun `rollout bootstrap` instead. Use `rollout status` to inspect the ledger.
+- TUN residue: a clean `tun` stop restores routes/DNS. If it reports pending restore or the process crashed, rerun `tun --profile PATH` with the same journal/interface after fixing the cause so `TunnelHost` can restore the stale journal before starting. There is no standalone `tun recover` command. Do not delete a pending journal or hand-edit OS routes/DNS unless you know how to restore them. `tun` is CLI-only; no live privileged TUN run or crash-recovery acceptance exists here.
 - Profiles support v1 only; no v0/v2 migration. The UI reports/skips corrupt or invalid files and does not overwrite them silently. Keep the original before restoring/fixing from a copy; there is no built-in profile version history.
 - Session-start failure or a leftover child: try UI Stop and normal exit first, then end the specific CLI process you started. Do not rush to delete local data; you would lose profile and diagnostic clues.
 - System-proxy residue: first try Disable in Settings or relaunch to trigger recovery. If still uncertain, inspect and restore the proxy manually using OS facilities. `doctor` is offline preflight and does not inspect or repair system-proxy residue.
