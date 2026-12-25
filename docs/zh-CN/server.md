@@ -95,6 +95,7 @@ sudo systemctl enable tsubasa-sharp.service
 ```
 
 `install.sh` 会复制可执行文件、单元文件与卸载脚本，并建立稳定入口 `/usr/local/lib/tsubasa-sharp/current`，但不会启动或启用单元。`rollout bootstrap` 从本机已安装的负载初始化 rollout 根目录（默认 `/var/lib/tsubasa-sharp/rollout`），把当前安装登记为可信基线并启动服务、等待状态文件出现；它不下载也不校验签名清单，是显式的本地信任根操作，已有 rollout 状态时拒绝覆盖。一键安装脚本 `install-server-*.sh` 会自动完成这些步骤。
+Linux 一键安装脚本仅用于首次安装：检测到已有 `/var/lib/tsubasa-sharp/rollout/state.json` 时，它会在改动文件或服务之前失败退出，因为旧 release 仍保持激活。已安装的服务器请使用带签名的 `sudo tsubasa-sharp upgrade --manifest <manifest> --artifact-dir <dir>` 流程升级。
 
 systemd 单元以 `serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json` 运行，只保留 `CAP_NET_BIND_SERVICE` 能力、只允许写入 `/run/tsubasa-sharp`，日志写入 journal：
 
