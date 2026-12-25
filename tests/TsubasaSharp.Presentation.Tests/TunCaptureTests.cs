@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
@@ -79,6 +80,261 @@ public sealed class CapturePreferencesTests : IDisposable
         Assert.Equal(string.Empty, CapturePreferences.NormalizeDns(null));
         Assert.Equal(string.Empty, CapturePreferences.NormalizeDns("  ; , "));
         Assert.Equal("1.1.1.1,9.9.9.9,2606:4700:4700::1111", CapturePreferences.NormalizeDns(" 1.1.1.1 ;9.9.9.9\n2606:4700:4700::1111 "));
+    }
+
+    [Fact]
+    public void MissingFile_LoadsCommandDefaultsForAdvancedOptions()
+    {
+        CapturePreferences loaded = Store.Load();
+        Assert.Equal(TunDnsTransport.Udp, loaded.DnsTransport);
+        Assert.Equal(string.Empty, loaded.DohUrl);
+        Assert.Equal(string.Empty, loaded.DotHost);
+        Assert.Null(loaded.DotPort);
+        Assert.Equal(string.Empty, loaded.DnsBootstrap);
+        Assert.Equal(string.Empty, loaded.DnsServerName);
+        Assert.Equal(string.Empty, loaded.RelayIp);
+        Assert.Equal(1400, loaded.Mtu);
+        Assert.Equal("tsubasa0", loaded.InterfaceName);
+        Assert.Equal(string.Empty, loaded.SystemDnsServers);
+        Assert.Equal(TunLinuxDnsBackend.Resolvectl, loaded.LinuxDnsBackend);
+        Assert.Equal(string.Empty, loaded.JournalPath);
+        Assert.False(loaded.CreateWintunAdapter);
+        Assert.Equal(string.Empty, loaded.WintunDllPath);
+        Assert.Equal(string.Empty, loaded.RuleManifestPath);
+    }
+
+    [Fact]
+    public void Save_RoundTripsAdvancedTunOptions()
+    {
+        var saved = new CapturePreferences
+        {
+            Mode = ClientCaptureMode.Tun,
+            RuleManifestPath = " /etc/tsubasa/manifest.json ",
+            DnsTransport = TunDnsTransport.Dot,
+            DnsServers = " 9.9.9.9 ; 1.1.1.1 ",
+            DohUrl = " https://dns.example/dns-query ",
+            DotHost = " dns.example ",
+            DotPort = 8853,
+            DnsBootstrap = " 1.1.1.1 ; 1.0.0.1 ",
+            DnsServerName = " tls.dns.example ",
+            RelayIp = " 198.51.100.7 ",
+            Mtu = 1360,
+            InterfaceName = " tsubasa7 ",
+            SystemDnsServers = " 10.111.222.2 ",
+            LinuxDnsBackend = TunLinuxDnsBackend.Resolvconf,
+            JournalPath = " /var/lib/tsubasa/journal.json ",
+            CreateWintunAdapter = true,
+            WintunDllPath = " /opt/wintun/wintun.dll ",
+        };
+        Store.Save(saved);
+
+        string json = File.ReadAllText(Store.FilePath);
+        Assert.Contains("\"version\":1", json);
+        Assert.Contains("\"dnsTransport\":\"dot\"", json);
+        Assert.Contains("\"linuxDnsBackend\":\"resolvconf\"", json);
+        Assert.Contains("\"mtu\":1360", json);
+
+        CapturePreferences loaded = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json")).Load();
+        Assert.Equal(ClientCaptureMode.Tun, loaded.Mode);
+        Assert.Equal("/etc/tsubasa/manifest.json", loaded.RuleManifestPath);
+        Assert.Equal(TunDnsTransport.Dot, loaded.DnsTransport);
+        Assert.Equal("9.9.9.9,1.1.1.1", loaded.DnsServers);
+        Assert.Equal("https://dns.example/dns-query", loaded.DohUrl);
+        Assert.Equal("dns.example", loaded.DotHost);
+        Assert.Equal(8853, loaded.DotPort);
+        Assert.Equal("1.1.1.1,1.0.0.1", loaded.DnsBootstrap);
+        Assert.Equal("tls.dns.example", loaded.DnsServerName);
+        Assert.Equal("198.51.100.7", loaded.RelayIp);
+        Assert.Equal(1360, loaded.Mtu);
+        Assert.Equal("tsubasa7", loaded.InterfaceName);
+        Assert.Equal("10.111.222.2", loaded.SystemDnsServers);
+        Assert.Equal(TunLinuxDnsBackend.Resolvconf, loaded.LinuxDnsBackend);
+        Assert.Equal("/var/lib/tsubasa/journal.json", loaded.JournalPath);
+        Assert.True(loaded.CreateWintunAdapter);
+        Assert.Equal("/opt/wintun/wintun.dll", loaded.WintunDllPath);
+    }
+
+    [Fact]
+    public void Save_RoundTripsDohWithUnsetDotPort()
+    {
+        Store.Save(new CapturePreferences { DnsTransport = TunDnsTransport.Doh, DohUrl = "https://dns.example/dns-query" });
+        CapturePreferences loaded = Store.Load();
+        Assert.Equal(TunDnsTransport.Doh, loaded.DnsTransport);
+        Assert.Equal("https://dns.example/dns-query", loaded.DohUrl);
+        Assert.Null(loaded.DotPort);
+        Assert.Contains("\"dotPort\":null", File.ReadAllText(Store.FilePath));
+    }
+
+    [Fact]
+    public void LegacyVersionOneDocument_WithoutAdvancedFields_LoadsCommandDefaults()
+    {
+        File.WriteAllText(Store.FilePath, "{\"version\":1,\"mode\":\"tun\",\"useManagedNetstack\":true,\"enableIpv6\":true,\"rulesPath\":\"/etc/rules.json\",\"dnsServers\":\"1.1.1.1\"}");
+        CapturePreferences loaded = Store.Load();
+        Assert.Equal(ClientCaptureMode.Tun, loaded.Mode);
+        Assert.True(loaded.UseManagedNetstack);
+        Assert.True(loaded.EnableIpv6);
+        Assert.Equal("/etc/rules.json", loaded.RulesPath);
+        Assert.Equal("1.1.1.1", loaded.DnsServers);
+        Assert.Equal(TunDnsTransport.Udp, loaded.DnsTransport);
+        Assert.Equal(string.Empty, loaded.DohUrl);
+        Assert.Equal(string.Empty, loaded.DotHost);
+        Assert.Null(loaded.DotPort);
+        Assert.Equal(string.Empty, loaded.DnsBootstrap);
+        Assert.Equal(string.Empty, loaded.DnsServerName);
+        Assert.Equal(string.Empty, loaded.RelayIp);
+        Assert.Equal(1400, loaded.Mtu);
+        Assert.Equal("tsubasa0", loaded.InterfaceName);
+        Assert.Equal(string.Empty, loaded.SystemDnsServers);
+        Assert.Equal(TunLinuxDnsBackend.Resolvectl, loaded.LinuxDnsBackend);
+        Assert.Equal(string.Empty, loaded.JournalPath);
+        Assert.False(loaded.CreateWintunAdapter);
+        Assert.Equal(string.Empty, loaded.WintunDllPath);
+        Assert.Equal(string.Empty, loaded.RuleManifestPath);
+    }
+
+    [Theory]
+    [InlineData("\"mtu\":575")]
+    [InlineData("\"mtu\":65536")]
+    [InlineData("\"interfaceName\":\"bad name\"")]
+    [InlineData("\"interfaceName\":\"abcdefghijklmnop\"")]
+    [InlineData("\"relayIp\":\"relay.example\"")]
+    [InlineData("\"relayIp\":\"2606:4700:4700::1111\"")]
+    [InlineData("\"dnsTransport\":\"doh\",\"dohUrl\":\"http://dns.example/dns-query\"")]
+    [InlineData("\"dnsTransport\":\"doh\",\"dohUrl\":\"https://user:pass@dns.example/dns-query\"")]
+    [InlineData("\"dnsTransport\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query#frag\"")]
+    [InlineData("\"dnsTransport\":\"doh\"")]
+    [InlineData("\"dnsTransport\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query\",\"dnsBootstrap\":\"1.1.1.1,bad\"")]
+    [InlineData("\"dnsTransport\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query\",\"dnsBootstrap\":\"1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4,9.9.9.9,9.9.9.10,208.67.222.222,208.67.220.220,4.2.2.1\"")]
+    [InlineData("\"dnsTransport\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query\",\"dnsServerName\":\"1.1.1.1\"")]
+    [InlineData("\"dnsTransport\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query\",\"dnsServerName\":\"dns.example:853\"")]
+    [InlineData("\"dnsTransport\":\"dot\"")]
+    [InlineData("\"dnsTransport\":\"dot\",\"dotHost\":\"dns.example\",\"dotPort\":0")]
+    [InlineData("\"dnsTransport\":\"dot\",\"dotHost\":\"dns.example\",\"dotPort\":65536")]
+    [InlineData("\"dnsTransport\":\"dot\",\"dotHost\":\"2606:4700:4700::1111\"")]
+    [InlineData("\"dnsTransport\":\"dot\",\"dotHost\":\"dns.example:853\"")]
+    [InlineData("\"dnsTransport\":\"dot\",\"dotHost\":\"[2606:4700:4700::1111]\"")]
+    [InlineData("\"linuxDnsBackend\":\"nftables\"")]
+    [InlineData("\"systemDnsServers\":\"10.111.222.2,10.111.222.2,10.111.222.2,10.111.222.2,10.111.222.2\"")]
+    [InlineData("\"systemDnsServers\":\"2606:4700:4700::1111\"")]
+    [InlineData("\"dnsTransport\":\"dns-over-http\"")]
+    public void InvalidStoredAdvancedOptions_LoadAsDefaults(string fields)
+    {
+        File.WriteAllText(Store.FilePath, "{\"version\":1,\"mode\":\"tun\",\"rulesPath\":\"/etc/rules.json\"," + fields + "}");
+        Assert.Equal(CapturePreferences.Default, Store.Load());
+    }
+
+    [Fact]
+    public void Normalize_RejectsInvalidMtuInterfaceAndRelay()
+    {
+        Assert.Equal(576, new CapturePreferences { Mtu = 576 }.Normalize().Mtu);
+        Assert.Equal(65535, new CapturePreferences { Mtu = 65535 }.Normalize().Mtu);
+        foreach (int mtu in new[] { 0, 575, 65536, -1 })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { Mtu = mtu }.Normalize());
+
+        Assert.Equal("tsubasa0", new CapturePreferences().Normalize().InterfaceName);
+        Assert.Equal("6_a.b-c", new CapturePreferences { InterfaceName = " 6_a.b-c " }.Normalize().InterfaceName);
+        foreach (string name in new[] { "", "  ", "-tsubasa", ".tsubasa", "a b", "以太网0", "abcdefghijklmnop", "tab\tname" })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { InterfaceName = name }.Normalize());
+
+        Assert.Equal("198.51.100.7", new CapturePreferences { RelayIp = " 198.51.100.7 " }.Normalize().RelayIp);
+        Assert.Equal(string.Empty, new CapturePreferences { RelayIp = "   " }.Normalize().RelayIp);
+        foreach (string relay in new[] { "relay.example", "2606:4700:4700::1111", "198.51.100.7:443", "999.1.1.1" })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { RelayIp = relay }.Normalize());
+    }
+
+    [Fact]
+    public void Normalize_ValidatesDohEndpointAndEncryptedDnsLists()
+    {
+        CapturePreferences valid = new CapturePreferences
+        {
+            DnsTransport = TunDnsTransport.Doh,
+            DohUrl = " https://dns.example/dns-query ",
+            DnsBootstrap = " 1.1.1.1 ; 1.1.1.1 ; 1.0.0.1 ",
+            DnsServerName = " tls.dns.example ",
+        }.Normalize();
+        Assert.Equal("https://dns.example/dns-query", valid.DohUrl);
+        Assert.Equal("1.1.1.1,1.0.0.1", valid.DnsBootstrap);
+        Assert.Equal("tls.dns.example", valid.DnsServerName);
+        Assert.Equal(string.Empty, new CapturePreferences().Normalize().DnsBootstrap);
+        Assert.Equal(string.Empty, new CapturePreferences { DnsTransport = TunDnsTransport.Doh, DohUrl = "https://dns.example/dns-query" }.Normalize().DnsServerName);
+
+        foreach (string url in new[] { "", "dns.example/dns-query", "http://dns.example/dns-query", "https://user@dns.example/dns-query", "https://dns.example/dns-query#fragment", "https:///dns-query" })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { DnsTransport = TunDnsTransport.Doh, DohUrl = url }.Normalize());
+        foreach (string list in new[] { "dns.example", "1.1.1.1,1.0.0.1,8.8.8.8,8.8.4.4,9.9.9.9,9.9.9.10,208.67.222.222,208.67.220.220,4.2.2.1" })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { DnsTransport = TunDnsTransport.Doh, DohUrl = "https://dns.example/dns-query", DnsBootstrap = list }.Normalize());
+        foreach (string name in new[] { "1.1.1.1", "dns.example:853", "-dns.example", "dns.example.", "dns..example", "dns example" })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { DnsTransport = TunDnsTransport.Doh, DohUrl = "https://dns.example/dns-query", DnsServerName = name }.Normalize());
+
+        Assert.Equal("10.111.222.2,10.111.222.3", new CapturePreferences { SystemDnsServers = " 10.111.222.2 ; 10.111.222.3 " }.Normalize().SystemDnsServers);
+        foreach (string list in new[] { "dns.example", "2606:4700:4700::1111", "10.111.222.2,10.111.222.2,10.111.222.2,10.111.222.2,10.111.222.2" })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { SystemDnsServers = list }.Normalize());
+    }
+
+    [Fact]
+    public void Normalize_ValidatesDotHostAndPort()
+    {
+        CapturePreferences valid = new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = " dns.google ", DotPort = 8853 }.Normalize();
+        Assert.Equal("dns.google", valid.DotHost);
+        Assert.Equal(8853, valid.DotPort);
+        Assert.Null(new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = "8.8.8.8" }.Normalize().DotPort);
+        foreach (string host in new[] { "", "   ", "dns.google:853", "[8.8.8.8]", "2606:4700:4700::1111", "bad host", "-dns.google" })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = host }.Normalize());
+        foreach (int port in new[] { 0, -1, 65536 })
+            Assert.Throws<ArgumentException>(() => new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = "dns.google", DotPort = port }.Normalize());
+        Assert.Equal(1, new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = "dns.google", DotPort = 1 }.Normalize().DotPort);
+        Assert.Equal(65535, new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = "dns.google", DotPort = 65535 }.Normalize().DotPort);
+    }
+
+    [Fact]
+    public void Normalize_TrimsPathsAndRejectsNulCharacters()
+    {
+        CapturePreferences normalized = new CapturePreferences
+        {
+            RulesPath = " /etc/rules.json ",
+            RuleManifestPath = " /etc/manifest.json ",
+            JournalPath = " /var/lib/journal.json ",
+            WintunDllPath = " C:/Apps/wintun.dll ",
+        }.Normalize();
+        Assert.Equal("/etc/rules.json", normalized.RulesPath);
+        Assert.Equal("/etc/manifest.json", normalized.RuleManifestPath);
+        Assert.Equal("/var/lib/journal.json", normalized.JournalPath);
+        Assert.Equal("C:/Apps/wintun.dll", normalized.WintunDllPath);
+        Assert.Equal(string.Empty, new CapturePreferences { JournalPath = "   ", WintunDllPath = "  " }.Normalize().JournalPath);
+        foreach (CapturePreferences invalid in new[]
+        {
+            new CapturePreferences { RuleManifestPath = "bad\0path" },
+            new CapturePreferences { JournalPath = "bad\0path" },
+            new CapturePreferences { WintunDllPath = "bad\0path" },
+        })
+        {
+            Assert.Throws<ArgumentException>(() => invalid.Normalize());
+        }
+    }
+
+    [Fact]
+    public void Normalize_KeepsAndIgnoresDraftsForInactiveDnsTransports()
+    {
+        CapturePreferences normalized = new CapturePreferences
+        {
+            DnsTransport = TunDnsTransport.Udp,
+            DohUrl = "not-a-url yet",
+            DotHost = "dns.example:853",
+            DnsBootstrap = "not-an-address",
+            DnsServerName = "dns.example:853",
+        }.Normalize();
+        Assert.Equal("not-a-url yet", normalized.DohUrl);
+        Assert.Equal("dns.example:853", normalized.DotHost);
+        Assert.Equal("not-an-address", normalized.DnsBootstrap);
+        Assert.Equal("dns.example:853", normalized.DnsServerName);
+        Assert.Throws<ArgumentException>(() => (normalized with { DnsTransport = TunDnsTransport.Doh }).Normalize());
+        Assert.Throws<ArgumentException>(() => (normalized with { DnsTransport = TunDnsTransport.Dot }).Normalize());
+    }
+
+    [Fact]
+    public void Normalize_RejectsUndefinedTransportEnums()
+    {
+        Assert.Throws<ArgumentException>(() => new CapturePreferences { DnsTransport = (TunDnsTransport)99 }.Normalize());
+        Assert.Throws<ArgumentException>(() => new CapturePreferences { LinuxDnsBackend = (TunLinuxDnsBackend)99 }.Normalize());
     }
 }
 
@@ -377,6 +633,254 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.True(service.Snapshot.Revision > beforeSwitch);
         await service.DisposeAsync();
     }
+
+    [Fact]
+    public async Task StoredResolvconf_OnNonLinux_IsResetWhileOtherAdvancedOptionsSurvive()
+    {
+        var store = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json"));
+        store.Save(new CapturePreferences
+        {
+            DnsTransport = TunDnsTransport.Doh,
+            DohUrl = "https://dns.example/dns-query",
+            DnsServerName = "tls.dns.example",
+            Mtu = 1380,
+            LinuxDnsBackend = TunLinuxDnsBackend.Resolvconf,
+        });
+        var service = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, new Elevation(), platform: OSPlatform.Windows);
+        Assert.Equal(TunLinuxDnsBackend.Resolvectl, service.Preferences.LinuxDnsBackend);
+        Assert.Equal(TunDnsTransport.Doh, service.Preferences.DnsTransport);
+        Assert.Equal("https://dns.example/dns-query", service.Preferences.DohUrl);
+        Assert.Equal("tls.dns.example", service.Preferences.DnsServerName);
+        Assert.Equal(1380, service.Preferences.Mtu);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task UpdateCapturePreferences_NonLinuxPlatform_RejectsResolvconf()
+    {
+        var store = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json"));
+        var service = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, new Elevation(), platform: OSPlatform.Windows);
+        ClientCaptureControlResult rejected = await service.UpdateCapturePreferencesAsync(
+            service.Preferences with { LinuxDnsBackend = TunLinuxDnsBackend.Resolvconf, Mtu = 1300 });
+        Assert.False(rejected.Succeeded);
+        Assert.Contains("only supported on Linux", rejected.ErrorMessage);
+        Assert.Equal(1400, service.Preferences.Mtu);
+        Assert.Equal(TunLinuxDnsBackend.Resolvectl, service.Preferences.LinuxDnsBackend);
+        Assert.False(File.Exists(store.FilePath));
+
+        ClientCaptureControlResult accepted = await service.UpdateCapturePreferencesAsync(service.Preferences with { Mtu = 1300 });
+        Assert.True(accepted.Succeeded);
+        Assert.Equal(1300, store.Load().Mtu);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Settings_LoadsSavesAndReloadsAdvancedOptionsAcrossRestart()
+    {
+        var (service, _, _, _, _, store) = Create();
+        using (var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown))
+        {
+            Assert.Equal(TunDnsTransport.Udp, settings.DnsTransport);
+            Assert.Equal("1400", settings.MtuText);
+            Assert.Equal("tsubasa0", settings.InterfaceName);
+            Assert.Equal(string.Empty, settings.DotPortText);
+            Assert.False(settings.IsDnsTransportDoh);
+            Assert.False(settings.IsDnsTransportDot);
+            Assert.False(settings.IsDnsTransportEncrypted);
+
+            settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Dot);
+            Assert.True(settings.IsDnsTransportDot);
+            Assert.False(settings.IsDnsTransportDoh);
+            Assert.True(settings.IsDnsTransportEncrypted);
+
+            settings.DotHost = "  dns.google  ";
+            settings.DotPortText = " 8853 ";
+            settings.DnsBootstrap = " 8.8.8.8 ; 8.8.4.4 ";
+            settings.DnsServerName = " dns.google ";
+            settings.RelayIp = " 198.51.100.7 ";
+            settings.MtuText = " 1360 ";
+            settings.InterfaceName = " tsubasa7 ";
+            settings.SystemDnsServers = " 10.111.222.2 ";
+            settings.RuleManifestPath = " /etc/tsubasa/manifest.json ";
+            settings.JournalPath = " /var/lib/tsubasa/journal.json ";
+            settings.WintunDllPath = " /opt/wintun/wintun.dll ";
+            settings.CreateWintunAdapter = true;
+            settings.UseResolvconfBackend = true;
+            settings.UseManagedNetstack = true;
+
+            Assert.True(await settings.SaveCaptureOptionsAsync());
+            Assert.True(settings.CaptureSaved);
+            Assert.False(settings.HasCaptureError);
+        }
+
+        CapturePreferences saved = store.Load();
+        Assert.Equal(ClientCaptureMode.Tun, saved.Mode);
+        Assert.True(saved.UseManagedNetstack);
+        Assert.Equal(TunDnsTransport.Dot, saved.DnsTransport);
+        Assert.Equal("dns.google", saved.DotHost);
+        Assert.Equal(8853, saved.DotPort);
+        Assert.Equal("8.8.8.8,8.8.4.4", saved.DnsBootstrap);
+        Assert.Equal("dns.google", saved.DnsServerName);
+        Assert.Equal("198.51.100.7", saved.RelayIp);
+        Assert.Equal(1360, saved.Mtu);
+        Assert.Equal("tsubasa7", saved.InterfaceName);
+        Assert.Equal("10.111.222.2", saved.SystemDnsServers);
+        Assert.Equal("/etc/tsubasa/manifest.json", saved.RuleManifestPath);
+        Assert.Equal("/var/lib/tsubasa/journal.json", saved.JournalPath);
+        Assert.Equal("/opt/wintun/wintun.dll", saved.WintunDllPath);
+        Assert.True(saved.CreateWintunAdapter);
+        Assert.Equal(OperatingSystem.IsLinux() ? TunLinuxDnsBackend.Resolvconf : TunLinuxDnsBackend.Resolvectl, saved.LinuxDnsBackend);
+
+        var restarted = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, new Elevation());
+        using var reloaded = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, restarted, AppInfo.Unknown);
+        Assert.Equal(TunDnsTransport.Dot, reloaded.DnsTransport);
+        Assert.True(reloaded.IsDnsTransportDot);
+        Assert.Equal("dns.google", reloaded.DotHost);
+        Assert.Equal("8853", reloaded.DotPortText);
+        Assert.Equal("8.8.8.8,8.8.4.4", reloaded.DnsBootstrap);
+        Assert.Equal("dns.google", reloaded.DnsServerName);
+        Assert.Equal("198.51.100.7", reloaded.RelayIp);
+        Assert.Equal("1360", reloaded.MtuText);
+        Assert.Equal("tsubasa7", reloaded.InterfaceName);
+        Assert.Equal("10.111.222.2", reloaded.SystemDnsServers);
+        Assert.Equal("/etc/tsubasa/manifest.json", reloaded.RuleManifestPath);
+        Assert.Equal("/var/lib/tsubasa/journal.json", reloaded.JournalPath);
+        Assert.Equal("/opt/wintun/wintun.dll", reloaded.WintunDllPath);
+        Assert.True(reloaded.CreateWintunAdapter);
+        Assert.True(reloaded.UseManagedNetstack);
+        Assert.Equal(OperatingSystem.IsLinux(), reloaded.UseResolvconfBackend);
+        await service.DisposeAsync();
+        await restarted.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Settings_SavesDohOptions_AndKeepsDotFieldsOutOfArguments()
+    {
+        var (service, _, _, _, _, store) = Create();
+        using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
+        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
+        Assert.True(settings.IsDnsTransportDoh);
+        Assert.False(settings.IsDnsTransportDot);
+        settings.DohUrl = " https://dns.example/dns-query ";
+        settings.DnsBootstrap = " 1.1.1.1 ";
+        settings.DnsServerName = " tls.dns.example ";
+        settings.DnsServers = " 9.9.9.9 ";
+        settings.DotHost = " draft-dot.example ";
+        settings.DotPortText = "not-a-port";
+        Assert.True(await settings.SaveCaptureOptionsAsync());
+        CapturePreferences saved = store.Load();
+        Assert.Equal(TunDnsTransport.Doh, saved.DnsTransport);
+        Assert.Equal("https://dns.example/dns-query", saved.DohUrl);
+        Assert.Equal("1.1.1.1", saved.DnsBootstrap);
+        Assert.Equal("tls.dns.example", saved.DnsServerName);
+        Assert.Equal("9.9.9.9", saved.DnsServers);
+        Assert.Equal("draft-dot.example", saved.DotHost);
+        Assert.Null(saved.DotPort);
+
+        var cli = new ClientCliExecutable { FileName = "/bin/tsubasa-sharp", LeadingArguments = Array.Empty<string>(), ResolvedPath = "/bin/tsubasa-sharp" };
+        IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", service.Preferences);
+        Assert.Equal("doh", args[args.ToList().IndexOf("--dns-protocol") + 1]);
+        Assert.Equal("https://dns.example/dns-query", args[args.ToList().IndexOf("--doh-url") + 1]);
+        Assert.DoesNotContain("--dns", args);
+        Assert.DoesNotContain("--dot-host", args);
+        Assert.DoesNotContain("--dot-port", args);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Settings_RejectsInvalidAdvancedOptionsWithoutPersisting()
+    {
+        var (service, _, _, _, _, store) = Create();
+        using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
+
+        settings.MtuText = "80";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.True(settings.HasCaptureError);
+        Assert.Contains("MTU", settings.CaptureErrorText);
+        Assert.False(settings.CaptureSaved);
+        Assert.False(File.Exists(store.FilePath));
+
+        settings.MtuText = "1400";
+        settings.InterfaceName = "bad interface name";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Contains("Interface name", settings.CaptureErrorText);
+        Assert.False(File.Exists(store.FilePath));
+
+        settings.InterfaceName = "tsubasa0";
+        settings.RelayIp = "relay.example";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Contains("Relay IP", settings.CaptureErrorText);
+        settings.RelayIp = string.Empty;
+
+        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Contains("DoH URL", settings.CaptureErrorText);
+        settings.DohUrl = "https://dns.example/dns-query";
+        settings.DnsServerName = "dns.example:853";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Contains("server name", settings.CaptureErrorText, StringComparison.OrdinalIgnoreCase);
+        settings.DnsServerName = string.Empty;
+
+        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Dot);
+        settings.DotHost = "dns.google";
+        settings.DotPortText = "70000";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Contains("DoT port", settings.CaptureErrorText);
+        settings.DotPortText = string.Empty;
+
+        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Udp);
+        settings.SystemDnsServers = "not-an-ip";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Contains("System DNS", settings.CaptureErrorText);
+        settings.SystemDnsServers = string.Empty;
+
+        Assert.True(await settings.SaveCaptureOptionsAsync());
+        Assert.True(settings.CaptureSaved);
+        Assert.False(settings.HasCaptureError);
+        CapturePreferences saved = store.Load();
+        Assert.Equal(TunDnsTransport.Udp, saved.DnsTransport);
+        Assert.Equal("https://dns.example/dns-query", saved.DohUrl);
+        Assert.Equal(1400, saved.Mtu);
+        Assert.Equal("tsubasa0", saved.InterfaceName);
+        Assert.Equal(string.Empty, saved.RelayIp);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Settings_InactiveDraftDoesNotBlockSaveUntilTransportIsSelected()
+    {
+        var (service, _, _, _, _, store) = Create();
+        using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
+        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.True(settings.HasCaptureError);
+
+        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Udp);
+        Assert.True(await settings.SaveCaptureOptionsAsync());
+        Assert.False(settings.HasCaptureError);
+        Assert.Equal(TunDnsTransport.Udp, store.Load().DnsTransport);
+
+        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.True(settings.HasCaptureError);
+        settings.DohUrl = "https://dns.example/dns-query";
+        Assert.True(await settings.SaveCaptureOptionsAsync());
+        Assert.Equal(TunDnsTransport.Doh, store.Load().DnsTransport);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public void Settings_DnsTransportOptions_AreLocalizedAndRefreshedOnLanguageChange()
+    {
+        var loc = new LocalizationService();
+        loc.SetLanguage("zh-Hans");
+        using var settings = new SettingsViewModel(loc, new InMemoryPreferences(), null, new FakeSession(), AppInfo.Unknown);
+        Assert.Equal(4, settings.DnsTransportOptions.Count);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsCaptureDnsTransportUdp], settings.DnsTransportOptions[0].Label);
+        loc.SetLanguage("en-US");
+        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsCaptureDnsTransportUdp], settings.DnsTransportOptions[0].Label);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsCaptureDnsTransportDoh], settings.DnsTransportOptions[2].Label);
+    }
 }
 
 public sealed class ProfilePersistenceAcrossRestartTests : IDisposable
@@ -502,6 +1006,11 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         }
     }
 
+    private static ClientCliExecutable TestCli => new() { FileName = "/bin/tsubasa-sharp", LeadingArguments = Array.Empty<string>(), ResolvedPath = "/bin/tsubasa-sharp" };
+
+    private static string[] TunArguments(CapturePreferences preferences) =>
+        DesktopTunSessionService.BuildArguments(TestCli, "/tmp/profile.json", preferences).ToArray();
+
     private (DesktopTunSessionService Service, RecordingEngineHost Host) Create(
         Func<bool>? isElevated = null,
         CapturePreferences? preferences = null,
@@ -561,6 +1070,119 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         IReadOnlyList<string> managed = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { UseManagedNetstack = true });
         Assert.Contains("managed", managed);
         Assert.DoesNotContain("gvisor", managed);
+    }
+
+    [Fact]
+    public void BuildArguments_TcpDns_ForwardsPlainDnsAndProtocol()
+    {
+        string[] args = TunArguments(new CapturePreferences { DnsTransport = TunDnsTransport.Tcp, DnsServers = " 1.1.1.1 ; 9.9.9.9 " });
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns", "1.1.1.1,9.9.9.9", "--dns-protocol", "tcp" }, args);
+    }
+
+    [Fact]
+    public void BuildArguments_Doh_ForwardsEndpointBootstrapAndServerName_WithoutPlainDns()
+    {
+        string[] args = TunArguments(new CapturePreferences
+        {
+            DnsTransport = TunDnsTransport.Doh,
+            DohUrl = "https://dns.example/dns-query",
+            DotHost = "stale-dot.example",
+            DotPort = 8853,
+            DnsServers = "9.9.9.9",
+            DnsBootstrap = " 1.1.1.1 ; 1.0.0.1 ",
+            DnsServerName = " tls.dns.example ",
+        });
+        Assert.Equal(new[]
+        {
+            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor",
+            "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query",
+            "--dns-bootstrap", "1.1.1.1,1.0.0.1", "--dns-server-name", "tls.dns.example",
+        }, args);
+        Assert.DoesNotContain("--dns", args);
+        Assert.DoesNotContain("--dot-host", args);
+        Assert.DoesNotContain("--dot-port", args);
+    }
+
+    [Fact]
+    public void BuildArguments_Dot_ForwardsHostOptionalPortAndEncryptedDnsFields()
+    {
+        string[] withPort = TunArguments(new CapturePreferences
+        {
+            DnsTransport = TunDnsTransport.Dot,
+            DotHost = " 8.8.8.8 ",
+            DotPort = 8853,
+            DohUrl = "https://stale.example/dns-query",
+            DnsServers = "9.9.9.9",
+            DnsBootstrap = " 8.8.8.8 ; 8.8.4.4 ",
+            DnsServerName = " dns.google ",
+        });
+        Assert.Equal(new[]
+        {
+            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor",
+            "--dns-protocol", "dot", "--dot-host", "8.8.8.8", "--dot-port", "8853",
+            "--dns-bootstrap", "8.8.8.8,8.8.4.4", "--dns-server-name", "dns.google",
+        }, withPort);
+        Assert.DoesNotContain("--doh-url", withPort);
+        Assert.DoesNotContain("--dns", withPort);
+
+        string[] defaultPort = TunArguments(new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = "dns.google" });
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "dns.google" }, defaultPort);
+    }
+
+    [Fact]
+    public void BuildArguments_ForwardsAdvancedTunnelOptions_AndOmitsExplicitDefaults()
+    {
+        var prefs = new CapturePreferences
+        {
+            RuleManifestPath = " /etc/tsubasa/manifest.json ",
+            RelayIp = " 198.51.100.7 ",
+            Mtu = 1380,
+            InterfaceName = " tsubasa7 ",
+            SystemDnsServers = " 10.111.222.2 ",
+            LinuxDnsBackend = TunLinuxDnsBackend.Resolvconf,
+            JournalPath = " /var/lib/tsubasa/journal.json ",
+            CreateWintunAdapter = true,
+            WintunDllPath = " C:/Apps/wintun.dll ",
+        };
+        Assert.Equal(new[]
+        {
+            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor",
+            "--rule-manifest", "/etc/tsubasa/manifest.json", "--relay-ip", "198.51.100.7",
+            "--mtu", "1380", "--interface", "tsubasa7", "--system-dns", "10.111.222.2",
+            "--linux-dns-backend", "resolvconf", "--journal", "/var/lib/tsubasa/journal.json",
+            "--create-adapter", "--wintun-dll", "C:/Apps/wintun.dll",
+        }, TunArguments(prefs));
+
+        Assert.Equal(
+            new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" },
+            TunArguments(new CapturePreferences { Mtu = 1400, InterfaceName = "tsubasa0", LinuxDnsBackend = TunLinuxDnsBackend.Resolvectl }));
+    }
+
+    [Fact]
+    public void BuildArguments_ManagedNetstack_WithEncryptedDns_ComposesFlags()
+    {
+        string[] args = TunArguments(new CapturePreferences
+        {
+            UseManagedNetstack = true,
+            EnableIpv6 = true,
+            DnsTransport = TunDnsTransport.Doh,
+            DohUrl = "https://dns.example/dns-query",
+        });
+        Assert.Equal(new[]
+        {
+            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "managed", "--ipv6",
+            "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query",
+        }, args);
+    }
+
+    [Fact]
+    public void BuildArguments_RejectsInvalidPreferences()
+    {
+        ClientCliExecutable cli = TestCli;
+        Assert.Throws<ArgumentException>(() => DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { Mtu = 100 }));
+        Assert.Throws<ArgumentException>(() => DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { DnsTransport = TunDnsTransport.Doh }));
+        Assert.Throws<ArgumentException>(() => DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { DnsTransport = TunDnsTransport.Dot }));
+        Assert.Throws<ArgumentException>(() => DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { InterfaceName = "bad name" }));
     }
 
     [Fact]
@@ -650,6 +1272,43 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.Contains("managed", start.Arguments);
         Assert.Equal("/etc/tsubasa/rules.json", start.Arguments[start.Arguments.ToList().IndexOf("--rules") + 1]);
         Assert.Equal("9.9.9.9,2620:fe::fe", start.Arguments[start.Arguments.ToList().IndexOf("--dns") + 1]);
+        await service.StopAsync();
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Start_ForwardsAdvancedTunOptionsToHelper()
+    {
+        var prefs = new CapturePreferences
+        {
+            DnsTransport = TunDnsTransport.Doh,
+            DohUrl = "https://dns.example/dns-query",
+            DnsBootstrap = "1.1.1.1",
+            DnsServerName = "tls.dns.example",
+            DnsServers = "9.9.9.9",
+            RelayIp = "198.51.100.7",
+            Mtu = 1380,
+            InterfaceName = "tsubasa7",
+            SystemDnsServers = "10.111.222.2",
+            RuleManifestPath = "/etc/tsubasa/manifest.json",
+            JournalPath = "/var/lib/tsubasa/journal.json",
+            CreateWintunAdapter = true,
+            WintunDllPath = "C:/Apps/wintun.dll",
+        };
+        var (service, host) = Create(preferences: prefs);
+        await service.StartAsync(Profile);
+        await EmitReadyAsync(host);
+        ClientEngineStartInfo start = host.LastStart!;
+        Assert.Equal("https://dns.example/dns-query", start.Arguments[start.Arguments.ToList().IndexOf("--doh-url") + 1]);
+        Assert.DoesNotContain("--dns", start.Arguments);
+        Assert.Equal("1.1.1.1", start.Arguments[start.Arguments.ToList().IndexOf("--dns-bootstrap") + 1]);
+        Assert.Equal("tls.dns.example", start.Arguments[start.Arguments.ToList().IndexOf("--dns-server-name") + 1]);
+        Assert.Equal("/etc/tsubasa/manifest.json", start.Arguments[start.Arguments.ToList().IndexOf("--rule-manifest") + 1]);
+        Assert.Equal("1380", start.Arguments[start.Arguments.ToList().IndexOf("--mtu") + 1]);
+        Assert.Equal("tsubasa7", start.Arguments[start.Arguments.ToList().IndexOf("--interface") + 1]);
+        Assert.Contains("--create-adapter", start.Arguments);
+        Assert.Equal("C:/Apps/wintun.dll", start.Arguments[start.Arguments.ToList().IndexOf("--wintun-dll") + 1]);
+        Assert.DoesNotContain(start.Arguments, a => a.Contains("test-secret-password", StringComparison.Ordinal));
         await service.StopAsync();
         await service.DisposeAsync();
     }

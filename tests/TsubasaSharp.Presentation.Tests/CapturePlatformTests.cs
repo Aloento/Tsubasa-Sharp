@@ -54,6 +54,43 @@ public sealed class CapturePlatformTests
     }
 
     [Fact]
+    public void LinuxDnsBackend_IsPlatformNormalized_WithoutLosingOtherAdvancedOptions()
+    {
+        var stored = new CapturePreferences
+        {
+            Mode = ClientCaptureMode.Tun,
+            UseManagedNetstack = true,
+            DnsTransport = TunDnsTransport.Dot,
+            DotHost = " dns.google ",
+            DotPort = 8853,
+            DnsBootstrap = " 8.8.8.8 ",
+            DnsServerName = " dns.google ",
+            RelayIp = " 198.51.100.7 ",
+            Mtu = 1360,
+            InterfaceName = " tsubasa7 ",
+            SystemDnsServers = " 10.111.222.2 ",
+            LinuxDnsBackend = TunLinuxDnsBackend.Resolvconf,
+        };
+        CapturePreferences linux = stored.NormalizeForPlatform(OSPlatform.Linux);
+        CapturePreferences windows = stored.NormalizeForPlatform(OSPlatform.Windows);
+        Assert.Equal(TunLinuxDnsBackend.Resolvconf, linux.LinuxDnsBackend);
+        Assert.Equal(TunLinuxDnsBackend.Resolvectl, windows.LinuxDnsBackend);
+        foreach (CapturePreferences normalized in new[] { linux, windows })
+        {
+            Assert.True(normalized.UseManagedNetstack);
+            Assert.Equal(TunDnsTransport.Dot, normalized.DnsTransport);
+            Assert.Equal("dns.google", normalized.DotHost);
+            Assert.Equal(8853, normalized.DotPort);
+            Assert.Equal("8.8.8.8", normalized.DnsBootstrap);
+            Assert.Equal("dns.google", normalized.DnsServerName);
+            Assert.Equal("198.51.100.7", normalized.RelayIp);
+            Assert.Equal(1360, normalized.Mtu);
+            Assert.Equal("tsubasa7", normalized.InterfaceName);
+            Assert.Equal("10.111.222.2", normalized.SystemDnsServers);
+        }
+    }
+
+    [Fact]
     public void UnknownDesktop_DefaultsToSystemProxyAndRejectsInvalidEnum()
     {
         OSPlatform other = OSPlatform.Create("OTHER");
