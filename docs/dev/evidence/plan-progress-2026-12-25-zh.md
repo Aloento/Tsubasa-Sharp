@@ -14,6 +14,7 @@
   - `TSUBASA_SYSTEM_PROXY_LIVE=1 dotnet test tests/TsubasaSharp.SystemProxy.Tests -c Release --filter WindowsLiveEngineE2ETests`：**1 passed**（真实 CLI `relay` + `socks5` 引擎/混合代理监听，HTTP GET 经 WinINet 系统代理与 relay 到达本地目标，随后注册表与 ledger 恢复）。依赖 `lvh.me` 解析到 127.0.0.1；不是浏览器/HTTPS 端到端。
   - `TSUBASA_CLI_E2E=1 dotnet test tests/TsubasaSharp.Client.Core.Tests -c Release --filter ClientSessionControllerE2ETests`：**1 passed**（真实 CLI 进程 + 回环 relay + 引擎，生命周期结束清理）。
 - `python scripts/ci/check-privacy.py`：**0 findings**（1084 tracked files at final check）。`python scripts/ci/check-package.py`：**PASS**（含 LF、`bash -n`、路径/链接契约、静态安全扫描与 helper 级验证）。`python scripts/ci/check-docs.py`：**OK**（30 页镜像、515 个相对链接与 20 个锚点）。
+- GitHub Actions（托管 runner 佐证，不等同于真实特权或设备验收）：最终代码 `b9db154`（推送头 `6d40803`）的 CI run `51740979186` 中 `windows-latest` 与 `ubuntu-latest` 均 **success**，Windows 实跑了此前失败的两项目录符号链接 Rollout 用例。`c66ed01` 上的 M1 CLI NativeAOT run `51739628943` 为 **success**（`b9db154` 仅改 Rollout，未触发该 workflow）；Desktop run `51737725595` 与 Android run `51737725708` 最近在 `98a089a` 为 **success**。
 - 未执行：真实特权 TUN（Windows Wintun/Linux `/dev/net/tun`）、真实 Linux/systemd 安装升级、NativeAOT 本地发布（本机缺 MSVC C++ 链接工具）、macOS、Android 真机/新 APK、正式签名安装包。相关通过均为库级/注入依赖/静态检查，详见第 4 节。
 
 ## 2. 本轮交付（自 `37d2ff1` 起的 19 个提交）
