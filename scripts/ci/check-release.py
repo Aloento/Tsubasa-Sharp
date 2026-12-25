@@ -768,7 +768,7 @@ def check_release_tooling(report: Report, root: Path) -> None:
     )
     report.check(
         "Android client includes a VPN-service tunnel engine" in notes and "no production tunnel engine" not in notes and "embeds a Network Extension packet-tunnel provider" in notes and "shared-UI preview" not in notes and "self-signed IPA cannot activate the extension" in notes,
-        "release notes distinguish the Android VpnService client from the UI-only iOS build",
+        "release notes distinguish the Android VpnService client from the ad-hoc signed iOS build and its signing limits",
     )
     cli_help = package_cli.build_parser().format_help() if hasattr(package_cli, "build_parser") else ""
     report.check("--extra-file" in cli_help or "--extra-file" in read_text(release_dir / "package_cli.py"), "package_cli exposes --extra-file")
