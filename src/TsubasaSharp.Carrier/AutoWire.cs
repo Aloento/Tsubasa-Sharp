@@ -30,7 +30,18 @@ public sealed class AutoWire
     private bool _counted;
 
     public AutoWire()
+        : this(fake: false)
     {
+    }
+
+    /// <summary>
+    /// Creates a machine already sitting on the requested wire and with empty measurement
+    /// history. The runtime coordinator uses this to restart measurement on fake-TCP after
+    /// recovering from Blocked without carrying stale pre-outage history forward.
+    /// </summary>
+    internal AutoWire(bool fake)
+    {
+        _fake = fake;
         _wait = FirstWaitTicks;
     }
 
