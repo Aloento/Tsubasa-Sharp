@@ -2,9 +2,11 @@
 """Offline self-tests for the release tooling (no network, no repository secrets).
 
 Run from anywhere:
-    python3 scripts/release/selftest.py
+    python3 scripts/release/selftest.py [--require-complete]
 
 All keys, archives and release inputs are generated in temporary directories.
+Platform-specific tests that cannot run on the current host are reported as SKIP;
+--require-complete turns any skip into a failing exit for CI.
 The suite exercises the pure-Python P-256 implementation, canonical JSON, schema
 validation, both signed documents, archive safety, platform packagers, Android
 signing preconditions and the release bundle aggregator.
@@ -47,6 +49,10 @@ TESTS = []
 _UNSET = object()
 
 
+class _SkipTest(Exception):
+    """Raised when a test's required host tooling is unavailable."""
+
+
 def test(function):
     TESTS.append(function)
     return function
@@ -87,7 +93,12 @@ def _run_command(command, *, env=None, cwd=None):
 
 
 def _powershell_prefix():
-    executable = shutil.which("pwsh") or shutil.which("powershell")
+    if os.name == "nt":
+        # The Windows installers declare #Requires -Version 5.1 and register
+        # powershell.exe, so exercise that host first when running on Windows.
+        executable = shutil.which("powershell.exe") or shutil.which("powershell") or shutil.which("pwsh")
+    else:
+        executable = shutil.which("pwsh") or shutil.which("powershell")
     if not executable:
         return None
     command = [executable, "-NoProfile", "-NonInteractive"]
@@ -818,9 +829,14 @@ def install_server_wrappers_forward_skip_verify():
         assert "bash ./install.sh --skip-verify" in text, name
         assert "&& $SUDO bash ./install.sh )" in text, name
 
+    powershell = _powershell_prefix()
+    posix_bash = shutil.which("bash") if os.name == "posix" else None
+    if not powershell:
+        raise _SkipTest("PowerShell (pwsh) is unavailable")
+    if os.name == "posix" and not posix_bash:
+        raise _SkipTest("POSIX bash is unavailable")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        powershell = _powershell_prefix()
         if powershell:
             for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
                 case_dir = root / ("ps-" + name)
@@ -906,7 +922,7 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
     packaging = package_desktop.PACKAGING_DIR
     bash = shutil.which("bash")
     if os.name != "posix" or not bash or not shutil.which("sha256sum"):
-        return
+        raise _SkipTest("requires a POSIX host with bash and sha256sum")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         evil = 'bundle with spaces "' + chr(96) + '$\\' + ' 100%'
@@ -991,7 +1007,7 @@ def windows_installer_copies_build_info_and_manifest():
 
     powershell = _powershell_prefix()
     if not powershell:
-        return
+        raise _SkipTest("PowerShell is unavailable")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         bundle = root / "bundle with spaces"
@@ -1031,17 +1047,17 @@ def windows_installer_copies_build_info_and_manifest():
         assert (forced_target / "keep.txt").is_file()
         assert (forced_target / "BUILD-INFO.txt").read_text(encoding="utf-8") == build_info
 
-        if sys.platform != "win32":
-            (target / ".tsubasa-install-marker").unlink()
-            (target / "keep.txt").write_text("keep\n", encoding="utf-8")
-            uninstall = _run_command(powershell + [
-                "-File", str(target / "uninstall.ps1"), "-InstallDir", str(target), "-Force",
-            ])
-            assert uninstall.returncode == 0, f"{uninstall.stdout}\n{uninstall.stderr}"
-            assert not (target / "BUILD-INFO.txt").exists()
-            assert not (target / "install.ps1").exists()
-            assert not (target / "README.txt").exists()
-            assert (target / "keep.txt").is_file()
+        (target / ".tsubasa-install-marker").unlink()
+        (target / "keep.txt").write_text("keep\n", encoding="utf-8")
+        uninstall = _run_command(powershell + [
+            "-File", str(target / "uninstall.ps1"), "-InstallDir", str(target), "-Force",
+            "-NoPath", "-NoShortcuts", "-NoRegistry",
+        ])
+        assert uninstall.returncode == 0, f"{uninstall.stdout}\n{uninstall.stderr}"
+        assert not (target / "BUILD-INFO.txt").exists()
+        assert not (target / "install.ps1").exists()
+        assert not (target / "README.txt").exists()
+        assert (target / "keep.txt").is_file()
 
 
 @test
@@ -1062,7 +1078,7 @@ def macos_installer_validates_stages_and_rolls_back():
     if not runner and sys.platform == "linux":
         runner = shutil.which("bash")
     if not runner:
-        return
+        raise _SkipTest("requires zsh or a Linux bash fallback")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         tools = root / "tools"
@@ -1211,21 +1227,36 @@ def macos_installer_validates_stages_and_rolls_back():
         assert_failure_preserves_old("app-backup-mv", lambda case: make_bundle(case), TSB_MV_FAIL="app-backup")
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if any(argument != "--require-complete" for argument in arguments):
+        print("usage: selftest.py [--require-complete]", file=sys.stderr)
+        return 2
+    require_complete = "--require-complete" in arguments
     failed = 0
     passed = 0
+    skipped = 0
     for function in TESTS:
         try:
             function()
             passed += 1
             print(f"PASS  {function.__name__}")
+        except _SkipTest as exc:
+            skipped += 1
+            print(f"SKIP  {function.__name__}: {exc}")
         except Exception as exc:
             failed += 1
             import traceback
             print(f"FAIL  {function.__name__}: {type(exc).__name__}: {exc}")
             traceback.print_exc()
-    print(f"\nrelease selftest: {passed} passed, {failed} failed, {passed + failed} total")
-    return 1 if failed else 0
+    total = passed + failed + skipped
+    print(f"\nrelease selftest: {passed} passed, {failed} failed, {skipped} skipped, {total} total")
+    if failed:
+        return 1
+    if skipped and require_complete:
+        print("ERROR  --require-complete: required platform tooling was unavailable; see SKIP lines above.")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
