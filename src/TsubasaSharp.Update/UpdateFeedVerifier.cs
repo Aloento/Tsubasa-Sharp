@@ -18,14 +18,14 @@ public static class UpdateFeedVerifier
     private static readonly string[] AssetRequired = ["platform", "kind", "file", "sha256", "size"];
     private static readonly string[] AssetOptional = ["rid", "abis"];
 
-    /// <summary>Verifies a UTF-8 JSON string. The feed URI is the absolute location the document was fetched from.</summary>
+    /// <summary>Verifies a UTF-8 JSON string. The feed URI is the configured logical feed location used to resolve relative asset files.</summary>
     public static VerifiedUpdateFeed Verify(string json, UpdateTrustStore trustStore, Uri feedUri, bool allowInsecureLoopbackForTests = false)
     {
         ArgumentNullException.ThrowIfNull(json);
         return Verify(Encoding.UTF8.GetBytes(json), trustStore, feedUri, allowInsecureLoopbackForTests);
     }
 
-    /// <summary>Verifies a UTF-8 JSON document. The feed URI is the absolute location the document was fetched from.</summary>
+    /// <summary>Verifies a UTF-8 JSON document. The feed URI is the configured logical feed location used to resolve relative asset files.</summary>
     public static VerifiedUpdateFeed Verify(ReadOnlyMemory<byte> utf8Json, UpdateTrustStore trustStore, Uri feedUri, bool allowInsecureLoopbackForTests = false)
     {
         ArgumentNullException.ThrowIfNull(trustStore);
