@@ -75,7 +75,7 @@ public partial class MainShellView : UserControl
         }
 
         ClientProfileTitle.Text = profile.Name + " · " + profile.ServerHost + ":" + profile.ServerPort;
-        ClientProfileSummary.Text = $"FEC gen={profile.FecGeneration} repairs={profile.FecRepairs}; HARQ={profile.Harq}; reorder={profile.Reorder}; obfs={profile.ObfsPrefix}. 口令仅从环境变量 {profile.PasswordEnvironmentVariable} 引用；此页不连接，也不表示已连接。默认 china-lossy-v1 是对照候选，非全部链路最优证明。";
+        ClientProfileSummary.Text = $"FEC gen={profile.FecGeneration} repairs={profile.FecRepairs}; HARQ={profile.Harq}; reorder={profile.Reorder}; obfs={profile.ObfsPrefix}. 口令仅从环境变量 {profile.PasswordEnvironmentVariable} 引用；此页不连接，也不表示已连接。此处 china-lossy-v1 是 M6 配置壳层的历史静态候选，不驱动引擎。CLI 默认先 basic 探测，触发后单向上锁 FEC gen=16 repairs=8 HARQ，对端收到 FEC 后也保护其发送方向。";
     }
 
     private void OnOpenPlanClick(object? sender, RoutedEventArgs e) => PlanHint.IsVisible = !PlanHint.IsVisible;
