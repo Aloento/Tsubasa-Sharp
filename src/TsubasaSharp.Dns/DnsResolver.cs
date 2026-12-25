@@ -9,7 +9,7 @@ public sealed record DnsHostEntry(string Name, IReadOnlyList<IPAddress> Addresse
 
 public sealed record DnsResolverOptions
 {
-    /// <summary>When true (default), policy-Proxy A questions are answered from the fake-IP allocator without an upstream query. Other policy-Proxy questions use configured proxy transports, or receive an empty NODATA response when the proxy transport pool is empty.</summary>
+    /// <summary>When true (default), policy-Proxy A questions are answered from the fake-IP allocator without an upstream query. Other policy-Proxy questions use configured proxy transports, or receive an empty NODATA response when the proxy transport pool is empty. Proxy answers returned in this mode are stripped of real A/AAAA records and SVCB/HTTPS IPv4/IPv6 hints so clients cannot obtain an address outside the fake-IP mapping.</summary>
     public bool FakeIpEnabled { get; init; } = true;
 
     /// <summary>IPv6 is off by default: every AAAA question gets a non-affirmative empty response and no transport is called.</summary>
@@ -344,6 +344,13 @@ public sealed class DnsResolver
         }
 
         DnsMessage accepted = AdaptResponse(query, upstream.Response);
+        if (!direct && _options.FakeIpEnabled)
+        {
+            // Fake-IP only maps IPv4 A answers. Any real address in a proxy-tier answer would let the
+            // client bypass that mapping and the associated domain rules, so remove address data before
+            // caching or returning the response.
+            accepted = FakeIpResponseSanitizer.StripRealAddresses(accepted);
+        }
         _cache.TryStore(key, accepted);
         if (direct)
             Interlocked.Increment(ref _directAnswers);

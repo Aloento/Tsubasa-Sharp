@@ -123,20 +123,11 @@ public sealed class ResolverDnsInterceptorTests
         Assert.Equal(DnsRCode.NoError, response.RCode);
         Assert.Equal(query.Questions[0].Name, Assert.Single(response.Questions).Name);
         Assert.Equal(DnsType.AAAA, response.Questions[0].Type);
-        if (ipv6Enabled)
-        {
-            // Fake-IP only synthesizes IPv4. A configured proxy tier answers AAAA (unlike the
-            // empty-tier NODATA fallback), and the direct tier is never consulted.
-            DnsResourceRecord answer = Assert.Single(response.Answers);
-            Assert.Equal(DnsType.AAAA, answer.Type);
-            Assert.Equal("2001:db8::51", answer.Address?.ToString());
-            Assert.Equal(1, proxy.CallCount);
-        }
-        else
-        {
-            Assert.Empty(response.Answers);
-            Assert.Equal(0, proxy.CallCount);
-        }
+        // Fake-IP only synthesizes IPv4. A configured proxy tier may answer AAAA, but real
+        // address answers are stripped so clients cannot bypass the fake-IP domain mapping.
+        // With IPv6 disabled the transport is not consulted at all; direct is never used.
+        Assert.Empty(response.Answers);
+        Assert.Equal(ipv6Enabled ? 1 : 0, proxy.CallCount);
         Assert.Equal(0, direct.CallCount);
         Assert.Equal(0, resolver.Allocator.Count);
     }
