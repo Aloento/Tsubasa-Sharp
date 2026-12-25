@@ -255,6 +255,7 @@ public static class ReleaseArchiveExtractor
     {
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
         var state = new ExtractionState(destinationRoot, limits);
+        var pendingDirectoryModes = new List<(string Path, UnixFileMode Mode)>();
         foreach (var entry in archive.Entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -286,6 +287,8 @@ public static class ReleaseArchiveExtractor
             if (isDirectory)
             {
                 Directory.CreateDirectory(state.Resolve(normalized));
+                if (!OperatingSystem.IsWindows() && unixType == 0x4000)
+                    pendingDirectoryModes.Add((state.Resolve(normalized), (UnixFileMode)((uint)entry.ExternalAttributes >> 16 & 0x1FF)));
                 continue;
             }
 
@@ -296,8 +299,14 @@ public static class ReleaseArchiveExtractor
 
             state.CheckDeclaredFileSize(normalized, entry.Length);
             using var input = entry.Open();
-            state.ExtractFile(normalized, input, entry.Length, cancellationToken);
+            UnixFileMode? mode = !OperatingSystem.IsWindows() && unixType == 0x8000
+                ? (UnixFileMode)((uint)entry.ExternalAttributes >> 16 & 0x1FF)
+                : null;
+            state.ExtractFile(normalized, input, entry.Length, cancellationToken, mode);
         }
+
+        foreach ((string directoryPath, UnixFileMode directoryMode) in pendingDirectoryModes)
+            FileSystemOps.ApplyUnixFileMode(directoryPath, directoryMode);
 
         return state.ToResult(ReleaseArchiveFormat.Zip);
     }
@@ -307,6 +316,7 @@ public static class ReleaseArchiveExtractor
         using var gzip = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
         using var reader = new TarReader(gzip, leaveOpen: false);
         var state = new ExtractionState(destinationRoot, limits);
+        var pendingDirectoryModes = new List<(string Path, UnixFileMode Mode)>();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -345,6 +355,8 @@ public static class ReleaseArchiveExtractor
                 }
 
                 Directory.CreateDirectory(state.Resolve(normalized));
+                if (!OperatingSystem.IsWindows())
+                    pendingDirectoryModes.Add((state.Resolve(normalized), entry.Mode));
                 continue;
             }
 
@@ -354,16 +366,23 @@ public static class ReleaseArchiveExtractor
             }
 
             state.CheckDeclaredFileSize(normalized, entry.Length);
+            UnixFileMode? mode = OperatingSystem.IsWindows() ? null : entry.Mode;
             if (entry.Length == 0)
             {
-                state.ExtractFile(normalized, Stream.Null, 0, cancellationToken);
+                state.ExtractFile(normalized, Stream.Null, 0, cancellationToken, mode);
             }
             else
             {
                 var data = entry.DataStream ?? throw new ReleaseArtifactException(ReleaseArtifactError.CorruptArchive, $"The tar entry '{Sanitize(entry.Name)}' has no data stream.", entry.Name);
-                state.ExtractFile(normalized, data, entry.Length, cancellationToken);
+                state.ExtractFile(normalized, data, entry.Length, cancellationToken, mode);
             }
         }
+
+        // Directory modes are applied after extraction because an archive may list
+        // a directory before the files inside it; removing write/search too early
+        // would make those files impossible to create.
+        foreach ((string directoryPath, UnixFileMode directoryMode) in pendingDirectoryModes)
+            FileSystemOps.ApplyUnixFileMode(directoryPath, directoryMode);
 
         return state.ToResult(ReleaseArchiveFormat.TarGzip);
     }
@@ -528,7 +547,7 @@ public static class ReleaseArchiveExtractor
             }
         }
 
-        public void ExtractFile(string normalizedRelativePath, Stream input, long? declaredLength, CancellationToken cancellationToken)
+        public void ExtractFile(string normalizedRelativePath, Stream input, long? declaredLength, CancellationToken cancellationToken, UnixFileMode? unixMode = null)
         {
             var fullPath = Resolve(normalizedRelativePath);
             var parent = Path.GetDirectoryName(fullPath);
@@ -564,6 +583,8 @@ public static class ReleaseArchiveExtractor
                     output.Write(buffer, 0, read);
                 }
             }
+            if (unixMode is { } mode)
+                FileSystemOps.ApplyUnixFileMode(fullPath, mode);
 
             if (declaredLength is { } declared && written != declared)
             {

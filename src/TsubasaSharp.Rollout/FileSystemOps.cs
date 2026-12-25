@@ -7,6 +7,22 @@ namespace TsubasaSharp.Rollout;
 internal static class FileSystemOps
 {
     private const int BufferSize = 81_920;
+    private const UnixFileMode PermissionBits =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+        UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+        UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+    /// <summary>Only the nine regular permission bits may be copied; never setuid, setgid or sticky.</summary>
+    internal static UnixFileMode RestrictUnixFileMode(UnixFileMode mode) => mode & PermissionBits;
+
+    /// <summary>Applies a restricted Unix mode on Unix hosts; Windows has no execute-bit equivalent.</summary>
+    internal static void ApplyUnixFileMode(string path, UnixFileMode mode)
+    {
+        UnixFileMode restricted = RestrictUnixFileMode(mode);
+        if (OperatingSystem.IsWindows() || restricted == UnixFileMode.None)
+            return;
+        File.SetUnixFileMode(path, restricted);
+    }
 
     public static void CopyDirectory(string sourceDirectory, string destinationDirectory, CancellationToken cancellationToken)
     {
@@ -15,10 +31,16 @@ internal static class FileSystemOps
         var source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(sourceDirectory));
         var destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory));
         Directory.CreateDirectory(destination);
+        var directoryModes = new List<(string Path, UnixFileMode Mode)>();
+        if (!OperatingSystem.IsWindows())
+            directoryModes.Add((destination, File.GetUnixFileMode(source)));
         foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, directory)));
+            string targetDirectory = Path.Combine(destination, Path.GetRelativePath(source, directory));
+            Directory.CreateDirectory(targetDirectory);
+            if (!OperatingSystem.IsWindows())
+                directoryModes.Add((targetDirectory, File.GetUnixFileMode(directory)));
         }
 
         foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
@@ -33,6 +55,11 @@ internal static class FileSystemOps
 
             CopyFile(file, target, cancellationToken);
         }
+
+        // Apply directory permissions only after all children exist: a read-only or
+        // non-searchable source directory must not make its own copy fail halfway.
+        foreach ((string path, UnixFileMode mode) in directoryModes)
+            ApplyUnixFileMode(path, mode);
     }
 
     public static void CopyFile(string sourcePath, string destinationPath, CancellationToken cancellationToken)
@@ -51,6 +78,12 @@ internal static class FileSystemOps
 
             output.Write(buffer, 0, read);
         }
+
+        // FileStream creates with the process umask (usually 0644). Preserve the
+        // payload's executable and access bits so a copied binary can still run
+        // after bootstrap, upgrade extraction, backup or rollback.
+        if (!OperatingSystem.IsWindows())
+            ApplyUnixFileMode(destinationPath, File.GetUnixFileMode(sourcePath));
     }
 
     /// <summary>
