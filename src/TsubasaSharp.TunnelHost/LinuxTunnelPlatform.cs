@@ -82,6 +82,16 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         if (routes.GetArrayLength() != 0)
             throw Failure($"TUN interface '{iface}' already has main-table IPv4 routes; choose a fresh interface.");
 
+        if (request.EnableIpv6)
+        {
+            JsonElement addresses6 = await RunJsonAsync(IpExecutable, ["-j", "-6", "address", "show", "dev", iface], "capture", cancellationToken).ConfigureAwait(false);
+            if (ParseAddressList(addresses6).Length != 0)
+                throw Failure($"TUN interface '{iface}' already has IPv6 addresses; choose a fresh interface.");
+            JsonElement routes6 = await RunJsonAsync(IpExecutable, ["-j", "-6", "route", "show", "dev", iface, "table", "main"], "capture", cancellationToken).ConfigureAwait(false);
+            if (routes6.GetArrayLength() != 0)
+                throw Failure($"TUN interface '{iface}' already has main-table IPv6 routes; choose a fresh interface.");
+        }
+
         string[] dns = Array.Empty<string>();
         string[] domains = Array.Empty<string>();
         LinuxResolvConfState? originalResolvConf = null;
@@ -111,11 +121,27 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         }
         LinuxDefaultRouteState upstream = defaults.OrderBy(static r => r.Metric).First();
 
+        LinuxDefaultRouteState[] ipv6Defaults = Array.Empty<LinuxDefaultRouteState>();
+        LinuxDefaultRouteState? upstream6 = null;
+        if (request.EnableIpv6)
+        {
+            JsonElement defaults6Json = await RunJsonAsync(IpExecutable, ["-j", "-6", "route", "show", "default"], "capture", cancellationToken).ConfigureAwait(false);
+            (ipv6Defaults, bool hadUnsuitableDefault6) = ParseDefaults(defaults6Json, ipv6: true);
+            if (ipv6Defaults.Length == 0)
+            {
+                throw Failure(hadUnsuitableDefault6
+                    ? "No supported IPv6 default route: the default route must have an explicit gateway and a single non-multipath path."
+                    : "No IPv6 default route with a gateway exists; cannot construct loop-free IPv6 bypass routes.");
+            }
+            upstream6 = ipv6Defaults.OrderBy(static r => r.Metric).First();
+        }
+
         var bypass = new List<LinuxBypassState>();
         foreach (IPAddress address in request.BypassAddresses)
         {
-            string prefix = address + "/32";
-            JsonElement exact = await RunJsonAsync(IpExecutable, ["-j", "-4", "route", "show", "exact", prefix], "capture", cancellationToken).ConfigureAwait(false);
+            string prefix = GetBypassPrefix(address);
+            string family = GetFamilyFlag(address);
+            JsonElement exact = await RunJsonAsync(IpExecutable, ["-j", family, "route", "show", "exact", prefix], "capture", cancellationToken).ConfigureAwait(false);
             bypass.Add(new LinuxBypassState { Address = address.ToString(), Covered = HasExactRoute(exact, address) });
         }
 
@@ -132,9 +158,13 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             Bypass = bypass.ToArray(),
             DnsBackend = _dnsBackend,
             OriginalResolvConf = originalResolvConf,
+            Ipv6DefaultRoutes = request.EnableIpv6 ? ipv6Defaults : null,
+            Ipv6UpstreamGateway = upstream6?.Gateway,
+            Ipv6UpstreamInterface = upstream6?.Interface,
         };
         return CreateSnapshot(state);
     }
+
 
     public async ValueTask ApplyAsync(TunnelPlatformSnapshot original, TunnelPlatformRequest request, CancellationToken cancellationToken = default)
     {
@@ -145,20 +175,34 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         string iface = request.InterfaceName;
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
         string upstreamInterface = ValidateUpstreamInterface(state.UpstreamInterface);
+        IPAddress? gateway6 = request.EnableIpv6 ? IPAddress.Parse(state.Ipv6UpstreamGateway!) : null;
+        string? upstreamInterface6 = request.EnableIpv6 ? ValidateUpstreamInterface(state.Ipv6UpstreamInterface) : null;
 
         await RunRequiredAsync(IpExecutable, ["link", "set", "dev", iface, "mtu", request.Mtu.ToString(System.Globalization.CultureInfo.InvariantCulture)], "apply", cancellationToken).ConfigureAwait(false);
-        await RunRequiredAsync(IpExecutable, ["-4", "address", "add", request.TunnelAddress + "/" + request.PrefixLength.ToString(System.Globalization.CultureInfo.InvariantCulture), "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
+        await RunRequiredAsync(IpExecutable, ["-4", "address", "add", FormatAddressPrefix(request.TunnelAddress, request.PrefixLength), "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
+        if (request.EnableIpv6)
+            await RunRequiredAsync(IpExecutable, ["-6", "address", "add", FormatAddressPrefix(request.Ipv6TunnelAddress!, request.Ipv6PrefixLength), "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
         await RunRequiredAsync(IpExecutable, ["link", "set", "dev", iface, "up"], "apply", cancellationToken).ConfigureAwait(false);
 
         foreach (LinuxBypassState bypass in state.Bypass)
         {
             if (bypass.Covered)
                 continue;
-            await RunRequiredAsync(IpExecutable, ["-4", "route", "add", bypass.Address + "/32", "via", gateway.ToString(), "dev", upstreamInterface], "apply", cancellationToken).ConfigureAwait(false);
+            IPAddress address = IPAddress.Parse(bypass.Address);
+            bool ipv6 = address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+            string family = ipv6 ? "-6" : "-4";
+            string bypassGateway = (ipv6 ? gateway6! : gateway).ToString();
+            string bypassInterface = ipv6 ? upstreamInterface6! : upstreamInterface;
+            await RunRequiredAsync(IpExecutable, [family, "route", "add", GetBypassPrefix(address), "via", bypassGateway, "dev", bypassInterface], "apply", cancellationToken).ConfigureAwait(false);
         }
 
         await RunRequiredAsync(IpExecutable, ["-4", "route", "add", "0.0.0.0/1", "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
         await RunRequiredAsync(IpExecutable, ["-4", "route", "add", "128.0.0.0/1", "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
+        if (request.EnableIpv6)
+        {
+            await RunRequiredAsync(IpExecutable, ["-6", "route", "add", "::/1", "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
+            await RunRequiredAsync(IpExecutable, ["-6", "route", "add", "8000::/1", "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
+        }
 
         if (_dnsBackend == LinuxDnsBackend.Resolvectl)
         {
@@ -182,6 +226,8 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         string iface = request.InterfaceName;
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
         string upstreamInterface = ValidateUpstreamInterface(state.UpstreamInterface);
+        IPAddress? gateway6 = request.EnableIpv6 ? IPAddress.Parse(state.Ipv6UpstreamGateway!) : null;
+        string? upstreamInterface6 = request.EnableIpv6 ? ValidateUpstreamInterface(state.Ipv6UpstreamInterface) : null;
         bool interfaceExists = _interfaceExists(iface);
 
         if (interfaceExists)
@@ -195,11 +241,30 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
                         await RunRequiredAsync(IpExecutable, ["-4", "route", "del", halfDefault, "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
                 }
             }
+            if (request.EnableIpv6)
+            {
+                foreach (string halfDefault6 in new[] { "::/1", "8000::/1" })
+                {
+                    JsonElement existingRoutes = await RunJsonAsync(IpExecutable, ["-j", "-6", "route", "show", "exact", halfDefault6], "restore", cancellationToken).ConfigureAwait(false);
+                    foreach (JsonElement route in existingRoutes.EnumerateArray())
+                    {
+                        if (TryGetString(route, "dev") == iface && IsPrefix(TryGetString(route, "dst"), halfDefault6))
+                            await RunRequiredAsync(IpExecutable, ["-6", "route", "del", halfDefault6, "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
 
             JsonElement currentAddresses = await RunJsonAsync(IpExecutable, ["-j", "-4", "address", "show", "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
-            string wanted = request.TunnelAddress + "/" + request.PrefixLength.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string wanted = FormatAddressPrefix(request.TunnelAddress, request.PrefixLength);
             if (AddressListContains(currentAddresses, wanted))
                 await RunRequiredAsync(IpExecutable, ["-4", "address", "del", wanted, "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
+            if (request.EnableIpv6)
+            {
+                JsonElement currentAddresses6 = await RunJsonAsync(IpExecutable, ["-j", "-6", "address", "show", "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
+                string wanted6 = FormatAddressPrefix(request.Ipv6TunnelAddress!, request.Ipv6PrefixLength);
+                if (AddressListContains(currentAddresses6, wanted6))
+                    await RunRequiredAsync(IpExecutable, ["-6", "address", "del", wanted6, "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
+            }
 
             if (_dnsBackend == LinuxDnsBackend.Resolvectl)
                 await RunRequiredAsync(ResolvectlExecutable, ["revert", iface], "restore", cancellationToken).ConfigureAwait(false);
@@ -216,13 +281,17 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             if (bypass.Covered)
                 continue;
             IPAddress address = IPAddress.Parse(bypass.Address);
-            string prefix = address + "/32";
-            JsonElement existingRoutes = await RunJsonAsync(IpExecutable, ["-j", "-4", "route", "show", "exact", prefix], "restore", cancellationToken).ConfigureAwait(false);
+            bool ipv6 = address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+            string family = ipv6 ? "-6" : "-4";
+            string prefix = GetBypassPrefix(address);
+            string bypassGateway = (ipv6 ? gateway6! : gateway).ToString();
+            string bypassInterface = ipv6 ? upstreamInterface6! : upstreamInterface;
+            JsonElement existingRoutes = await RunJsonAsync(IpExecutable, ["-j", family, "route", "show", "exact", prefix], "restore", cancellationToken).ConfigureAwait(false);
             bool ours = false;
             foreach (JsonElement route in existingRoutes.EnumerateArray())
             {
-                if (TryGetString(route, "dev") == upstreamInterface
-                    && string.Equals(TryGetString(route, "gateway"), gateway.ToString(), StringComparison.OrdinalIgnoreCase)
+                if (TryGetString(route, "dev") == bypassInterface
+                    && GatewayEquals(TryGetString(route, "gateway"), bypassGateway)
                     && IsPrefix(TryGetString(route, "dst"), prefix))
                 {
                     ours = true;
@@ -230,9 +299,10 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
                 }
             }
             if (ours)
-                await RunRequiredAsync(IpExecutable, ["-4", "route", "del", prefix, "via", gateway.ToString(), "dev", upstreamInterface], "restore", cancellationToken).ConfigureAwait(false);
+                await RunRequiredAsync(IpExecutable, [family, "route", "del", prefix, "via", bypassGateway, "dev", bypassInterface], "restore", cancellationToken).ConfigureAwait(false);
         }
     }
+
 
     private TunnelPlatformSnapshot CreateSnapshot(LinuxPlatformState state)
     {
@@ -282,6 +352,28 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         if (!IPAddress.TryParse(state.UpstreamGateway, out IPAddress? gateway) || gateway.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
             throw Failure("snapshot upstream gateway is not a valid IPv4 address.");
         ValidateUpstreamInterface(state.UpstreamInterface);
+        if (request.EnableIpv6)
+        {
+            if (state.Ipv6DefaultRoutes is null || state.Ipv6DefaultRoutes.Length == 0)
+                throw Failure("snapshot state is missing captured IPv6 default routes.");
+            if (!IPAddress.TryParse(state.Ipv6UpstreamGateway, out IPAddress? gateway6)
+                || gateway6.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6
+                || gateway6.Equals(IPAddress.IPv6Any))
+                throw Failure("snapshot IPv6 upstream gateway is not a valid IPv6 address.");
+            ValidateUpstreamInterface(state.Ipv6UpstreamInterface);
+            foreach (LinuxDefaultRouteState? route in state.Ipv6DefaultRoutes)
+            {
+                if (route is null || !IPAddress.TryParse(route.Gateway, out IPAddress? routeGateway)
+                    || routeGateway.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6
+                    || routeGateway.Equals(IPAddress.IPv6Any))
+                    throw Failure("snapshot IPv6 default routes contain an invalid gateway.");
+                ValidateUpstreamInterface(route.Interface);
+            }
+        }
+        else if (state.Ipv6DefaultRoutes is not null || state.Ipv6UpstreamGateway is not null || state.Ipv6UpstreamInterface is not null)
+        {
+            throw Failure("snapshot state contains IPv6 data but the request has EnableIpv6=false.");
+        }
         if (!Enum.IsDefined(state.DnsBackend) || state.DnsBackend != _dnsBackend)
             throw Failure("snapshot DNS backend does not match the configured platform DNS backend.");
         if (state.DnsBackend != request.LinuxDnsBackend)
@@ -320,13 +412,27 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         }
     }
 
-    private (LinuxDefaultRouteState[] Routes, bool Unsuitable) ParseDefaults(JsonElement root)
+    private static string FormatAddressPrefix(IPAddress address, int prefixLength) =>
+        address + "/" + prefixLength.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string GetBypassPrefix(IPAddress address) =>
+        address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? address + "/128" : address + "/32";
+
+    private static string GetFamilyFlag(IPAddress address) =>
+        address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? "-6" : "-4";
+
+    private static bool GatewayEquals(string? actual, string expected) =>
+        IPAddress.TryParse(actual, out IPAddress? actualAddress)
+        && IPAddress.TryParse(expected, out IPAddress? expectedAddress)
+        && actualAddress.Equals(expectedAddress);
+
+    private (LinuxDefaultRouteState[] Routes, bool Unsuitable) ParseDefaults(JsonElement root, bool ipv6 = false)
     {
         var defaults = new List<LinuxDefaultRouteState>();
         bool unsuitable = false;
         foreach (JsonElement route in root.EnumerateArray())
         {
-            if (!IsDefaultDestination(TryGetString(route, "dst")))
+            if (!IsDefaultDestination(TryGetString(route, "dst"), ipv6))
                 continue;
             if (route.TryGetProperty("nexthop", out _))
             {
@@ -335,9 +441,11 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             }
             string? gatewayText = TryGetString(route, "gateway");
             string? dev = TryGetString(route, "dev");
+            var expectedFamily = ipv6 ? System.Net.Sockets.AddressFamily.InterNetworkV6 : System.Net.Sockets.AddressFamily.InterNetwork;
             if (string.IsNullOrWhiteSpace(gatewayText) || string.IsNullOrWhiteSpace(dev)
                 || !IPAddress.TryParse(gatewayText, out IPAddress? gateway)
-                || gateway.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork
+                || gateway.AddressFamily != expectedFamily
+                || (ipv6 && gateway.Equals(IPAddress.IPv6Any))
                 || dev.Any(static c => c == '\0' || char.IsControl(c)))
             {
                 unsuitable = true;
@@ -359,7 +467,7 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
     private string[] ParseAddressList(JsonElement root) =>
         root.EnumerateArray()
             .SelectMany(static item => item.TryGetProperty("addr_info", out JsonElement info) && info.ValueKind == JsonValueKind.Array ? info.EnumerateArray() : Enumerable.Empty<JsonElement>())
-            .Where(static info => TryGetString(info, "family") == "inet")
+            .Where(static info => TryGetString(info, "family") is "inet" or "inet6")
             .Select(static info => (TryGetString(info, "local") ?? string.Empty) + "/" + (info.TryGetProperty("prefixlen", out JsonElement p) && p.ValueKind == JsonValueKind.Number ? p.GetRawText() : "?"))
             .ToArray();
 
@@ -371,7 +479,7 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
                 continue;
             foreach (JsonElement address in info.EnumerateArray())
             {
-                if (TryGetString(address, "family") != "inet")
+                if (TryGetString(address, "family") is not ("inet" or "inet6"))
                     continue;
                 string? local = TryGetString(address, "local");
                 int prefix = address.TryGetProperty("prefixlen", out JsonElement p) && p.TryGetInt32(out int parsed) ? parsed : -1;
@@ -390,7 +498,8 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             string? dst = TryGetString(route, "dst");
             if (dst is null)
                 continue;
-            if (string.Equals(dst, text, StringComparison.OrdinalIgnoreCase) || string.Equals(dst, text + "/32", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(dst, text, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(dst, GetBypassPrefix(address), StringComparison.OrdinalIgnoreCase))
                 return true;
         }
         return false;
@@ -402,13 +511,15 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             return false;
         int slash = prefix.IndexOf('/');
         string addressPart = slash >= 0 ? prefix[..slash] : prefix;
-        if (prefix.EndsWith("/32", StringComparison.Ordinal))
+        if (prefix.EndsWith("/32", StringComparison.Ordinal) || prefix.EndsWith("/128", StringComparison.Ordinal))
             return string.Equals(value, addressPart, StringComparison.OrdinalIgnoreCase) || string.Equals(value, prefix, StringComparison.OrdinalIgnoreCase);
         return string.Equals(value, prefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsDefaultDestination(string? destination) =>
-        destination is null || string.Equals(destination, "default", StringComparison.OrdinalIgnoreCase) || string.Equals(destination, "0.0.0.0/0", StringComparison.OrdinalIgnoreCase);
+    private static bool IsDefaultDestination(string? destination, bool ipv6) =>
+        destination is null
+        || string.Equals(destination, "default", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(destination, ipv6 ? "::/0" : "0.0.0.0/0", StringComparison.OrdinalIgnoreCase);
 
     private static string? TryGetString(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

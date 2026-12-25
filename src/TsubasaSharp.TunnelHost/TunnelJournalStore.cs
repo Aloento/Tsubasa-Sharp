@@ -8,7 +8,9 @@ namespace TsubasaSharp.TunnelHost;
 public sealed record TunnelJournal
 {
     public const string SchemaName = "tsubasa.tunnel-host.journal";
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
+    /// <summary>Version 1 journals remain readable and migrate in memory to IPv6-disabled requests.</summary>
+    public const int MinimumSupportedVersion = 1;
 
     public required DateTimeOffset CreatedAtUtc { get; init; }
     public required TunnelPlatformSnapshot PlatformSnapshot { get; init; }
@@ -193,11 +195,26 @@ public sealed class TunnelJournalStore
         IPAddress[] bypass = ParseAddressArray(document.BypassAddresses, "bypassAddresses");
         if (!IPAddress.TryParse(document.TunnelAddress, out IPAddress? tunnel) || tunnel.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
             throw new ArgumentException("The journal tunnel address is invalid.", nameof(document));
+        IPAddress? ipv6Tunnel = null;
+        if (document.EnableIpv6)
+        {
+            if (string.IsNullOrEmpty(document.Ipv6TunnelAddress)
+                || !IPAddress.TryParse(document.Ipv6TunnelAddress, out ipv6Tunnel)
+                || ipv6Tunnel.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+                throw new ArgumentException("The journal IPv6 tunnel address is invalid.", nameof(document));
+        }
+        else if (document.Ipv6TunnelAddress is not null || document.Ipv6PrefixLength != 0)
+        {
+            throw new ArgumentException("The journal contains IPv6 tunnel fields while enableIpv6 is false.", nameof(document));
+        }
         var request = new TunnelPlatformRequest
         {
             InterfaceName = document.InterfaceName,
             TunnelAddress = tunnel,
             PrefixLength = document.PrefixLength,
+            EnableIpv6 = document.EnableIpv6,
+            Ipv6TunnelAddress = ipv6Tunnel,
+            Ipv6PrefixLength = document.Ipv6PrefixLength,
             Mtu = document.Mtu,
             DnsServers = dns,
             BypassAddresses = bypass,
@@ -211,10 +228,12 @@ public sealed class TunnelJournalStore
     {
         if (!string.Equals(raw.Schema, TunnelJournal.SchemaName, StringComparison.Ordinal))
             throw Corrupt("unsupported schema.");
-        if (raw.Version != TunnelJournal.CurrentVersion)
-            throw Corrupt($"unsupported journal version {raw.Version}; expected {TunnelJournal.CurrentVersion}.");
+        if (raw.Version is < TunnelJournal.MinimumSupportedVersion or > TunnelJournal.CurrentVersion)
+            throw Corrupt($"unsupported journal version {raw.Version}; expected {TunnelJournal.MinimumSupportedVersion}..{TunnelJournal.CurrentVersion}.");
         if (raw.PlatformSnapshot is null || raw.Request is null)
             throw Corrupt("platformSnapshot or request is missing.");
+        if (raw.Version == 1 && (raw.Request.EnableIpv6 || raw.Request.Ipv6TunnelAddress is not null || raw.Request.Ipv6PrefixLength != 0))
+            throw Corrupt("journal version 1 must not contain IPv6 tunnel fields.");
         TunnelPlatformSnapshotDocument snapshotDoc = raw.PlatformSnapshot;
         if (string.IsNullOrWhiteSpace(snapshotDoc.PlatformId) || snapshotDoc.PlatformId.Length > 128 || snapshotDoc.PlatformId.Any(char.IsControl))
             throw Corrupt("platformSnapshot.platformId is invalid.");
@@ -260,6 +279,9 @@ public sealed class TunnelJournalStore
                 InterfaceName = request.InterfaceName,
                 TunnelAddress = request.TunnelAddress.ToString(),
                 PrefixLength = request.PrefixLength,
+                EnableIpv6 = request.EnableIpv6,
+                Ipv6TunnelAddress = request.EnableIpv6 ? request.Ipv6TunnelAddress?.ToString() : null,
+                Ipv6PrefixLength = request.EnableIpv6 ? request.Ipv6PrefixLength : 0,
                 Mtu = request.Mtu,
                 DnsServers = request.DnsServers.Select(static a => a.ToString()).ToArray(),
                 BypassAddresses = request.BypassAddresses.Select(static a => a.ToString()).ToArray(),
@@ -284,8 +306,8 @@ public sealed class TunnelJournalStore
         var result = new IPAddress[values.Length];
         for (int i = 0; i < values.Length; i++)
         {
-            if (!IPAddress.TryParse(values[i], out IPAddress? address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
-                throw new ArgumentException($"{name} contains an invalid IPv4 address.", nameof(values));
+            if (!IPAddress.TryParse(values[i], out IPAddress? address))
+                throw new ArgumentException($"{name} contains an invalid IP address.", nameof(values));
             result[i] = address;
         }
         return result;

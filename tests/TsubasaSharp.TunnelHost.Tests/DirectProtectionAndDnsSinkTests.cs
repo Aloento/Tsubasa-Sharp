@@ -133,7 +133,7 @@ public sealed class DirectProtectionAndDnsSinkTests
     }
 
     [Fact]
-    public void Tunnel_peer_address_is_derived_only_for_usable_ipv4_prefixes()
+    public void Tunnel_peer_address_is_derived_only_for_usable_ipv4_and_ipv6_prefixes()
     {
         IPAddress tunnel = IPAddress.Parse("10.111.222.1");
         Assert.Equal("10.111.222.2", TunnelHostOptions.GetTunnelPeerAddress(tunnel, 30)!.ToString());
@@ -144,7 +144,14 @@ public sealed class DirectProtectionAndDnsSinkTests
         Assert.Null(TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("10.111.222.255"), 24));
         Assert.Null(TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("0.0.0.0"), 24));
         Assert.Throws<ArgumentNullException>(() => TunnelHostOptions.GetTunnelPeerAddress(null!, 24));
-        Assert.Throws<ArgumentException>(() => TunnelHostOptions.GetTunnelPeerAddress(IPAddress.IPv6Loopback, 24));
+        Assert.Equal("::2", TunnelHostOptions.GetTunnelPeerAddress(IPAddress.IPv6Loopback, 24)!.ToString());
+        Assert.Equal("fd00:111:222::2", TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("fd00:111:222::1"), 126)!.ToString());
+        Assert.Equal("fd00:111:222::3", TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("fd00:111:222::2"), 126)!.ToString());
+        Assert.Equal("fd00:111:222::2", TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("fd00:111:222::3"), 126)!.ToString());
+        Assert.Null(TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("fd00:111:222::"), 64));
+        Assert.Null(TunnelHostOptions.GetTunnelPeerAddress(IPAddress.IPv6Any, 64));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("fd00::1"), 128));
+        Assert.Throws<ArgumentOutOfRangeException>(() => TunnelHostOptions.GetTunnelPeerAddress(IPAddress.Parse("fd00::1"), 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => TunnelHostOptions.GetTunnelPeerAddress(tunnel, 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => TunnelHostOptions.GetTunnelPeerAddress(tunnel, 31));
     }

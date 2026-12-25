@@ -23,10 +23,14 @@ public sealed class WindowsUpstreamSocketProtector : ISocketProtector
     public WindowsUpstreamSocketProtector(
         int upstreamInterfaceIndex,
         IEnumerable<IPAddress> upstreamIPv4Addresses,
-        IEnumerable<IPAddress>? upstreamIPv6Addresses = null)
+        IEnumerable<IPAddress>? upstreamIPv6Addresses = null,
+        int? upstreamIPv6InterfaceIndex = null)
     {
         if (upstreamInterfaceIndex is <= 0 or > MaximumInterfaceIndex)
             throw new ArgumentOutOfRangeException(nameof(upstreamInterfaceIndex), upstreamInterfaceIndex, "A positive 24-bit Windows interface index is required.");
+        int ipv6InterfaceIndex = upstreamIPv6InterfaceIndex ?? upstreamInterfaceIndex;
+        if (ipv6InterfaceIndex is <= 0 or > MaximumInterfaceIndex)
+            throw new ArgumentOutOfRangeException(nameof(upstreamIPv6InterfaceIndex), ipv6InterfaceIndex, "A positive 24-bit Windows interface index is required.");
         ArgumentNullException.ThrowIfNull(upstreamIPv4Addresses);
         IPAddress? localIPv4 = null;
         foreach (IPAddress? address in upstreamIPv4Addresses)
@@ -52,11 +56,13 @@ public sealed class WindowsUpstreamSocketProtector : ISocketProtector
             }
         }
         UpstreamInterfaceIndex = upstreamInterfaceIndex;
+        UpstreamIPv6InterfaceIndex = ipv6InterfaceIndex;
         LocalIPv4Address = localIPv4;
         LocalIPv6Address = localIPv6;
     }
 
     public int UpstreamInterfaceIndex { get; }
+    public int UpstreamIPv6InterfaceIndex { get; }
     public IPAddress LocalIPv4Address { get; }
     public IPAddress? LocalIPv6Address { get; }
 
@@ -123,7 +129,7 @@ public sealed class WindowsUpstreamSocketProtector : ISocketProtector
             }
             else
             {
-                socket.SetRawSocketOption(IpprotoIpv6, Ipv6UnicastIf, BuildIPv6UnicastIfOptionValue(UpstreamInterfaceIndex));
+                socket.SetRawSocketOption(IpprotoIpv6, Ipv6UnicastIf, BuildIPv6UnicastIfOptionValue(UpstreamIPv6InterfaceIndex));
                 if (LocalIPv6Address is not null)
                     socket.Bind(new IPEndPoint(LocalIPv6Address, 0));
             }

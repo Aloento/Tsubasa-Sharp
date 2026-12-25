@@ -14,13 +14,13 @@ internal sealed record SetupHostCandidate(
     IPAddress Address);
 
 /// <summary>
-/// Defaults for setup server. The listener defaults to all IPv4 interfaces; the advertised host is the
-/// first usable non-loopback, non-link-local IPv4 unicast address, falling back to loopback with a warning.
+/// Defaults for setup server. The listener defaults to a dual-stack wildcard (IPv4 and IPv6); the advertised host is the
+/// first usable non-loopback, non-link-local IPv4 unicast address, else a usable IPv6 unicast address, falling back to loopback with a warning.
 /// </summary>
 internal static class SetupEndpoint
 {
     public const string LoopbackFallback = "127.0.0.1";
-    public const string WildcardListenHost = "0.0.0.0";
+    public const string WildcardListenHost = "*";
 
     public static string DefaultListenText(int port) =>
         WildcardListenHost + ":" + port.ToString(CultureInfo.InvariantCulture);
@@ -57,17 +57,18 @@ internal static class SetupEndpoint
         return candidates;
     }
 
-    /// <summary>Selects the first Up, non-loopback, non-tunnel IPv4 unicast address that is not loopback or 169.254/16.</summary>
+    /// <summary>Selects the first Up, non-loopback, non-tunnel usable IPv4 unicast address, else the first usable IPv6 unicast address.</summary>
     public static string? ChooseAutoHost(IEnumerable<SetupHostCandidate> candidates)
     {
         ArgumentNullException.ThrowIfNull(candidates);
+        IPAddress? ipv6 = null;
         foreach (SetupHostCandidate candidate in candidates)
         {
             if (!candidate.IsUp || candidate.IsLoopbackInterface || candidate.IsTunnelInterface) continue;
-            if (!IsUsableIPv4Unicast(candidate.Address)) continue;
-            return candidate.Address.ToString();
+            if (IsUsableIPv4Unicast(candidate.Address)) return candidate.Address.ToString();
+            if (ipv6 is null && IsUsableIPv6Unicast(candidate.Address)) ipv6 = candidate.Address;
         }
-        return null;
+        return ipv6?.ToString();
     }
 
     public static bool IsUsableIPv4Unicast(IPAddress address)
@@ -79,6 +80,14 @@ internal static class SetupEndpoint
         if (bytes[0] == 0 || bytes[0] >= 224) return false;
         if (IPAddress.IsLoopback(address)) return false;
         return !(bytes[0] == 169 && bytes[1] == 254);
+    }
+
+    public static bool IsUsableIPv6Unicast(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetworkV6) return false;
+        if (address.IsIPv4MappedToIPv6 || address.Equals(IPAddress.IPv6Any)) return false;
+        if (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal || address.IsIPv6Multicast) return false;
+        return true;
     }
 
     /// <summary>Explicit --host is preserved verbatim; otherwise probes candidates and falls back to loopback.</summary>

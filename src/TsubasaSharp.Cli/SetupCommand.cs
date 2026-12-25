@@ -117,7 +117,7 @@ internal static class SetupCommand
         if (hostLoopback)
             endpointWarning += $" WARNING: advertised host '{profile.ServerHost}' is a loopback address, so this share URI is usable only on this machine. Pass --host <reachable-IPv4-or-DNS-name> to advertise a remote endpoint.";
         if (listenLoopback)
-            endpointWarning += $" WARNING: listen endpoint '{config.ListenText}' is loopback-only and cannot accept remote clients; use --listen 0.0.0.0:{options.Port.ToString(CultureInfo.InvariantCulture)} (or omit --listen) to accept remote IPv4 clients.";
+            endpointWarning += $" WARNING: listen endpoint '{config.ListenText}' is loopback-only and cannot accept remote clients; use --listen *:{options.Port.ToString(CultureInfo.InvariantCulture)} (or omit --listen) to accept remote IPv4 and IPv6 clients.";
         if (hostLoopback || listenLoopback)
             endpointWarning += " Re-running setup to fix endpoints needs --force to replace existing files.";
         string qrPngWarning = qrPng is not null
@@ -136,9 +136,9 @@ internal static class SetupCommand
             $"Start the relay: tsubasa-sharp serve --config \"{configPath}\"",
         };
         if (hostLoopback)
-            steps.Add("For remote clients, re-run setup with --host <reachable-IPv4-or-DNS-name> (use --force when replacing existing files); the current share URI is loopback-only.");
+            steps.Add("For remote clients, re-run setup with --host <reachable-IPv4-or-IPv6-address-or-DNS-name> (use --force when replacing existing files); the current share URI is loopback-only.");
         if (listenLoopback)
-            steps.Add($"For remote clients, use --listen 0.0.0.0:{options.Port.ToString(CultureInfo.InvariantCulture)} or omit --listen; the current listener is loopback-only.");
+            steps.Add($"For remote clients, use --listen *:{options.Port.ToString(CultureInfo.InvariantCulture)} or omit --listen; the current listener is loopback-only.");
         string portText = options.Port.ToString(CultureInfo.InvariantCulture);
         steps.Add(options.Transport switch
         {
@@ -384,7 +384,7 @@ internal static class SetupCommand
         writer.WriteLine("                                    [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto] [--force] [--json]");
         writer.WriteLine("");
         writer.WriteLine("Generates a 32-byte random share password and a strict v1 server configuration (schema tsubasa-sharp.server.config).");
-        writer.WriteLine("Defaults: --listen 0.0.0.0:PORT (all IPv4 interfaces), --host = first usable advertised IPv4 address from an up,");
+        writer.WriteLine("Defaults: --listen *:PORT (all IPv4 and IPv6 interfaces), --host = first usable advertised IPv4 address from an up,");
         writer.WriteLine("non-loopback, non-tunnel network interface (excluding loopback and 169.254.0.0/16), falling back to 127.0.0.1.");
         writer.WriteLine("Explicit --host and --listen values are preserved. When the advertised host is loopback, text and JSON output");
         writer.WriteLine("include a warning that the share URI is local-only and suggest --host <reachable-IPv4-or-DNS-name>.");

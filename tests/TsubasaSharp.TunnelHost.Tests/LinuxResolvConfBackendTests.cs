@@ -336,7 +336,6 @@ public sealed class LinuxResolvConfBackendTests
         var store = new LinuxResolvConfFileStore(path);
 
         Assert.Throws<ArgumentException>(() => store.WriteTunnelDns([]));
-        Assert.Throws<ArgumentException>(() => store.WriteTunnelDns([IPAddress.IPv6Loopback]));
         Assert.Throws<ArgumentException>(() => store.WriteTunnelDns([IPAddress.Parse("10.111.222.2"), null!]));
         Assert.Equal("nameserver 192.0.2.53\n", File.ReadAllText(path));
 
@@ -352,6 +351,25 @@ public sealed class LinuxResolvConfBackendTests
         Assert.Throws<ArgumentException>(() => LinuxResolvConfValidation.Validate(new LinuxResolvConfState { Kind = LinuxResolvConfKinds.File, ContentBase64 = Convert.ToBase64String(new byte[LinuxResolvConfValidation.MaximumFileBytes + 1]) }));
         Assert.Throws<ArgumentException>(() => store.Restore(new LinuxResolvConfState { Kind = "bogus" }));
         Assert.Equal("nameserver 192.0.2.53\n", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void File_store_writes_ipv4_and_ipv6_nameservers_and_restores_the_original_file()
+    {
+        using var folder = new TempFolder();
+        string path = Path.Combine(folder.Root, "resolv.conf");
+        byte[] original = Encoding.UTF8.GetBytes("nameserver 192.0.2.53\n");
+        File.WriteAllBytes(path, original);
+        var store = new LinuxResolvConfFileStore(path);
+        LinuxResolvConfState snapshot = store.Capture();
+
+        store.WriteTunnelDns([IPAddress.Parse("10.111.222.2"), IPAddress.Parse("2001:db8::53")]);
+        string written = File.ReadAllText(path);
+        Assert.Contains("nameserver 10.111.222.2\n", written);
+        Assert.Contains("nameserver 2001:db8::53\n", written);
+
+        store.Restore(snapshot);
+        Assert.Equal(original, File.ReadAllBytes(path));
     }
 
     [Fact]

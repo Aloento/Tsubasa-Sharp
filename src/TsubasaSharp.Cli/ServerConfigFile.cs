@@ -171,7 +171,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             throw new CliOperationException("E_SERVER_CONFIG_INVALID", "listen port must be in 1..65535.");
 
         IPAddress address;
-        if (host == "*") address = IPAddress.Any;
+        if (host == "*") address = IPAddress.IPv6Any;
         else if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) address = IPAddress.Loopback;
         else if (IPAddress.TryParse(host, out IPAddress? parsed) && !host.Contains('%', StringComparison.Ordinal)) address = parsed;
         else throw new CliOperationException("E_SERVER_CONFIG_INVALID", "listen host must be an IP literal, '*' or 'localhost'.");
@@ -232,7 +232,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
 
     private static IPAddress ParseListenHostOnly(string host)
     {
-        if (host == "*") return IPAddress.Any;
+        if (host == "*") return IPAddress.IPv6Any;
         if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return IPAddress.Loopback;
         if (IPAddress.TryParse(host, out IPAddress? parsed) && !host.Contains('%', StringComparison.Ordinal)) return parsed;
         throw Invalid("listen.host must be an IP literal, '*' or 'localhost'.");

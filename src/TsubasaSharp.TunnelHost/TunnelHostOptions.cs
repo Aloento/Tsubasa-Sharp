@@ -21,6 +21,7 @@ namespace TsubasaSharp.TunnelHost;
 public sealed class TunnelHostOptions
 {
     public const int DefaultMtu = 1400;
+    public const int DefaultIpv6PrefixLength = 126;
     public const int MinimumMtu = 576;
     public const int MaximumMtu = 65535;
     public const int DefaultLogCapacity = 256;
@@ -106,6 +107,15 @@ public sealed class TunnelHostOptions
     public bool EnableFakeIp { get; init; } = true;
     public bool EnableIpv6 { get; init; }
 
+    /// <summary>
+    /// Local IPv6 address assigned to the TUN interface when <see cref="EnableIpv6"/> is true.
+    /// Defaults to the unique-local address fd00:111:222::1; it is ignored while IPv6 is disabled.
+    /// </summary>
+    public IPAddress Ipv6TunnelAddress { get; init; } = IPAddress.Parse("fd00:111:222::1");
+
+    /// <summary>Prefix length for <see cref="Ipv6TunnelAddress"/>. Supported range is 1..127 while IPv6 is enabled.</summary>
+    public int Ipv6PrefixLength { get; init; } = DefaultIpv6PrefixLength;
+
     /// <summary>Platform device settings except the interface name, which comes from <see cref="InterfaceName"/>.</summary>
     public TunDeviceOptions DeviceOptions { get; init; } = new();
 
@@ -151,30 +161,56 @@ public sealed class TunnelHostOptions
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
     /// <summary>
-    /// Returns the other usable host address of an IPv4 tunnel subnet, preferring TunnelAddress + 1.
-    /// The CLI uses this as its default in-tunnel DNS sink. Returns null when no peer host exists.
+    /// Returns the other usable host address of an IPv4 or IPv6 tunnel subnet, preferring the tunnel
+    /// address + 1. The CLI uses this as its default in-tunnel DNS sink. Returns null when no usable
+    /// peer host exists. IPv4 prefixes are 1..30 and IPv6 prefixes are 1..127; IPv6 /127 treats both
+    /// addresses as usable on-link endpoints, while other IPv6 prefixes reserve the all-zero network address.
     /// </summary>
     public static IPAddress? GetTunnelPeerAddress(IPAddress tunnelAddress, int prefixLength)
     {
         ArgumentNullException.ThrowIfNull(tunnelAddress);
-        if (tunnelAddress.AddressFamily != AddressFamily.InterNetwork)
-            throw new ArgumentException("A non-null IPv4 tunnel address is required.", nameof(tunnelAddress));
-        if (prefixLength is < 1 or > 30)
-            throw new ArgumentOutOfRangeException(nameof(prefixLength), prefixLength, "PrefixLength must be in 1..30.");
-        uint value = BinaryPrimitives.ReadUInt32BigEndian(tunnelAddress.GetAddressBytes());
-        uint mask = uint.MaxValue << (32 - prefixLength);
-        uint network = value & mask;
-        uint broadcast = network | ~mask;
-        if (value == network || value == broadcast)
-            return null;
-        uint candidate = value + 1;
-        if (candidate >= broadcast)
-            candidate = value - 1;
-        if (candidate <= network || candidate >= broadcast)
-            return null;
-        Span<byte> bytes = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(bytes, candidate);
-        return new IPAddress(bytes);
+        if (tunnelAddress.AddressFamily == AddressFamily.InterNetwork)
+        {
+            if (prefixLength is < 1 or > 30)
+                throw new ArgumentOutOfRangeException(nameof(prefixLength), prefixLength, "PrefixLength must be in 1..30.");
+            uint value = BinaryPrimitives.ReadUInt32BigEndian(tunnelAddress.GetAddressBytes());
+            uint mask = uint.MaxValue << (32 - prefixLength);
+            uint network = value & mask;
+            uint broadcast = network | ~mask;
+            if (value == network || value == broadcast)
+                return null;
+            uint candidate = value + 1;
+            if (candidate >= broadcast)
+                candidate = value - 1;
+            if (candidate <= network || candidate >= broadcast)
+                return null;
+            Span<byte> bytes = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, candidate);
+            return new IPAddress(bytes);
+        }
+        if (tunnelAddress.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (prefixLength is < 1 or > 127)
+                throw new ArgumentOutOfRangeException(nameof(prefixLength), prefixLength, "IPv6 PrefixLength must be in 1..127.");
+            UInt128 value = BinaryPrimitives.ReadUInt128BigEndian(tunnelAddress.GetAddressBytes());
+            UInt128 mask = UInt128.MaxValue << (128 - prefixLength);
+            UInt128 network = value & mask;
+            UInt128 last = network | ~mask;
+            bool IsUsableHost(UInt128 candidate) =>
+                candidate != UInt128.Zero
+                && candidate >= network
+                && candidate <= last
+                && (prefixLength == 127 || candidate != network);
+            if (!IsUsableHost(value))
+                return null;
+            UInt128 other = value < last ? value + 1 : value - 1;
+            if (!IsUsableHost(other))
+                return null;
+            Span<byte> bytes = stackalloc byte[16];
+            BinaryPrimitives.WriteUInt128BigEndian(bytes, other);
+            return new IPAddress(bytes);
+        }
+        throw new ArgumentException("An IPv4 or IPv6 tunnel address is required.", nameof(tunnelAddress));
     }
 
     /// <summary>Validates all option invariants. Throws <see cref="ArgumentException"/> or <see cref="TunnelHostException"/>.</summary>
@@ -186,15 +222,28 @@ public sealed class TunnelHostOptions
             throw new ArgumentOutOfRangeException(nameof(PrefixLength), PrefixLength, "PrefixLength must be in 1..30.");
         if (Mtu is < MinimumMtu or > MaximumMtu)
             throw new ArgumentOutOfRangeException(nameof(Mtu), Mtu, $"Mtu must be in {MinimumMtu}..{MaximumMtu}.");
+        if (EnableIpv6)
+        {
+            if (EnableFakeIp)
+                throw new ArgumentException("EnableIpv6 cannot be combined with EnableFakeIp: fake-IP allocation is IPv4-only. Set EnableFakeIp=false when IPv6 TUN is enabled.", nameof(EnableFakeIp));
+            TunnelHostValidation.ValidateIpv6TunnelAddress(Ipv6TunnelAddress, nameof(Ipv6TunnelAddress));
+            if (Ipv6PrefixLength is < 1 or > 127)
+                throw new ArgumentOutOfRangeException(nameof(Ipv6PrefixLength), Ipv6PrefixLength, "Ipv6PrefixLength must be in 1..127.");
+        }
 
         TunnelHostValidation.ValidateDnsServers(DnsServers, nameof(DnsServers));
         TunnelHostValidation.ValidateDnsTransportConfig(this);
         TunnelHostValidation.ValidateBypassAddresses(RelayBypassAddresses, nameof(RelayBypassAddresses));
+        if (!EnableIpv6 && (DnsServers.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)
+            || RelayBypassAddresses.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)))
+            throw new ArgumentException("IPv6 DNS servers and IPv6 relay bypass addresses require EnableIpv6=true.", nameof(EnableIpv6));
         TunnelHostValidation.ValidateSystemDnsServers(this);
         if (!Enum.IsDefined(DnsPolicyDefaultAction))
             throw new ArgumentException("DnsPolicyDefaultAction must be a defined DNS policy action.", nameof(DnsPolicyDefaultAction));
         if (RelayBypassAddresses.Any(a => a.Equals(TunnelAddress)) || DnsServers.Any(a => a.Equals(TunnelAddress)))
             throw new ArgumentException("The tunnel address must not also be a DNS server or relay bypass address.", nameof(TunnelAddress));
+        if (EnableIpv6 && (RelayBypassAddresses.Any(a => a.Equals(Ipv6TunnelAddress)) || DnsServers.Any(a => a.Equals(Ipv6TunnelAddress))))
+            throw new ArgumentException("The IPv6 tunnel address must not also be a DNS server or relay bypass address.", nameof(Ipv6TunnelAddress));
         if ((RelayClientFactory is not null || ProxyTcpConnector is not null) && RelayBypassAddresses.Count == 0)
             throw new ArgumentException("RelayBypassAddresses must list the relay endpoint IPv4 address(es) when a relay factory or proxy connector is configured.", nameof(RelayBypassAddresses));
         if (RelayClientFactory is not null && ProxyTcpConnector is not null)

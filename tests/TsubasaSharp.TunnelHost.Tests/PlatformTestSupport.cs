@@ -36,6 +36,23 @@ internal static class TestPlatformRequests
         BypassAddresses = [IPAddress.Parse("192.0.2.53"), IPAddress.Parse("203.0.113.10")],
     };
 
+    public static TunnelPlatformRequest CreateIpv6(string interfaceName = "tsubasa0") => new()
+    {
+        InterfaceName = interfaceName,
+        TunnelAddress = IPAddress.Parse("10.111.222.1"),
+        PrefixLength = 30,
+        EnableIpv6 = true,
+        Ipv6TunnelAddress = IPAddress.Parse("fd00:111:222::1"),
+        Ipv6PrefixLength = 126,
+        Mtu = 1400,
+        DnsServers = [IPAddress.Parse("192.0.2.53"), IPAddress.Parse("2001:db8::53")],
+        BypassAddresses =
+        [
+            IPAddress.Parse("192.0.2.53"), IPAddress.Parse("203.0.113.10"),
+            IPAddress.Parse("2001:db8::53"), IPAddress.Parse("2001:db8:1::10"),
+        ],
+    };
+
     public static void AssertCommands(FakeTunnelProcessRunner runner, params string[] expected)
     {
         string[] actual = runner.Calls.Select(static call => call.Render()).ToArray();

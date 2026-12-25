@@ -236,7 +236,7 @@ internal static class DoctorCommand
 
         ParseListenSyntax(options.Listen, out string host, out int port);
         IPAddress? address;
-        if (host == "*") address = IPAddress.Any;
+        if (host == "*") address = IPAddress.IPv6Any;
         else if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) address = IPAddress.Loopback;
         else if (!IPAddress.TryParse(host, out address)) address = null;
 
@@ -254,6 +254,8 @@ internal static class DoctorCommand
         try
         {
             using var socket = new Socket(address.AddressFamily, tcp ? SocketType.Stream : SocketType.Dgram, tcp ? ProtocolType.Tcp : ProtocolType.Udp);
+            if (address.AddressFamily == AddressFamily.InterNetworkV6 && address.Equals(IPAddress.IPv6Any))
+                socket.DualMode = true;
             if (OperatingSystem.IsWindows()) socket.ExclusiveAddressUse = true;
             socket.Bind(endpoint);
             if (tcp) socket.Listen(1);

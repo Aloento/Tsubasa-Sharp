@@ -8,6 +8,9 @@ internal sealed record TunnelPlatformRequestDocument
     public required string InterfaceName { get; init; }
     public required string TunnelAddress { get; init; }
     public required int PrefixLength { get; init; }
+    public bool EnableIpv6 { get; init; }
+    public string? Ipv6TunnelAddress { get; init; }
+    public int Ipv6PrefixLength { get; init; }
     public required int Mtu { get; init; }
     public required string[] DnsServers { get; init; }
     public required string[] BypassAddresses { get; init; }
@@ -56,6 +59,9 @@ internal sealed record LinuxPlatformState
     public required LinuxBypassState[] Bypass { get; init; }
     public LinuxDnsBackend DnsBackend { get; init; }
     public LinuxResolvConfState? OriginalResolvConf { get; init; }
+    public LinuxDefaultRouteState[]? Ipv6DefaultRoutes { get; init; }
+    public string? Ipv6UpstreamGateway { get; init; }
+    public string? Ipv6UpstreamInterface { get; init; }
 }
 
 internal sealed record WindowsDefaultRouteState
@@ -92,6 +98,14 @@ internal sealed record WindowsPlatformState
     public required string[] CoveredBypass { get; init; }
     public string[]? UpstreamLocalIPv4Addresses { get; init; }
     public string[]? UpstreamLocalIPv6Addresses { get; init; }
+    public string? Ipv6Dhcp { get; init; }
+    public int? Ipv6Mtu { get; init; }
+    public string[]? Ipv6Addresses { get; init; }
+    public string[]? Ipv6InterfaceRoutes { get; init; }
+    public string[]? Ipv6DnsServers { get; init; }
+    public WindowsDefaultRouteState[]? Ipv6DefaultRoutes { get; init; }
+    public string? Ipv6UpstreamGateway { get; init; }
+    public int Ipv6UpstreamInterfaceIndex { get; init; }
 }
 
 [JsonSourceGenerationOptions(
