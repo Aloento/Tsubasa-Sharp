@@ -7,8 +7,10 @@
   SHA256SUMS from GitHub Releases) or offline (put SHA256SUMS and
   tsubasa-sharp-<version>-win-<arch>.zip next to this script, or pass
   -ArchivePath). After SHA-256 verification it extracts the archive and runs
-  its install-server.ps1, which copies the payload, creates the server config
-  if missing and registers the per-user Scheduled Task "Tsubasa-Sharp Server".
+  its install-server.ps1, which copies the payload to ProgramData, creates the
+  server config if missing and registers the auto-start Windows service
+  "TsubasaSharpServer" (display name "Tsubasa-Sharp Server"). Installation
+  requires an elevated prompt unless -NoService is passed.
 .PARAMETER Version
   Release version without the leading v (default: latest GitHub release).
 .PARAMETER Rid
@@ -23,10 +25,11 @@
   Listen address for a new server config, for example 0.0.0.0:443.
 .PARAMETER HostName
   Advertised host in the share URI for a new server config.
-.PARAMETER NoTask
-  Install files only; do not register the Scheduled Task.
+.PARAMETER NoService
+  Install files and config only; do not register a Windows service or Scheduled Task.
+  -NoTask is accepted as a compatibility alias.
 .PARAMETER NoStart
-  Register the Scheduled Task but do not start it.
+  Register the Windows service but do not start it.
 .PARAMETER SkipVerify
   Skip SHA-256 verification (local development only).
 #>
@@ -39,7 +42,8 @@ param(
     [int]$Port = 443,
     [string]$Listen = '',
     [string]$HostName = '',
-    [switch]$NoTask,
+    [Alias('NoTask')]
+    [switch]$NoService,
     [switch]$NoStart,
     [switch]$SkipVerify
 )
@@ -140,7 +144,7 @@ try {
     $installer = Join-Path $stage 'install-server.ps1'
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "The archive does not contain install-server.ps1: $archiveLeaf" }
     Write-Host "Running the bundled installer for $Version ..."
-    $installArgs = @{ InstallDir = $InstallDir; Port = $Port; NoTask = $NoTask; NoStart = $NoStart }
+    $installArgs = @{ InstallDir = $InstallDir; Port = $Port; NoTask = $NoService; NoStart = $NoStart }
     if ($Listen) { $installArgs['Listen'] = $Listen }
     if ($HostName) { $installArgs['HostName'] = $HostName }
     if ($SkipVerify) { $installArgs['SkipVerify'] = $true }
