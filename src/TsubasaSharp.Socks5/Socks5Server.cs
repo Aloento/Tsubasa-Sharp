@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
 
@@ -11,8 +10,6 @@ namespace TsubasaSharp.Socks5;
 public sealed class Socks5Server : IAsyncDisposable
 {
     private const int ListenBacklog = 512;
-    private const int PumpBufferSize = 16 * 1024;
-    private static readonly TimeSpan RejectionDrainTimeout = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan MaxHandshakeTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
     private readonly Socket _listener;
@@ -152,7 +149,7 @@ public sealed class Socks5Server : IAsyncDisposable
         }
         catch (AggregateException ex)
         {
-            Log($"SOCKS5 shutdown callback failed ({DescribeException(ex.GetBaseException())}).");
+            Log($"SOCKS5 shutdown callback failed ({Socks5Log.DescribeException(ex.GetBaseException())}).");
         }
 
         CloseListener();
@@ -171,7 +168,7 @@ public sealed class Socks5Server : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                Log($"SOCKS5 accept loop ended with an error ({DescribeException(ex)}).");
+                Log($"SOCKS5 accept loop ended with an error ({Socks5Log.DescribeException(ex)}).");
             }
         }
 
@@ -189,7 +186,7 @@ public sealed class Socks5Server : IAsyncDisposable
             }
             catch (Exception ex)
             {
-                Log($"SOCKS5 connection cleanup failed ({DescribeException(ex)}).");
+                Log($"SOCKS5 connection cleanup failed ({Socks5Log.DescribeException(ex)}).");
             }
         }
 
@@ -244,7 +241,7 @@ public sealed class Socks5Server : IAsyncDisposable
                 {
                     if (!ct.IsCancellationRequested)
                     {
-                        Log($"SOCKS5 accept loop stopped ({DescribeException(ex)}).");
+                        Log($"SOCKS5 accept loop stopped ({Socks5Log.DescribeException(ex)}).");
                     }
 
                     break;
@@ -279,7 +276,7 @@ public sealed class Socks5Server : IAsyncDisposable
                         var (server, task) = ((Socks5Server Server, Task Task))state!;
                         if (completed.IsFaulted)
                         {
-                            server.Log($"SOCKS5 connection task failed ({DescribeException(completed.Exception!.GetBaseException())}).");
+                            server.Log($"SOCKS5 connection task failed ({Socks5Log.DescribeException(completed.Exception!.GetBaseException())}).");
                         }
 
                         lock (server._gate)
@@ -297,7 +294,7 @@ public sealed class Socks5Server : IAsyncDisposable
         {
             if (!ct.IsCancellationRequested)
             {
-                Log($"SOCKS5 accept loop failed unexpectedly ({DescribeException(ex)}).");
+                Log($"SOCKS5 accept loop failed unexpectedly ({Socks5Log.DescribeException(ex)}).");
             }
         }
     }
@@ -320,245 +317,7 @@ public sealed class Socks5Server : IAsyncDisposable
         await using var client = new TcpSocks5Connection(acceptedSocket);
         using var setupCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         setupCts.CancelAfter(HandshakeTimeout);
-        CancellationToken setupToken = setupCts.Token;
-        ISocks5Connection? remote = null;
-
-        try
-        {
-            GreetingResult greeting = await Socks5Protocol.ReadGreetingAsync(client, setupToken).ConfigureAwait(false);
-            if (greeting == GreetingResult.Malformed)
-            {
-                return;
-            }
-
-            if (greeting == GreetingResult.NoAcceptableMethods)
-            {
-                await RejectAsync(client, Socks5Protocol.GreetingNoAcceptableMethods, lifetimeToken).ConfigureAwait(false);
-                return;
-            }
-
-            await client.WriteAsync(Socks5Protocol.GreetingAccepted, setupToken).ConfigureAwait(false);
-
-            Socks5Request request = await Socks5Protocol.ReadRequestAsync(client, setupToken).ConfigureAwait(false);
-            switch (request.Result)
-            {
-                case RequestReadResult.Malformed:
-                    return;
-                case RequestReadResult.InvalidAddressType:
-                    await RejectReplyAsync(client, Socks5Protocol.ReplyAddressTypeNotSupported, lifetimeToken).ConfigureAwait(false);
-                    return;
-                case RequestReadResult.InvalidTarget:
-                    await RejectReplyAsync(client, Socks5Protocol.ReplyGeneralFailure, lifetimeToken).ConfigureAwait(false);
-                    return;
-                case RequestReadResult.Parsed:
-                    break;
-                default:
-                    return;
-            }
-
-            if (request.Command != Socks5Protocol.CommandConnect)
-            {
-                await RejectReplyAsync(client, Socks5Protocol.ReplyCommandNotSupported, lifetimeToken).ConfigureAwait(false);
-                return;
-            }
-
-            Socks5Target target = request.Target!;
-            if (target.Port == 0)
-            {
-                await RejectReplyAsync(client, Socks5Protocol.ReplyGeneralFailure, lifetimeToken).ConfigureAwait(false);
-                return;
-            }
-
-            try
-            {
-                remote = await _connector(target, setupToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested || setupToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex)
-            {
-                byte replyCode = Socks5Protocol.MapConnectorException(ex);
-                Log($"SOCKS5 connector failed ({DescribeException(ex)}); replying 0x{replyCode:X2}.");
-                await RejectReplyAsync(client, replyCode, lifetimeToken).ConfigureAwait(false);
-                return;
-            }
-
-            if (remote is null)
-            {
-                Log("SOCKS5 connector returned null; replying general failure.");
-                await RejectReplyAsync(client, Socks5Protocol.ReplyGeneralFailure, lifetimeToken).ConfigureAwait(false);
-                return;
-            }
-
-            await client.WriteAsync(Socks5Protocol.CreateReply(Socks5Protocol.ReplySucceeded), setupToken).ConfigureAwait(false);
-
-            // Setup, including connector setup, is complete: do not let the short setup deadline expire later relays.
-            setupCts.CancelAfter(Timeout.InfiniteTimeSpan);
-            await RelayAsync(client, remote, lifetimeToken, _counters).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested)
-        {
-        }
-        catch (OperationCanceledException) when (setupCts.IsCancellationRequested)
-        {
-            Log("SOCKS5 setup timed out.");
-        }
-        catch (EndOfStreamException)
-        {
-        }
-        catch (IOException ex)
-        {
-            if (!lifetimeToken.IsCancellationRequested)
-            {
-                Log($"SOCKS5 I/O error ({DescribeException(ex)}).");
-            }
-        }
-        catch (SocketException ex)
-        {
-            if (!lifetimeToken.IsCancellationRequested)
-            {
-                Log($"SOCKS5 socket error ({ex.SocketErrorCode}).");
-            }
-        }
-        catch (ObjectDisposedException ex)
-        {
-            if (!lifetimeToken.IsCancellationRequested)
-            {
-                Log($"SOCKS5 connection object was disposed ({DescribeException(ex)}).");
-            }
-        }
-        catch (Exception ex)
-        {
-            if (!lifetimeToken.IsCancellationRequested)
-            {
-                Log($"SOCKS5 connection failed ({DescribeException(ex)}).");
-            }
-        }
-        finally
-        {
-            if (remote is not null)
-            {
-                try
-                {
-                    await remote.DisposeAsync().ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    Log($"SOCKS5 remote connection disposal failed ({DescribeException(ex)}).");
-                }
-            }
-        }
-    }
-
-    private static async Task RelayAsync(TcpSocks5Connection client, ISocks5Connection remote, CancellationToken lifetimeToken, Socks5Counters? counters)
-    {
-        using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
-        CancellationToken ct = abortCts.Token;
-        byte[] clientBuffer = ArrayPool<byte>.Shared.Rent(PumpBufferSize);
-        byte[] remoteBuffer = ArrayPool<byte>.Shared.Rent(PumpBufferSize);
-        try
-        {
-            // bytesUp counts what was read from the local client after the SOCKS5 handshake;
-            // bytesDown counts what was successfully written back to that client socket.
-            Task clientToRemote = PumpAsync(client, remote, clientBuffer, abortCts, ct, counters, isClientSource: true, isClientDestination: false);
-            Task remoteToClient = PumpAsync(remote, client, remoteBuffer, abortCts, ct, counters, isClientSource: false, isClientDestination: true);
-            await Task.WhenAll(clientToRemote, remoteToClient).ConfigureAwait(false);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(clientBuffer, clearArray: true);
-            ArrayPool<byte>.Shared.Return(remoteBuffer, clearArray: true);
-        }
-    }
-
-    private static async Task PumpAsync(
-        ISocks5Connection source,
-        ISocks5Connection destination,
-        byte[] buffer,
-        CancellationTokenSource abortCts,
-        CancellationToken ct,
-        Socks5Counters? counters,
-        bool isClientSource,
-        bool isClientDestination)
-    {
-        try
-        {
-            Memory<byte> readBuffer = buffer.AsMemory(0, PumpBufferSize);
-            while (true)
-            {
-                int read = await source.ReadAsync(readBuffer, ct).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    await destination.CompleteWritesAsync(ct).ConfigureAwait(false);
-                    return;
-                }
-
-                if (read < 0 || read > PumpBufferSize)
-                {
-                    throw new IOException("The SOCKS5 connection returned an invalid byte count.");
-                }
-
-                if (isClientSource)
-                {
-                    counters?.AddBytesUp(read);
-                }
-
-                await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-
-                if (isClientDestination)
-                {
-                    counters?.AddBytesDown(read);
-                }
-            }
-        }
-        catch
-        {
-            try
-            {
-                abortCts.Cancel();
-            }
-            catch (AggregateException)
-            {
-            }
-
-            throw;
-        }
-    }
-
-    private static Task RejectReplyAsync(TcpSocks5Connection client, byte replyCode, CancellationToken lifetimeToken)
-        => RejectAsync(client, Socks5Protocol.CreateReply(replyCode), lifetimeToken);
-
-    private static async Task RejectAsync(TcpSocks5Connection client, ReadOnlyMemory<byte> response, CancellationToken lifetimeToken)
-    {
-        using var rejectCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
-        rejectCts.CancelAfter(RejectionDrainTimeout);
-        CancellationToken ct = rejectCts.Token;
-        try
-        {
-            await client.WriteAsync(response, ct).ConfigureAwait(false);
-            await client.CompleteWritesAsync(ct).ConfigureAwait(false);
-
-            // Consume any unparsed tail (for example the port after an invalid domain) so closing does not reset the
-            // client before it can read the rejection. A client that keeps sending is bounded by the drain deadline.
-            var drain = new byte[256];
-            while (await client.ReadAsync(drain, ct).ConfigureAwait(false) > 0)
-            {
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (IOException)
-        {
-        }
-        catch (SocketException)
-        {
-        }
-        catch (ObjectDisposedException)
-        {
-        }
+        await Socks5Session.HandleAsync(client, _connector, setupCts, lifetimeToken, Log, _counters).ConfigureAwait(false);
     }
 
     private void CloseListener()
@@ -589,12 +348,6 @@ public sealed class Socks5Server : IAsyncDisposable
             // Diagnostics must never take down a connection or the accept loop.
         }
     }
-
-    private static string DescribeException(Exception exception) => exception switch
-    {
-        SocketException socketException => $"{nameof(SocketException)}.{socketException.SocketErrorCode}",
-        _ => exception.GetType().Name,
-    };
 
     private static bool IsRecoverableAcceptError(SocketError error) => error is
         SocketError.ConnectionReset or

@@ -12,7 +12,7 @@ public readonly record struct Socks5Statistics(
     long BytesDown);
 
 /// <summary>
-/// Thread-safe connection and payload counters for <see cref="Socks5Server"/>.
+/// Thread-safe connection and payload counters for <see cref="Socks5Server"/> and <see cref="MixedProxyServer"/>.
 /// Updates are allocation-free and serialize through a seqlock, so <see cref="Snapshot"/>
 /// observes all four fields from one consistent instant rather than a mixture of updates.
 /// </summary>
