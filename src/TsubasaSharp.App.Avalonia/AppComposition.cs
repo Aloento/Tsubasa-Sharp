@@ -66,7 +66,8 @@ public sealed class AppComposition : IDisposable
 #if !ANDROID
         proxyService = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));
 #endif
-        string avaloniaVersion = typeof(Application).Assembly.GetName().Version?.ToString(3) ?? "—";
+        // Android implicit usings bring Android.App.Application into scope; qualify Avalonia explicitly.
+        string avaloniaVersion = typeof(global::Avalonia.Application).Assembly.GetName().Version?.ToString(3) ?? "—";
         var info = new AppInfo(
             GetAppVersion(),
             RuntimeInformation.FrameworkDescription,
