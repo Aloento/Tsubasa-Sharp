@@ -109,7 +109,10 @@ public class TsubasaVpnService : VpnService
         try
         {
             var notification = BuildNotification(Resource.String.vpn_notification_preparing);
-            StartForeground(TsubasaVpnController.NotificationId, notification, ForegroundService.TypeSpecialUse);
+            if (OperatingSystem.IsAndroidVersionAtLeast(34))
+                StartForeground(TsubasaVpnController.NotificationId, notification, ForegroundService.TypeSpecialUse);
+            else
+                StartForeground(TsubasaVpnController.NotificationId, notification);
         }
         catch (Exception ex)
         {

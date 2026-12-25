@@ -93,7 +93,7 @@ public static class TsubasaVpnController
         if (status.State == TsubasaVpnState.PermissionRequired && status.Issue == TsubasaVpnIssue.ConsentPending)
             return false;
 
-        if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu &&
+        if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
             activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) != Permission.Granted)
         {
             // Notifications are optional: after the prompt (granted or not) the VPN consent flow continues.
