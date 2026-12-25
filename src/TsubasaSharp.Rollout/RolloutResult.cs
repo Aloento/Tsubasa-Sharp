@@ -5,6 +5,8 @@ public enum RolloutOperationKind
     Upgrade,
     Rollback,
     Recover,
+    // Appended to keep the numeric values of the existing members stable.
+    Bootstrap,
 }
 
 public enum RolloutStatus
@@ -12,7 +14,7 @@ public enum RolloutStatus
     /// <summary>The requested target release is active and passed its health check.</summary>
     Succeeded,
 
-    /// <summary>The upgrade target (same version and artifact digest) is already active; nothing was touched.</summary>
+    /// <summary>An upgrade target with the same version and artifact digest is already active, or a bootstrap found an initialized layout; nothing was overwritten.</summary>
     AlreadyActive,
 
     /// <summary>The operation failed before activation; the active pointer was not switched.</summary>
@@ -78,6 +80,14 @@ public enum RolloutFailureCode
     BackupCorrupt,
     Cancelled,
     RecoveryFailed,
+    /// <summary>A bootstrap version was not a strict SemVer 2.0.0 string.</summary>
+    InvalidVersion,
+    /// <summary>A bootstrap found an interrupted transaction journal; run recovery before bootstrapping.</summary>
+    RecoveryRequired,
+    /// <summary>An installed bootstrap payload directory is a link, or the payload contains a symbolic link, junction, other reparse point or an unsafe path.</summary>
+    PayloadUnsafe,
+    /// <summary>An installed bootstrap payload directory is missing, unreadable, overlaps the rollout root or otherwise cannot be used.</summary>
+    PayloadInvalid,
 }
 
 public enum RecoveryOutcome

@@ -87,26 +87,48 @@ public sealed record SystemdRolloutOptions
 
     /// <summary>Upper bound for each systemctl command. Default 60 seconds.</summary>
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Optional absolute path of a stable symbolic link (for example <c>/opt/tsubasa/current</c>). When set,
+    /// <see cref="SystemdRolloutPlatform.StartAsync"/> atomically points the link at <see cref="ReleaseTarget.PayloadDirectory"/>
+    /// before running <c>systemctl start</c>, so a unit whose ExecStart uses <c>current/tsubasa-sharp</c> follows the release.
+    /// The link is replaced when it already points elsewhere; pointing it at its current target is a no-op. A real directory or
+    /// file at this path is never replaced. The path must be absolute, must not be a filesystem root and must be outside the
+    /// releases, backups, staging and ledger paths. Null disables link management (the default) and changes nothing.
+    /// </summary>
+    public string? ActiveSymlinkPath { get; init; }
 }
 
 /// <summary>
 /// A compact systemd-backed service seam. It runs <c>systemctl cat UNIT</c> and the artifact existence check during
 /// preflight, <c>systemctl stop UNIT</c> to drain, <c>systemctl start UNIT</c> to start, and
-/// <c>systemctl is-active --quiet UNIT</c> plus an optional injected probe for health. It does not resolve symlinks,
-/// edit unit files, manage privileges or install itself.
+/// <c>systemctl is-active --quiet UNIT</c> plus an optional injected probe for health. When <see cref="SystemdRolloutOptions.ActiveSymlinkPath"/>
+/// is set, <see cref="StartAsync"/> atomically repoints that stable link at the target payload before starting the unit;
+/// a rollback start therefore repoints it back to the previous release. It does not edit unit files, manage privileges or install itself.
 /// </summary>
 public sealed class SystemdRolloutPlatform : IRolloutPlatform
 {
     private readonly SystemdRolloutOptions _options;
     private readonly IRolloutCommandRunner _runner;
     private readonly Func<RolloutHealthContext, CancellationToken, Task<RolloutHealthDecision>>? _healthProbe;
+    private readonly IActiveReleaseLinkSwitcher _linkSwitcher;
 
     public SystemdRolloutPlatform(
         SystemdRolloutOptions options,
         IRolloutCommandRunner? runner = null,
         Func<RolloutHealthContext, CancellationToken, Task<RolloutHealthDecision>>? healthProbe = null)
+        : this(options, runner, healthProbe, new SymbolicLinkActiveReleaseLinkSwitcher())
+    {
+    }
+
+    internal SystemdRolloutPlatform(
+        SystemdRolloutOptions options,
+        IRolloutCommandRunner? runner,
+        Func<RolloutHealthContext, CancellationToken, Task<RolloutHealthDecision>>? healthProbe,
+        IActiveReleaseLinkSwitcher linkSwitcher)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(linkSwitcher);
         if (string.IsNullOrEmpty(options.UnitName) || options.UnitName.Length > 128 || options.UnitName[0] == '-' ||
             !options.UnitName.All(c => char.IsAsciiLetterOrDigit(c) || c is '@' or '.' or '_' or ':' or '-'))
         {
@@ -129,9 +151,34 @@ public sealed class SystemdRolloutPlatform : IRolloutPlatform
             throw new ArgumentException("CommandTimeout must be positive and at most ten minutes.", nameof(options));
         }
 
-        _options = options;
+        string? activeLinkPath = null;
+        if (options.ActiveSymlinkPath is not null)
+        {
+            if (string.IsNullOrWhiteSpace(options.ActiveSymlinkPath) || !Path.IsPathFullyQualified(options.ActiveSymlinkPath))
+            {
+                throw new ArgumentException("ActiveSymlinkPath must be an absolute path when specified.", nameof(options));
+            }
+
+            try
+            {
+                activeLinkPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(options.ActiveSymlinkPath));
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                throw new ArgumentException("ActiveSymlinkPath must be a valid absolute path: " + ex.Message, nameof(options));
+            }
+
+            var root = Path.GetPathRoot(activeLinkPath);
+            if (string.Equals(activeLinkPath, root, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                throw new ArgumentException("ActiveSymlinkPath must not be a filesystem root.", nameof(options));
+            }
+        }
+
+        _options = activeLinkPath is null ? options : options with { ActiveSymlinkPath = activeLinkPath };
         _runner = runner ?? new ProcessRolloutCommandRunner();
         _healthProbe = healthProbe;
+        _linkSwitcher = linkSwitcher;
     }
 
     public async Task<RolloutPreflightDecision> PreflightAsync(RolloutPreflightContext context, CancellationToken cancellationToken)
@@ -172,6 +219,14 @@ public sealed class SystemdRolloutPlatform : IRolloutPlatform
     public async Task StartAsync(RolloutStartContext context, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
+        if (_options.ActiveSymlinkPath is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var payloadDirectory = ResolveActiveLinkTarget(context);
+            _linkSwitcher.PointTo(_options.ActiveSymlinkPath, payloadDirectory);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         var result = await RunSystemctlAsync(["start", _options.UnitName], cancellationToken).ConfigureAwait(false);
         if (result.ExitCode != 0)
         {
@@ -228,5 +283,68 @@ public sealed class SystemdRolloutPlatform : IRolloutPlatform
         }
 
         return text.Length <= 400 ? text : text[..400] + "...";
+    }
+
+    private string ResolveActiveLinkTarget(RolloutStartContext context)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (string.IsNullOrWhiteSpace(context.Target.PayloadDirectory) || !Path.IsPathFullyQualified(context.Target.PayloadDirectory) ||
+            string.IsNullOrWhiteSpace(context.Layout.RootDirectory) || !Path.IsPathFullyQualified(context.Layout.RootDirectory))
+        {
+            throw new InvalidOperationException("ActiveSymlinkPath requires absolute Target.PayloadDirectory and Layout.RootDirectory paths.");
+        }
+
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(context.Layout.RootDirectory));
+        var payload = Path.TrimEndingDirectorySeparator(Path.GetFullPath(context.Target.PayloadDirectory));
+        if (string.Equals(payload, root, comparison) || !IsStrictlyInside(payload, root, comparison))
+        {
+            throw new InvalidOperationException("Target.PayloadDirectory must be a release directory inside Layout.RootDirectory when ActiveSymlinkPath is configured.");
+        }
+
+        if (!Directory.Exists(payload))
+        {
+            throw new InvalidOperationException("Target.PayloadDirectory does not exist; the active release link was not changed.");
+        }
+
+        var linkPath = _options.ActiveSymlinkPath!;
+        if (string.Equals(linkPath, root, comparison) ||
+            IsSameOrInside(linkPath, context.Layout.ReleasesDirectory, comparison) ||
+            IsSameOrInside(linkPath, context.Layout.StagingDirectory, comparison) ||
+            IsSameOrInside(linkPath, context.Layout.BackupsDirectory, comparison) ||
+            IsSameOrInside(context.Layout.StateFilePath, linkPath, comparison) ||
+            IsSameOrInside(context.Layout.TransactionFilePath, linkPath, comparison) ||
+            IsSameOrInside(context.Layout.LockFilePath, linkPath, comparison))
+        {
+            throw new InvalidOperationException("ActiveSymlinkPath must not be the rollout root or overlap the ledger, lock, releases, backups or staging paths.");
+        }
+
+        var parent = Path.GetDirectoryName(linkPath);
+        if (string.IsNullOrEmpty(parent) || !Directory.Exists(parent))
+        {
+            throw new InvalidOperationException("The parent directory of ActiveSymlinkPath does not exist; the active release link was not changed.");
+        }
+
+        return payload;
+    }
+
+    private static bool IsSameOrInside(string candidate, string directory, StringComparison comparison)
+    {
+        var normalizedCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+        var normalizedDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        if (string.Equals(normalizedCandidate, normalizedDirectory, comparison))
+        {
+            return true;
+        }
+
+        var prefix = normalizedDirectory.EndsWith(Path.DirectorySeparatorChar)
+            ? normalizedDirectory
+            : normalizedDirectory + Path.DirectorySeparatorChar;
+        return normalizedCandidate.StartsWith(prefix, comparison);
+    }
+
+    private static bool IsStrictlyInside(string candidate, string directory, StringComparison comparison)
+    {
+        var prefix = directory.EndsWith(Path.DirectorySeparatorChar) ? directory : directory + Path.DirectorySeparatorChar;
+        return candidate.StartsWith(prefix, comparison) && !string.Equals(candidate, directory, comparison);
     }
 }

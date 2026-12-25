@@ -14,8 +14,11 @@ CLI or systemd yet**; this document describes the contract the CLI/installer lay
   structured result that says whether the rollback worked.
 - Records in-flight transactions in a journal so an interrupted operation is rolled back by `RecoverAsync` or automatically
   before the next upgrade/rollback.
+- Bootstraps an empty layout from an existing installed payload directory (`BootstrapAsync`) under the same lock, ledger
+  and release identity rules; no signed manifest is involved in that first step.
 - Keeps bounded release/backup directories and cleans `staging/`.
-- Ships a compact `SystemdRolloutPlatform` adapter and a plain `IRolloutPlatform`/`IRolloutCommandRunner` seam.
+- Ships a compact `SystemdRolloutPlatform` adapter (with optional atomic `ActiveSymlinkPath` switching before start) and a
+  plain `IRolloutPlatform`/`IRolloutCommandRunner` seam.
 
 ## On-disk layout
 
@@ -25,7 +28,7 @@ All locations derive from the injected root (`new RolloutLayout(rootDirectory)`)
 | --- | --- |
 | `state.json` | Atomic active-release pointer **and** ledger (active/previous ids, versions, digests, backup id, generation, pending transaction id). Replaced by write-temp+fsync+rename. |
 | `transaction.json` | Journal of a transaction between drain and commit. Present only while a transaction is in flight or awaiting recovery. |
-| `releases/<releaseId>/` | Extracted payload directories. `releaseId` is the SemVer text (without build metadata) plus the first 12 hex characters of the artifact SHA-256. |
+| `releases/<releaseId>/` | Extracted payload directories. `releaseId` is the SemVer text (without build metadata) plus the first 12 hex characters of the SHA-256 that identifies the release: the artifact SHA-256 for upgrades, or the payload digest for a bootstrapped release (see `BootstrapAsync`). |
 | `backups/<backupId>/` | Known-good copy of a previously active payload (`payload/`), its `backup.json` metadata (including a payload digest) and a copy of the ledger as `state.json`. |
 | `staging/` | Temporary extraction, restore, backup and atomic-write files; cleared at the start and end of every operation while holding the lock. |
 | `.rollout.lock` | Exclusive lock file used to serialize operations across orchestrator instances/processes. |
@@ -39,10 +42,15 @@ A service must therefore resolve the pointer. Typical options, left to the CLI/i
 1. Use the `IRolloutPlatform` callbacks to start processes from `context.Target.PayloadDirectory` directly.
 2. Give systemd a stable launcher that reads `state.json`, resolves `activeReleaseId` and execs
    `releases/<activeReleaseId>/<ExecutableRelativePath>`.
-3. Atomically rewrite a systemd drop-in (or re-point a stable symlink) inside `StartAsync` for the target payload.
+3. Let `SystemdRolloutPlatform` atomically re-point a stable symlink through `SystemdRolloutOptions.ActiveSymlinkPath`
+   immediately before `systemctl start` (a rollback restart points it back at the previous release), or rewrite a systemd
+   drop-in in a custom `IRolloutPlatform.StartAsync`.
 
 The root, release directories, state file and staging directory must be on the same filesystem for the rename to be atomic.
 The library does not provide the launcher or unit management.
+`BootstrapAsync` uses the same active pointer and release naming, and `SystemdRolloutPlatform.StartAsync` can update an
+optional stable symlink (`SystemdRolloutOptions.ActiveSymlinkPath`) before starting the unit; neither replaces the ledger
+as the source of truth.
 
 ## Trust model
 
@@ -118,6 +126,30 @@ Schema id `tsubasa.release-manifest`, schema version `1`. Example signed documen
 `FormatMismatch`, `InvalidDestination`, `InvalidEntryPath`, `DisallowedEntryType`, `DuplicateEntry`, `TooManyEntries`,
 `EntryTooLarge`, `ArchiveTooLarge`, `CorruptArchive`.
 
+### Bootstrapped payloads
+
+`BootstrapAsync` initializes a clean layout from a payload directory that is already installed on the machine. This is a
+trust-root step: it validates paths, links and required files but **does not verify a signed manifest, an artifact hash or an
+archive**. The local payload directory selected by the operator is trusted in the same way as the rollout root; anyone who can
+write that directory before bootstrap can choose the first payload.
+
+- The version must be strict SemVer 2.0.0 and is stored in canonical form. The payload is copied to `staging/`, scanned
+  again, hashed with the library's payload digest (canonical sorted relative paths and per-file SHA-256 values) and
+  published as `releases/<releaseId>` with `releaseId = ReleaseIdentity.Create(version, payloadDigest)`.
+- `state.json` records that payload digest as `activeSha256`, no previous release/backup and no pending transaction, with an
+  incremented generation. Later upgrades back up this payload and verify the backup against those fields, so an upgrade
+  followed by a rollback returns to the bootstrapped files.
+- Upgrading from a bootstrapped release requires a strictly newer manifest version: a manifest with the same version has an
+  artifact SHA-256 that differs from the payload digest, so `UpgradeAsync` returns `VersionConflict`. This is deliberate;
+  bootstrapped and manifest artifact digests are different identifiers.
+- The installed payload directory must be outside the rollout root (not equal to, inside, or a parent of it), must not be a
+  link or reparse point, and must contain no links, junctions or other reparse points. Entries must be files or directories
+  with portable relative names; required files must exist as files. Unsupported names or links give `PayloadUnsafe`; missing
+  required files give `RequiredPayloadMissing`; other directory problems give `PayloadInvalid`.
+- `BootstrapAsync` never calls the platform. Starting the bootstrapped release is the caller's/installer's step (for example
+  by calling `SystemdRolloutPlatform.StartAsync` with `Operation = RolloutOperationKind.Bootstrap` and a target built from
+  the resulting ledger, which also points `ActiveSymlinkPath` at the release when configured).
+
 ### What is trusted, and what is not
 
 - The trusted roots are the **public keys injected into `ReleaseTrustStore`**, the local artifact/manifest files selected by
@@ -138,12 +170,15 @@ Schema id `tsubasa.release-manifest`, schema version `1`. Example signed documen
 - **No network, transport, download or feed handling** and no TUF/Notary-style metadata: no freshness, expiry, freeze,
   snapshot, key-revocation or rollback protection. Anti-downgrade is limited to the local ledger's SemVer comparison and the
   optional manifest `minVersion` check. Nothing checks that `publishedAt` is recent.
-- **First installation is not supported**: `UpgradeAsync` requires a recorded active release. Installing a release on a clean
-  machine (and seeding `state.json`/`releases/`) is the installer/CLI's job. `RollbackAsync` requires a retained previous
-  release and its backup.
+ - **First installation requires `BootstrapAsync` from an already-installed payload directory**: `UpgradeAsync` still
+   requires a recorded active release. Bootstrap trusts that local payload (no signature, artifact or archive verification)
+   and never calls the platform, so fetching, verifying and starting the initial release remain the installer/CLI's job.
+   `RollbackAsync` requires a retained previous release and its backup.
 - **No systemd manager, privilege handling, unit installation or security hardening** is built in. `SystemdRolloutPlatform`
   only shells out to an injected runner (default: `systemctl` with an argument list) and calls an optional probe. It does
-  not install units, run `daemon-reload`, write unit files, resolve the active pointer for your unit, or elevate privileges.
+   not install units, run `daemon-reload`, write unit files or elevate privileges. It resolves the active payload only when
+   `ActiveSymlinkPath` is configured (by re-pointing that stable symlink in `StartAsync`); otherwise the unit or launcher must
+   resolve the ledger itself.
 - **No configuration/data migration or backup**: only the rollout payload directory and rollout ledger are backed up.
   Config schemas, databases and other state are the caller's responsibility.
 - **No roll-forward / history browser**: a successful explicit rollback consumes the previous target
@@ -157,6 +192,31 @@ Schema id `tsubasa.release-manifest`, schema version `1`. Example signed documen
   journal, pointer and payload directories; no explicit directory fsync or crash-consistency proof is provided.
 
 ## Operations and semantics
+
+### `BootstrapAsync(BootstrapRequest { Version, PayloadDirectory }, ct)`
+
+Initializes an empty layout from an already installed payload directory. It runs under the same in-process semaphore and
+exclusive `.rollout.lock` as every other operation (a busy lock gives `Failed`/`Preflight`/`OperationInProgress`).
+
+1. Read the ledger and journal without changing them. A corrupt ledger or journal gives `Failed`/`Preflight`/`StateCorrupt`.
+   A valid journal gives `Failed`/`Preflight`/`RecoveryRequired` (run `RecoverAsync` first; bootstrap does not recover
+   automatically).
+2. If the ledger already has an active release, verify its payload directory and required files still exist. If they do, the
+   result is `Operation = Bootstrap`, `Status = AlreadyActive`, `TargetReleaseId`/`TargetVersion` from the existing active
+   release, with no files, ledger or platform touched. If they are missing, the result is `Failed` at `Preflight` with
+   `ActivePayloadMissing` or `RequiredPayloadMissing`; bootstrap never repairs or overwrites an initialized layout.
+3. Validate the requested SemVer version (`InvalidVersion`), resolve the payload directory and require it to exist outside
+   the rollout root and not be a link (`PayloadInvalid`/`PayloadUnsafe`). Scan the tree and require the configured
+   `RequiredPayloadFiles` (see the trust model above).
+4. Check cancellation; copy into `staging/bootstrap-<guid>/`; re-scan and hash the copy; compute `releaseId`; replace any
+   unreferenced `releases/<releaseId>` leftover; rename staging to the release directory; write `state.json`; prune. Failures
+   map to `Extract`/`ExtractFailed`, `Extract` plus the payload scan code (`PayloadUnsafe`, `RequiredPayloadMissing`),
+   `Switch`/`SwitchFailed` or `Commit`/`CommitFailed`. `state.json` is written once, so a failure before that leaves the
+   layout uninitialized and removes staging and any partial release. No platform callback is invoked.
+
+Before the ledger write, cancellation throws `OperationCanceledException` (not a `RolloutResult`) after cleaning staging and
+any partial release; once the ledger is written the operation is complete. Retrying is idempotent: the next call sees the
+valid active ledger and returns `AlreadyActive`.
 
 ### `UpgradeAsync(UpgradeRequest { ManifestFilePath, ArtifactDirectory }, ct)`
 
@@ -222,6 +282,9 @@ already committed, recovery only finishes cleanup.
 - After `DrainAsync` completes, cancellation is deliberately ignored (the library passes `CancellationToken.None` to
   switch/start/health/recovery): the operation runs to a committed or restored end state.
 - `RecoverAsync` checks the token before it starts; once a journal is being recovered, service actions ignore cancellation.
+- `BootstrapAsync` checks the token during validation and copy, before publishing and before writing the ledger. Cancellation
+  throws `OperationCanceledException`, removes staging and any partial release, and leaves the layout uninitialized. Once
+  `state.json` is written, bootstrap is complete and cancellation is no longer observed.
 
 ### Crash recovery and the journal
 
@@ -253,14 +316,14 @@ journal it fails `StateCorrupt`. Recovery is intentionally not tied to the calle
 
 ## Result contract
 
-`RolloutResult` fields: `Operation` (`Upgrade`, `Rollback`, `Recover`), `Status`, `FailedStage`, `FailureCode`,
+`RolloutResult` fields: `Operation` (`Upgrade`, `Rollback`, `Recover`, `Bootstrap`), `Status`, `FailedStage`, `FailureCode`,
 `ManifestError`, `Detail`, `TargetReleaseId`, `TargetVersion`, `State` (ledger as observed when the call returned),
 `Recovery` (`RecoveryReport { Outcome: Restored|Failed, ReleaseId, Version, Detail }` or null), `Warnings`, `IsSuccess`.
 
 | Status | Meaning |
 | --- | --- |
-| `Succeeded` | Target active and healthy (upgrade/rollback); or recovery/cleanup completed (operation `Recover`). |
-| `AlreadyActive` | Upgrade target (same version and SHA-256) is already active; nothing was done. |
+| `Succeeded` | Target active and healthy (upgrade/rollback); recovery/cleanup completed (operation `Recover`); or bootstrap published the installed payload. |
+| `AlreadyActive` | Upgrade target (same version and SHA-256) is already active, or bootstrap found an initialized layout; nothing was overwritten. |
 | `Failed` | Failed before activation; active pointer was not switched. `Recovery` may still report a restart of the old release after a drain failure. |
 | `RolledBack` | Upgrade failed after the service was drained; previous release restored from backup, started and health-checked successfully. |
 | `RollbackFailed` | Upgrade failed and the previous release could not be restored to a healthy state, or an explicit rollback failed (in that case `Recovery` says whether reverting to the previously active release worked). Not a success. |
@@ -270,6 +333,9 @@ journal it fails `StateCorrupt`. Recovery is intentionally not tied to the calle
 `Start`, `HealthCheck`, `Commit`, `Recovery`). `FailureCode` is a stable enum for programmatic handling; `Detail` is
 human-readable and must not be parsed. `GetStateAsync` returns the ledger and throws `RolloutStateException` if it is
 malformed.
+Bootstrap adds the failure codes `InvalidVersion`, `RecoveryRequired`, `PayloadUnsafe` and `PayloadInvalid`; it uses the
+existing `StateCorrupt`, `ActivePayloadMissing`, `RequiredPayloadMissing`, `ExtractFailed`, `SwitchFailed` and `CommitFailed`
+codes for the remaining cases described above.
 
 ## Platform seam
 
@@ -301,6 +367,7 @@ var platform = new SystemdRolloutPlatform(
         ExecutableRelativePath = "tsubasa-sharp",   // payload-relative; validated like RequiredPayloadFiles
         SystemctlPath = "systemctl",                 // default
         CommandTimeout = TimeSpan.FromSeconds(60),   // default
+        ActiveSymlinkPath = "/usr/local/lib/tsubasa-sharp/current", // optional; null (default) disables link management
     },
     runner: null,          // IRolloutCommandRunner; null uses ProcessRolloutCommandRunner
     healthProbe: null);    // Func<RolloutHealthContext, CancellationToken, Task<RolloutHealthDecision>>?
@@ -310,14 +377,29 @@ var platform = new SystemdRolloutPlatform(
   `systemctl cat UNIT` and rejects if it fails. It does not check the target payload directory/executable because, by
   design, extraction happens after preflight; the library's `RequiredPayloadFiles` and the extractor cover that.
 - `DrainAsync`: `systemctl stop UNIT` (waiting for the stop job is systemd's default; a failing exit code throws).
-- `StartAsync`: `systemctl start UNIT`; a non-zero exit code throws.
+ - `StartAsync`: when `ActiveSymlinkPath` is set, first validate that `context.Target.PayloadDirectory` is absolute, exists
+   and is strictly below `context.Layout.RootDirectory`, and that the link path is not the root and does not overlap the
+   ledger, lock, releases, backups or staging paths; the link's parent directory must exist. Then atomically point the link at
+   the payload directory (a temporary symbolic link in the same parent renamed over the link path) and only then run
+   `systemctl start UNIT`. A link already aimed at the target is left unchanged; a real directory or file at the link path is
+   refused. If pointing the link or `systemctl start` fails, `StartAsync` throws; the orchestrator's automatic rollback then
+   calls `StartAsync` for the previous release, which points the link back before starting it. An explicit `RollbackAsync`
+   repoints the link the same way. With `ActiveSymlinkPath = null` (default) no link is touched and the existing start
+   behaviour is unchanged.
+ - `ActiveSymlinkPath` construction: the option must be absolute and not a filesystem root; it is normalized
+   (`Path.TrimEndingDirectorySeparator(Path.GetFullPath(...))`) and rejected otherwise. Link switching uses the default
+   `SymbolicLinkActiveReleaseLinkSwitcher` (temporary symlink plus rename, atomic on POSIX filesystems); creating symbolic
+   links and privileges are the caller's responsibility, and this mechanism targets Linux/systemd hosts. Serialization is
+   provided by the rollout lock while called through the orchestrator.
 - `HealthCheckAsync`: `systemctl is-active --quiet UNIT`; if the unit is active and `healthProbe` is provided, the probe
   is called (probe exceptions and unhealthy decisions become `RolloutHealthDecision.Unhealthy`). Without a probe, only
   systemd's active state is checked. For a real network service, supply a probe that performs the application-level local
   handshake/data round-trip required by the release plan.
-- **The unit must resolve the newly active payload itself** (stable launcher reading `state.json` or a drop-in rewritten in
-  `StartAsync`); the adapter does not edit units or resolve pointer files. The default runner requires `systemctl` on `PATH`
-  and sufficient privileges (normally root or an appropriate polkit rule) for `cat`/`stop`/`start`.
+ - **The unit must resolve the newly active payload itself** unless `ActiveSymlinkPath` is configured. With the option,
+   ExecStart can use `<link>/<ExecutableRelativePath>` (for example `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`);
+   otherwise use a stable launcher that reads `state.json` or a drop-in rewritten in a custom platform's `StartAsync`. The
+   adapter does not edit units. The default runner requires `systemctl` on `PATH` and sufficient privileges (normally root or
+   an appropriate polkit rule) for `cat`/`stop`/`start`.
 - `ProcessRolloutCommandRunner` uses `ProcessStartInfo.ArgumentList` (never a shell), redirects stdout/stderr, kills the
   process tree on cancellation and lets `SystemdRolloutPlatform` turn a command timeout into `TimeoutException`.
   `IRolloutCommandRunner` exists so tests and embedding code can inject a fake or restricted runner.
@@ -332,6 +414,7 @@ var platform = new SystemdRolloutPlatform(new SystemdRolloutOptions
 {
     UnitName = unitName,
     ExecutableRelativePath = executableRelativePath,
+    ActiveSymlinkPath = activeSymlinkPath, // optional; null disables link management
 }, healthProbe: async (context, ct) => await LocalProbeAsync(context.Target, ct));
 var options = new RolloutOptions
 {
@@ -339,6 +422,19 @@ var options = new RolloutOptions
     RequiredPayloadFiles = [executableRelativePath],
 };
 var orchestrator = new RolloutOrchestrator(layout, platform, trust, options);
+
+// First installation from an already-installed payload directory. This is a local trust-root step: no signed manifest,
+// artifact hash or archive is checked. BootstrapAsync does not call the platform.
+RolloutResult bootstrapped = await orchestrator.BootstrapAsync(new BootstrapRequest
+{
+    Version = installedVersion,
+    PayloadDirectory = installedPayloadDirectory,
+}, cancellationToken);
+// Start the bootstrapped release yourself when needed, for example:
+// new ReleaseTarget { ReleaseId = bootstrapped.State.ActiveReleaseId!, Version = installedSemVer, Sha256 = bootstrapped.State.ActiveSha256!,
+//     PayloadDirectory = layout.GetReleaseDirectory(bootstrapped.State.ActiveReleaseId!) }
+// then platform.StartAsync(new RolloutStartContext { Operation = RolloutOperationKind.Bootstrap, Layout = layout, Target = target, IsRecovery = false }, ct).
+// With ActiveSymlinkPath set, that StartAsync also points the stable link at the bootstrapped release before systemctl start.
 
 RolloutResult result = await orchestrator.UpgradeAsync(new UpgradeRequest
 {
@@ -388,5 +484,8 @@ manifest signing/verification (tampering, duplicates, key rotation, invalid fiel
 links/devices, limits, digest checks), upgrade happy paths, tampered manifests/artifacts, wrong signers, drain failure,
 automatic rollback on start/health failure, failed rollback honesty, explicit rollback, missing/corrupt backups, switch
 failures, crash recovery via the journal, cancellation before/within/after drain, concurrency locking, retention, state
-corruption and the systemd adapter (with a fake command runner). All tests use temporary directories and in-memory keys; no
-real OS services are invoked.
+corruption, bootstrap from an installed payload (including upgrade-then-rollback, refusal to overwrite an initialized or
+corrupt layout, unsafe names, links and missing required files) and the systemd adapter with an injected command runner and
+link-switcher seam (ordering, repointing on rollback, failed link switch). Bootstrap link fixtures use NTFS junctions on
+Windows and symbolic links on Unix; real-symbolic-link assertions return without failing when the host refuses link
+creation. All tests use temporary directories and in-memory keys; no real OS services are invoked.
