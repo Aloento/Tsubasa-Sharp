@@ -446,6 +446,13 @@ jobs:
       # then ad-hoc sign it locally (codesign --force --sign -). No Apple Developer
       # account, certificate or provisioning profile is used. The resulting IPA is
       # for sideloading / re-signing and is not App Store distributable.
+      - name: Restore iOS target
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet restore src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -p:TargetFramework=net11.0-ios -r ios-arm64 --nologo
+
       - name: Publish, ad-hoc sign and package iOS IPA
         shell: bash
         env:
@@ -455,7 +462,7 @@ jobs:
           set -euo pipefail
           out="artifacts/release/ios-publish"
           dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
-            -c Release -f net11.0-ios -r ios-arm64 --self-contained true \
+            -c Release -f net11.0-ios -r ios-arm64 --self-contained true --no-restore \
             -p:EnableCodeSigning=false \
             -p:Version="$VERSION" \
             -p:SourceRevisionId="$COMMIT" \

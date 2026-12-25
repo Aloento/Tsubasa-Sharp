@@ -63,6 +63,7 @@ public sealed class RelayProxyUdpTransportTests
         Assert.Equal(remote, third.Remote);
         Assert.Equal("gamma", Encoding.UTF8.GetString(third.Payload.Span));
         Assert.Equal(3, echo.Received);
+        await TestWait.UntilAsync(() => relay.UdpSnapshot.DatagramsToClient >= 3, "the relay to count all three UDP replies");
 
         RelayProxyUdpTransportSnapshot busy = transport.GetSnapshot();
         Assert.Equal(2, busy.ActiveFlows);
