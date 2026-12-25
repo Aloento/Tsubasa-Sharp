@@ -152,7 +152,6 @@ public sealed class DnsResolverTests
     }
 
     [Theory]
-    [InlineData((ushort)DnsType.AAAA)]
     [InlineData((ushort)DnsType.TXT)]
     [InlineData((ushort)DnsType.SRV)]
     [InlineData(SvcbTypeCode)]
@@ -182,9 +181,7 @@ public sealed class DnsResolverTests
         Assert.Equal(type, answer.Type);
         Assert.Equal("metadata.example.test.", answer.Name);
         Assert.Equal(60u, answer.Ttl);
-        if (type == DnsType.AAAA)
-            Assert.Equal(IPAddress.Parse("2001:db8::5"), answer.Address);
-        else if (type == DnsType.TXT)
+        if (type == DnsType.TXT)
             Assert.Equal("hello", System.Text.Encoding.UTF8.GetString(Assert.Single(answer.TxtChunks!)));
         else if (type == DnsType.SRV)
         {
@@ -230,6 +227,145 @@ public sealed class DnsResolverTests
         Assert.Equal(
             new DnsQueryLogEntry(FixedNow, "metadata.example.test.", type, DnsQueryOutcome.Success, DnsQuerySource.Proxy),
             resolver.GetQueryLog()[0]);
+    }
+
+    [Theory]
+    [InlineData((ushort)DnsType.TXT)]
+    [InlineData(SvcbTypeCode)]
+    [InlineData(HttpsTypeCode)]
+    public async Task FakeIpMode_ProxyResponse_StripsRealAddressesFromAllSectionsAndHints(ushort rawType)
+    {
+        DnsType type = (DnsType)rawType;
+        const string name = "metadata.example.test.";
+        // SVCB/HTTPS service priority 1, root target, alpn=h2, ipv4hint=203.0.113.5, ipv6hint=2001:db8::5.
+        byte[] withHints = [
+            0, 1, 0,
+            0, 1, 0, 3, 2, 0x68, 0x32,
+            0, 4, 0, 4, 203, 0, 113, 5,
+            0, 6, 0, 16, 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5,
+        ];
+        byte[] withoutHints = [0, 1, 0, 0, 1, 0, 3, 2, 0x68, 0x32];
+        var direct = Direct("direct", Throwing("direct transport must not be called"));
+        var proxy = Proxy("proxy", q => DnsMessage.CreateResponse(
+            q, DnsRCode.NoError,
+            answers:
+            [
+                type == DnsType.TXT ? DnsResourceRecord.Txt(name, 60, "hello") : DnsResourceRecord.Raw(name, type, 60, withHints),
+                DnsResourceRecord.A(name, 60, IPAddress.Parse("203.0.113.10")),
+                DnsResourceRecord.Aaaa(name, 60, IPAddress.Parse("2001:db8::10")),
+            ],
+            authorities:
+            [
+                DnsResourceRecord.Ns(name, 300, "ns.example.test."),
+                DnsResourceRecord.A("ns.example.test.", 300, IPAddress.Parse("203.0.113.53")),
+                DnsResourceRecord.Aaaa("ns.example.test.", 300, IPAddress.Parse("2001:db8::53")),
+            ],
+            additionals:
+            [
+                DnsResourceRecord.Txt("meta.example.test.", 60, "keep"),
+                DnsResourceRecord.A("meta.example.test.", 60, IPAddress.Parse("203.0.113.54")),
+                DnsResourceRecord.Aaaa("meta.example.test.", 60, IPAddress.Parse("2001:db8::54")),
+            ],
+            includeEdns: false));
+        var allocator = new FakeIpAllocator(new FakeIpOptions { Cidr = "198.18.0.0/16" });
+        var resolver = NewResolver(new DnsResolverOptions
+        {
+            Ipv6Enabled = true,
+            DirectTransports = [direct],
+            ProxyTransports = [proxy],
+        }, allocator: allocator);
+
+        DnsResolution first = await resolver.ResolveAsync(DnsTestData.Query("metadata.example.test", type, 0x4210));
+
+        Assert.Equal(DnsQueryOutcome.Success, first.Outcome);
+        Assert.Equal(DnsQuerySource.Proxy, first.Source);
+        Assert.Equal(DnsRCode.NoError, first.RCode);
+        DnsResourceRecord answer = Assert.Single(first.Response.Answers);
+        Assert.Equal(type, answer.Type);
+        Assert.Equal(name, answer.Name);
+        if (type == DnsType.TXT)
+            Assert.Equal("hello", System.Text.Encoding.UTF8.GetString(Assert.Single(answer.TxtChunks!)));
+        else
+            Assert.Equal(withoutHints, answer.RawRData);
+        DnsResourceRecord authority = Assert.Single(first.Response.Authorities);
+        Assert.Equal(DnsType.NS, authority.Type);
+        Assert.Equal("ns.example.test.", authority.DomainName);
+        DnsResourceRecord additional = Assert.Single(first.Response.Additionals);
+        Assert.Equal(DnsType.TXT, additional.Type);
+        Assert.Equal("keep", System.Text.Encoding.UTF8.GetString(Assert.Single(additional.TxtChunks!)));
+        Assert.DoesNotContain(
+            first.Response.Answers.Concat(first.Response.Authorities).Concat(first.Response.Additionals),
+            record => record.Type is DnsType.A or DnsType.AAAA);
+        Assert.Equal(1, proxy.CallCount);
+        Assert.Equal(0, direct.CallCount);
+        Assert.Equal(0, allocator.Count);
+        Assert.Equal(1, resolver.Cache.Count);
+
+        // The cache must contain and return only the sanitized answer.
+        DnsResolution second = await resolver.ResolveAsync(DnsTestData.Query("metadata.example.test", type, 0x4211));
+        Assert.Equal(DnsQueryOutcome.Success, second.Outcome);
+        Assert.Equal(DnsQuerySource.Cache, second.Source);
+        Assert.Equal(0x4211, second.Response.Id);
+        DnsResourceRecord cached = Assert.Single(second.Response.Answers);
+        if (type == DnsType.TXT)
+            Assert.Equal("hello", System.Text.Encoding.UTF8.GetString(Assert.Single(cached.TxtChunks!)));
+        else
+            Assert.Equal(withoutHints, cached.RawRData);
+        Assert.Equal(DnsType.NS, Assert.Single(second.Response.Authorities).Type);
+        Assert.Equal(DnsType.TXT, Assert.Single(second.Response.Additionals).Type);
+        Assert.Equal(1, proxy.CallCount);
+        Assert.Equal(0, direct.CallCount);
+        DnsResolverStatistics stats = resolver.GetStatistics();
+        Assert.Equal(2, stats.Queries);
+        Assert.Equal(0, stats.EmptyAnswers);
+        Assert.Equal(1, stats.ProxyAnswers);
+        Assert.Equal(1, stats.CacheHits);
+        Assert.Equal(0, stats.DirectAnswers);
+        Assert.Equal(0, stats.Failures);
+        Assert.Equal(0, allocator.Count);
+    }
+
+    [Fact]
+    public async Task FakeIpMode_ProxyAaaaAnswer_IsStrippedToEmptyAndNotCached()
+    {
+        const string name = "ipv6.example.test.";
+        var direct = Direct("direct", Throwing("direct transport must not be called"));
+        var proxy = Proxy("proxy", q => DnsMessage.CreateResponse(
+            q, DnsRCode.NoError,
+            answers: [DnsResourceRecord.Aaaa(name, 60, IPAddress.Parse("2001:db8::5"))],
+            additionals: [DnsResourceRecord.A(name, 60, IPAddress.Parse("203.0.113.5"))],
+            includeEdns: false));
+        var allocator = new FakeIpAllocator(new FakeIpOptions { Cidr = "198.18.0.0/16" });
+        var resolver = NewResolver(new DnsResolverOptions
+        {
+            Ipv6Enabled = true,
+            DirectTransports = [direct],
+            ProxyTransports = [proxy],
+        }, allocator: allocator);
+
+        DnsResolution result = await resolver.ResolveAsync(DnsTestData.Query("ipv6.example.test", DnsType.AAAA, 0x4220));
+
+        Assert.Equal(DnsQueryOutcome.Empty, result.Outcome);
+        Assert.Equal(DnsQuerySource.Proxy, result.Source);
+        Assert.Equal(DnsRCode.NoError, result.RCode);
+        Assert.Equal(0x4220, result.Response.Id);
+        Assert.Equal(DnsType.AAAA, Assert.Single(result.Response.Questions).Type);
+        Assert.Empty(result.Response.Answers);
+        Assert.Empty(result.Response.Additionals);
+        Assert.Equal(1, proxy.CallCount);
+        Assert.Equal(0, direct.CallCount);
+        Assert.Equal(0, allocator.Count);
+        Assert.Equal(0, resolver.Cache.Count);
+        DnsResolverStatistics stats = resolver.GetStatistics();
+        Assert.Equal(1, stats.Queries);
+        Assert.Equal(1, stats.EmptyAnswers);
+        Assert.Equal(1, stats.ProxyAnswers);
+        Assert.Equal(0, stats.FakeIpAnswers);
+        Assert.Equal(0, stats.DirectAnswers);
+        Assert.Equal(0, stats.Failures);
+        Assert.Equal(
+            new DnsQueryLogEntry(FixedNow, name, DnsType.AAAA, DnsQueryOutcome.Empty, DnsQuerySource.Proxy),
+            Assert.Single(resolver.GetQueryLog()));
     }
 
     [Theory]
@@ -700,7 +836,7 @@ public sealed class DnsResolverTests
     }
 
     [Fact]
-    public async Task Ipv6Enabled_FakeIpProxyAaaaUsesProxyTransport_WhileDirectAndRealProxyAaaaResolve()
+    public async Task Ipv6Enabled_FakeIpProxyAaaaIsStripped_WhileDirectAndRealProxyAaaaResolve()
     {
         var direct = Direct("direct", q => DnsTestData.AaaaResponse(q, 120, "2001:db8::77"));
         var proxy = Proxy("proxy", q => DnsTestData.AaaaResponse(q, 60, "2001:db8::5"));
@@ -715,17 +851,19 @@ public sealed class DnsResolverTests
         }, allocator: allocator);
 
         DnsResolution proxyAaaa = await fakeResolver.ResolveAsync(DnsTestData.Query("proxy.example.test", DnsType.AAAA, 0x4700));
-        Assert.Equal(DnsQueryOutcome.Success, proxyAaaa.Outcome);
+        Assert.Equal(DnsQueryOutcome.Empty, proxyAaaa.Outcome);
         Assert.Equal(DnsQuerySource.Proxy, proxyAaaa.Source);
         Assert.Equal(DnsRCode.NoError, proxyAaaa.RCode);
-        Assert.Equal(IPAddress.Parse("2001:db8::5"), Assert.Single(proxyAaaa.Response.GetAddresses(DnsType.AAAA)));
-        Assert.Equal(60u, proxyAaaa.Response.FirstAnswer(DnsType.AAAA)!.Ttl);
+        Assert.Empty(proxyAaaa.Response.Answers);
         Assert.Equal(0, direct.CallCount);
         Assert.Equal(1, proxy.CallCount);
         Assert.Equal(0, allocator.Count);
-        Assert.Equal(1, fakeResolver.Cache.Count);
-        Assert.Equal(DnsQuerySource.Proxy, Assert.Single(fakeResolver.GetQueryLog()).Source);
+        Assert.Equal(0, fakeResolver.Cache.Count);
+        DnsQueryLogEntry proxyLog = Assert.Single(fakeResolver.GetQueryLog());
+        Assert.Equal(DnsQuerySource.Proxy, proxyLog.Source);
+        Assert.Equal(DnsQueryOutcome.Empty, proxyLog.Outcome);
         Assert.Equal(1, fakeResolver.GetStatistics().ProxyAnswers);
+        Assert.Equal(1, fakeResolver.GetStatistics().EmptyAnswers);
         Assert.Equal(0, fakeResolver.GetStatistics().FakeIpAnswers);
 
         DnsResolution directAaaa = await fakeResolver.ResolveAsync(DnsTestData.Query("direct.example.test", DnsType.AAAA, 0x4701));
