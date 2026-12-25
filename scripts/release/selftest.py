@@ -516,6 +516,23 @@ def package_desktop_builds_archives_and_plist():
             assert "macOS host" in str(exc)
 
 
+def _write_fake_ios_extension(app: Path, version: str, build: str = "1") -> None:
+    extension = app / "PlugIns" / package_ios.EXTENSION_BUNDLE_NAME
+    extension.mkdir(parents=True)
+    (extension / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": package_ios.EXTENSION_BUNDLE_ID,
+        "CFBundleExecutable": "TsubasaSharp.App.iOS.Extension",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": build,
+        "CFBundlePackageType": "XPC!",
+        "NSExtension": {
+            "NSExtensionPointIdentifier": package_ios.EXTENSION_POINT_ID,
+            "NSExtensionPrincipalClass": package_ios.EXTENSION_PRINCIPAL_CLASS,
+        },
+    }))
+    (extension / "TsubasaSharp.App.iOS.Extension").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+
+
 @test
 def ios_ipa_layout_has_single_payload_prefix():
     with tempfile.TemporaryDirectory() as temporary:
@@ -530,6 +547,7 @@ def ios_ipa_layout_has_single_payload_prefix():
             "CFBundleVersion": "1",
         }))
         (stage / package_ios.APP_BINARY).write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+        _write_fake_ios_extension(stage, VERSION)
         ipa = root / "test.ipa"
         archive_utils.make_zip_from_dir(stage, ipa, prefix=package_ios.IPA_PREFIX)
         with zipfile.ZipFile(ipa) as bundle:
@@ -712,6 +730,7 @@ def _make_fake_release_input(root: Path) -> Path:
             "CFBundleVersion": "1",
         }))
         (ios_stage / "TsubasaSharp.App.Avalonia").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+        _write_fake_ios_extension(ios_stage, VERSION)
         archive_utils.make_zip_from_dir(ios_stage, ipa, prefix="Payload/TsubasaSharp.App.app/")
         archive_utils.write_sha256_sidecar(ipa)
     return inputs

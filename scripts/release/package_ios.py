@@ -30,6 +30,10 @@ from release_schema import is_release_version
 
 IPA_APP_NAME = "TsubasaSharp.App.app"
 IPA_PREFIX = "Payload/" + IPA_APP_NAME + "/"
+EXTENSION_BUNDLE_NAME = "TsubasaSharp.App.iOS.Extension.appex"
+EXTENSION_BUNDLE_ID = BUNDLE_ID + ".PacketTunnel"
+EXTENSION_POINT_ID = "com.apple.networkextension.packet-tunnel"
+EXTENSION_PRINCIPAL_CLASS = "TsubasaPacketTunnelProvider"
 MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe")
 
 
@@ -84,6 +88,53 @@ def _check_app(app: Path, version: str) -> None:
         raise PackagingError(f"{executable_name} is not a little-endian Mach-O binary")
     if not (app / "Assets.car").exists() and not (app / "AppIcon60x60@2x.png").exists():
         print("note: no compiled asset catalog (Assets.car) found in the app bundle; the icon may be missing")
+    _check_extension(app, version, str(info.get("CFBundleVersion", "")))
+
+
+def _check_extension(app: Path, version: str, build_version: str) -> None:
+    extension = app / "PlugIns" / EXTENSION_BUNDLE_NAME
+    if extension.is_symlink() or not extension.is_dir():
+        raise PackagingError(
+            f"iOS app bundle has no embedded {EXTENSION_BUNDLE_NAME}; the packet-tunnel extension was not packaged"
+        )
+    plist_path = extension / "Info.plist"
+    if not plist_path.is_file():
+        raise PackagingError(f"iOS app extension has no Info.plist: {plist_path}")
+    try:
+        ext_info = plistlib.loads(plist_path.read_bytes())
+    except Exception as exc:
+        raise PackagingError(f"cannot parse extension Info.plist: {exc}") from exc
+    if ext_info.get("CFBundleIdentifier") != EXTENSION_BUNDLE_ID:
+        raise PackagingError(
+            f"unexpected extension CFBundleIdentifier: {ext_info.get('CFBundleIdentifier')!r} (expected {EXTENSION_BUNDLE_ID})"
+        )
+    if ext_info.get("CFBundleShortVersionString") != version:
+        raise PackagingError(
+            f"extension CFBundleShortVersionString {ext_info.get('CFBundleShortVersionString')!r} does not match {version}"
+        )
+    if str(ext_info.get("CFBundleVersion", "")) != build_version:
+        raise PackagingError(
+            f"extension CFBundleVersion {ext_info.get('CFBundleVersion')!r} does not match the app build {build_version!r}"
+        )
+    extension_section = ext_info.get("NSExtension")
+    if not isinstance(extension_section, dict):
+        raise PackagingError("extension Info.plist has no NSExtension dictionary")
+    if extension_section.get("NSExtensionPointIdentifier") != EXTENSION_POINT_ID:
+        raise PackagingError(
+            "extension NSExtensionPointIdentifier is not " + EXTENSION_POINT_ID
+        )
+    if extension_section.get("NSExtensionPrincipalClass") != EXTENSION_PRINCIPAL_CLASS:
+        raise PackagingError(
+            "extension NSExtensionPrincipalClass is not " + EXTENSION_PRINCIPAL_CLASS
+        )
+    ext_executable = ext_info.get("CFBundleExecutable")
+    if not isinstance(ext_executable, str) or not ext_executable:
+        raise PackagingError("extension Info.plist has no CFBundleExecutable")
+    ext_binary = extension / ext_executable
+    if ext_binary.is_symlink() or not ext_binary.is_file():
+        raise PackagingError(f"iOS app extension has no executable named {ext_executable}")
+    if ext_binary.read_bytes()[:4] not in MACHO_MAGICS:
+        raise PackagingError(f"{ext_executable} is not a little-endian Mach-O binary")
 
 
 def package_ios(

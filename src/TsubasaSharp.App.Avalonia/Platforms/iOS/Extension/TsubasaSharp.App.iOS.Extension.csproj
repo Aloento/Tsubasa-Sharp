@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Packet-tunnel Network Extension. It is built only as an iOS app extension (target framework supplied by
-       the iOS app build) and embedded into the host app under PlugIns by the iOS SDK's app-extension support. -->
+  <!-- Packet-tunnel Network Extension. It targets iOS directly so a host publish, a solution restore and a
+       standalone workload restore all select the same SDK. The iOS app build embeds it under PlugIns. -->
   <PropertyGroup>
+    <TargetFramework>net11.0-ios</TargetFramework>
     <OutputType>Library</OutputType>
     <IsAppExtension>true</IsAppExtension>
     <IsPackable>false</IsPackable>

@@ -241,6 +241,22 @@ def _validate_ios_ipa(path: Path, version: str) -> None:
     executable = info.get("CFBundleExecutable")
     if not isinstance(executable, str) or prefix + executable not in names:
         raise ReleaseError(f"{path.name} is missing its CFBundleExecutable")
+    ext_prefix = prefix + "PlugIns/TsubasaSharp.App.iOS.Extension.appex/"
+    ext_plist_name = ext_prefix + "Info.plist"
+    if ext_plist_name not in names:
+        raise ReleaseError(f"{path.name} is missing its embedded packet-tunnel extension")
+    with zipfile.ZipFile(path) as bundle:
+        ext_info = plistlib.loads(bundle.read(ext_plist_name))
+    if ext_info.get("CFBundleIdentifier") != IOS_BUNDLE_ID + ".PacketTunnel":
+        raise ReleaseError(f"{path.name} has an unexpected extension CFBundleIdentifier")
+    if ext_info.get("CFBundleShortVersionString") != version:
+        raise ReleaseError(f"{path.name} has an unexpected extension CFBundleShortVersionString")
+    ext_section = ext_info.get("NSExtension")
+    if not isinstance(ext_section, dict) or ext_section.get("NSExtensionPointIdentifier") != "com.apple.networkextension.packet-tunnel":
+        raise ReleaseError(f"{path.name} extension is not a packet-tunnel provider")
+    ext_executable = ext_info.get("CFBundleExecutable")
+    if not isinstance(ext_executable, str) or ext_prefix + ext_executable not in names:
+        raise ReleaseError(f"{path.name} is missing its extension CFBundleExecutable")
 
 
 def _select_signing_key() -> tuple[PrivateKey, str, str]:
