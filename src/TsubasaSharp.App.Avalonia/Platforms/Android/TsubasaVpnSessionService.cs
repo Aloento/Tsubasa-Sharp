@@ -38,12 +38,14 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
 
         var initial = TsubasaVpnController.Status;
         var now = DateTimeOffset.UtcNow;
+        DateTimeOffset? initialConnectedSince = initial.State == TsubasaVpnState.Running ? now : null;
         lock (_gate)
         {
             _revision = 1;
             _lastState = initial.State;
             _lastIssue = initial.Issue;
-            _snapshot = TsubasaVpnSessionMapping.Map(initial, _revision, null, now, null);
+            _connectedSince = initialConnectedSince;
+            _snapshot = TsubasaVpnSessionMapping.Map(initial, _revision, null, now, initialConnectedSince);
             if (initial.State != TsubasaVpnState.Stopped)
                 AppendStatusLogLocked(initial, now);
         }
@@ -112,9 +114,49 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
         profile.Validate();
 
         var status = TsubasaVpnController.Status;
+        if (status.State is TsubasaVpnState.Preparing or TsubasaVpnState.Stopping)
+        {
+            // A start or stop is already in flight. Wait for its terminal status instead of returning the
+            // in-flight snapshot without scheduling the requested restart.
+            var transitionWaiter = AddTerminalWaiter();
+            if (IsTerminalState(TsubasaVpnController.Status))
+                transitionWaiter.TrySetResult(true);
+            try
+            {
+                await transitionWaiter.Task.WaitAsync(ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                RemoveTerminalWaiter(transitionWaiter);
+            }
+            ThrowIfDisposed();
+            ct.ThrowIfCancellationRequested();
+            return await StartAsync(profile, ct).ConfigureAwait(false);
+        }
         if (status.State != TsubasaVpnState.Running)
             return await StartAsync(profile, ct).ConfigureAwait(false);
 
+        var waiter = AddTerminalWaiter();
+        // Cover a stop/fault that landed between the Running check above and adding the waiter.
+        if (IsTerminalState(TsubasaVpnController.Status))
+            waiter.TrySetResult(true);
+        if (!waiter.Task.IsCompleted && !TryDispatch(() => RequestStopForRestartOnUiThread(waiter)))
+            TrySetRestartFailure(waiter, "The Android UI dispatcher is unavailable for the restart stop request.");
+
+        try
+        {
+            await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            RemoveTerminalWaiter(waiter);
+        }
+
+        return await StartAsync(profile, ct).ConfigureAwait(false);
+    }
+
+    private TaskCompletionSource<bool> AddTerminalWaiter()
+    {
         var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate)
         {
@@ -122,22 +164,58 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
             _terminalWaiters ??= new List<TaskCompletionSource<bool>>();
             _terminalWaiters.Add(waiter);
         }
-        // Cover a stop/fault that landed between the Running check above and adding the waiter.
-        if (TsubasaVpnController.Status.State is not (TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping))
-            waiter.TrySetResult(true);
+        return waiter;
+    }
+
+    private void RemoveTerminalWaiter(TaskCompletionSource<bool> waiter)
+    {
+        lock (_gate)
+            _terminalWaiters?.Remove(waiter);
+    }
+
+    private static bool IsTerminalState(TsubasaVpnStatus status) =>
+        status.State is not (TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping);
+
+    private bool TrySetRestartFailure(TaskCompletionSource<bool> waiter, string message)
+    {
+        lock (_gate)
+        {
+            // A cancelled or disposed restart no longer awaits this waiter; never create an unobserved fault.
+            if (_terminalWaiters?.Contains(waiter) != true)
+                return false;
+        }
+        return waiter.TrySetException(new InvalidOperationException(message));
+    }
+
+    private void RequestStopForRestartOnUiThread(TaskCompletionSource<bool> waiter)
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+                return;
+        }
+
+        Context? context = _applicationContextProvider();
+        if (context is null)
+        {
+            TrySetRestartFailure(waiter, "Android VPN stop request has no application context.");
+            return;
+        }
 
         try
         {
-            await StopAsync(ct).ConfigureAwait(false);
-            await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
+            bool requested = TsubasaVpnController.Stop(context);
+            if (requested)
+                return;
+            if (IsTerminalState(TsubasaVpnController.Status))
+                waiter.TrySetResult(true);
+            else
+                TrySetRestartFailure(waiter, "Android rejected the VPN stop request for restart.");
         }
-        finally
+        catch (Exception)
         {
-            lock (_gate)
-                _terminalWaiters?.Remove(waiter);
+            TrySetRestartFailure(waiter, "Android VPN stop request failed for restart.");
         }
-
-        return await StartAsync(profile, ct).ConfigureAwait(false);
     }
 
     public ClientSessionSnapshot ClearLogs()
