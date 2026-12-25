@@ -1,0 +1,88 @@
+# Troubleshooting
+
+> Last updated: 2026-12-25 · Status: manual preview troubleshooting; offline `doctor` and read-only `status` baselines exist, **no automatic diagnosis or automatic repair**
+
+[简体中文](../zh-CN/troubleshooting.md) · **English**
+
+## First identify the layer
+
+This preview has no installed service, TUN, or system helper; `doctor` only runs offline preflight and `status` only reads a state file, so neither inspects those. Decide whether the problem is in the SDK build, CLI arguments, profile validation, UI child-process launch, local SOCKS5/HTTP/relay networking, or the system-proxy manager. Use the checks below; do not hand-create TUN routes or firewall rules to make the preview behave like a finished product.
+
+## Common symptoms
+
+| Symptom | Check first | Action/boundary |
+|---|---|---|
+| `unknown command '…'` or misremembered command | Committed commands are `client`/`server`/`relay`/`socks5` and `version`/`doctor`/`status` (plus top-level `--version`) | Run `--help`; delivered `setup`/`upgrade`/`rollback` do not exist. Uncommitted working-tree previews may appear in help but are not accepted or documented as usable |
+| Exit code `2` | Missing required options, unknown option, invalid port/number, missing password, or argument format | Read the first stderr error and general help; bracket IPv6 as `[host]:port` |
+| Exit code `1` | Fatal runtime error (busy port, missing password, invalid profile, network/listener failure), or any executed `doctor` check failed | Read stderr and the doctor report; set `TSUBASA_DEBUG=1` only while diagnosing to print exception stack traces; do not publish unreviewed logs |
+| Build fails | Is `dotnet --version` in the 11.0.101 band selected by [global.json](../../global.json)? | Use the matching SDK; if `dotnet` is not on PATH, invoke its actual path |
+| UI says it cannot find the CLI | Did the CLI build? Does `TSUBASA_CLI_PATH` point to a real file? | Build, restart UI, or point to `src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll` (or `.exe`) |
+| UI requires a password | Is the Dashboard in-memory password or profile environment variable missing? | Save it in the masked field or set the correct environment variable; stop before changing it |
+| Profile list shows invalid/skipped files | JSON fields, version, enum case, duplicate keys, document size | Fix from the reported error or restore a backup; do not replace a valid profile with invalid content |
+| Session stays Connecting or times out | UI logs for CLI launch failure/port in use/ready event; default ready timeout is 10 s | Check whether the CLI itself can print `--help`; check endpoint and ports; stop and retry. See [Client UI](client-ui.md) |
+| Local SOCKS5/HTTP client connects but sites fail | Is relay running? UDP reachable? Same password/obfuscation? Is the app actually using the proxy? Target type/port? | SOCKS5 supports CONNECT only; HTTP supports CONNECT or one absolute-form plain HTTP request, with no keep-alive/upgrade. DNS is not captured; a UDP-blocked path may be unusable. See [Proxy modes](proxy-modes.md) |
+| Settings system-proxy error or odd status | Is the backend supported? Is the ledger corrupt? Did another app change the OS proxy? Is capture armed but waiting for engine readiness? | Do not delete the ledger by hand; read [recovery instructions](uninstall-recovery.md), check actual OS settings. Real-OS behavior is untested |
+| No TUN/DNS/rules switch | There is no product wiring | See [TUN, DNS, and rules](tun-dns-rules.md); there is no hidden option to fix |
+
+## Diagnostic steps
+
+### 1. Confirm the command surface with help and exit codes
+
+```bash
+dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
+dotnet run --project src/TsubasaSharp.Cli -c Release -- socks5 --help
+```
+
+Help exits 0 and lists current options. No arguments, an unknown command, or parse errors exit 2, with a specific stderr reason first. Fatal errors exit 1. Top-level `--version` (equivalent to the `version` command) now exists; it only reports version information and checks no updates. Only after help and exit codes look sane should you inspect listeners and networking.
+
+### 2. Narrow the problem with `version`/`doctor`/`status`
+
+- `version` reports the program version, build commit, and runtime. `doctor --check` is the execution entry point (use `doctor --help` for the options). By default `doctor` runs offline runtime/executable/crypto self-tests; an explicit `--profile PATH` performs strict read-only profile validation, and `--listen ADDR` performs a local bind preflight for default UDP or the named protocol. `--check` only prints a report and performs no repair. Exit 0 means executed checks passed, 1 means any failed, and 2 is a usage error. It does not access the network, read the password environment variable named by a profile, inspect system services, or prove installation completeness.
+- `status` only reads a state file: when the default file is missing it outputs `stopped`/`state_file_missing`, **not** a probe of real processes, ports, or systemd; no service in the committed baseline writes it. The uncommitted `serve` preview claims to write it, but is not accepted service management. It reports a state file's content only when something wrote it by that convention.
+- A `doctor` item of `skipped`/`notRun` means not requested or unavailable in this runtime, not passed. See the [CLI doctor section](cli.md#doctor-offline-preflight) and [status section](cli.md#status-read-only-state-file) for complete fields and exit codes.
+
+### 3. Fix profile and password issues
+
+Profile validity is strict: `schema` must be `tsubasa-sharp.client-profile`, `version` must be 1, fields are camelCase with no extras/duplicates/missing values, and the limit is 16 KiB. With `harq: true`, `fecRepairs` must be greater than 0. The password environment-variable name must match `[A-Z][A-Z0-9_]{0,127}`. Full rules: [Configuration and local data](configuration.md).
+
+If `socks5 --profile PATH` says the password is missing, it reads only the environment variable named by the profile (or uses an explicit `--password`); it does not fall back to `TSUBASA_PASSWORD`. Check that the variable is set and non-empty in that terminal or UI process. A variable set temporarily in one terminal usually does not exist in a newly launched UI.
+
+Invalid files in the UI folder are shown and skipped while valid profiles still load; the app does not silently overwrite them. If you must repair one, keep a copy of the original first and never store a real password in it.
+
+### 4. Check session startup
+
+The UI's Start command launches a local `socks5 --profile … --control` child through CLI discovery. Confirm:
+
+- There is an active, valid profile.
+- The CLI is discoverable (after building, in the repository's `src/TsubasaSharp.Cli/bin/Release/net11.0`, or via `TSUBASA_CLI_PATH`).
+- The profile listener port is free; the default local listener is `127.0.0.1:1080`.
+- UI logs contain `ready` and an endpoint; if no ready arrives within 10 seconds, startup fails with an error.
+- Editing a password/profile while connected does not auto-restart; stop and start again.
+
+When running the CLI directly, structured `ready`/`stats`/`stopped` lines appear only on `socks5 --control` stdout; regular logs always go to stderr. Do not parse stdout for logs.
+
+### 5. Check the mixed proxy/relay experiment
+
+- Both processes need the same password and obfuscation settings; enabling `--obfs` on only one side, or differing `--obfs-prefix`, fails.
+- `socks5` sends UDP to the relay at `--server`; check address/port, UDP firewall, and blocking. `relay` opens TCP to the target.
+- Configure the client app to explicitly use this local proxy address; for an HTTP proxy, HTTPS should use `CONNECT`, while plain HTTP is one absolute-form request only. Many apps resolve domains locally by default. With no TUN/DNS capture, the preview cannot force an app to hand host names to the proxy. Real-browser, OS-proxy, and HTTP-bridge end-to-end compatibility are not accepted yet.
+- SOCKS5 supports TCP CONNECT only; HTTP supports CONNECT and single-request plain HTTP. Neither offers client authentication, and BIND/UDP ASSOCIATE, keep-alive, and protocol upgrades are refused/unsupported. Do not bind the unauthenticated listener beyond loopback.
+- If the profile's FEC/HARQ/reorder settings do not speed things up, that is expected: local SOCKS5/HTTP proxy stream mode ignores them with a stderr warning. There is also no delivered automatic carrier switching or product-level performance guarantee.
+
+See the [CLI command reference](cli.md) for the two-process loopback topology. Until real end-to-end network acceptance exists, a local port being open is not proof that Internet access works.
+
+### 6. System-proxy errors and recovery
+
+In the committed coordinator, enabling while stopped only arms capture for the next session; it applies once the local engine is ready and tries to restore on stop/failure/dispose. If the status is Unsupported, this build/environment has no usable backend. For recovery notices or errors, follow [Uninstall, cleanup, and recovery](uninstall-recovery.md): **do not delete `system-proxy-ledger.json` directly**. A corrupt ledger is preserved with an error; if another program changed the original settings, recovery skips and keeps the user's settings. Real OS enable/disable/restore have not been live-tested and have only fake-backend/ViewModel tests; this preview cannot prove the OS proxy will always be restored. Commits `48d7033` and `6c93eb5` fix source-level proxy role reporting and lifecycle coordination, but a “supported” status still does not mean real system proxies are validated. `Running` requires active capture covering HTTP/HTTPS plus recent stats health, not just a local endpoint.
+
+### 7. Logs and privacy
+
+CLI logs go to stderr. The UI retains at most 500 entries of up to 1024 characters each for control-plane logs, redacted by the controller for known secret patterns but not guaranteed to recognize every form of secret. Do not paste raw logs containing real servers, environment variables, passwords, or private network details into public issues/chat; review and trim them using [Security and privacy](security-privacy.md). Use `TSUBASA_DEBUG=1` briefly and locally only.
+
+## If the problem remains
+
+Check whether you are using the slices recorded in [Verification status](verification.md), rather than expecting a complete v1.0. There is no official release support channel or automatic rollback yet. If validation says a capability is only planned or a library slice, the correct conclusion is that it is unavailable, not that an undocumented flag can force it on.
+
+---
+
+[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
