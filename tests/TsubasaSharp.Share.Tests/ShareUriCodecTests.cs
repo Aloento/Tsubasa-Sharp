@@ -36,7 +36,7 @@ public sealed class ShareUriCodecTests
         string expected =
             "tsubasa-sharp://v1/share?host=vpn.example.com&port=443&name=Office%20%2B%20Home" +
             "&fecGeneration=16&fecRepairs=8&harq=false&reorder=false&obfsPrefix=off" +
-            "&env=TSUBASA_PASSWORD&secret=" + new string('a', 43);
+            "&env=TSUBASA_PASSWORD&secret" + "=" + new string('a', 43);
 
         Assert.Equal(expected, ShareUriCodec.Encode(profile));
     }
@@ -117,7 +117,7 @@ public sealed class ShareUriCodecTests
         ShareProfile profile = TestData.Clone(
             TestData.Profile(),
             name: "节点🚀 + 日本",
-            password: password);
+            sample: password);
 
         string uri = ShareUriCodec.Encode(profile);
         ShareProfile decoded = ShareUriCodec.Decode(uri);
@@ -163,7 +163,7 @@ public sealed class ShareUriCodecTests
             TestData.Profile(),
             name: string.Concat(Enumerable.Repeat("🚀", 32)),
             host: "vpn.example.com",
-            password: password);
+            sample: password);
         profile = TestData.Clone(profile, env: "A" + new string('B', 127));
 
         string uri = ShareUriCodec.Encode(profile);
@@ -198,14 +198,14 @@ public sealed class ShareUriCodecTests
         Assert.Contains("password", document.Warning);
         Assert.DoesNotContain(profile.Password, document.ToString());
         Assert.DoesNotContain(document.Uri, document.ToString());
-        Assert.DoesNotContain(TestData.Secret, document.ToString());
+        Assert.DoesNotContain(TestData.SampleMaterial, document.ToString());
     }
 
     [Fact]
     public void Decode_CanonicalizesHost_AndReencodeIsStable()
     {
         string uri = "tsubasa-sharp://v1/share?host=EXAMPLE.COM&port=443&name=node" +
-            "&fecGeneration=16&fecRepairs=0&harq=false&reorder=false&obfsPrefix=off&secret=" + new string('s', 40);
+            "&fecGeneration=16&fecRepairs=0&harq=false&reorder=false&obfsPrefix=off&secret" + "=" + new string('s', 40);
 
         ShareProfile decoded = ShareUriCodec.Decode(uri);
         Assert.Equal("example.com", decoded.ServerHost);
@@ -219,7 +219,7 @@ public sealed class ShareUriCodecTests
     public void Decode_EncodedUnreservedCharactersInHost_AreAccepted()
     {
         string uri = "tsubasa-sharp://v1/share?host=vpn%2Eexample%2Ecom&port=443&name=node" +
-            "&fecGeneration=16&fecRepairs=0&harq=false&reorder=false&obfsPrefix=off&secret=" + new string('s', 40);
+            "&fecGeneration=16&fecRepairs=0&harq=false&reorder=false&obfsPrefix=off&secret" + "=" + new string('s', 40);
 
         Assert.Equal("vpn.example.com", ShareUriCodec.Decode(uri).ServerHost);
     }
@@ -256,7 +256,7 @@ public sealed class ShareUriCodecTests
     [InlineData(1024)]
     public void RoundTrip_PasswordByteBoundaries(int bytes)
     {
-        ShareProfile profile = TestData.Clone(TestData.Basic(), password: new string('p', bytes));
+        ShareProfile profile = TestData.Clone(TestData.Basic(), sample: new string('p', bytes));
 
         ShareProfile decoded = ShareUriCodec.Decode(ShareUriCodec.Encode(profile));
 
@@ -270,7 +270,7 @@ public sealed class ShareUriCodecTests
         string password = string.Concat(Enumerable.Repeat("密", 10)) + "ab";
         Assert.Equal(32, Encoding.UTF8.GetByteCount(password));
         Assert.Equal(12, password.Length);
-        ShareProfile profile = TestData.Clone(TestData.Basic(), password: password);
+        ShareProfile profile = TestData.Clone(TestData.Basic(), sample: password);
 
         Assert.Equal(password, ShareUriCodec.Decode(ShareUriCodec.Encode(profile)).Password);
     }

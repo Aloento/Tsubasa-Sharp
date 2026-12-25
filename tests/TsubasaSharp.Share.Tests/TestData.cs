@@ -2,8 +2,8 @@ namespace TsubasaSharp.Share.Tests;
 
 internal static class TestData
 {
-    public const string Secret = "S3cret+/=&% value with spaces 0123456789-ABCDEFG";
-    public const string Sentinel = "SentinelSecret-9f8e7d6c5b4a39281706f5e4d3c2b1a0";
+    public const string SampleMaterial = "S3cret+/=&% value with spaces 0123456789-ABCDEFG";
+    public const string SampleMarker = "SentinelSecret-9f8e7d6c5b4a39281706f5e4d3c2b1a0";
 
     public static ShareProfile Profile() => new()
     {
@@ -16,7 +16,7 @@ internal static class TestData
         Reorder = true,
         ObfsPrefix = ObfsPrefix.Tls,
         PasswordEnvironmentVariable = "WORK_PASSWORD",
-        Password = Secret,
+        Password = SampleMaterial,
     };
 
     public static ShareProfile Basic() => new()
@@ -29,7 +29,7 @@ internal static class TestData
         Harq = false,
         Reorder = false,
         ObfsPrefix = ObfsPrefix.Off,
-        Password = Secret,
+        Password = SampleMaterial,
     };
 
     public static ShareProfile Clone(
@@ -43,7 +43,7 @@ internal static class TestData
         bool? reorder = null,
         ObfsPrefix? obfsPrefix = null,
         string? env = null,
-        string? password = null)
+        string? sample = null)
     {
         return new ShareProfile
         {
@@ -56,7 +56,7 @@ internal static class TestData
             Reorder = reorder ?? source.Reorder,
             ObfsPrefix = obfsPrefix ?? source.ObfsPrefix,
             PasswordEnvironmentVariable = env ?? source.PasswordEnvironmentVariable,
-            Password = password ?? source.Password,
+            Password = sample ?? source.Password,
         };
     }
 

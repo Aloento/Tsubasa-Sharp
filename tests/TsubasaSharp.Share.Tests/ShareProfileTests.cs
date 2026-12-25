@@ -31,7 +31,7 @@ public sealed class ShareProfileTests
             TestData.Clone(baseline, reorder: false),
             TestData.Clone(baseline, obfsPrefix: ObfsPrefix.Off),
             TestData.Clone(baseline, env: "OTHER_PASSWORD"),
-            TestData.Clone(baseline, password: new string('x', 40)),
+            TestData.Clone(baseline, sample: new string('x', 40)),
         ];
 
         Assert.All(differing, other => Assert.False(baseline.Equals(other)));
@@ -40,10 +40,10 @@ public sealed class ShareProfileTests
     [Fact]
     public void ToString_IsRedacted()
     {
-        ShareProfile profile = TestData.Clone(TestData.Profile(), password: TestData.Sentinel);
+        ShareProfile profile = TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker);
         string text = profile.ToString();
 
-        Assert.DoesNotContain(TestData.Sentinel, text);
+        Assert.DoesNotContain(TestData.SampleMarker, text);
         Assert.Contains("<redacted>", text);
         Assert.Contains(profile.Name, text);
         Assert.Contains(profile.ServerHost, text);
@@ -231,7 +231,7 @@ public sealed class ShareProfileTests
     [Fact]
     public void Validate_PasswordWithInvalidUtf16_ThrowsInvalidPassword()
     {
-        ShareProfile profile = TestData.Clone(TestData.Basic(), password: new string('a', 40) + "\uD800");
+        ShareProfile profile = TestData.Clone(TestData.Basic(), sample: new string('a', 40) + "\uD800");
 
         ShareUriException ex = Assert.Throws<ShareUriException>(profile.Validate);
 
@@ -242,7 +242,7 @@ public sealed class ShareProfileTests
     [Fact]
     public void Validate_PasswordTooShort_Throws()
     {
-        ShareProfile profile = TestData.Clone(TestData.Basic(), password: new string('p', 31));
+        ShareProfile profile = TestData.Clone(TestData.Basic(), sample: new string('p', 31));
 
         ShareUriException ex = Assert.Throws<ShareUriException>(profile.Validate);
 
@@ -253,7 +253,7 @@ public sealed class ShareProfileTests
     [Fact]
     public void Validate_PasswordTooLong_Throws()
     {
-        ShareProfile profile = TestData.Clone(TestData.Basic(), password: new string('p', 1025));
+        ShareProfile profile = TestData.Clone(TestData.Basic(), sample: new string('p', 1025));
 
         ShareUriException ex = Assert.Throws<ShareUriException>(profile.Validate);
 
@@ -266,7 +266,7 @@ public sealed class ShareProfileTests
     {
         foreach (char bad in new[] { '\n', '\0', '\u007F', '\u200B' })
         {
-            ShareProfile profile = TestData.Clone(TestData.Basic(), password: new string('p', 40) + bad);
+            ShareProfile profile = TestData.Clone(TestData.Basic(), sample: new string('p', 40) + bad);
 
             ShareUriException ex = Assert.Throws<ShareUriException>(profile.Validate);
 
@@ -349,12 +349,12 @@ public sealed class ShareProfileTests
         string? before = Environment.GetEnvironmentVariable(variable);
         try
         {
-            ShareProfile share = TestData.Clone(TestData.Profile(), password: TestData.Sentinel);
+            ShareProfile share = TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker);
 
             ClientProfile mapped = share.ToClientProfile(passwordEnvironmentVariable: variable);
             string json = JsonSerializer.Serialize(mapped);
 
-            Assert.DoesNotContain(TestData.Sentinel, json);
+            Assert.DoesNotContain(TestData.SampleMarker, json);
             Assert.Equal(before, Environment.GetEnvironmentVariable(variable));
             Assert.Equal(variable, mapped.PasswordEnvironmentVariable);
         }

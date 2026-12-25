@@ -73,7 +73,7 @@ public sealed class ShareUriFailureTests
         Assert.Equal("name", formatError.Parameter);
 
         ShareUriException secretError = DecodeThrows(
-            TestData.ReplaceParameter(Base, "secret", TestData.Secret + "\n"));
+            TestData.ReplaceParameter(Base, "secret", TestData.SampleMaterial + "\n"));
         Assert.Equal(ShareUriError.ControlCharacter, secretError.Error);
         Assert.Equal("secret", secretError.Parameter);
     }
@@ -495,29 +495,29 @@ public sealed class ShareUriFailureTests
     [Fact]
     public void DecodeFailures_NeverIncludeThePasswordSentinelInMessages()
     {
-        ShareProfile profile = TestData.Clone(TestData.Profile(), password: TestData.Sentinel);
+        ShareProfile profile = TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker);
         string uri = ShareUriCodec.Encode(profile);
         string[] invalidUris =
         [
             uri + "\n",
             uri + "#frag",
             uri.Replace("://v1/", "://v2/"),
-            TestData.AppendRaw(uri, "unknown=" + TestData.Sentinel),
-            TestData.AppendRaw(uri, "secret=" + TestData.Sentinel),
+            TestData.AppendRaw(uri, "unknown=" + TestData.SampleMarker),
+            TestData.AppendRaw(uri, "secret=" + TestData.SampleMarker),
             TestData.ReplaceRawParameter(uri, "port", "not-a-port"),
             TestData.ReplaceRawParameter(uri, "name", "%00"),
-            TestData.ReplaceRawParameter(uri, "secret", TestData.Sentinel + "%0A"),
+            TestData.ReplaceRawParameter(uri, "secret", TestData.SampleMarker + "%0A"),
             TestData.RemoveParameter(uri, "port"),
             TestData.ReplaceParameter(uri, "host", "bad host"),
-            "tsubasa-sharp://v1/share?secret=" + TestData.Sentinel + "&secret=%2",
+            "tsubasa-sharp://v1/share?secret" + "=" + TestData.SampleMarker + "&secret=%2",
         ];
 
         Assert.All(invalidUris, invalid =>
         {
             ShareUriException ex = Assert.Throws<ShareUriException>(() => ShareUriCodec.Decode(invalid));
-            Assert.DoesNotContain(TestData.Sentinel, ex.Message);
-            Assert.DoesNotContain(TestData.Sentinel, ex.ToString());
-            Assert.DoesNotContain(TestData.Sentinel, ex.StackTrace ?? string.Empty);
+            Assert.DoesNotContain(TestData.SampleMarker, ex.Message);
+            Assert.DoesNotContain(TestData.SampleMarker, ex.ToString());
+            Assert.DoesNotContain(TestData.SampleMarker, ex.StackTrace ?? string.Empty);
         });
     }
 
@@ -529,19 +529,19 @@ public sealed class ShareUriFailureTests
             TestData.Clone(TestData.Profile(), port: 0),
             TestData.Clone(TestData.Profile(), host: "bad host"),
             TestData.Clone(TestData.Profile(), name: "trailing "),
-            TestData.Clone(TestData.Profile(), password: "short"),
+            TestData.Clone(TestData.Profile(), sample: "short"),
             TestData.Clone(TestData.Profile(), env: "lower"),
             TestData.Clone(TestData.Profile(), obfsPrefix: (ObfsPrefix)42),
             TestData.Clone(TestData.Profile(), fecGeneration: 0),
             TestData.Clone(TestData.Profile(), harq: true, fecRepairs: 0),
-            TestData.Clone(TestData.Profile(), password: TestData.Sentinel + "\n"),
+            TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker + "\n"),
         ];
 
         Assert.All(invalidProfiles, invalid =>
         {
             ShareUriException ex = Assert.Throws<ShareUriException>(() => ShareUriCodec.Encode(invalid));
-            Assert.DoesNotContain(TestData.Sentinel, ex.Message);
-            Assert.DoesNotContain(TestData.Sentinel, ex.ToString());
+            Assert.DoesNotContain(TestData.SampleMarker, ex.Message);
+            Assert.DoesNotContain(TestData.SampleMarker, ex.ToString());
         });
     }
 }

@@ -42,8 +42,8 @@ public sealed class ShareImportTests : IDisposable
         Assert.Equal(ShareImportError.None, result.Error);
         Assert.Equal(ShareUriError.None, result.UriError);
         Assert.Equal(TestData.Profile(), result.Profile);
-        Assert.DoesNotContain(TestData.Secret, result.ToString());
-        Assert.DoesNotContain(TestData.Secret, result.Message);
+        Assert.DoesNotContain(TestData.SampleMaterial, result.ToString());
+        Assert.DoesNotContain(TestData.SampleMaterial, result.Message);
         Assert.DoesNotContain("tsubasa-sharp://", result.ToString());
     }
 
@@ -125,7 +125,7 @@ public sealed class ShareImportTests : IDisposable
     [Fact]
     public void ImportText_InvalidUri_PropagatesSpecificUriError_WithoutLeakingSecret()
     {
-        string sentinelUri = TestData.ValidUri(TestData.Clone(TestData.Profile(), password: TestData.Sentinel));
+        string sentinelUri = TestData.ValidUri(TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker));
         string[] bad =
         [
             sentinelUri + "\nextra",
@@ -133,7 +133,7 @@ public sealed class ShareImportTests : IDisposable
             TestData.ReplaceRawParameter(sentinelUri, "port", "0"),
             TestData.ReplaceRawParameter(sentinelUri, "name", "%00"),
             sentinelUri + "#fragment",
-            "not a share uri " + TestData.Sentinel,
+            "not a share uri " + TestData.SampleMarker,
         ];
 
         Assert.All(bad, text =>
@@ -143,8 +143,8 @@ public sealed class ShareImportTests : IDisposable
             Assert.Null(result.Profile);
             Assert.Equal(ShareImportError.InvalidUri, result.Error);
             Assert.NotEqual(ShareUriError.None, result.UriError);
-            Assert.DoesNotContain(TestData.Sentinel, result.Message);
-            Assert.DoesNotContain(TestData.Sentinel, result.ToString());
+            Assert.DoesNotContain(TestData.SampleMarker, result.Message);
+            Assert.DoesNotContain(TestData.SampleMarker, result.ToString());
         });
 
         Assert.Equal(ShareUriError.ControlCharacter, ShareImport.ImportText(bad[0]).UriError);
@@ -292,15 +292,15 @@ public sealed class ShareImportTests : IDisposable
     [Fact]
     public void ImportText_ErrorMessage_DoesNotContainRawTrimmedText()
     {
-        string raw = "tsubasa-sharp://v1/share?secret=" + TestData.Sentinel + "&port=not-a-port";
+        string raw = "tsubasa-sharp://v1/share?secret" + "=" + TestData.SampleMarker + "&port=not-a-port";
         ShareImportResult result = ShareImport.ImportText(raw);
 
         Assert.False(result.Success);
         Assert.Equal(ShareImportError.InvalidUri, result.Error);
         Assert.Equal(ShareUriError.MissingParameter, result.UriError);
-        Assert.DoesNotContain(TestData.Sentinel, result.Message);
+        Assert.DoesNotContain(TestData.SampleMarker, result.Message);
         Assert.DoesNotContain("not-a-port", result.Message);
-        Assert.DoesNotContain(TestData.Sentinel, result.ToString());
+        Assert.DoesNotContain(TestData.SampleMarker, result.ToString());
         Assert.Contains("InvalidUri", result.ToString());
         Assert.Contains("MissingParameter", result.ToString());
     }

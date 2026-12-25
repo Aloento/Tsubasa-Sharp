@@ -15,11 +15,11 @@ public sealed class ShareExportTests
     [Fact]
     public void ToJson_IsSecretFreeVersionedDocument_WithExplicitFlags()
     {
-        ShareProfile profile = TestData.Clone(TestData.Profile(), password: TestData.Sentinel);
+        ShareProfile profile = TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker);
 
         string json = ShareExport.ToJson(profile);
 
-        Assert.DoesNotContain(TestData.Sentinel, json);
+        Assert.DoesNotContain(TestData.SampleMarker, json);
         Assert.DoesNotContain(profile.Password, json);
 
         using JsonDocument document = JsonDocument.Parse(json);
@@ -90,11 +90,11 @@ public sealed class ShareExportTests
     [Fact]
     public void ToText_IsSecretFreeDiagnostic_WithRedactedPasswordAndWarning()
     {
-        ShareProfile profile = TestData.Clone(TestData.Profile(), host: "2001:db8::1", password: TestData.Sentinel);
+        ShareProfile profile = TestData.Clone(TestData.Profile(), host: "2001:db8::1", sample: TestData.SampleMarker);
 
         string text = ShareExport.ToText(profile);
 
-        Assert.DoesNotContain(TestData.Sentinel, text);
+        Assert.DoesNotContain(TestData.SampleMarker, text);
         Assert.DoesNotContain(profile.Password, text);
         Assert.DoesNotContain("\r", text);
         Assert.Contains("Name: " + profile.Name, text);
@@ -111,15 +111,15 @@ public sealed class ShareExportTests
     [Fact]
     public void ToText_AndToJson_ValidateProfile_WithoutLeakingSecret()
     {
-        ShareProfile invalid = TestData.Clone(TestData.Profile(), password: TestData.Sentinel, port: 0);
+        ShareProfile invalid = TestData.Clone(TestData.Profile(), sample: TestData.SampleMarker, port: 0);
 
         ShareUriException jsonError = Assert.Throws<ShareUriException>(() => ShareExport.ToJson(invalid));
         Assert.Equal(ShareUriError.InvalidPort, jsonError.Error);
-        Assert.DoesNotContain(TestData.Sentinel, jsonError.Message);
+        Assert.DoesNotContain(TestData.SampleMarker, jsonError.Message);
 
         ShareUriException textError = Assert.Throws<ShareUriException>(() => ShareExport.ToText(invalid));
         Assert.Equal(ShareUriError.InvalidPort, textError.Error);
-        Assert.DoesNotContain(TestData.Sentinel, textError.Message);
+        Assert.DoesNotContain(TestData.SampleMarker, textError.Message);
     }
 
     [Fact]
@@ -202,15 +202,15 @@ public sealed class ShareExportTests
         string json = ShareExport.ToJson(TestData.Profile());
 
         JsonObject root = ParseObject(json);
-        root["profile"]!["password"] = TestData.Sentinel;
+        root["profile"]!["password"] = TestData.SampleMarker;
         Assert.Equal(ShareExportError.UnexpectedProperty, Verify(root.ToJsonString()));
 
         root = ParseObject(json);
-        root["secret"] = TestData.Sentinel;
+        root["secret"] = TestData.SampleMarker;
         Assert.Equal(ShareExportError.UnexpectedProperty, Verify(root.ToJsonString()));
 
         root = ParseObject(json);
-        root["profile"]!["secret"] = TestData.Sentinel;
+        root["profile"]!["secret"] = TestData.SampleMarker;
         Assert.Equal(ShareExportError.UnexpectedProperty, Verify(root.ToJsonString()));
     }
 

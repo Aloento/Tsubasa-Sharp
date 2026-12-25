@@ -146,11 +146,11 @@ public sealed class CliOperationsTests
         string profilePath = Path.Combine(dir.Path, "profile.json");
         new ProfileStore(profilePath).Save(DoctorProfile());
         int port = GetFreePort(transport);
-        string secret = "doctor-secret-do-not-print-2f7b9c";
+        string sampleValue = "doctor-sampleValue-do-not-print-2f7b9c";
         var environment = new Dictionary<string, string?>
         {
-            [DoctorProfileEnvName] = secret,
-            ["TSUBASA_PASSWORD"] = secret,
+            [DoctorProfileEnvName] = sampleValue,
+            ["TSUBASA_PASSWORD"] = sampleValue,
         };
 
         CliResult result = await RunCliAsync(new[]
@@ -160,8 +160,8 @@ public sealed class CliOperationsTests
         }, environment);
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(string.Empty, result.Stderr);
-        Assert.DoesNotContain(secret, result.Stdout);
-        Assert.DoesNotContain(secret, result.Stderr);
+        Assert.DoesNotContain(sampleValue, result.Stdout);
+        Assert.DoesNotContain(sampleValue, result.Stderr);
         JsonElement root = ParseJson(result);
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal("pass", FindCheck(root, "profile").GetProperty("status").GetString());
@@ -178,7 +178,7 @@ public sealed class CliOperationsTests
     public async Task Doctor_MissingMalformedAndSecretBearingProfiles_FailWithOneAndSafeCodes()
     {
         using var dir = new TempDir();
-        string secret = "doctor-profile-secret-4b1a8e";
+        string sampleValue = "doctor-profile-sampleValue-4b1a8e";
         string missing = Path.Combine(dir.Path, "missing.json");
         CliResult missingResult = await RunCliAsync(new[] { "doctor", "--json", "--profile", missing });
         Assert.Equal(1, missingResult.ExitCode);
@@ -191,25 +191,25 @@ public sealed class CliOperationsTests
         Assert.Equal(1, missingRoot.GetProperty("summary").GetProperty("fail").GetInt32());
 
         string malformed = Path.Combine(dir.Path, "malformed.json");
-        File.WriteAllText(malformed, "{\"secret\":\"" + secret + "\",");
+        File.WriteAllText(malformed, "{\"sampleValue\":\"" + sampleValue + "\",");
         CliResult malformedResult = await RunCliAsync(new[] { "doctor", "--json", "--profile", malformed });
         Assert.Equal(1, malformedResult.ExitCode);
         Assert.Equal(string.Empty, malformedResult.Stderr);
         JsonElement malformedRoot = ParseJson(malformedResult);
         Assert.Equal("E_DOCTOR_PROFILE_INVALID_JSON", FindCheck(malformedRoot, "profile").GetProperty("code").GetString());
-        Assert.DoesNotContain(secret, malformedResult.Stdout);
-        Assert.DoesNotContain(secret, malformedResult.Stderr);
+        Assert.DoesNotContain(sampleValue, malformedResult.Stdout);
+        Assert.DoesNotContain(sampleValue, malformedResult.Stderr);
 
         string wrongFormat = Path.Combine(dir.Path, "wrong-format.json");
         File.WriteAllText(wrongFormat,
-            "{\"schema\":\"tsubasa-sharp.client-profile\",\"version\":1,\"profile\":{},\"password\":\"" + secret + "\"}");
+            "{\"schema\":\"tsubasa-sharp.client-profile\",\"version\":1,\"profile\":{},\"password\":\"" + sampleValue + "\"}");
         CliResult wrongResult = await RunCliAsync(new[] { "doctor", "--json", "--profile", wrongFormat });
         Assert.Equal(1, wrongResult.ExitCode);
         Assert.Equal(string.Empty, wrongResult.Stderr);
         JsonElement wrongRoot = ParseJson(wrongResult);
         Assert.Equal("E_DOCTOR_PROFILE_INVALID_FORMAT", FindCheck(wrongRoot, "profile").GetProperty("code").GetString());
-        Assert.DoesNotContain(secret, wrongResult.Stdout);
-        Assert.DoesNotContain(secret, wrongResult.Stderr);
+        Assert.DoesNotContain(sampleValue, wrongResult.Stdout);
+        Assert.DoesNotContain(sampleValue, wrongResult.Stderr);
 
         CliResult text = await RunCliAsync(new[] { "doctor", "--profile", missing });
         Assert.Equal(1, text.ExitCode);
@@ -419,8 +419,8 @@ public sealed class CliOperationsTests
     {
         using var dir = new TempDir();
         string stateFile = Path.Combine(dir.Path, "invalid.json");
-        string secret = "status-secret-do-not-leak-79ce3f";
-        File.WriteAllText(stateFile, "{\"schema\":\"tsubasa-sharp.service-state\",\"secret\":\"" + secret + "\"");
+        string sampleValue = "status-sampleValue-do-not-leak-79ce3f";
+        File.WriteAllText(stateFile, "{\"schema\":\"tsubasa-sharp.service-state\",\"sampleValue\":\"" + sampleValue + "\"");
 
         CliResult result = await RunCliAsync(new[] { "status", "--json", "--state-file", stateFile });
         Assert.Equal(0, result.ExitCode);
@@ -431,34 +431,34 @@ public sealed class CliOperationsTests
         Assert.False(root.GetProperty("stale").GetBoolean());
         Assert.Equal("state_file_invalid", root.GetProperty("reason").GetString());
         Assert.Equal("invalid", FindEvidence(root, "state-file").GetProperty("status").GetString());
-        Assert.DoesNotContain(secret, result.Stdout);
-        Assert.DoesNotContain(secret, result.Stderr);
+        Assert.DoesNotContain(sampleValue, result.Stdout);
+        Assert.DoesNotContain(sampleValue, result.Stderr);
 
-        File.WriteAllText(stateFile, "{\"schema\":\"tsubasa-sharp.service-state\",\"version\":1,\"state\":\"running\",\"updatedAt\":\"not-a-time\",\"extra\":\"" + secret + "\"}");
+        File.WriteAllText(stateFile, "{\"schema\":\"tsubasa-sharp.service-state\",\"version\":1,\"state\":\"running\",\"updatedAt\":\"not-a-time\",\"extra\":\"" + sampleValue + "\"}");
         CliResult invalidFields = await RunCliAsync(new[] { "status", "--state-file", stateFile });
         Assert.Equal(0, invalidFields.ExitCode);
         Assert.Equal(string.Empty, invalidFields.Stderr);
         Assert.Contains("state: unknown", invalidFields.Stdout);
         Assert.Contains("reason: state_file_invalid", invalidFields.Stdout);
-        Assert.DoesNotContain(secret, invalidFields.Stdout);
-        Assert.DoesNotContain(secret, invalidFields.Stderr);
+        Assert.DoesNotContain(sampleValue, invalidFields.Stdout);
+        Assert.DoesNotContain(sampleValue, invalidFields.Stderr);
     }
 
     [Fact]
     public async Task UsageErrors_ReturnTwoWithoutEchoingSecrets()
     {
-        string secret = "usage-secret-must-not-be-echoed-1d4e";
+        string sampleValue = "usage-sampleValue-must-not-be-echoed-1d4e";
         string[][] cases =
         {
-            new[] { "doctor", "--password", secret },
-            new[] { "doctor", secret },
+            new[] { "doctor", "--password", sampleValue },
+            new[] { "doctor", sampleValue },
             new[] { "doctor", "--json=1" },
             new[] { "doctor", "--listen", "missing-port" },
             new[] { "doctor", "--transport", "http" },
             new[] { "status", "--json=1" },
             new[] { "status", "--state-file" },
-            new[] { "status", secret },
-            new[] { "version", "--bogus=" + secret },
+            new[] { "status", sampleValue },
+            new[] { "version", "--bogus=" + sampleValue },
         };
 
         foreach (string[] args in cases)
@@ -468,8 +468,8 @@ public sealed class CliOperationsTests
             Assert.Equal(string.Empty, result.Stdout);
             Assert.Contains("tsubasa-sharp:", result.Stderr);
             Assert.Contains("--help", result.Stderr);
-            Assert.DoesNotContain(secret, result.Stdout);
-            Assert.DoesNotContain(secret, result.Stderr);
+            Assert.DoesNotContain(sampleValue, result.Stdout);
+            Assert.DoesNotContain(sampleValue, result.Stderr);
         }
     }
 

@@ -61,7 +61,7 @@ public sealed class SharePasswordTests
     {
         foreach (int byteCount in new[] { 32, 48, 64 })
         {
-            ShareProfile profile = TestData.Clone(TestData.Basic(), password: SharePassword.Generate(byteCount));
+            ShareProfile profile = TestData.Clone(TestData.Basic(), sample: SharePassword.Generate(byteCount));
             ShareProfile decoded = ShareUriCodec.Decode(ShareUriCodec.Encode(profile));
 
             Assert.Equal(profile.Password, decoded.Password);

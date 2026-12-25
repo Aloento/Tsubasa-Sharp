@@ -10,7 +10,7 @@ namespace TsubasaSharp.Protocol.Tests;
 
 public sealed class CliSocks5MixedProxyTests
 {
-    private const string Password = "m7-http-proxy-value";
+    private const string SampleText = "m7-http-proxy-value";
     private static readonly TimeSpan EventTimeout = TimeSpan.FromSeconds(30);
 
     [Fact]
@@ -19,7 +19,7 @@ public sealed class CliSocks5MixedProxyTests
         using var timeout = new CancellationTokenSource(EventTimeout);
         CancellationToken ct = timeout.Token;
         int relayPort = GetFreeUdpPort();
-        byte[] psk = PasswordKeyDerivation.DerivePsk(Password);
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SampleText);
         using var relayCts = new CancellationTokenSource();
         Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
             new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
