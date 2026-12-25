@@ -8,29 +8,43 @@ using TsubasaSharp.Presentation.Localization;
 #if !ANDROID
 using TsubasaSharp.SystemProxy;
 #endif
+#if ANDROID
+using TsubasaSharp.App.Avalonia.Platforms.Android;
+#endif
 
 namespace TsubasaSharp.App.Avalonia;
 
 /// <summary>
 /// Wires the Avalonia shell to the real client controller, profile catalog, latency probe and
-/// (on desktop) the system proxy manager. One instance lives for the lifetime of the application.
+/// (on desktop) the system proxy manager. Android instead projects the VpnService lifecycle through
+/// the Android session adapter. One instance lives for the lifetime of the application.
 /// </summary>
 public sealed class AppComposition : IDisposable
 {
-    private readonly ClientSessionCoordinatorService _session;
+    private readonly IClientSessionService _session;
     private readonly ISystemProxyService? _proxyService;
+#if ANDROID
+    private readonly IDisposable _passwordProviderRegistration;
+#endif
     private bool _disposed;
 
     private AppComposition(
         ShellViewModel shell,
         FileUiPreferencesStore preferences,
-        ClientSessionCoordinatorService session,
-        ISystemProxyService? proxyService)
+        IClientSessionService session,
+        ISystemProxyService? proxyService
+#if ANDROID
+        , IDisposable passwordProviderRegistration
+#endif
+        )
     {
         Shell = shell;
         Preferences = preferences;
         _session = session;
         _proxyService = proxyService;
+#if ANDROID
+        _passwordProviderRegistration = passwordProviderRegistration;
+#endif
     }
 
     public ShellViewModel Shell { get; }
@@ -55,18 +69,32 @@ public sealed class AppComposition : IDisposable
         // Passwords only live in this process for the current run. The provider prefers the
         // password entered in the UI and falls back to the profile's environment variable.
         var passwords = new ProfilePasswordStore();
-        var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor };
         var catalog = new ProfileCatalogService(new ClientProfileCatalog(AppPaths.ProfilesDirectory));
         var probe = new NodeLatencyProbe();
         ISystemProxyService? proxyService = null;
-        ISystemProxyCapture? capture = null;
-#if !ANDROID
+        IClientSessionService session;
+#if ANDROID
+        // The desktop session service hosts a CLI child process that is not shipped in the APK. Android
+        // starts through VpnService consent and publishes updates from the foreground service instead.
+        TsubasaVpnAndroidHost.EnsureInitialized();
+        session = new TsubasaVpnSessionService(
+            action =>
+            {
+                if (Dispatcher.UIThread.CheckAccess())
+                    action();
+                else
+                    Dispatcher.UIThread.Post(action);
+            },
+            static () => MainActivity.Current,
+            static () => MainActivity.Current?.ApplicationContext ?? global::Android.App.Application.Context);
+#else
+        var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor };
         var systemProxy = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));
         proxyService = systemProxy;
-        capture = systemProxy;
-#endif
+        ISystemProxyCapture? capture = systemProxy;
         var coordinator = new ClientSessionCoordinator(options, capture);
-        var session = new ClientSessionCoordinatorService(coordinator, action => Dispatcher.UIThread.Post(action));
+        session = new ClientSessionCoordinatorService(coordinator, action => Dispatcher.UIThread.Post(action));
+#endif
         // Android implicit usings bring Android.App.Application into scope; qualify Avalonia explicitly.
         string avaloniaVersion = typeof(global::Avalonia.Application).Assembly.GetName().Version?.ToString(3) ?? "—";
         var info = new AppInfo(
@@ -84,7 +112,13 @@ public sealed class AppComposition : IDisposable
             info,
             TimeSpan.FromSeconds(3),
             passwords);
+#if ANDROID
+        // Share the exact in-memory store owned by the shell and password prompt with the VPN engine host.
+        IDisposable passwordProviderRegistration = TsubasaVpnAndroidHost.RegisterPasswordProvider(passwords);
+        return new AppComposition(shell, preferences, session, proxyService, passwordProviderRegistration);
+#else
         return new AppComposition(shell, preferences, session, proxyService);
+#endif
     }
 
     private static string GetAppVersion()
@@ -121,13 +155,29 @@ public sealed class AppComposition : IDisposable
         {
             // The coordinator restores an owned OS proxy, writes the failure into its snapshot and
             // keeps the backend ledger when restoration cannot be confirmed.
-            sessionCleaned = _session.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
+#if ANDROID
+            sessionCleaned = _session is IAsyncDisposable androidSession &&
+                androidSession.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
+#else
+            sessionCleaned = ((ClientSessionCoordinatorService)_session).DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
+#endif
         }
         catch (Exception)
         {
             // Process exit will finish any remaining cleanup.
         }
 
+#if ANDROID
+        try
+        {
+            // Release the process-memory password store from the VPN host even if session teardown failed.
+            _passwordProviderRegistration.Dispose();
+        }
+        catch (Exception)
+        {
+            // Registration is process-local; a failed release must not prevent the rest of shutdown.
+        }
+#else
         try
         {
             // Do not dispose the adapter gate while its coordinator cleanup may still be running.
@@ -138,5 +188,6 @@ public sealed class AppComposition : IDisposable
         {
             // The manager records failures in its snapshot and preserves its restore ledger.
         }
+#endif
     }
 }

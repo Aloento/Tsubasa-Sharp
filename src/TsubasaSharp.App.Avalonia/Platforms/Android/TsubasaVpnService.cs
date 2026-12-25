@@ -429,9 +429,14 @@ public class TsubasaVpnService : VpnService
         ITsubasaVpnEngine? engine;
         ParcelFileDescriptor? tunnel;
         bool wasActive;
+        bool announceStopping;
         lock (_gate)
         {
             wasActive = _state is TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping;
+            // Publish Stopping only for the first user-requested transition out of an active state,
+            // while holding the state lock so a concurrent stop cannot publish Stopped before it.
+            // Revocation goes straight to Stopped; fail paths publish their own terminal status.
+            announceStopping = _state is TsubasaVpnState.Preparing or TsubasaVpnState.Running && !revoked;
             _generation++;
             cancellation = _startCancellation;
             _startCancellation = null;
@@ -440,6 +445,8 @@ public class TsubasaVpnService : VpnService
             tunnel = _tunnel;
             _tunnel = null;
             _state = TsubasaVpnState.Stopping;
+            if (announceStopping)
+                TsubasaVpnController.SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Stopping, TsubasaVpnIssue.None, null));
         }
 
         QuietCancel(cancellation);
