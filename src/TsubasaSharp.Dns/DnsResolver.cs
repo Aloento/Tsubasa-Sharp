@@ -9,7 +9,7 @@ public sealed record DnsHostEntry(string Name, IReadOnlyList<IPAddress> Addresse
 
 public sealed record DnsResolverOptions
 {
-    /// <summary>When true (default), policy-Proxy A questions are answered from the fake-IP allocator and other policy-Proxy types get an empty NODATA response without any upstream query.</summary>
+    /// <summary>When true (default), policy-Proxy A questions are answered from the fake-IP allocator without an upstream query. Other policy-Proxy questions use configured proxy transports, or receive an empty NODATA response when the proxy transport pool is empty.</summary>
     public bool FakeIpEnabled { get; init; } = true;
 
     /// <summary>IPv6 is off by default: every AAAA question gets a non-affirmative empty response and no transport is called.</summary>
@@ -112,7 +112,7 @@ public sealed record DnsResolverStatistics(
 /// 3. static hosts -> synthesized A/AAAA answer or NODATA;
 /// 4. DNS policy -> Block returns an explicit failure (default REFUSED, never affirmative);
 /// 5. fake-IP mode + policy Proxy + A -> fake-IP allocator answer, no upstream query;
-/// 6. fake-IP mode + policy Proxy + any other type (AAAA when IPv6 is enabled, HTTPS/SVCB/TXT/SRV, ...) -> NOERROR/NODATA (source FakeIp), no upstream query;
+/// 6. fake-IP mode + policy Proxy + non-A with no proxy transports configured -> NOERROR/NODATA (source FakeIp), no upstream query;
 /// 7. positive/negative TTL cache (key = normalized name + qtype + qclass);
 /// 8. upstream transports for the policy tier only (Direct -> DirectTransports, Proxy -> ProxyTransports).
 /// Within a tier transports are tried in listed order on timeout/transport errors/truncation/retryable
@@ -309,11 +309,12 @@ public sealed class DnsResolver
             return Finish(now, domain, question.Type, DnsQueryOutcome.Success, DnsQuerySource.FakeIp, fake);
         }
 
-        if (decision.Action == DnsPolicyAction.Proxy && _options.FakeIpEnabled)
+        if (decision.Action == DnsPolicyAction.Proxy && _options.FakeIpEnabled && _proxy.Length == 0 && question.Type != DnsType.A)
         {
-            // Fake-IP mode allocates IPv4 only and has no proxy upstream transports. Proxy-domain AAAA
-            // (reachable when IPv6 is enabled) and non-address metadata queries (HTTPS/SVCB/TXT/SRV, ...)
-            // stay empty: never synthesize an address, taste a cached response or touch either transport tier.
+            // Fake-IP mode allocates IPv4 only. Proxy-domain AAAA (when IPv6 is enabled) and other
+            // non-address queries use configured proxy transports normally; only when that tier is empty
+            // do they get a local NODATA response. Never synthesize a non-A address, cache it, or touch
+            // the direct tier.
             DnsMessage filtered = DnsMessage.CreateResponse(query, DnsRCode.NoError);
             return Finish(now, domain, question.Type, DnsQueryOutcome.Empty, DnsQuerySource.FakeIp, filtered);
         }

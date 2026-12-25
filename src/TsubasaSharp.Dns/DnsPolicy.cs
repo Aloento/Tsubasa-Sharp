@@ -9,7 +9,7 @@ public enum DnsPolicyAction
     Block,
     /// <summary>Resolve via real direct DNS transports, never via fake-IP.</summary>
     Direct,
-    /// <summary>Use fake-IP synthesis for A (when enabled) and otherwise the proxy DNS transports (never direct).</summary>
+    /// <summary>Use fake-IP synthesis for A when enabled. Other questions use proxy DNS transports (never direct); with fake-IP enabled and no proxy transports configured they receive an empty NODATA response.</summary>
     Proxy,
 }
 
