@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="vpn_session_name">Tsubasa VPN</string>
+  <string name="vpn_service_label">Tsubasa VPN</string>
+  <string name="vpn_service_description">User-initiated VPN interface for Tsubasa-Sharp</string>
+  <string name="vpn_fgs_special_use_subtype">User-initiated VPN tunnel for Tsubasa-Sharp. It runs only after the user grants VPN consent and while the tunnel is being prepared or used.</string>
+  <string name="vpn_notification_channel_name">VPN status</string>
+  <string name="vpn_notification_channel_description">Ongoing status of the Tsubasa VPN connection</string>
+  <string name="vpn_notification_title">Tsubasa VPN</string>
+  <string name="vpn_notification_preparing">Preparing VPN...</string>
+  <string name="vpn_notification_running">VPN tunnel is running</string>
+  <string name="vpn_notification_stop">Stop</string>
+</resources>
+

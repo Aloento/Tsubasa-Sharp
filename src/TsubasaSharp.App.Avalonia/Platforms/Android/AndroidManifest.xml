@@ -1,4 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" android:installLocation="auto">
-    <application android:label="Tsubasa-Sharp" android:icon="@drawable/icon" android:allowBackup="false" android:supportsRtl="true" />
+    <!-- User-initiated VPN host. No ACCESS_WIFI_STATE, QUERY_ALL_PACKAGES or always-on grants are requested. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Android 13+ runtime permission; requested by TsubasaVpnController.RequestStart, optional for the tunnel. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application android:label="Tsubasa-Sharp" android:icon="@drawable/icon" android:allowBackup="false" android:supportsRtl="true">
+        <service
+            android:name="tsubasasharp.vpn.TsubasaVpnService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse"
+            android:label="@string/vpn_service_label"
+            android:description="@string/vpn_service_description">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <!-- Required by Android 14+ for foreground service type specialUse; the value explains the use to reviewers. -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="@string/vpn_fgs_special_use_subtype" />
+        </service>
+    </application>
 </manifest>
