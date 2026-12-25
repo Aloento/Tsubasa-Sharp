@@ -27,7 +27,7 @@ public sealed class KatTests
     [Fact]
     public void Normal_GoOracleHandshakeFramesAndInitialSessionPackets_MatchByteForByte()
     {
-        var v = TestVectors.LoadM1Kat();
+        var v = TestVectors.LoadHandshakeKat();
         var n = v.Normal;
         var psk = Hex(v.PskHex);
 
@@ -122,7 +122,7 @@ public sealed class KatTests
     [Fact]
     public void Refusal_GoOracleAuthenticatedRefusal_MatchesByteForByte()
     {
-        var v = TestVectors.LoadM1Kat();
+        var v = TestVectors.LoadHandshakeKat();
         var r = v.Refusal;
         var psk = Hex(v.PskHex);
 
@@ -172,7 +172,7 @@ public sealed class KatTests
     [Fact]
     public void WrongPassword_NormalAndRefusalVectors_FailAuthenticationInBothRoles()
     {
-        var v = TestVectors.LoadM1Kat();
+        var v = TestVectors.LoadHandshakeKat();
         var n = v.Normal;
         var r = v.Refusal;
         var wrongPsk = Hex(v.PskHex);

@@ -170,7 +170,7 @@ public sealed class ProfilesTests
         Assert.False(f.Vm.IsEditorIdReadOnly);
         Assert.Equal(f.Loc[LocKeys.NodesEditorNewTitle], f.Vm.EditorTitle);
         Assert.Equal(string.Empty, f.Vm.EditorId);
-        ClientProfile defaults = ClientProfile.DefaultChinaLossy;
+        ClientProfile defaults = ClientProfile.DefaultLossy;
         Assert.Equal(defaults.Name, f.Vm.EditorName);
         Assert.Equal(defaults.ServerHost, f.Vm.EditorServerHost);
         Assert.Equal("443", f.Vm.EditorServerPort);
@@ -207,8 +207,8 @@ public sealed class ProfilesTests
         Assert.Equal("work", f.Vm.ActiveId);
         Assert.Equal("work", await f.Catalog.GetActiveIdAsync());
         ClientProfile saved = await f.Catalog.ReadAsync("work");
-        Assert.Equal(ClientProfile.DefaultChinaLossy with { Name = "Work node", ServerHost = "node.example", ServerPort = 8443, PasswordEnvironmentVariable = "WORK_PASSWORD", FecGeneration = 12, FecRepairs = 4, Harq = true, Reorder = true, ObfsPrefix = ObfsPrefix.Tls }, saved);
-        Assert.Equal(defaults, ClientProfile.DefaultChinaLossy);
+        Assert.Equal(ClientProfile.DefaultLossy with { Name = "Work node", ServerHost = "node.example", ServerPort = 8443, PasswordEnvironmentVariable = "WORK_PASSWORD", FecGeneration = 12, FecRepairs = 4, Harq = true, Reorder = true, ObfsPrefix = ObfsPrefix.Tls }, saved);
+        Assert.Equal(defaults, ClientProfile.DefaultLossy);
     }
 
     [Fact]

@@ -18,15 +18,15 @@ public sealed class RuleDataLoaderTests
         Assert.True(geoIp.Matches("CN", IPAddress.Parse("223.5.5.5")));
         Assert.False(geoIp.Matches("CN", IPAddress.Parse("8.8.8.8")));
         Assert.Equal("v2fly-geosite", geoSite.Metadata.Name);
-        Assert.Equal(115745, geoSite.Entries.Count);
-        Assert.Equal(1564, geoSite.Entries.Select(e => e.Site).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(114979, geoSite.Entries.Count);
+        Assert.Equal(1548, geoSite.Entries.Select(e => e.Site).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         Assert.True(geoSite.ContainsSite("GOOGLE"));
         Assert.True(geoSite.Matches("google", "www.google.com"));
         Assert.True(geoSite.ContainsSite("CATEGORY-AI-!CN"));
         Assert.Equal(4, bundle.RuleSets.Count);
         Assert.Equal(new[] { "metacubex-ads", "metacubex-private-domain", "metacubex-cn-ip", "metacubex-private-ip" },
             bundle.RuleSets.Select(s => s.Metadata.Name));
-        Assert.Equal(916, bundle.RuleSets[0].Entries.Count);
+        Assert.Equal(910, bundle.RuleSets[0].Entries.Count);
         Assert.Equal(132, bundle.RuleSets[1].Entries.Count);
         Assert.Equal(5404, bundle.RuleSets[2].Entries.Count);
         Assert.Equal(28, bundle.RuleSets[3].Entries.Count);
@@ -65,9 +65,9 @@ public sealed class RuleDataLoaderTests
             CopyDirectory(sourceDirectory, directory);
             string manifest = Path.Combine(directory, "manifest.json");
             string original = File.ReadAllText(manifest);
-            const string from = "\"entryCount\": 115745";
+            const string from = "\"entryCount\": 114979";
             Assert.Contains(from, original);
-            File.WriteAllText(manifest, original.Replace(from, "\"entryCount\": 115744"));
+            File.WriteAllText(manifest, original.Replace(from, "\"entryCount\": 114978"));
             Assert.Throws<RuleDatasetException>(() => RuleDataLoader.LoadBundle(manifest));
 
             File.WriteAllText(manifest, original);

@@ -68,8 +68,7 @@ public readonly struct NatSessionSnapshot
 /// expire by idle timeout and, when full, the least-recently-used session is evicted
 /// deterministically (oldest activity, then oldest creation sequence). Outbound routing is
 /// decided by the caller; a missing transport never falls back to the other route.
-/// Table access is protected by a lock (correctness-first foundation; not yet the lock-free
-/// data plane described in PLAN §5.2).
+/// Table access is protected by a single lock.
 /// </summary>
 public sealed class UdpNat : IAsyncDisposable
 {

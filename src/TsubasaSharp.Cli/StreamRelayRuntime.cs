@@ -11,9 +11,9 @@ using TsubasaSharp.Streams;
 namespace TsubasaSharp.Cli;
 
 /// <summary>
-/// M3 first slice: local mixed SOCKS5 + HTTP proxy over a baseline v2 UDP session using the
-/// provisional TSMS/1 stream multiplexer carried in STREAM (0x0F) frames. This is not upstream
-/// streams wire compatibility. Datagrams are encrypted/authenticated by Session; the
+/// Local mixed SOCKS5 + HTTP proxy over a v2 UDP session using the TSMS/1 stream
+/// multiplexer carried in STREAM (0x0F) frames. This is not upstream streams wire
+/// compatible. Datagrams are encrypted/authenticated by Session; the
 /// STREAM payload is not, so the tunnel session is mandatory.
 /// </summary>
 internal static class StreamRelayRuntime
@@ -210,7 +210,7 @@ internal static class StreamRelayRuntime
         var tasks = new List<Task>();
         var sendGate = new object();
         var buffer = new byte[65535];
-        CliLog.Info("relay", $"ready listen={wire.LocalEndPoint} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 provisional udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+        CliLog.Info("relay", $"ready listen={wire.LocalEndPoint} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
         try
         {
             while (!ct.IsCancellationRequested)

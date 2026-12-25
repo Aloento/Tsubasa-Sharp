@@ -5,11 +5,14 @@ using Avalonia.Threading;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation;
 using TsubasaSharp.Presentation.Localization;
-#if !ANDROID
+#if !ANDROID && !IOS
 using TsubasaSharp.SystemProxy;
 #endif
 #if ANDROID
 using TsubasaSharp.App.Avalonia.Platforms.Android;
+#endif
+#if IOS
+using TsubasaSharp.App.Avalonia.Platforms.iOS;
 #endif
 
 namespace TsubasaSharp.App.Avalonia;
@@ -17,7 +20,8 @@ namespace TsubasaSharp.App.Avalonia;
 /// <summary>
 /// Wires the Avalonia shell to the real client controller, profile catalog, latency probe and
 /// (on desktop) the system proxy manager. Android instead projects the VpnService lifecycle through
-/// the Android session adapter. One instance lives for the lifetime of the application.
+/// the Android session adapter, while the iOS head exposes the shared shell without a tunnel.
+/// One instance lives for the lifetime of the application.
 /// </summary>
 public sealed class AppComposition : IDisposable
 {
@@ -87,6 +91,10 @@ public sealed class AppComposition : IDisposable
             },
             static () => MainActivity.Current,
             static () => MainActivity.Current?.ApplicationContext ?? global::Android.App.Application.Context);
+#elif IOS
+        // The iOS head has no packet tunnel (a Network Extension is a separately entitled target), so the
+        // session reports a stable unavailable error instead of launching the desktop CLI child process.
+        session = new IosSessionService();
 #else
         var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor };
         var systemProxy = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));
@@ -158,6 +166,9 @@ public sealed class AppComposition : IDisposable
 #if ANDROID
             sessionCleaned = _session is IAsyncDisposable androidSession &&
                 androidSession.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
+#elif IOS
+            sessionCleaned = _session is IAsyncDisposable iosSession &&
+                iosSession.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
 #else
             sessionCleaned = ((ClientSessionCoordinatorService)_session).DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
 #endif
@@ -177,7 +188,7 @@ public sealed class AppComposition : IDisposable
         {
             // Registration is process-local; a failed release must not prevent the rest of shutdown.
         }
-#else
+#elif !IOS
         try
         {
             // Do not dispose the adapter gate while its coordinator cleanup may still be running.

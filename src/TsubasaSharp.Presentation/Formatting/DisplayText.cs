@@ -24,7 +24,7 @@ public static class DisplayText
 
     /// <summary>
     /// Maps the capture-aware lifecycle to its label. The legacy <see cref="ClientConnectionState"/>
-    /// overload remains only for callers that have not moved to <see cref="ClientSessionSnapshot.Lifecycle"/> yet.
+    /// overload remains for callers that have not moved to <see cref="ClientSessionSnapshot.Lifecycle"/>.
     /// </summary>
     public static string StateKey(ClientLifecycleState state) => state switch
     {

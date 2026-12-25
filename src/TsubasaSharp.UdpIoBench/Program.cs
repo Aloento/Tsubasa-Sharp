@@ -114,7 +114,7 @@ internal static class Program
             Methodology = BuildMethodology(options),
         };
 
-        Console.WriteLine("TsubasaSharp.UdpIoBench - Linux x64 UDP loopback syscall-batching PoC");
+        Console.WriteLine("TsubasaSharp.UdpIoBench - Linux x64 UDP loopback syscall-batching benchmark");
         Console.WriteLine($"host: {host.CpuModel}; {host.OsPrettyName}; kernel {host.KernelRelease}; vCPUs={host.ProcessorCount}; onlineCpus={host.OnlineCpus}");
         Console.WriteLine($"cpus allowed: {host.CpuAllowedAtStart} -> {host.CpuAllowedAfterPin}; senderCpu={(host.RequestedCpu?.ToString(CultureInfo.InvariantCulture) ?? "none")}; receiverCpu={(host.ReceiverCpuRequested?.ToString(CultureInfo.InvariantCulture) ?? "none")}; running on cpu={host.CpuObservedStart}; mode={options.Mode}");
         Console.WriteLine($"runtime: {runtime.FrameworkDescription}; RID={runtime.RuntimeIdentifier}");
@@ -145,7 +145,7 @@ internal static class Program
 
     private static void PrintUsage(TextWriter writer)
     {
-        writer.WriteLine("TsubasaSharp.UdpIoBench - Linux x64 loopback UDP syscall-batching PoC");
+        writer.WriteLine("TsubasaSharp.UdpIoBench - Linux x64 loopback UDP syscall-batching benchmark");
         writer.WriteLine();
         writer.WriteLine("Usage: TsubasaSharp.UdpIoBench [options]");
         writer.WriteLine();

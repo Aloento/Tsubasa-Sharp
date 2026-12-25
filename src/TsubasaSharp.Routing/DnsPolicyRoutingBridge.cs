@@ -64,7 +64,7 @@ public sealed record DnsPolicyBridgeResult(
 /// to <see cref="DnsPolicyBridgeResult.DefaultAction"/> (DIRECT/Direct, REJECT/Block, PROXY/Proxy) instead
 /// of being appended as a catch-all rule, so an engine with only MATCH,PROXY yields an empty rule list and
 /// the caller can see the requested default separately. If the engine has no MATCH rule, or translation
-/// stops at a gap before MATCH (missing GEOSITE/RULE-SET dataset, an unsupported action kind, or a future
+/// stops at a gap before MATCH (missing GEOSITE/RULE-SET dataset, an unsupported action kind, or an unsupported
 /// rule type), the default remains PROXY; this is deliberately fail-closed and later rules are not used.
 ///
 /// Gaps: GEOSITE entries whose site is absent from every compiled GEOSITE dataset, RULE-SET names that are

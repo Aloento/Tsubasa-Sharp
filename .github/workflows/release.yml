@@ -1,33 +1,28 @@
 name: Release
 
-# Builds the complete release bundle when manually dispatched or when a v* tag is
-# pushed: NativeAOT CLIs, Avalonia desktop packages and a release-signed Android APK
-# for Windows/Linux/macOS, plus installers, SHA256SUMS, a signed Rollout manifest and
-# a signed planned update feed. Read-only token; this workflow never pushes, never
-# creates a GitHub Release and never publishes to an update host.
+# Triggered by a version tag push (v*) or manually. Builds every deliverable,
+# assembles the signed release bundle and publishes one GitHub Release with all
+# assets attached (idempotent on re-run: existing release is reused and assets
+# are uploaded with --clobber). A manual run without --version uses a dev version.
 
 "on":
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version (SemVer without build metadata; default 0.0.0-dev.<run_number>)"
-        required: false
-        type: string
-      channel:
-        description: "Update feed channel"
-        required: true
-        default: stable
-        type: choice
-        options:
-          - stable
-          - beta
-          - nightly
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version without leading v (default: the checked-out tag, else 0.0.0-dev.<run_number>)"
+        required: false
+        type: string
+      draft:
+        description: "Create the GitHub Release as a draft"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -58,27 +53,19 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
-          INPUT_CHANNEL: ${{ github.event.inputs.channel }}
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           version="${INPUT_VERSION:-}"
-          channel="${INPUT_CHANNEL:-}"
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            if [ -z "$version" ]; then version="0.0.0-dev.${RUN_NUMBER}"; fi
-            if [ -z "$channel" ]; then channel="stable"; fi
-          elif [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+          if [ -z "$version" ] && [ "$REF_TYPE" = "tag" ]; then
             case "$REF_NAME" in
               v*) version="${REF_NAME#v}" ;;
               *) echo "release tags must start with v" >&2; exit 1 ;;
             esac
-            case "$version" in
-              *-*) channel="beta" ;;
-              *) channel="stable" ;;
-            esac
-          else
-            echo "unsupported release trigger: ${EVENT_NAME} / ${REF_TYPE}" >&2; exit 1
+          fi
+          if [ -z "$version" ]; then
+            version="0.0.0-dev.${RUN_NUMBER}"
           fi
           if [ "${#version}" -gt 64 ] || [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
             echo "version must be strict SemVer 2.0.0 without build metadata, at most 64 characters: $version" >&2
@@ -98,9 +85,9 @@ jobs:
               fi
             done
           fi
-          case "$channel" in
-            stable|beta|nightly) ;;
-            *) echo "channel must be stable, beta or nightly: $channel" >&2; exit 1 ;;
+          case "$version" in
+            *-*) channel="beta" ;;
+            *) channel="stable" ;;
           esac
           if ! printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "unexpected commit id: $COMMIT" >&2
@@ -115,18 +102,22 @@ jobs:
           echo "Resolved release version=$version channel=$channel commit=$COMMIT"
 
   cli:
-    name: CLI NativeAOT (${{ matrix.rid }})
+    name: Server CLI (${{ matrix.rid }})
     needs: meta
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - rid: linux-x64
-            os: ubuntu-latest
           - rid: win-x64
             os: windows-latest
+          - rid: win-arm64
+            os: windows-11-arm
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
           - rid: osx-arm64
             os: macos-latest
     steps:
@@ -151,13 +142,16 @@ jobs:
           set -euo pipefail
           case "${RUNNER_OS}-${RUNNER_ARCH}" in
             Linux-X64) expected=linux-x64 ;;
+            Linux-ARM64) expected=linux-arm64 ;;
             Windows-X64) expected=win-x64 ;;
+            Windows-ARM64) expected=win-arm64 ;;
             macOS-ARM64) expected=osx-arm64 ;;
             *) echo "unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
           esac
           if [ "$expected" != "${{ matrix.rid }}" ]; then
             echo "runner ${RUNNER_OS}-${RUNNER_ARCH} does not match RID ${{ matrix.rid }}" >&2; exit 1
           fi
+          dotnet --info
 
       - name: Install Linux NativeAOT prerequisites
         if: runner.os == 'Linux'
@@ -169,70 +163,64 @@ jobs:
             sudo apt-get install -y --no-install-recommends clang zlib1g-dev
           fi
 
-      - name: Build Linux NativeAOT CLI archive
-        if: runner.os == 'Linux'
+      - name: Publish NativeAOT server and package archive
         shell: bash
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           COMMIT: ${{ needs.meta.outputs.commit }}
-        run: |
-          set -euo pipefail
-          PUBLISH_AOT=1 packaging/linux/build-release.sh \
-            --rid linux-x64 --version "$VERSION" --commit "$COMMIT" \
-            --output-dir artifacts/release/cli-linux-x64
-          python3 scripts/release/smoke_archive.py \
-            --archive "artifacts/release/cli-linux-x64/tsubasa-sharp-$VERSION-linux-x64.tar.gz" \
-            --rid linux-x64 --version "$VERSION"
-
-      - name: Publish and package Windows/macOS NativeAOT CLI
-        if: runner.os != 'Linux'
-        shell: bash
-        env:
-          VERSION: ${{ needs.meta.outputs.version }}
-          COMMIT: ${{ needs.meta.outputs.commit }}
+          RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
           PY="${{ runner.os == 'Windows' && 'python' || 'python3' }}"
-          out="artifacts/release/publish-cli-${{ matrix.rid }}"
+          out="artifacts/release/publish-cli-${RID}"
           dotnet publish src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj \
-            -c Release -r ${{ matrix.rid }} \
+            -c Release -r "$RID" \
             -p:PublishAot=true -p:SelfContained=true \
             -p:Version="$VERSION" -p:SourceRevisionId="$COMMIT" \
             -o "$out" --nologo
+          extras=()
+          case "$RID" in
+            win-*)
+              for name in install-server.ps1 uninstall-server.ps1 README.txt; do
+                extras+=(--extra-file "${name}=packaging/windows/server/${name}")
+              done
+              ;;
+            linux-*)
+              for name in install.sh uninstall.sh INSTALL.txt tsubasa-sharp.service; do
+                extras+=(--extra-file "${name}=packaging/linux/${name}")
+              done
+              ;;
+          esac
           "$PY" scripts/release/package_cli.py \
-            --rid ${{ matrix.rid }} --version "$VERSION" \
-            --publish-dir "$out" --output-dir "artifacts/release/cli-${{ matrix.rid }}" \
-            --commit "$COMMIT" --smoke
+            --rid "$RID" --version "$VERSION" \
+            --publish-dir "$out" --output-dir "artifacts/release/cli-${RID}" \
+            --commit "$COMMIT" --smoke ${extras[@]+"${extras[@]}"}
 
-      - name: Validate installer script syntax (macOS)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          for f in packaging/macos/*.zsh; do bash -n "$f"; zsh -n "$f"; done
-          for f in packaging/linux/*.sh; do bash -n "$f"; done
-
-      - name: Upload CLI artifact
+      - name: Upload server artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-cli-${{ matrix.rid }}
           path: artifacts/release/cli-${{ matrix.rid }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   desktop:
-    name: Desktop (${{ matrix.rid }})
-    needs: meta
+    name: Desktop client (${{ matrix.rid }})
+    needs: [meta, cli]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - rid: linux-x64
-            os: ubuntu-latest
           - rid: win-x64
             os: windows-latest
+          - rid: win-arm64
+            os: windows-11-arm
+          - rid: linux-x64
+            os: ubuntu-latest
+          - rid: linux-arm64
+            os: ubuntu-24.04-arm
           - rid: osx-arm64
             os: macos-latest
     steps:
@@ -257,7 +245,9 @@ jobs:
           set -euo pipefail
           case "${RUNNER_OS}-${RUNNER_ARCH}" in
             Linux-X64) expected=linux-x64 ;;
+            Linux-ARM64) expected=linux-arm64 ;;
             Windows-X64) expected=win-x64 ;;
+            Windows-ARM64) expected=win-arm64 ;;
             macOS-ARM64) expected=osx-arm64 ;;
             *) echo "unsupported runner ${RUNNER_OS}-${RUNNER_ARCH}" >&2; exit 1 ;;
           esac
@@ -266,30 +256,37 @@ jobs:
           fi
           dotnet --info
 
-      - name: Restore Avalonia app for RID
-        shell: bash
-        run: |
-          set -euo pipefail
-          dotnet restore src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
-            -r ${{ matrix.rid }} --nologo
+      - name: Download matching server archive
+        uses: actions/download-artifact@v4
+        with:
+          name: release-cli-${{ matrix.rid }}
+          path: artifacts/release/cli-${{ matrix.rid }}
 
-      - name: Publish and package Avalonia app
+      - name: Publish self-contained desktop client
         shell: bash
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           COMMIT: ${{ needs.meta.outputs.commit }}
+          RID: ${{ matrix.rid }}
         run: |
           set -euo pipefail
-          PY="${{ runner.os == 'Windows' && 'python' || 'python3' }}"
-          out="artifacts/release/publish-desktop-${{ matrix.rid }}"
+          out="artifacts/release/publish-desktop-${RID}"
           dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
-            -c Release -r ${{ matrix.rid }} --self-contained true --no-restore \
+            -c Release -r "$RID" --self-contained true \
+            -p:PublishReadyToRun=true \
             -p:Version="$VERSION" -p:SourceRevisionId="$COMMIT" \
             -o "$out" --nologo
+          case "$RID" in
+            win-*) ext=zip ;;
+            *) ext=tar.gz ;;
+          esac
+          PY="${{ runner.os == 'Windows' && 'python' || 'python3' }}"
           "$PY" scripts/release/package_desktop.py \
-            --rid ${{ matrix.rid }} --version "$VERSION" \
-            --publish-dir "$out" --output-dir "artifacts/release/desktop-${{ matrix.rid }}" \
-            --commit "$COMMIT" --build-number "${{ github.run_number }}"
+            --rid "$RID" --version "$VERSION" \
+            --publish-dir "$out" \
+            --output-dir "artifacts/release/desktop-${RID}" \
+            --commit "$COMMIT" --build-number "${{ github.run_number }}" \
+            --cli-archive "artifacts/release/cli-${RID}/tsubasa-sharp-${VERSION}-${RID}.${ext}"
 
       - name: Upload desktop artifact
         uses: actions/upload-artifact@v4
@@ -297,13 +294,13 @@ jobs:
           name: release-desktop-${{ matrix.rid }}
           path: artifacts/release/desktop-${{ matrix.rid }}/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
 
   android:
-    name: Android release-signed APK
+    name: Android universal APK
     needs: meta
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       ANDROID_TFM: net11.0-android37.0
       ANDROID_HOME: /usr/local/lib/android/sdk
@@ -412,13 +409,91 @@ jobs:
           name: release-android
           path: artifacts/release/android/out/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
+
+  ios:
+    name: iOS self-signed IPA
+    needs: meta
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET (global.json)
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Show .NET information
+        run: dotnet --info
+
+      - name: Install .NET iOS workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet workload install ios
+          dotnet workload list
+
+      # Build the device app bundle without Apple signing (EnableCodeSigning=false),
+      # then ad-hoc sign it locally (codesign --force --sign -). No Apple Developer
+      # account, certificate or provisioning profile is used. The resulting IPA is
+      # for sideloading / re-signing and is not App Store distributable.
+      - name: Publish, ad-hoc sign and package iOS IPA
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+        run: |
+          set -euo pipefail
+          out="artifacts/release/ios-publish"
+          dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -c Release -f net11.0-ios -r ios-arm64 --self-contained true \
+            -p:EnableCodeSigning=false \
+            -p:Version="$VERSION" \
+            -p:SourceRevisionId="$COMMIT" \
+            -p:ApplicationDisplayVersion="$VERSION" \
+            -p:ApplicationVersion="${{ github.run_number }}" \
+            -o "$out" --nologo
+          app="$(find "$out" -maxdepth 2 -type d -name '*.app' | head -n 1)"
+          if [ -z "$app" ] || [ ! -d "$app" ]; then
+            echo "iOS publish produced no .app bundle under $out" >&2
+            find "$out" -maxdepth 3 -print >&2 || true
+            exit 1
+          fi
+          echo "Built app bundle: $app"
+          plist="$app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$plist" || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $VERSION" "$plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$plist" || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" "$plist"
+          echo "Ad-hoc signing (self-signed, no Apple identity)"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          python3 scripts/release/package_ios.py \
+            --app-dir "$app" --version "$VERSION" \
+            --output-dir artifacts/release/ios --commit "$COMMIT"
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: artifacts/release/ios/
+          if-no-files-found: error
+          retention-days: 7
 
   assemble:
-    name: Assemble signed release bundle
-    needs: [meta, cli, desktop, android]
+    name: Assemble bundle and publish GitHub Release
+    needs: [meta, cli, desktop, android, ios]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -484,3 +559,28 @@ jobs:
           path: artifacts/release/tsubasa-sharp-release-${{ needs.meta.outputs.version }}/
           if-no-files-found: error
           retention-days: 30
+
+      # Idempotent: a re-run reuses an existing release for this tag and replaces
+      # assets with --clobber. A manual run creates the tag at this commit if the
+      # tag does not exist yet.
+      - name: Create or update GitHub Release and attach all assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          DRAFT: ${{ github.event.inputs.draft }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          out="artifacts/release/tsubasa-sharp-release-${VERSION}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            args=(release create "$tag" --title "Tsubasa-Sharp ${VERSION}" --notes-file "${out}/RELEASE-NOTES.md" --target "${GITHUB_SHA}")
+            if [ "${DRAFT:-}" = "true" ]; then
+              args+=(--draft)
+            fi
+            gh "${args[@]}"
+          else
+            echo "GitHub Release ${tag} already exists; re-uploading assets"
+          fi
+          (cd "$out" && gh release upload "$tag" ./* --clobber)
+          gh release view "$tag" --json url,isDraft,assets --jq ' "Release: \(.url) draft=\(.isDraft) assets=\(.assets | length)"' >> "$GITHUB_STEP_SUMMARY"

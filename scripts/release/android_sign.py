@@ -295,7 +295,7 @@ def collect_apk(
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    basename = f"tsubasa-sharp-android-{version}"
+    basename = f"tsubasa-sharp-android-{version}-universal"
     apk_name = basename + ".apk"
     pem_name = basename + ".cert.pem"
     der_name = basename + ".cert.der"

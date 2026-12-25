@@ -11,6 +11,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/TsubasaSharp.Config/TsubasaSharp.Config.csproj" />
     <ProjectReference Include="../../src/TsubasaSharp.Config/tools/TsubasaSharp.Config.Tool/TsubasaSharp.Config.Tool.csproj" />
-    <Content Include="../../src/TsubasaSharp.Config/samples/china-default.json" Link="samples/china-default.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/TsubasaSharp.Config/samples/default.json" Link="samples/default.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

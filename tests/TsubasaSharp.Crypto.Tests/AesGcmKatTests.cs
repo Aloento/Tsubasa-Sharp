@@ -56,7 +56,7 @@ public sealed class AesGcmKatTests
         using var key = new Aes256GcmKey(Enumerable.Range(0, 32).Select(i => (byte)i).ToArray());
         var nonce = Enumerable.Range(32, 12).Select(i => (byte)i).ToArray();
         var aad = new byte[] { 0xde, 0xad, 0xbe, 0xef, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
-        var plaintext = "tsubasa-sharp M0 AEAD roundtrip"u8.ToArray();
+        var plaintext = "tsubasa-sharp AEAD roundtrip"u8.ToArray();
         var ciphertext = new byte[plaintext.Length];
         var tag = new byte[16];
 

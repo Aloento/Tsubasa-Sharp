@@ -3,7 +3,7 @@ using TsubasaSharp.Protocol;
 
 namespace TsubasaSharp.Client.Relay;
 
-/// <summary>Builds and reads the provisional STREAM (0x0F) outer tunnel frame used by the relay.</summary>
+/// <summary>Builds and reads the STREAM (0x0F) outer tunnel frame used by the relay.</summary>
 internal static class RelayStreamFrameCodec
 {
     private const int StreamHeaderSize = 7;

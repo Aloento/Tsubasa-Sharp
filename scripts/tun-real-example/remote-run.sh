@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Run ON the E2 remote host as ubuntu. Everything this script creates lives under
-# /tmp/tsubasa-tun, plus one uniquely named TUN interface (default tsubasa-m0tun)
+# /tmp/tsubasa-tun, plus one uniquely named TUN interface (default tsubasa-tun)
 # and its isolated 10.253.0.0/30 connected route. It never changes the default
 # route, DNS, firewall, NetworkManager, SSH/Mesh or any existing interface.
 set -u -o pipefail
 
 BASE=/tmp/tsubasa-tun
 LOGS="$BASE/logs"
-TUN=tsubasa-m0tun
+TUN=tsubasa-tun
 BIN="$BASE/publish/TunRealExample"
 CLIENT="$BASE/client.py"
 LOCAL_IP=10.253.0.1

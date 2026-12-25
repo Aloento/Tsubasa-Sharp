@@ -315,7 +315,7 @@ public sealed record LookServerFlightResult(
     bool IsComplete,
     LookFlightStopReason StopReason);
 
-/// <summary>ADR section 4 interface kept for relay integration; callers need not use the concrete builder.</summary>
+/// <summary>Interface kept for relay integration; callers need not use the concrete builder.</summary>
 public interface IServerFirstFlightBuilder
 {
     IReadOnlyList<byte[]> Build(LookFirstFlightShape shape, LookServerHandshakeMaterial material, IAmplificationLedger ledger);

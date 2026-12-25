@@ -22,13 +22,13 @@ public enum ClientLifecycleState
     /// <summary>Capture is active but engine health evidence is stale or unhealthy; traffic fails closed.</summary>
     Blocked = 5,
 
-    /// <summary>Reserved for a future carrier switch; no automatic carrier switch is implemented in this slice.</summary>
+    /// <summary>Reserved for automatic carrier switching; no automatic switch is implemented.</summary>
     SwitchingCarrier = 6,
     Stopping = 7,
     Error = 8,
 }
 
-/// <summary>Requested capture method. TUN is reserved for a later slice and is not implemented here.</summary>
+/// <summary>Requested capture method. TUN is not implemented by the coordinator.</summary>
 public enum ClientCaptureMode
 {
     None = 0,

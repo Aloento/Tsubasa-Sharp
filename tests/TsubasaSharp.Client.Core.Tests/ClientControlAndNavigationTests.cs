@@ -2,7 +2,7 @@ namespace TsubasaSharp.Client.Core.Tests;
 
 public sealed class ClientControlModelTests
 {
-    private static ClientProfile Profile => ClientProfile.DefaultChinaLossy;
+    private static ClientProfile Profile => ClientProfile.DefaultLossy;
 
     [Fact]
     public void NewModel_StartsDisconnectedAtRevisionZero()

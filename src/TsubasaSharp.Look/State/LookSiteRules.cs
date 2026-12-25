@@ -10,7 +10,7 @@ public sealed record LookSiteAddress(string Host, int Port)
     public override string ToString() => Host + ":" + Port.ToString(CultureInfo.InvariantCulture);
 }
 
-/// <summary>Configuration rules from ADR D4 that do not depend on the CLI or relay.</summary>
+/// <summary>Configuration rules that do not depend on the CLI or relay.</summary>
 public static class LookSiteRules
 {
     public static bool TryParse(string? site, out LookSiteAddress? address, out string? error)

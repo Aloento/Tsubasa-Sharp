@@ -1,4 +1,4 @@
-// Test-vector generator for Tsubasa-Sharp M0. This is benchmark/test tooling,
+// Test-vector generator for Tsubasa-Sharp crypto primitives. This is benchmark/test tooling,
 // not product code: it uses Go's standard-library ML-KEM (FIPS 203) and HKDF
 // as an implementation independent of the C# BouncyCastle/.NET code.
 package main

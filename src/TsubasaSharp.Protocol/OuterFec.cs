@@ -4,7 +4,7 @@ namespace TsubasaSharp.Protocol;
 
 /// <summary>
 /// Wraps DATA/FRAG inner frames into outer FEC generations compatible with the
-/// upstream link layer's baseline encoder (FECDATA/FECREPAIR frames, xorshift
+/// upstream link layer's encoder (FECDATA/FECREPAIR frames, xorshift
 /// coefficients). Each generation has at most generationSources sources and up
 /// to repairCount systematic repair symbols. When HARQ is enabled it also keeps
 /// a bounded window of sealed generations and answers NACKs with fresh repairs

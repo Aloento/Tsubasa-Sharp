@@ -26,7 +26,7 @@ public sealed class OracleVectorTests
         Assert.Equal(1, v.Schema);
         Assert.Equal("github.com/AFK-in-RL/tsubasa", v.UpstreamModule);
         Assert.Equal("808c8d6b231d4e1fc29f75843717d72ce63227ff", v.UpstreamCommit);
-        Assert.Equal("benchmarks/oracle-upstream/m5-auto/autowire_oracle_test.go", v.Generator);
+        Assert.Equal("benchmarks/oracle-upstream/autowire/autowire_oracle_test.go", v.Generator);
         Assert.Equal(AutoWire.TickNanoseconds, v.Constants.TickNanoseconds);
         Assert.Equal(AutoWire.TrialTicks, v.Constants.TrialTicks);
         Assert.Equal(AutoWire.ConfirmTicks, v.Constants.ConfirmTicks);

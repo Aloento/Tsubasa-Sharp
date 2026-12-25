@@ -28,24 +28,24 @@ public sealed class JsonAndLoaderTests
     [Fact]
     public void UnknownRootAndNestedFields_AreRejected()
     {
-        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["telemetry"] = true;
         ConfigDiagnostic rootError = SingleError(root.ToJsonString());
         Assert.Equal("E_JSON_INVALID", rootError.Code);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["server"]!["password"] = "hunter2";
         ConfigDiagnostic secretError = SingleError(root.ToJsonString());
         Assert.Equal("E_JSON_INVALID", secretError.Code);
         Assert.StartsWith("$.server", secretError.Path, StringComparison.Ordinal);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["server"]!["listen"]!["extra"] = true;
         ConfigDiagnostic nestedError = SingleError(root.ToJsonString());
         Assert.Equal("E_JSON_INVALID", nestedError.Code);
         Assert.StartsWith("$.server.listen", nestedError.Path, StringComparison.Ordinal);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["transport"]!["obfuscation"]!["unknown"] = "x";
         ConfigDiagnostic obfuscationError = SingleError(root.ToJsonString());
         Assert.Equal("E_JSON_INVALID", obfuscationError.Code);
@@ -55,7 +55,7 @@ public sealed class JsonAndLoaderTests
     [Fact]
     public void PropertyNames_AreCaseSensitive()
     {
-        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         JsonNode? schema = root["schema"]!.DeepClone();
         root.Remove("schema");
         root["Schema"] = schema;
@@ -66,27 +66,27 @@ public sealed class JsonAndLoaderTests
     [Fact]
     public void NumericEnumValues_AndUnknownEnumNames_AreRejectedAtParse()
     {
-        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["profile"] = 0;
         ConfigDiagnostic profile = SingleError(root.ToJsonString());
         Assert.Equal("E_JSON_INVALID", profile.Code);
         Assert.Equal("$.profile", profile.Path);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["profile"] = "global";
         Assert.Equal("E_JSON_INVALID", SingleError(root.ToJsonString()).Code);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["transport"]!["obfuscation"]!["mode"] = 0;
         ConfigDiagnostic mode = SingleError(root.ToJsonString());
         Assert.Equal("E_JSON_INVALID", mode.Code);
         Assert.Equal("$.transport.obfuscation.mode", mode.Path);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["transport"]!["obfuscation"]!["mode"] = "tls";
         Assert.Equal("E_JSON_INVALID", SingleError(root.ToJsonString()).Code);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["server"]!["transport"] = "fake_tcp";
         Assert.Equal("E_JSON_INVALID", SingleError(root.ToJsonString()).Code);
     }
@@ -94,17 +94,17 @@ public sealed class JsonAndLoaderTests
     [Fact]
     public void WrongPropertyTypes_AreRejectedAtParse()
     {
-        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        JsonObject root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["server"]!["listen"]!["port"] = "443";
         ConfigDiagnostic diagnostic = SingleError(root.ToJsonString());
         Assert.Equal("E_JSON_INVALID", diagnostic.Code);
         Assert.Equal("$.server.listen.port", diagnostic.Path);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["schemaVersion"] = "1";
         Assert.Equal("E_JSON_INVALID", SingleError(root.ToJsonString()).Code);
 
-        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidChina()))!.AsObject();
+        root = JsonNode.Parse(SetupConfigJson.Serialize(TestHelpers.ValidDefault()))!.AsObject();
         root["transport"]!["fec"]!["harq"] = "false";
         Assert.Equal("E_JSON_INVALID", SingleError(root.ToJsonString()).Code);
     }
@@ -112,7 +112,7 @@ public sealed class JsonAndLoaderTests
     [Fact]
     public void TryParse_IsParseOnly_WhileLoaderAlsoValidates()
     {
-        SetupConfig semanticallyInvalid = TestHelpers.ValidChina() with { Schema = null };
+        SetupConfig semanticallyInvalid = TestHelpers.ValidDefault() with { Schema = null };
         string json = SetupConfigJson.Serialize(semanticallyInvalid);
 
         bool parsed = SetupConfigJson.TryParse(json, out SetupConfig? config, out IReadOnlyList<ConfigDiagnostic> parseDiagnostics);
@@ -138,13 +138,13 @@ public sealed class JsonAndLoaderTests
     [Fact]
     public void Loader_PreservesAllValidationDiagnosticsInStableOrder()
     {
-        SetupConfig invalid = TestHelpers.ValidChina() with
+        SetupConfig invalid = TestHelpers.ValidDefault() with
         {
-            Setup = TestHelpers.ValidChina().Setup! with { MinimumPasswordBytes = 1, ServerConfigFileMode = "0644" },
-            Preferences = TestHelpers.ValidChina().Preferences! with
+            Setup = TestHelpers.ValidDefault().Setup! with { MinimumPasswordBytes = 1, ServerConfigFileMode = "0644" },
+            Preferences = TestHelpers.ValidDefault().Preferences! with
             {
-                Dns = TestHelpers.ValidChina().Preferences!.Dns! with { ProxyFallbackToDirect = true },
-                Logging = TestHelpers.ValidChina().Preferences!.Logging! with { Telemetry = true },
+                Dns = TestHelpers.ValidDefault().Preferences!.Dns! with { ProxyFallbackToDirect = true },
+                Logging = TestHelpers.ValidDefault().Preferences!.Logging! with { Telemetry = true },
             },
         };
 

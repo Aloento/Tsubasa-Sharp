@@ -9,7 +9,7 @@ public sealed class ProfileStoreTests : IDisposable
           "schema": "tsubasa-sharp.client-profile",
           "version": 1,
           "profile": {
-            "name": "china-lossy-v1",
+            "name": "lossy-v1",
             "serverHost": "127.0.0.1",
             "serverPort": 443,
             "passwordEnvironmentVariable": "TSUBASA_PASSWORD",
@@ -39,7 +39,7 @@ public sealed class ProfileStoreTests : IDisposable
     public static TheoryData<string> InvalidProfileShapeCases => new()
     {
         ValidDocument.Replace("\"obfsPrefix\": \"off\"", "\"obfsPrefix\": \"off\",\n    \"password\": \"plaintext\""),
-        ValidDocument.Replace("\"name\": \"china-lossy-v1\"", "\"name\": \"china-lossy-v1\",\n    \"name\": \"duplicate\""),
+        ValidDocument.Replace("\"name\": \"lossy-v1\"", "\"name\": \"lossy-v1\",\n    \"name\": \"duplicate\""),
         ValidDocument.Replace(",\n    \"obfsPrefix\": \"off\"", string.Empty),
         ValidDocument.Replace("\"serverPort\": 443", "\"serverPort\": \"443\""),
         ValidDocument.Replace("\"obfsPrefix\": \"off\"", "\"obfsPrefix\": \"quic\""),
@@ -56,7 +56,7 @@ public sealed class ProfileStoreTests : IDisposable
     public void SaveThenLoad_RoundTripsProfile_AndWritesVersionedEnvelope()
     {
         var store = new ProfileStore(_temp.File("nested", "profiles", "demo.json"));
-        ClientProfile profile = ClientProfile.DefaultChinaLossy with
+        ClientProfile profile = ClientProfile.DefaultLossy with
         {
             Name = "Résumé 中文",
             ServerHost = "2001:db8::1",
@@ -92,7 +92,7 @@ public sealed class ProfileStoreTests : IDisposable
     public void SaveThenLoad_SerializesObfsPrefixAsString(ObfsPrefix value, string expected)
     {
         var store = new ProfileStore(_temp.File($"obfs-{expected}.json"));
-        ClientProfile profile = ClientProfile.DefaultChinaLossy with { ObfsPrefix = value };
+        ClientProfile profile = ClientProfile.DefaultLossy with { ObfsPrefix = value };
 
         store.Save(profile);
 
@@ -247,7 +247,7 @@ public sealed class ProfileStoreTests : IDisposable
     public void Save_DefaultRefusesToOverwriteExistingValidFile()
     {
         var store = new ProfileStore(_temp.File("existing.json"));
-        ClientProfile first = ClientProfile.DefaultChinaLossy;
+        ClientProfile first = ClientProfile.DefaultLossy;
         ClientProfile second = ClientProfile.Basic;
         store.Save(first);
         byte[] original = File.ReadAllBytes(store.FilePath);
@@ -267,7 +267,7 @@ public sealed class ProfileStoreTests : IDisposable
         WriteRaw(store, "{ broken");
         byte[] original = File.ReadAllBytes(store.FilePath);
 
-        ProfileStoreException error = Assert.Throws<ProfileStoreException>(() => store.Save(ClientProfile.DefaultChinaLossy));
+        ProfileStoreException error = Assert.Throws<ProfileStoreException>(() => store.Save(ClientProfile.DefaultLossy));
 
         Assert.Equal(ProfileStoreError.AlreadyExists, error.Error);
         Assert.Equal(original, File.ReadAllBytes(store.FilePath));
@@ -278,7 +278,7 @@ public sealed class ProfileStoreTests : IDisposable
     public void Save_ExplicitOverwrite_ReplacesExistingFileAtomically()
     {
         var store = new ProfileStore(_temp.File("existing.json"));
-        store.Save(ClientProfile.DefaultChinaLossy);
+        store.Save(ClientProfile.DefaultLossy);
         ClientProfile replacement = ClientProfile.Basic;
 
         store.Save(replacement, overwrite: true);
@@ -293,7 +293,7 @@ public sealed class ProfileStoreTests : IDisposable
         var store = new ProfileStore(_temp.File("invalid.json"));
         WriteRaw(store, "{ broken");
         byte[] original = File.ReadAllBytes(store.FilePath);
-        ClientProfile invalid = ClientProfile.DefaultChinaLossy with { FecRepairs = 0, Harq = true };
+        ClientProfile invalid = ClientProfile.DefaultLossy with { FecRepairs = 0, Harq = true };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(() => store.Save(invalid, overwrite: true));
 
@@ -306,7 +306,7 @@ public sealed class ProfileStoreTests : IDisposable
     public void Save_InvalidProfile_DoesNotCreateTargetFile()
     {
         var store = new ProfileStore(_temp.File("invalid.json"));
-        ClientProfile invalid = ClientProfile.DefaultChinaLossy with { ServerPort = 0 };
+        ClientProfile invalid = ClientProfile.DefaultLossy with { ServerPort = 0 };
 
         Assert.Throws<ClientProfileValidationException>(() => store.Save(invalid));
 
@@ -320,7 +320,7 @@ public sealed class ProfileStoreTests : IDisposable
         var store = new ProfileStore(_temp.File("occupied"));
         Directory.CreateDirectory(store.FilePath);
 
-        ProfileStoreException error = Assert.Throws<ProfileStoreException>(() => store.Save(ClientProfile.DefaultChinaLossy));
+        ProfileStoreException error = Assert.Throws<ProfileStoreException>(() => store.Save(ClientProfile.DefaultLossy));
 
         Assert.Equal(ProfileStoreError.IoFailure, error.Error);
         Assert.True(Directory.Exists(store.FilePath));

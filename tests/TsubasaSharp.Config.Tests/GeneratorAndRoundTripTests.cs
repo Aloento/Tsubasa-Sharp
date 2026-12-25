@@ -6,12 +6,12 @@ namespace TsubasaSharp.Config.Tests;
 
 public sealed class GeneratorAndRoundTripTests
 {
-    private static string SamplePath => Path.Combine(AppContext.BaseDirectory, "samples", "china-default.json");
+    private static string SamplePath => Path.Combine(AppContext.BaseDirectory, "samples", "default.json");
 
     [Fact]
     public void SampleFile_IsExactGeneratedOutput_AndLoadsRoundTrip()
     {
-        SetupConfig expected = SetupConfigExamples.CreateChinaQuicDefaults();
+        SetupConfig expected = SetupConfigExamples.CreateDefaultQuicDefaults();
         string generated = SetupConfigJson.Serialize(expected) + "\n";
         string sample = File.ReadAllText(SamplePath);
         string normalizedSample = sample.Replace("\r\n", "\n");
@@ -26,8 +26,8 @@ public sealed class GeneratorAndRoundTripTests
     [Fact]
     public void GenerateValidateSerializeRoundTrip_IsStableAndDeterministic()
     {
-        SetupConfig first = SetupConfigExamples.CreateChinaQuicDefaults();
-        SetupConfig second = SetupConfigExamples.CreateChinaQuicDefaults();
+        SetupConfig first = SetupConfigExamples.CreateDefaultQuicDefaults();
+        SetupConfig second = SetupConfigExamples.CreateDefaultQuicDefaults();
         string json1 = SetupConfigJson.Serialize(first);
         string json2 = SetupConfigJson.Serialize(second);
 
@@ -43,13 +43,13 @@ public sealed class GeneratorAndRoundTripTests
     }
 
     [Fact]
-    public void Generator_UsesDocumentedChinaDefaults()
+    public void Generator_UsesDocumentedDefaults()
     {
-        SetupConfig config = SetupConfigExamples.CreateChinaQuicDefaults();
+        SetupConfig config = SetupConfigExamples.CreateDefaultQuicDefaults();
 
         Assert.Equal("tsubasa-sharp.setup", config.Schema);
         Assert.Equal(1, config.SchemaVersion);
-        Assert.Equal(SetupProfile.China, config.Profile);
+        Assert.Equal(SetupProfile.Default, config.Profile);
         Assert.Equal("TsubasaSharp.Config", config.Metadata!.Generator);
         Assert.Equal("1.0.0", config.Metadata.GeneratorVersion);
         Assert.Null(config.Metadata.GeneratedAtUtc);
@@ -105,16 +105,16 @@ public sealed class GeneratorAndRoundTripTests
     [Fact]
     public void Timestamp_IsOmittedByDefault_AndNormalizedToUtcSecondsWhenProvided()
     {
-        SetupConfig withoutTimestamp = SetupConfigExamples.CreateChinaQuicDefaults();
+        SetupConfig withoutTimestamp = SetupConfigExamples.CreateDefaultQuicDefaults();
         string withoutJson = SetupConfigJson.Serialize(withoutTimestamp);
         Assert.DoesNotContain("generatedAtUtc", withoutJson, StringComparison.Ordinal);
 
         var localTime = new DateTimeOffset(2026, 12, 24, 23, 59, 59, 987, TimeSpan.FromHours(8));
-        ChinaDefaultsRequest request = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest request = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             GeneratedAtUtc = localTime,
         };
-        SetupConfig withTimestamp = SetupConfigGenerator.CreateChinaDefaults(request);
+        SetupConfig withTimestamp = SetupConfigGenerator.CreateDefaults(request);
 
         Assert.Equal("2026-12-24T15:59:59Z", withTimestamp.Metadata!.GeneratedAtUtc);
         ConfigLoadResult loaded = SetupConfigLoader.Load(SetupConfigJson.Serialize(withTimestamp));
@@ -122,7 +122,7 @@ public sealed class GeneratorAndRoundTripTests
         Assert.Equal(withTimestamp.Metadata.GeneratedAtUtc, loaded.Config!.Metadata!.GeneratedAtUtc);
         Assert.Equal(
             SetupConfigJson.Serialize(withTimestamp),
-            SetupConfigJson.Serialize(SetupConfigGenerator.CreateChinaDefaults(request)));
+            SetupConfigJson.Serialize(SetupConfigGenerator.CreateDefaults(request)));
     }
 
     [Theory]
@@ -131,14 +131,14 @@ public sealed class GeneratorAndRoundTripTests
     [InlineData(ObfsPrefixStyle.Tls)]
     public void ExplicitObfsFallback_GeneratesWithoutLookSiteOrLookName(ObfsPrefixStyle prefix)
     {
-        ChinaDefaultsRequest request = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest request = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             ObfuscationMode = ObfuscationMode.Obfs,
             ObfsPrefix = prefix,
             LookSite = null,
         };
 
-        SetupConfig config = SetupConfigGenerator.CreateChinaDefaults(request);
+        SetupConfig config = SetupConfigGenerator.CreateDefaults(request);
         ObfuscationSetup obfuscation = config.Transport!.Obfuscation!;
         Assert.Equal(ObfuscationMode.Obfs, obfuscation.Mode);
         Assert.Equal(prefix, obfuscation.ObfsPrefix);
@@ -154,9 +154,9 @@ public sealed class GeneratorAndRoundTripTests
     [Fact]
     public void Generator_RejectsMissingLookSite_NeverFallsBackSilently()
     {
-        ChinaDefaultsRequest request = SetupConfigExamples.CreateChinaQuicRequest() with { LookSite = null };
+        SetupDefaultsRequest request = SetupConfigExamples.CreateDefaultQuicRequest() with { LookSite = null };
         ConfigGenerationException exception = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(request));
+            () => SetupConfigGenerator.CreateDefaults(request));
 
         Assert.Equal("E_LOOK_SITE_REQUIRED", exception.Code);
         Assert.Equal("$.transport.obfuscation.lookSite", exception.Path);
@@ -167,14 +167,14 @@ public sealed class GeneratorAndRoundTripTests
     [Fact]
     public void Generator_RejectsMissingObfsPrefix()
     {
-        ChinaDefaultsRequest request = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest request = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             ObfuscationMode = ObfuscationMode.Obfs,
             ObfsPrefix = null,
             LookSite = null,
         };
         ConfigGenerationException exception = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(request));
+            () => SetupConfigGenerator.CreateDefaults(request));
 
         Assert.Equal("E_OBFS_PREFIX_REQUIRED", exception.Code);
         Assert.Equal("$.transport.obfuscation.obfsPrefix", exception.Path);
@@ -183,33 +183,33 @@ public sealed class GeneratorAndRoundTripTests
     [Fact]
     public void Generator_RejectsContradictoryLookAndObfsRequest()
     {
-        ChinaDefaultsRequest quicWithPrefix = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest quicWithPrefix = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             ObfsPrefix = ObfsPrefixStyle.Tls,
         };
         ConfigGenerationException quicError = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(quicWithPrefix));
+            () => SetupConfigGenerator.CreateDefaults(quicWithPrefix));
         Assert.Equal("E_OBFS_PREFIX_UNEXPECTED", quicError.Code);
 
-        ChinaDefaultsRequest obfsWithSite = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest obfsWithSite = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             ObfuscationMode = ObfuscationMode.Obfs,
             ObfsPrefix = ObfsPrefixStyle.Random,
         };
         ConfigGenerationException obfsError = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(obfsWithSite));
+            () => SetupConfigGenerator.CreateDefaults(obfsWithSite));
         Assert.Equal("E_LOOK_SITE_UNEXPECTED", obfsError.Code);
     }
 
     [Fact]
     public void Generator_RejectsInvalidLookSiteIpLiteral()
     {
-        ChinaDefaultsRequest request = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest request = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             LookSite = new EndpointConfig { Host = "203.0.113.7", Port = 443 },
         };
         ConfigGenerationException exception = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(request));
+            () => SetupConfigGenerator.CreateDefaults(request));
 
         Assert.Equal("E_LOOK_SITE_INVALID", exception.Code);
         Assert.Equal("$.transport.obfuscation.lookSite.host", exception.Path);
@@ -219,45 +219,45 @@ public sealed class GeneratorAndRoundTripTests
     [Fact]
     public void Generator_ReportsRequestFieldErrorsAsConfigDiagnostics()
     {
-        ChinaDefaultsRequest missingHost = SetupConfigExamples.CreateChinaQuicRequest() with { ServerHost = null };
+        SetupDefaultsRequest missingHost = SetupConfigExamples.CreateDefaultQuicRequest() with { ServerHost = null };
         ConfigGenerationException hostError = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(missingHost));
+            () => SetupConfigGenerator.CreateDefaults(missingHost));
         Assert.Contains(hostError.Diagnostics, d => d.Code == "E_FIELD_REQUIRED" && d.Path == "$.client.server.host");
 
-        ChinaDefaultsRequest domainUpstream = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest domainUpstream = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             Upstream = new EndpointConfig { Host = "upstream.example", Port = 1080 },
         };
         ConfigGenerationException upstreamError = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(domainUpstream));
+            () => SetupConfigGenerator.CreateDefaults(domainUpstream));
         Assert.Contains(upstreamError.Diagnostics, d => d.Code == "E_HOST_INVALID" && d.Path == "$.server.upstream.host");
 
-        ChinaDefaultsRequest conflictingCarrier = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest conflictingCarrier = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             ServerTransport = TransportMode.Udp,
             ClientCarrier = CarrierMode.Auto,
         };
         ConfigGenerationException carrierError = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(conflictingCarrier));
+            () => SetupConfigGenerator.CreateDefaults(conflictingCarrier));
         Assert.Contains(carrierError.Diagnostics, d => d.Code == "E_CARRIER_CONFLICT" && d.Path == "$.client.carrier");
 
-        ChinaDefaultsRequest portConflict = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest portConflict = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             Upstream = new EndpointConfig { Host = "127.0.0.1", Port = 443 },
         };
         ConfigGenerationException conflictError = Assert.Throws<ConfigGenerationException>(
-            () => SetupConfigGenerator.CreateChinaDefaults(portConflict));
+            () => SetupConfigGenerator.CreateDefaults(portConflict));
         Assert.Contains(conflictError.Diagnostics, d => d.Code == "E_PORT_CONFLICT" && d.Path == "$.server.upstream");
     }
 
     [Fact]
     public void Generator_MobileUdpOnlyStillValidWithAutoServer()
     {
-        ChinaDefaultsRequest request = SetupConfigExamples.CreateChinaQuicRequest() with
+        SetupDefaultsRequest request = SetupConfigExamples.CreateDefaultQuicRequest() with
         {
             ClientCarrier = CarrierMode.Udp,
         };
-        SetupConfig config = SetupConfigGenerator.CreateChinaDefaults(request);
+        SetupConfig config = SetupConfigGenerator.CreateDefaults(request);
         Assert.Equal(CarrierMode.Udp, config.Client!.Carrier);
         Assert.Equal(TransportMode.Auto, config.Server!.Transport);
         TestHelpers.AssertValid(config);
@@ -266,7 +266,7 @@ public sealed class GeneratorAndRoundTripTests
     [Fact]
     public void Generator_OnlyEmitsCredentialReferences_NoPlaintextSecretFields()
     {
-        string json = SetupConfigJson.Serialize(SetupConfigExamples.CreateChinaQuicDefaults());
+        string json = SetupConfigJson.Serialize(SetupConfigExamples.CreateDefaultQuicDefaults());
         Assert.DoesNotContain("\"password\":", json, StringComparison.Ordinal);
         Assert.DoesNotContain("\"secret\":", json, StringComparison.Ordinal);
         Assert.Contains("\"passwordRef\"", json, StringComparison.Ordinal);

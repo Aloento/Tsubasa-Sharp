@@ -5,7 +5,7 @@ namespace TsubasaSharp.Look;
 /// <summary>First location where two first-flight shapes differ.</summary>
 public sealed record LookShapeMismatch(string Field, int DatagramIndex, int PacketIndex);
 
-/// <summary>Shape comparison report from ADR section 4/5.</summary>
+/// <summary>Shape comparison report.</summary>
 public sealed record LookShapeComparison(
     bool DatagramCountMatch,
     bool ByteLengthsMatch,

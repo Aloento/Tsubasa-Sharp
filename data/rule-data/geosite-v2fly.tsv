@@ -209,7 +209,6 @@ S	58tongcheng	58xueche.com
 S	58tongcheng	ajkimg.com
 S	58tongcheng	anjuke.com
 S	58tongcheng	anjukestatic.com
-S	58tongcheng	chinahr.com
 S	58tongcheng	chrstatic.com
 S	58tongcheng	daojia.com
 S	58tongcheng	diandao.org
@@ -341,9 +340,6 @@ S	acer	acer.com.cn
 S	acfun	ac.fun
 S	acfun	acfun.cn
 S	acfun	acfun.net
-S	acfun	acfunchina.cn
-S	acfun	acfunchina.com
-S	acfun	acfunchina.net
 S	acfun	aixifan.com
 D	acfun	apilog-web.acfun.cn
 S	actalis	actalis.com
@@ -919,46 +915,6 @@ S	airbnb	airbnb.tools
 S	airbnb	airbnb.travel
 S	airbnb	muscache.com
 S	airbnb	vamo.com
-S	airchina	airchina.ae
-S	airchina	airchina.at
-S	airchina	airchina.ca
-S	airchina	airchina.ch
-S	airchina	airchina.cn
-S	airchina	airchina.co.id
-S	airchina	airchina.co.in
-S	airchina	airchina.co.th
-S	airchina	airchina.co.uk
-S	airchina	airchina.com
-S	airchina	airchina.com.au
-S	airchina	airchina.com.br
-S	airchina	airchina.com.cn
-S	airchina	airchina.com.my
-S	airchina	airchina.com.ph
-S	airchina	airchina.com.tw
-S	airchina	airchina.de
-S	airchina	airchina.dk
-S	airchina	airchina.es
-S	airchina	airchina.fr
-S	airchina	airchina.gr
-S	airchina	airchina.hk
-S	airchina	airchina.hu
-S	airchina	airchina.it
-S	airchina	airchina.jp
-S	airchina	airchina.kr
-S	airchina	airchina.nz
-S	airchina	airchina.se
-S	airchina	airchina.sg
-S	airchina	airchina.us
-S	airchina	airchina.vn
-S	airchina	airchinacargo.com
-S	airchina	airchinagroup.com
-S	airchina	airchinalimited.cn
-S	airchina	airchinalimited.com
-S	airchina	airchinalimited.com.cn
-S	airchina	fly-airchina.com
-S	airchina	phoenixmiles.cn
-S	airchina	phoenixmiles.com
-S	airchina	phoenixmiles.com.cn
 S	airwick	airwick.at
 S	airwick	airwick.be
 S	airwick	airwick.ca
@@ -1181,7 +1137,6 @@ S	alibaba	aliexpress.ru
 S	alibaba	alifanyi.com
 S	alibaba	aligames.com
 S	alibaba	aligenie.com
-S	alibaba	aligfwaf.com
 S	alibaba	alihealth.cn
 S	alibaba	alihealth.com.cn
 S	alibaba	alihealth.hk
@@ -1338,7 +1293,6 @@ S	alibaba	h-adashx4yt.ut.taobao.com
 S	alibaba	hemamax.com
 S	alibaba	hemaos.com
 S	alibaba	hemashare.cn
-S	alibaba	hichina.com
 S	alibaba	hmxs.cn
 S	alibaba	hotfix-api.aliyuncs.com
 S	alibaba	hupan.com
@@ -1414,7 +1368,6 @@ S	alibaba	mobilemsg.youku.com
 S	alibaba	mobmore.com
 S	alibaba	msg.youku.com
 S	alibaba	mshare.cc
-S	alibaba	mxhichina.com
 S	alibaba	myalicdn.com
 S	alibaba	myquark.cn
 S	alibaba	nbsdk-baichuan.alicdn.com
@@ -1593,7 +1546,6 @@ S	aliyun	alicloudapi.com
 S	aliyun	alicloudccp.com
 S	aliyun	alidayu.com
 S	aliyun	alidns.com
-S	aliyun	aligfwaf.com
 S	aliyun	alikunlun.com
 S	aliyun	alikunlun.net
 S	aliyun	alimama.alicdn.com
@@ -1617,7 +1569,6 @@ S	aliyun	cn-hangzhou.aliyuncs.com
 S	aliyun	cn-hongkong.aliyuncs.com
 S	aliyun	cn-shanghai.aliyuncs.com
 S	aliyun	fcapp.run
-S	aliyun	hichina.com
 S	aliyun	hotfix-api.aliyuncs.com
 S	aliyun	ica-alliance.org
 S	aliyun	kunlunaq.com
@@ -1641,7 +1592,6 @@ S	aliyun	kunlunta.com
 S	aliyun	kunlunvi.com
 S	aliyun	kunlunwe.com
 S	aliyun	log-global.aliyuncs.com
-S	aliyun	mxhichina.com
 S	aliyun	myalicdn.com
 S	aliyun	nbsdk-baichuan.alicdn.com
 S	aliyun	oss-ap-northeast-1.aliyuncs.com
@@ -2746,7 +2696,6 @@ S	amazon	amazon.se
 S	amazon	amazon.sg
 S	amazon	amazonalexavoxcon.com
 S	amazon	amazonauthorinsights.com
-S	amazon	amazonaws-china.com
 S	amazon	amazonaws.biz
 S	amazon	amazonaws.cn
 S	amazon	amazonaws.co.uk
@@ -4660,7 +4609,6 @@ D	apple	km.support.apple.com
 D	apple	maps.apple.com
 D	apple	mensura.cdn-apple.com
 D	apple	mesu-cdn.apple.com.akadns.net
-D	apple	mesu-china.apple.com.akadns.net
 D	apple	mesu.apple.com
 D	apple	misc-assets.itunes.apple.com
 D	apple	ml.cdn-apple.com
@@ -4725,7 +4673,6 @@ D	apple	store.storeimages.apple.com.akadns.net
 D	apple	store.storeimages.cdn-apple.com
 D	apple	streamingaudio.itunes.apple.com
 D	apple	su.itunes.apple.com
-D	apple	support-china.apple-support.akadns.net
 D	apple	support.apple.com
 D	apple	swallow-apple-com.v.aaplimg.com
 D	apple	swallow.apple.com
@@ -5346,7 +5293,6 @@ S	autodesk	camduct.com
 S	autodesk	ceramics-cadcam.com
 S	autodesk	cfd-tv.com
 S	autodesk	cfdesign.com
-S	autodesk	china-autodesk.com
 S	autodesk	citrixandautodesk.com
 S	autodesk	civil3d.com
 S	autodesk	civilcc.com
@@ -5737,7 +5683,6 @@ S	aws	a2z.org.cn
 S	aws	acmvalidations.com
 S	aws	acmvalidationsaws.com
 S	aws	aesworkshops.com
-S	aws	amazonaws-china.com
 S	aws	amazonaws.biz
 S	aws	amazonaws.cn
 S	aws	amazonaws.co.uk
@@ -5948,10 +5893,6 @@ S	azure	blueaggrestore.com
 S	azure	bluecloudprod.com
 S	azure	botframework.com
 S	azure	cegid-cloud.cn
-S	azure	chinacloud-mobile.cn
-S	azure	chinacloudapi.cn
-S	azure	chinacloudapp.cn
-S	azure	chinacloudsites.cn
 S	azure	cosmosdb.info
 S	azure	cosmosdb.net
 S	azure	devopsms.com
@@ -7231,7 +7172,6 @@ S	bloomberg	bloombergbeta.com
 S	bloomberg	bloombergbna.com
 S	bloomberg	bloombergbreakaway.com
 S	bloomberg	bloombergbriefs.com
-S	bloomberg	bloombergchina.com
 S	bloomberg	bloombergenvironment.com
 S	bloomberg	bloombergforeducation.com
 S	bloomberg	bloomberggovernment.com
@@ -8018,10 +7958,7 @@ S	boboporn	boboporn.com
 S	boboporn	boboporn.net
 S	boboporn	bobovip.cc
 S	boboporn	sesez.com
-S	boc	bank-of-china.com
-S	boc	bankofchina.com
 S	boc	boc.cn
-S	boc	bocamchina.com
 S	boc	bocaviation.com
 S	boc	boccfc.cc
 S	boc	boccfc.cn
@@ -8029,9 +7966,6 @@ S	boc	bocfullertonbank.com
 S	boc	bocgi.com
 S	boc	bocgins.com
 S	boc	bochk.com
-S	boc	bocichina.cn
-S	boc	bocichina.com
-S	boc	bocichina.com.cn
 S	boc	bocifunds.cn
 S	boc	bocifunds.com
 S	boc	bocifunds.com.cn
@@ -9363,7 +9297,6 @@ S	calgoncarbon	calgon.nl
 S	calgoncarbon	calgon.pt
 S	calgoncarbon	calgon.ru
 S	calgoncarbon	calgon.tv
-S	calgoncarbon	calgoncarbon-china.com
 S	calgoncarbon	calgoncarbon.com
 S	calgoncarbon	calgonit.com
 S	cambridge	cam.ac.uk
@@ -9601,7 +9534,6 @@ S	category-ads	ads.sohu.com
 S	category-ads	ads.trafficjunky.net
 S	category-ads	ads.uc.cn
 S	category-ads	ads.union.jd.com
-S	category-ads	ads.unitychina.cn
 S	category-ads	ads.viqeo.tv
 S	category-ads	ads.wteam.xyz
 S	category-ads	ads.yahoo.com
@@ -9745,8 +9677,6 @@ S	category-ads	cdn.banclip.com
 S	category-ads	cdn.eu.amplitude.com
 S	category-ads	cdp.cloud.unity3d.com
 S	category-ads	cfts1tifqr.com
-S	category-ads	china-caa.org
-S	category-ads	chinaciaf.org
 S	category-ads	clarity.ms
 S	category-ads	clck.yandex.ru
 S	category-ads	click.ali213.net
@@ -9882,7 +9812,6 @@ S	category-ads	hubcloud.com.cn
 S	category-ads	hwads-t.api.my7v.com
 S	category-ads	i-mobile.co.jp
 S	category-ads	i.snssdk.com
-S	category-ads	iabchina.cn
 S	category-ads	iad.apple.com
 S	category-ads	iadmat.nosdn.127.net
 S	category-ads	iadmatapk.nosdn.127.net
@@ -10097,7 +10026,6 @@ S	category-ads	sngmta.qq.com
 S	category-ads	socdm.com
 S	category-ads	spcode.baidu.com
 S	category-ads	splash-ads.cdn.unity.cn
-S	category-ads	splash-ads.unitychina.cn
 S	category-ads	sr-client-cfg.amplitude.com
 S	category-ads	sr-client-cfg.eu.amplitude.com
 S	category-ads	ssp.api.tappx.com
@@ -10155,7 +10083,6 @@ S	category-ads	unioncom.cc
 S	category-ads	unionimage.baidu.com
 S	category-ads	unityads.unity.cn
 S	category-ads	unityads.unity3d.com
-S	category-ads	unityads.unitychina.cn
 S	category-ads	uranus.sogou.com
 S	category-ads	urchin.com
 S	category-ads	utoken.umeng.com
@@ -10471,7 +10398,6 @@ S	category-ads-all	ads.sohu.com
 S	category-ads-all	ads.trafficjunky.net
 S	category-ads-all	ads.uc.cn
 S	category-ads-all	ads.union.jd.com
-S	category-ads-all	ads.unitychina.cn
 S	category-ads-all	ads.viqeo.tv
 S	category-ads-all	ads.wteam.xyz
 S	category-ads-all	ads.yahoo.com
@@ -10618,8 +10544,6 @@ S	category-ads-all	cdn.banclip.com
 S	category-ads-all	cdn.eu.amplitude.com
 S	category-ads-all	cdp.cloud.unity3d.com
 S	category-ads-all	cfts1tifqr.com
-S	category-ads-all	china-caa.org
-S	category-ads-all	chinaciaf.org
 S	category-ads-all	clarity.ms
 S	category-ads-all	clck.yandex.ru
 S	category-ads-all	clearbit.com
@@ -10768,7 +10692,6 @@ S	category-ads-all	hubcloud.com.cn
 S	category-ads-all	hwads-t.api.my7v.com
 S	category-ads-all	i-mobile.co.jp
 S	category-ads-all	i.snssdk.com
-S	category-ads-all	iabchina.cn
 S	category-ads-all	iad.apple.com
 S	category-ads-all	iadmat.nosdn.127.net
 S	category-ads-all	iadmatapk.nosdn.127.net
@@ -11006,7 +10929,6 @@ S	category-ads-all	sngmta.qq.com
 S	category-ads-all	socdm.com
 S	category-ads-all	spcode.baidu.com
 S	category-ads-all	splash-ads.cdn.unity.cn
-S	category-ads-all	splash-ads.unitychina.cn
 S	category-ads-all	spotxchange.com
 S	category-ads-all	sr-client-cfg.amplitude.com
 S	category-ads-all	sr-client-cfg.eu.amplitude.com
@@ -11071,7 +10993,6 @@ S	category-ads-all	unioncom.cc
 S	category-ads-all	unionimage.baidu.com
 S	category-ads-all	unityads.unity.cn
 S	category-ads-all	unityads.unity3d.com
-S	category-ads-all	unityads.unitychina.cn
 S	category-ads-all	upapi.net
 S	category-ads-all	uranus.sogou.com
 S	category-ads-all	urchin.com
@@ -11377,7 +11298,6 @@ S	category-ads-and-telemetry	ads.sohu.com
 S	category-ads-and-telemetry	ads.trafficjunky.net
 S	category-ads-and-telemetry	ads.uc.cn
 S	category-ads-and-telemetry	ads.union.jd.com
-S	category-ads-and-telemetry	ads.unitychina.cn
 S	category-ads-and-telemetry	ads.viqeo.tv
 S	category-ads-and-telemetry	ads.wteam.xyz
 S	category-ads-and-telemetry	ads.yahoo.com
@@ -11528,8 +11448,6 @@ S	category-ads-and-telemetry	cdn.banclip.com
 S	category-ads-and-telemetry	cdn.eu.amplitude.com
 S	category-ads-and-telemetry	cdp.cloud.unity3d.com
 S	category-ads-and-telemetry	cfts1tifqr.com
-S	category-ads-and-telemetry	china-caa.org
-S	category-ads-and-telemetry	chinaciaf.org
 S	category-ads-and-telemetry	clarity.ms
 S	category-ads-and-telemetry	clck.yandex.ru
 S	category-ads-and-telemetry	click.ali213.net
@@ -11676,7 +11594,6 @@ S	category-ads-and-telemetry	hubcloud.com.cn
 S	category-ads-and-telemetry	hwads-t.api.my7v.com
 S	category-ads-and-telemetry	i-mobile.co.jp
 S	category-ads-and-telemetry	i.snssdk.com
-S	category-ads-and-telemetry	iabchina.cn
 S	category-ads-and-telemetry	iad.apple.com
 S	category-ads-and-telemetry	iadmat.nosdn.127.net
 S	category-ads-and-telemetry	iadmatapk.nosdn.127.net
@@ -11898,7 +11815,6 @@ S	category-ads-and-telemetry	sngmta.qq.com
 S	category-ads-and-telemetry	socdm.com
 S	category-ads-and-telemetry	spcode.baidu.com
 S	category-ads-and-telemetry	splash-ads.cdn.unity.cn
-S	category-ads-and-telemetry	splash-ads.unitychina.cn
 S	category-ads-and-telemetry	sr-client-cfg.amplitude.com
 S	category-ads-and-telemetry	sr-client-cfg.eu.amplitude.com
 S	category-ads-and-telemetry	ssp.api.tappx.com
@@ -11957,7 +11873,6 @@ S	category-ads-and-telemetry	unioncom.cc
 S	category-ads-and-telemetry	unionimage.baidu.com
 S	category-ads-and-telemetry	unityads.unity.cn
 S	category-ads-and-telemetry	unityads.unity3d.com
-S	category-ads-and-telemetry	unityads.unitychina.cn
 S	category-ads-and-telemetry	uranus.sogou.com
 S	category-ads-and-telemetry	urchin.com
 S	category-ads-and-telemetry	utoken.umeng.com
@@ -12897,7 +12812,6 @@ S	category-anticensorship	gateway.pinata.cloud
 S	category-anticensorship	geti2p.net
 S	category-anticensorship	getlantern.org
 S	category-anticensorship	getoutline.org
-S	category-anticensorship	gfw.report
 S	category-anticensorship	googlecensorship.org
 S	category-anticensorship	googleplaycensorship.com
 S	category-anticensorship	greatfire.org
@@ -12983,7 +12897,6 @@ D	category-anticensorship	matsuridayo.github.io
 D	category-anticensorship	metacubex.github.io
 D	category-anticensorship	rabbit-hole-1.gitbook.io
 D	category-anticensorship	throneproj.github.io
-D	category-anticensorship	trojan-gfw.github.io
 D	category-anticensorship	xtls.github.io
 S	category-antivirus	avast.com
 S	category-antivirus	avg.com
@@ -13210,14 +13123,10 @@ S	category-bank-cn	95516.com
 S	category-bank-cn	95516.net
 S	category-bank-cn	95588.com
 S	category-bank-cn	95588.com.cn
-S	category-bank-cn	abchina.com
-S	category-bank-cn	bank-of-china.com
 S	category-bank-cn	bankcomm.cn
 S	category-bank-cn	bankcomm.com
 S	category-bank-cn	bankofbeijing.com.cn
-S	category-bank-cn	bankofchina.com
 S	category-bank-cn	boc.cn
-S	category-bank-cn	bocamchina.com
 S	category-bank-cn	bocaviation.com
 S	category-bank-cn	boccfc.cc
 S	category-bank-cn	boccfc.cn
@@ -13225,9 +13134,6 @@ S	category-bank-cn	bocd.com.cn
 S	category-bank-cn	bocfullertonbank.com
 S	category-bank-cn	bocgi.com
 S	category-bank-cn	bocgins.com
-S	category-bank-cn	bocichina.cn
-S	category-bank-cn	bocichina.com
-S	category-bank-cn	bocichina.com.cn
 S	category-bank-cn	bocifunds.cn
 S	category-bank-cn	bocifunds.com
 S	category-bank-cn	bocifunds.com.cn
@@ -13254,13 +13160,6 @@ S	category-bank-cn	cdrcb.com
 S	category-bank-cn	cdrcbank.com
 S	category-bank-cn	cebbank.com
 S	category-bank-cn	cfc108.com
-S	category-bank-cn	cgbchina.com.cn
-S	category-bank-cn	chinaamc.com
-S	category-bank-cn	chinapay.com
-S	category-bank-cn	chinaums.com
-S	category-bank-cn	chinaunionpay.com
-S	category-bank-cn	chinaunionpay.com.cn
-S	category-bank-cn	chinaunionpay.net
 S	category-bank-cn	cib.com.cn
 S	category-bank-cn	cignacmb-ipmi.com
 S	category-bank-cn	cignacmb.com
@@ -13277,9 +13176,6 @@ S	category-bank-cn	citicsf.com
 S	category-bank-cn	clsa.com
 S	category-bank-cn	cmb-leasing.com
 S	category-bank-cn	cmbc.com.cn
-S	category-bank-cn	cmbchina.biz
-S	category-bank-cn	cmbchina.cn
-S	category-bank-cn	cmbchina.com
 S	category-bank-cn	cmbimg.cn
 S	category-bank-cn	cmbimg.com
 S	category-bank-cn	cmbt.cn
@@ -13287,7 +13183,6 @@ S	category-bank-cn	cmbuat.com
 S	category-bank-cn	cmburl.cn
 S	category-bank-cn	cmf.biz
 S	category-bank-cn	cmf.ltd
-S	category-bank-cn	cmfchina.com
 S	category-bank-cn	cmfunds.cn
 S	category-bank-cn	csc108.com
 S	category-bank-cn	csxbank.com
@@ -14173,8 +14068,6 @@ S	category-cas	rootsigning.com
 S	category-cas	secom.co.jp
 S	category-cas	secomtrust.net
 S	category-cas	sectigo.com
-S	category-cas	sectigochina.com.cdn.cloudflare.net
-S	category-cas	sectigochina.com
 S	category-cas	ss2.us
 S	category-cas	ssl-certificate.ch
 S	category-cas	ssl.com
@@ -14364,7 +14257,6 @@ S	category-cdn-!cn	bunnycdn.com
 S	category-cdn-!cn	cdn77.com
 S	category-cdn-!cn	cdn77.org
 S	category-cdn-!cn	cdnjs.com
-S	category-cdn-!cn	cf-china.info
 S	category-cdn-!cn	cf-ipfs.com
 S	category-cdn-!cn	cf-ns.com
 S	category-cdn-!cn	cf-ns.net
@@ -14397,7 +14289,6 @@ S	category-cdn-!cn	cloudflareapps.com
 S	category-cdn-!cn	cloudflarebolt.com
 S	category-cdn-!cn	cloudflarebrowser.com
 S	category-cdn-!cn	cloudflarechallenge.com
-S	category-cdn-!cn	cloudflarechina.cn
 S	category-cdn-!cn	cloudflareclient.com
 S	category-cdn-!cn	cloudflarecn.net
 S	category-cdn-!cn	cloudflarecp.com
@@ -14500,7 +14391,6 @@ S	category-cdn-cn	bsclink.cn
 S	category-cdn-cn	cdn20.com
 S	category-cdn-cn	cdn30.org
 S	category-cdn-cn	cdnmg.com
-S	category-cdn-cn	cf-china.info
 S	category-cdn-cn	cf-ns.com
 S	category-cdn-cn	cf-ns.net
 S	category-cdn-cn	cf-ns.site
@@ -14509,12 +14399,10 @@ S	category-cdn-cn	cftest5.cn
 S	category-cdn-cn	cftest6.cn
 S	category-cdn-cn	cftest7.com
 S	category-cdn-cn	cftest8.com
-S	category-cdn-cn	chinanetcenter.com
 S	category-cdn-cn	chuangcache.com
 S	category-cdn-cn	chuangcdn.com
 S	category-cdn-cn	cloudflare-cn.com
 S	category-cdn-cn	cloudflareanycast.net
-S	category-cdn-cn	cloudflarechina.cn
 S	category-cdn-cn	cloudflarecn.net
 S	category-cdn-cn	cloudflareglobal.net
 S	category-cdn-cn	cloudflareinsights-cn.com
@@ -14591,34 +14479,6 @@ S	category-cn-expat	af-east-201.myhuaweicloud.com
 S	category-cn-expat	af-north-1.myhuaweicloud.com
 S	category-cn-expat	af-south-1.myhuaweicloud.com
 S	category-cn-expat	af-west-202.myhuaweicloud.com
-S	category-cn-expat	airchina.ae
-S	category-cn-expat	airchina.at
-S	category-cn-expat	airchina.ca
-S	category-cn-expat	airchina.ch
-S	category-cn-expat	airchina.co.id
-S	category-cn-expat	airchina.co.in
-S	category-cn-expat	airchina.co.th
-S	category-cn-expat	airchina.co.uk
-S	category-cn-expat	airchina.com.au
-S	category-cn-expat	airchina.com.br
-S	category-cn-expat	airchina.com.my
-S	category-cn-expat	airchina.com.ph
-S	category-cn-expat	airchina.com.tw
-S	category-cn-expat	airchina.de
-S	category-cn-expat	airchina.dk
-S	category-cn-expat	airchina.es
-S	category-cn-expat	airchina.fr
-S	category-cn-expat	airchina.gr
-S	category-cn-expat	airchina.hk
-S	category-cn-expat	airchina.hu
-S	category-cn-expat	airchina.it
-S	category-cn-expat	airchina.jp
-S	category-cn-expat	airchina.kr
-S	category-cn-expat	airchina.nz
-S	category-cn-expat	airchina.se
-S	category-cn-expat	airchina.sg
-S	category-cn-expat	airchina.us
-S	category-cn-expat	airchina.vn
 S	category-cn-expat	ak-p.tripcdn.com
 S	category-cn-expat	ak-s-cw.tripcdn.com
 S	category-cn-expat	ak-s.tripcdn.com
@@ -14706,10 +14566,6 @@ S	category-cn-expat	capcut.com
 S	category-cn-expat	capcutcdn-us.com
 S	category-cn-expat	ccbintl.com.hk
 S	category-cn-expat	ccbseoul.com
-S	category-cn-expat	chinatelecomglobal.com
-S	category-cn-expat	chinatelecomhk.com
-S	category-cn-expat	chinaunicom.com.hk
-S	category-cn-expat	chinaunicomglobal.com
 S	category-cn-expat	cici.com
 S	category-cn-expat	ciciai.com
 S	category-cn-expat	ciciaicdn.com
@@ -14907,8 +14763,6 @@ S	category-cn-expat	sgp.file.myqcloud.com
 S	category-cn-expat	shinflow.com
 S	category-cn-expat	skport.com
 S	category-cn-expat	soundcore.com
-S	category-cn-expat	speedtest.hk.chinamobile.com
-S	category-cn-expat	speedtestbb.hk.chinamobile.com
 S	category-cn-expat	taptap.io
 S	category-cn-expat	tencent.co.id
 S	category-cn-expat	tencent.com.hk
@@ -15532,7 +15386,6 @@ S	category-companies	amazon.se
 S	category-companies	amazon.sg
 S	category-companies	amazonalexavoxcon.com
 S	category-companies	amazonauthorinsights.com
-S	category-companies	amazonaws-china.com
 S	category-companies	amazonaws.biz
 S	category-companies	amazonaws.cn
 S	category-companies	amazonaws.co.uk
@@ -17099,12 +16952,6 @@ S	category-companies	chef.io
 S	category-companies	chegg.com
 S	category-companies	cheggcdn.com
 S	category-companies	chickstagram.com
-S	category-companies	china-autodesk.com
-S	category-companies	china-facebook.com
-S	category-companies	chinacloud-mobile.cn
-S	category-companies	chinacloudapi.cn
-S	category-companies	chinacloudapp.cn
-S	category-companies	chinacloudsites.cn
 S	category-companies	chintaidx.com
 S	category-companies	chipcore.com
 S	category-companies	chipcore.ru
@@ -19033,7 +18880,6 @@ S	category-companies	hpsoftware.com
 S	category-companies	hpspeaker.com
 S	category-companies	hpsprocket.com
 S	category-companies	hpsso.com
-S	category-companies	hpstore-china.com
 S	category-companies	hpstore-emea.com
 S	category-companies	hpstore.cn
 S	category-companies	hpstore.com
@@ -20711,7 +20557,6 @@ S	category-companies	observable.net
 S	category-companies	obsrvbl.com
 S	category-companies	octocaptcha.com
 S	category-companies	ocul.us
-S	category-companies	oculus-china.com
 S	category-companies	oculus.com
 S	category-companies	oculus2014.com
 S	category-companies	oculus3d.com
@@ -20795,7 +20640,6 @@ S	category-companies	onlineapplestore.com
 S	category-companies	onlineinstagram.com
 S	category-companies	onlinemonsterbeatsonsale.com
 S	category-companies	onlyiphone5case.com
-S	category-companies	onmschina.cn
 S	category-companies	onsalekey.com
 S	category-companies	ootbstudio.co.kr
 S	category-companies	openamt.com
@@ -21603,7 +21447,6 @@ S	category-companies	tailf.com
 S	category-companies	tailwindtraders.com
 S	category-companies	talantix.ru
 S	category-companies	tamtam.chat
-S	category-companies	tandberg-china.com
 S	category-companies	tandberg.com
 S	category-companies	tarantool.io
 S	category-companies	tarantoolplus.ru
@@ -23146,7 +22989,6 @@ D	category-companies	mc.yango.com
 D	category-companies	mdr.ksn.kaspersky-labs.com
 D	category-companies	mensura.cdn-apple.com
 D	category-companies	mesu-cdn.apple.com.akadns.net
-D	category-companies	mesu-china.apple.com.akadns.net
 D	category-companies	mesu.apple.com
 D	category-companies	misc-assets.itunes.apple.com
 D	category-companies	ml.cdn-apple.com
@@ -23340,7 +23182,6 @@ D	category-companies	storeedge.microsoft.com
 D	category-companies	storeedgefd.dsx.mp.microsoft.com
 D	category-companies	streamingaudio.itunes.apple.com
 D	category-companies	su.itunes.apple.com
-D	category-companies	support-china.apple-support.akadns.net
 D	category-companies	support.apple.com
 D	category-companies	surface.download.prss.microsoft.com
 D	category-companies	surface.downloads.prss.microsoft.com
@@ -24529,7 +24370,6 @@ S	category-dev-cn	51changxie.com
 S	category-dev-cn	51jianxie.cn
 S	category-dev-cn	91changxie.com
 S	category-dev-cn	aardio.com
-S	category-dev-cn	ads.unitychina.cn
 S	category-dev-cn	aixcoder.com
 S	category-dev-cn	apifox.cn
 S	category-dev-cn	apifox.com
@@ -24546,7 +24386,6 @@ S	category-dev-cn	bisheng.cn
 S	category-dev-cn	bishengcompiler.cn
 S	category-dev-cn	blogjava.net
 S	category-dev-cn	changxie.com
-S	category-dev-cn	chinauos.com
 S	category-dev-cn	cnb.cool
 S	category-dev-cn	cnb.space
 S	category-dev-cn	cnblogs.com
@@ -24554,7 +24393,6 @@ S	category-dev-cn	cnblogs.vip
 S	category-dev-cn	cnitblog.com
 S	category-dev-cn	cnweblog.com
 S	category-dev-cn	cocos.com
-S	category-dev-cn	codechina.net
 S	category-dev-cn	coding.me
 S	category-dev-cn	coding.net
 S	category-dev-cn	cppblog.com
@@ -24614,7 +24452,6 @@ S	category-dev-cn	oend.net
 S	category-dev-cn	openkylin.top
 S	category-dev-cn	openmidas.com
 S	category-dev-cn	openvela.com
-S	category-dev-cn	oschina.net
 S	category-dev-cn	owsgo.com
 S	category-dev-cn	pgyer.com
 S	category-dev-cn	php.cn
@@ -24626,14 +24463,11 @@ S	category-dev-cn	programmer.com.cn
 S	category-dev-cn	programmer.net.cn
 S	category-dev-cn	qq.design
 S	category-dev-cn	qqgamedesign.com
-S	category-dev-cn	ruby-china.org
-S	category-dev-cn	rubyconfchina.org
 S	category-dev-cn	saasops.tech
 S	category-dev-cn	segmentfault.com
 S	category-dev-cn	sifou.com
 S	category-dev-cn	sndu.cn
 S	category-dev-cn	splash-ads.cdn.unity.cn
-S	category-dev-cn	splash-ads.unitychina.cn
 S	category-dev-cn	sxl.cn
 S	category-dev-cn	sxlcdn.cn
 S	category-dev-cn	sxlcdn.com
@@ -24657,8 +24491,6 @@ S	category-dev-cn	uniontech.com
 S	category-dev-cn	unity.cn
 S	category-dev-cn	unity3dcloud.cn
 S	category-dev-cn	unityads.unity.cn
-S	category-dev-cn	unityads.unitychina.cn
-S	category-dev-cn	unitychina.cn
 S	category-dev-cn	weboss.hk
 S	category-dev-cn	wegamedeveloper.com
 S	category-dev-cn	weixinbridge.com
@@ -25082,7 +24914,6 @@ S	category-ecommerce	buyitnow.net
 S	category-ecommerce	buyitnow.org
 S	category-ecommerce	buyitnow.tv
 S	category-ecommerce	buyitnowshop.net
-S	category-ecommerce	buynikechina.com
 S	category-ecommerce	buyservices.com
 S	category-ecommerce	cafr.ca
 S	category-ecommerce	carebay.com
@@ -25228,7 +25059,6 @@ S	category-ecommerce	ebaycar.com
 S	category-ecommerce	ebaycareers.com
 S	category-ecommerce	ebaycbt.co.kr
 S	category-ecommerce	ebaycdn.net
-S	category-ecommerce	ebaychina.net
 S	category-ecommerce	ebayclassifieds.cn
 S	category-ecommerce	ebayclassifieds.com
 S	category-ecommerce	ebayclassifieds.com.cn
@@ -25678,7 +25508,6 @@ S	category-ecommerce	nikebiz.info
 S	category-ecommerce	nikebuy.com
 S	category-ecommerce	nikeby.com
 S	category-ecommerce	nikecdn.com
-S	category-ecommerce	nikechina.cn
 S	category-ecommerce	nikechosen.com
 S	category-ecommerce	nikecloud.com
 S	category-ecommerce	nikeclub.com
@@ -26396,7 +26225,6 @@ S	category-education-cn	chesicc.com.cn
 S	category-education-cn	chesicc.net
 S	category-education-cn	chesicc.net.cn
 S	category-education-cn	chesicc.org.cn
-S	category-education-cn	chinayz.com.cn
 S	category-education-cn	chinesemooc.org
 S	category-education-cn	chsi.cn
 S	category-education-cn	chsi.com.cn
@@ -26478,7 +26306,6 @@ S	category-education-cn	mojidict.com
 S	category-education-cn	mooc.cn
 S	category-education-cn	muchong.com
 S	category-education-cn	mypep.cn
-S	category-education-cn	nattest-china.com
 S	category-education-cn	ncss.cn
 S	category-education-cn	ncss.org.cn
 S	category-education-cn	neea.cn
@@ -26705,7 +26532,6 @@ S	category-emby	emby.ml
 S	category-emby	emby1.69yun69.com
 S	category-emby	embyplus.club
 S	category-emby	feverss.cloud
-S	category-emby	gfwemby.org
 S	category-emby	hongxingyunmovie.vip
 S	category-emby	ju.dog
 S	category-emby	loseremby.org
@@ -28246,7 +28072,6 @@ S	category-entertainment	steam.eca.qtlglb.com
 S	category-entertainment	steam.naeu.qtlglb.com
 S	category-entertainment	steam.ru.qtlglb.com
 S	category-entertainment	steam.tv
-S	category-entertainment	steamchina.com
 S	category-entertainment	steamcommunity.com
 S	category-entertainment	steamconnecttest.com
 S	category-entertainment	steamcontent.com
@@ -29082,9 +28907,6 @@ S	category-entertainment-cn	ac.fun
 S	category-entertainment-cn	accxiaoheihe.com
 S	category-entertainment-cn	acfun.cn
 S	category-entertainment-cn	acfun.net
-S	category-entertainment-cn	acfunchina.cn
-S	category-entertainment-cn	acfunchina.com
-S	category-entertainment-cn	acfunchina.net
 S	category-entertainment-cn	acg.tv
 S	category-entertainment-cn	acgvideo.com
 S	category-entertainment-cn	activity-wbsj.com
@@ -29222,7 +29044,6 @@ S	category-entertainment-cn	chattext.cn
 S	category-entertainment-cn	chatwrite.net
 S	category-entertainment-cn	chatxiaoxiang.com
 S	category-entertainment-cn	chatyuewen.cn
-S	category-entertainment-cn	chinahpsy.com
 S	category-entertainment-cn	chuapp.com
 S	category-entertainment-cn	chunithm.wahlap.com
 S	category-entertainment-cn	cibn.cc
@@ -31371,13 +31192,9 @@ S	category-food-cn	4008117117.com
 S	category-food-cn	517lppz.com
 S	category-food-cn	anlaiye.com
 S	category-food-cn	anlaiye.com.cn
-S	category-food-cn	bkchina.cn
 S	category-food-cn	brightdairy.com
 S	category-food-cn	brighticecream.com
 S	category-food-cn	busyming.com
-S	category-food-cn	chinabdh.com
-S	category-food-cn	chinacow.com
-S	category-food-cn	chinatea.com.cn
 S	category-food-cn	cofco.com
 S	category-food-cn	dicos.com.cn
 S	category-food-cn	greatwallwine.com.cn
@@ -31402,7 +31219,6 @@ S	category-food-cn	lppzimg.com
 S	category-food-cn	luckincoffeecdn.com
 S	category-food-cn	luhua.cn
 S	category-food-cn	mcd.cn
-S	category-food-cn	mcdchina.net
 S	category-food-cn	mcdonalds.com.cn
 S	category-food-cn	meican.com
 S	category-food-cn	meicanstatic.com
@@ -31428,7 +31244,6 @@ S	category-food-cn	whhhealth.com
 S	category-food-cn	yihaikerry.net.cn
 S	category-food-cn	yili.com
 S	category-food-cn	yst.com.cn
-S	category-food-cn	yumchina.com
 S	category-food-cn	yyds.co
 S	category-food-cn	zymls.com
 S	category-forums	18p2p.com
@@ -32027,9 +31842,6 @@ D	category-game-platforms-download	cache9-sto1.steamcontent.com
 D	category-game-platforms-download	cache9-sto2.steamcontent.com
 D	category-game-platforms-download	cache9-tyo3.steamcontent.com
 D	category-game-platforms-download	cache9-vie1.steamcontent.com
-D	category-game-platforms-download	cdn-ali.content.steamchina.com
-D	category-game-platforms-download	cdn-qc.content.steamchina.com
-D	category-game-platforms-download	cdn-ws.content.steamchina.com
 D	category-game-platforms-download	cloudflare.epicgamescdn.com
 D	category-game-platforms-download	content.cdp.bethesda.net
 D	category-game-platforms-download	dl.delivery.mp.microsoft.com
@@ -32967,7 +32779,6 @@ S	category-games	steam.eca.qtlglb.com
 S	category-games	steam.naeu.qtlglb.com
 S	category-games	steam.ru.qtlglb.com
 S	category-games	steam.tv
-S	category-games	steamchina.com
 S	category-games	steamcommunity.com
 S	category-games	steamconnecttest.com
 S	category-games	steamcontent.com
@@ -33961,7 +33772,6 @@ S	category-games-!cn	steam.eca.qtlglb.com
 S	category-games-!cn	steam.naeu.qtlglb.com
 S	category-games-!cn	steam.ru.qtlglb.com
 S	category-games-!cn	steam.tv
-S	category-games-!cn	steamchina.com
 S	category-games-!cn	steamcommunity.com
 S	category-games-!cn	steamconnecttest.com
 S	category-games-!cn	steamcontent.com
@@ -36734,7 +36544,6 @@ D	category-ip-geo-detect	ipv6.nsupdate.info
 D	category-ip-geo-detect	ipv6.nsx.de
 D	category-ip-geo-detect	ipv6.whatismyip.akamai.com
 D	category-ip-geo-detect	ipv6test.wcode.net
-D	category-ip-geo-detect	mip.chinaz.com
 D	category-ip-geo-detect	myip.baze.si
 D	category-ip-geo-detect	myip.controlpanel.si
 D	category-ip-geo-detect	myip.dnsomatic.com
@@ -37261,7 +37070,6 @@ S	category-media	bloombergbeta.com
 S	category-media	bloombergbna.com
 S	category-media	bloombergbreakaway.com
 S	category-media	bloombergbriefs.com
-S	category-media	bloombergchina.com
 S	category-media	bloombergenvironment.com
 S	category-media	bloombergforeducation.com
 S	category-media	bloomberggovernment.com
@@ -37351,13 +37159,6 @@ S	category-media	cbspressexpress.com
 S	category-media	cbssports.com
 S	category-media	cbsstatic.com
 S	category-media	cbssvideo.com
-S	category-media	chinaaffairs.org
-S	category-media	chinadecoding.com
-S	category-media	chinadigitaltimes.net
-S	category-media	chinaeconomicreview.com
-S	category-media	chinapress.com.my
-S	category-media	chinatimes.com
-S	category-media	chinatimes.com.tw
 S	category-media	chuokoron.jp
 S	category-media	citylab.com
 S	category-media	cmmedia.com.tw
@@ -37516,7 +37317,6 @@ S	category-media	esrt.website
 S	category-media	etbc.com.hk
 S	category-media	etnet.com.cn
 S	category-media	etnet.com.hk
-S	category-media	etnetchina.com.cn
 S	category-media	etpress.com.hk
 S	category-media	ettoday.net
 S	category-media	ettrade.com.hk
@@ -38134,7 +37934,6 @@ S	category-media	nypost.help
 S	category-media	nypostreprints.com
 S	category-media	nyt.com
 S	category-media	nyt.net
-S	category-media	nytchina.com
 S	category-media	nytcn.me
 S	category-media	nytco.com
 S	category-media	nyti.ms
@@ -38347,7 +38146,6 @@ S	category-media	savvyshopper.net.au
 S	category-media	sbnation.com
 S	category-media	scmp.com
 S	category-media	seasidestory.tokyo
-S	category-media	secretchina.com
 S	category-media	seiron-sankei.com
 S	category-media	setn.com
 S	category-media	settv.com.tw
@@ -38668,7 +38466,6 @@ S	category-media	xwbo.com
 S	category-media	ycombinator.com
 S	category-media	ydn.com.tw
 S	category-media	yes123.com.tw
-S	category-media	yibaochina.com
 S	category-media	yiqiedoushiganggangkaishi.org
 S	category-media	ync.ne.jp
 S	category-media	yo1health.com
@@ -38804,21 +38601,6 @@ S	category-media-cn	changyou.com
 S	category-media-cn	cheaa.com
 S	category-media-cn	checkzeit.com
 S	category-media-cn	chenshipin.com
-S	category-media-cn	china.cn
-S	category-media-cn	china.com
-S	category-media-cn	china.com.cn
-S	category-media-cn	china.org.cn
-S	category-media-cn	chinaaet.com
-S	category-media-cn	chinabyte.com
-S	category-media-cn	chinadevelopment.com.cn
-S	category-media-cn	chinaepg.cn
-S	category-media-cn	chinalive.com
-S	category-media-cn	chinanews.com
-S	category-media-cn	chinanews.com.cn
-S	category-media-cn	chinaott.com
-S	category-media-cn	chinapp.com
-S	category-media-cn	chinaqw.com
-S	category-media-cn	chinastarmarket.cn
 S	category-media-cn	chnfund.com
 S	category-media-cn	chuanbaoguancha.cn
 S	category-media-cn	cih-index.com
@@ -39010,8 +38792,6 @@ S	category-media-cn	leikeji.com
 S	category-media-cn	leiphone.com
 S	category-media-cn	liangtv.cn
 S	category-media-cn	lifeweek.com.cn
-S	category-media-cn	livechina.cn
-S	category-media-cn	livechina.com
 S	category-media-cn	m.aty.sohu.com
 S	category-media-cn	mcndata.cn
 S	category-media-cn	miercn.com
@@ -39031,7 +38811,6 @@ S	category-media-cn	newssc.org
 S	category-media-cn	nfpeople.com
 S	category-media-cn	oeeee.com
 S	category-media-cn	ofweek.com
-S	category-media-cn	olympicchannelchina.cn
 S	category-media-cn	ottcn.com
 S	category-media-cn	ourjiangsu.com
 S	category-media-cn	ourl.co
@@ -39057,7 +38836,6 @@ S	category-media-cn	qbitai.com
 S	category-media-cn	qianlong.com
 S	category-media-cn	qianzhan.com
 S	category-media-cn	qiluyidian.net
-S	category-media-cn	qingdaochina.org
 S	category-media-cn	qingdaonews.com
 S	category-media-cn	ql1d.com
 S	category-media-cn	qpb.sohu.com
@@ -39137,8 +38915,6 @@ S	category-media-cn	wallstcn.com
 S	category-media-cn	wallstreetcn.com
 S	category-media-cn	weiphone.net
 S	category-media-cn	wfdata.club
-S	category-media-cn	win7china.com
-S	category-media-cn	win8china.com
 S	category-media-cn	workercn.cn
 S	category-media-cn	woshipm.com
 S	category-media-cn	wsoso.com
@@ -41369,7 +41145,6 @@ S	category-porn	chianxv.buzz
 S	category-porn	chicksonblackdicks.com
 S	category-porn	chickteases.com
 S	category-porn	chikiporn.com
-S	category-porn	chinasex.com.es
 S	category-porn	chinchuqi-av.lat
 S	category-porn	chinese-porn-videos.com
 S	category-porn	chinese-xnxx.com
@@ -46120,8 +45895,6 @@ S	category-porn	xbrasilporno.com
 S	category-porn	xcafe.com
 S	category-porn	xcams.com
 S	category-porn	xcg123.com
-S	category-porn	xchina.co
-S	category-porn	xchina.fun
 S	category-porn	xcity.jp
 S	category-porn	xcum.com
 S	category-porn	xdaddy.in
@@ -46851,7 +46624,6 @@ S	category-pt	haidan.video
 S	category-pt	hdarea.club
 S	category-pt	hdatmos.club
 S	category-pt	hdbits.org
-S	category-pt	hdchina.org
 S	category-pt	hdcity.city
 S	category-pt	hdcmct.org
 S	category-pt	hddolby.com
@@ -46913,7 +46685,6 @@ S	category-pt	pt.upxin.net
 S	category-pt	pt.xauat.edu.cn
 S	category-pt	ptcafe.club
 S	category-pt	ptchdbits.co
-S	category-pt	ptchina.org
 S	category-pt	pterclub.com
 S	category-pt	pterclub.net
 S	category-pt	pthome.net
@@ -48959,8 +48730,6 @@ S	category-scholar-cn	ccf.org.cn
 S	category-scholar-cn	chaoxing.cc
 S	category-scholar-cn	chaoxing.com
 S	category-scholar-cn	chaoxingv.com
-S	category-scholar-cn	chinabooktrading.com
-S	category-scholar-cn	chinaxiv.org
 S	category-scholar-cn	chndoi.org
 S	category-scholar-cn	cidp.com.cn
 S	category-scholar-cn	cldisk.com
@@ -49007,7 +48776,6 @@ S	category-scholar-cn	pkulaw.com
 S	category-scholar-cn	rdfybk.com
 S	category-scholar-cn	resset.com
 S	category-scholar-cn	sbsjk.com
-S	category-scholar-cn	sciencechina.cn
 S	category-scholar-cn	sslawy.com
 S	category-scholar-cn	sslibrary.com
 S	category-scholar-cn	ssreader.cn
@@ -49129,11 +48897,6 @@ S	category-securities-cn	cfund108.com
 S	category-securities-cn	cfzq.com
 S	category-securities-cn	cgws.com
 S	category-securities-cn	changanfunds.com
-S	category-securities-cn	chinaclear.cn
-S	category-securities-cn	chinahtz.com
-S	category-securities-cn	chinalions.com
-S	category-securities-cn	chinanature.com.cn
-S	category-securities-cn	chinastock.com.cn
 S	category-securities-cn	cib-fund.com.cn
 S	category-securities-cn	cicc.com
 S	category-securities-cn	ciccwm.com
@@ -49215,7 +48978,6 @@ S	category-securities-cn	i618.com.cn
 S	category-securities-cn	igwfmc.com
 S	category-securities-cn	iztzq.com
 S	category-securities-cn	jhzq.com.cn
-S	category-securities-cn	jpmorganchina.com
 S	category-securities-cn	jsfund.cn
 S	category-securities-cn	jtamc.com
 S	category-securities-cn	jyzq.cn
@@ -49328,7 +49090,6 @@ S	category-social-media-!cn	cdn-vk.ru
 S	category-social-media-!cn	cdninstagram.com
 S	category-social-media-!cn	celebgramme.com
 S	category-social-media-!cn	chickstagram.com
-S	category-social-media-!cn	china-facebook.com
 S	category-social-media-!cn	click-url.com
 S	category-social-media-!cn	cms-twdigitalassets.com
 S	category-social-media-!cn	como-hackearfacebook.com
@@ -49947,7 +49708,6 @@ S	category-social-media-cn	duoduo.link
 S	category-social-media-cn	fanfou.com
 S	category-social-media-cn	gracg.com
 S	category-social-media-cn	hammi.cn
-S	category-social-media-cn	hoopchina.com.cn
 S	category-social-media-cn	hupu.com
 S	category-social-media-cn	hupucdn.com
 S	category-social-media-cn	immomo.com
@@ -51224,7 +50984,6 @@ S	category-vpnservices	dleris.best
 S	category-vpnservices	duyaoss.com
 S	category-vpnservices	duyaossr.com
 S	category-vpnservices	geph.io
-S	category-vpnservices	gfw.press
 S	category-vpnservices	hitun.io
 S	category-vpnservices	hutao.cloud
 S	category-vpnservices	justmysocks.net
@@ -51361,9 +51120,6 @@ S	cctv	cctvlibrary.com.cn
 S	cctv	cctvpic.com
 S	cctv	cctvpro.cn
 S	cctv	cctvpro.com.cn
-S	cctv	chinaepg.cn
-S	cctv	chinalive.com
-S	cctv	chinaott.com
 S	cctv	citv.net.cn
 S	cctv	cmgadx.com
 S	cctv	cnms.net.cn
@@ -51379,9 +51135,6 @@ S	cctv	ipanda.cn
 S	cctv	ipanda.com
 S	cctv	ipanda.com.cn
 S	cctv	ipanda.net
-S	cctv	livechina.cn
-S	cctv	livechina.com
-S	cctv	olympicchannelchina.cn
 S	cctv	ottcn.com
 S	cctv	tvcc.cn
 S	cctv	tvcc.com.cn
@@ -51488,142 +51241,6 @@ S	chegg	chegg.com
 S	chegg	cheggcdn.com
 S	chesscom	chess.com
 S	chesscom	chesscomfiles.com
-S	chinabroadnet	10099.com.cn
-S	chinabroadnet	ahitv.com
-S	chinabroadnet	cbn.cn
-S	chinabroadnet	cqccn.com
-S	chinabroadnet	gcable.com.cn
-S	chinabroadnet	isxtv.com
-S	chinabroadnet	mnc015.mcc460.pub.3gppnetwork.org
-S	chinabroadnet	sc96655.com
-S	chinabroadnet	sdgdwljt.com
-S	chinamobile	10086.cn
-S	chinamobile	139.com
-S	chinamobile	5gxcx.net
-S	chinamobile	andfx.cn
-S	chinamobile	andfx.net
-S	chinamobile	chinamobile.com
-S	chinamobile	chinamobiledevice.com
-S	chinamobile	chinamobileltd.com
-S	chinamobile	cmcc-cs.cn
-S	chinamobile	cmdcxls.com
-S	chinamobile	cmecloud.cn
-S	chinamobile	cmft.com.cn
-S	chinamobile	cmicapm.com
-S	chinamobile	cmicrwx.cn
-S	chinamobile	cmicvip.cn
-S	chinamobile	cmpassport.com
-S	chinamobile	cmpay.com
-S	chinamobile	cmread.com
-S	chinamobile	cmvideo.cn
-S	chinamobile	cxzx10086.cn
-S	chinamobile	cytxl.com.cn
-S	chinamobile	ecpan.cn
-S	chinamobile	fetion-portal.com
-S	chinamobile	fetionpic.com
-S	chinamobile	fxltsbl.com
-S	chinamobile	hfx.net
-S	chinamobile	komect.com
-S	chinamobile	migu.cn
-S	chinamobile	migucloud.com
-S	chinamobile	migufun.com
-S	chinamobile	miguvideo.com
-S	chinamobile	mmarket.com
-S	chinamobile	mmarket6.com
-S	chinamobile	mnc000.mcc460.pub.3gppnetwork.org
-S	chinamobile	mnc002.mcc460.pub.3gppnetwork.org
-S	chinamobile	mnc004.mcc460.pub.3gppnetwork.org
-S	chinamobile	mnc007.mcc460.pub.3gppnetwork.org
-S	chinamobile	online-cmcc.cn
-S	chinamobile	speedtest.hk.chinamobile.com
-S	chinamobile	speedtestbb.hk.chinamobile.com
-S	chinamobile	zdsdp.com
-S	chinanews	chinanews.com
-S	chinanews	chinanews.com.cn
-S	chinanews	chinaqw.com
-S	chinanews	cns.com.cn
-S	chinanews	cnsimg.net
-S	chinanews	ecns.cn
-S	chinanews	inewsweek.cn
-S	chinanews	jwview.com
-S	chinanews	xinmeng.info
-S	chinapost	11183.com.cn
-S	chinapost	11185.cn
-S	chinapost	chinapost-life.com
-S	chinapost	chinapost.cn
-S	chinapost	chinapost.com.cn
-S	chinapost	chinapostdaily.com.cn
-S	chinapost	chinapostnews.cn
-S	chinapost	chinapostnews.com.cn
-S	chinapost	chnppmuseum.com
-S	chinapost	cnpsec.com
-S	chinapost	cptu.cn
-S	chinapost	cptu.org.cn
-S	chinapost	ctvpost.com
-S	chinapost	ems.com.cn
-S	chinapost	postmail.cn
-S	chinapost	postoa.com.cn
-S	chinapost	psbc.com
-S	chinapost	ule.com
-S	chinapost	ulecdn.com
-S	chinapost	youcash.com
-D	chinapower	chinapower.csis.org
-S	chinaso	chinaso.com
-S	chinaso	pg0.cn
-S	chinatelecom	189.cn
-S	chinatelecom	189cube.com
-S	chinatelecom	189smarthome.com
-S	chinatelecom	21cn.com
-S	chinatelecom	bestpay.cn
-S	chinatelecom	bestpay.com.cn
-S	chinatelecom	chinatelecom-h.com
-S	chinatelecom	chinatelecom.com.cn
-S	chinatelecom	chinatelecomglobal.com
-S	chinatelecom	chinatelecomhk.com
-S	chinatelecom	chntel.com
-S	chinatelecom	ctexcel.ca
-S	chinatelecom	ctexcel.com.hk
-S	chinatelecom	ctexcel.com
-S	chinatelecom	ctexcel.fr
-S	chinatelecom	ctexcel.us
-S	chinatelecom	dlife.cn
-S	chinatelecom	mnc011.mcc460.pub.3gppnetwork.org
-S	chinatelecom	play.cn
-S	chinatelecom	teleai.com.cn
-S	chinatelecom	tv189.com
-S	chinatelecom	vnet.cn
-S	chinatower	china-tower.com
-S	chinatower	chinatowercom.cn
-S	chinatower	tower.com.cn
-S	chinatower	tower0788.cn
-S	chinatower	tower0788.com
-S	chinaunicom	10010.com
-S	chinaunicom	10010.com.cn
-S	chinaunicom	10155.com
-S	chinaunicom	114menhu.com
-S	chinaunicom	169ol.com
-S	chinaunicom	chinaunicom.cn
-S	chinaunicom	chinaunicom.com
-S	chinaunicom	chinaunicom.com.cn
-S	chinaunicom	chinaunicom.com.hk
-S	chinaunicom	chinaunicomglobal.com
-S	chinaunicom	cuguplus.com
-S	chinaunicom	cuniq.com
-S	chinaunicom	cuniq.sg
-S	chinaunicom	mychinaunicom.com
-S	chinaunicom	smartont.net
-S	chinaunicom	unicom
-S	chinaunicom	unicompayment.com
-S	chinaunicom	wo-adv.cn
-S	chinaunicom	wo.cn
-S	chinaunicom	wo.com.cn
-S	chinaunicom	wo116114.com
-S	chinaunicom	wocloud.com.cn
-S	chinaunicom	woread.com.cn
-S	chinaunicom	wosms.cn
-S	chinaunicom	xn--8y0a063a
-S	chinaz	chinaz.com
-S	chinaz	chinaz.net
 S	cian	cian.ru
 S	cian	cian.site
 S	cian	ciangroup.ru
@@ -51724,7 +51341,6 @@ S	cisco	splunk.com
 S	cisco	static-cisco.com
 S	cisco	tail-f.com
 S	cisco	tailf.com
-S	cisco	tandberg-china.com
 S	cisco	tandberg.com
 S	cisco	umbrella.com
 S	cisco	versly.com
@@ -51753,7 +51369,6 @@ S	cisco	youtubecisco.com
 D	cisco	cisco.evergage.com
 D	cisco	ciscolivehls-i.akamaihd.net
 S	citic	cfc108.com
-S	citic	chinaamc.com
 S	citic	citic
 S	citic	citic-prudential.com.cn
 S	citic	citicbank.com
@@ -51802,7 +51417,6 @@ S	cloudcone	cloudcone.net
 S	cloudconvert	cloudconvert.com
 S	cloudflare	argotunnel.com
 S	cloudflare	browser.run
-S	cloudflare	cf-china.info
 S	cloudflare	cf-ipfs.com
 S	cloudflare	cf-ns.com
 S	cloudflare	cf-ns.net
@@ -51835,7 +51449,6 @@ S	cloudflare	cloudflareapps.com
 S	cloudflare	cloudflarebolt.com
 S	cloudflare	cloudflarebrowser.com
 S	cloudflare	cloudflarechallenge.com
-S	cloudflare	cloudflarechina.cn
 S	cloudflare	cloudflareclient.com
 S	cloudflare	cloudflarecn.net
 S	cloudflare	cloudflarecp.com
@@ -51876,7 +51489,6 @@ S	cloudflare	trycloudflare.com
 S	cloudflare	videodelivery.net
 S	cloudflare	warp.plus
 S	cloudflare	workers.dev
-S	cloudflare-cn	cf-china.info
 S	cloudflare-cn	cf-ns.com
 S	cloudflare-cn	cf-ns.net
 S	cloudflare-cn	cf-ns.site
@@ -51887,7 +51499,6 @@ S	cloudflare-cn	cftest7.com
 S	cloudflare-cn	cftest8.com
 S	cloudflare-cn	cloudflare-cn.com
 S	cloudflare-cn	cloudflareanycast.net
-S	cloudflare-cn	cloudflarechina.cn
 S	cloudflare-cn	cloudflarecn.net
 S	cloudflare-cn	cloudflareglobal.net
 S	cloudflare-cn	cloudflareinsights-cn.com
@@ -51910,9 +51521,6 @@ S	cmb	cignacmb-ipmi.com
 S	cmb	cignacmb.com
 S	cmb	cignacmbamc.com
 S	cmb	cmb-leasing.com
-S	cmb	cmbchina.biz
-S	cmb	cmbchina.cn
-S	cmb	cmbchina.com
 S	cmb	cmbi.com.hk
 S	cmb	cmbimg.cn
 S	cmb	cmbimg.com
@@ -51922,7 +51530,6 @@ S	cmb	cmburl.cn
 S	cmb	cmbwinglungbank.com
 S	cmb	cmf.biz
 S	cmb	cmf.ltd
-S	cmb	cmfchina.com
 S	cmb	cmfunds.cn
 S	cmb	joying.com
 S	cmb	test-cignacmb.com
@@ -52330,7 +51937,6 @@ S	cn	aamgame.net
 S	cn	aamsmart.com
 S	cn	aardio.com
 S	cn	abc-ca.com
-S	cn	abchina.com
 S	cn	abdf002.com
 S	cn	abhouses.com
 S	cn	ac.fun
@@ -52342,8 +51948,6 @@ S	cn	acepanel.net
 S	cn	acetaffy.club
 S	cn	acftu.org
 S	cn	acfun.net
-S	cn	acfunchina.com
-S	cn	acfunchina.net
 S	cn	acg.tv
 S	cn	acgdraw.com
 S	cn	acgvideo.com
@@ -52429,7 +52033,6 @@ S	cn	ads.sina.com
 S	cn	ads.sohu.com
 S	cn	ads.uc.cn
 S	cn	ads.union.jd.com
-S	cn	ads.unitychina.cn
 S	cn	adscdn.baidu.com
 S	cn	adsclick.qq.com
 S	cn	adse.wsa.ximalaya.com
@@ -52495,10 +52098,6 @@ S	cn	aipai.com
 S	cn	aiqicha.com
 S	cn	air-matters.com
 S	cn	airchangan.com
-S	cn	airchina.com
-S	cn	airchinacargo.com
-S	cn	airchinagroup.com
-S	cn	airchinalimited.com
 S	cn	airguilin.com
 S	cn	airnut.com
 S	cn	airstarfinance.net
@@ -52554,7 +52153,6 @@ S	cn	aliexpress.com
 S	cn	alifanyi.com
 S	cn	aligames.com
 S	cn	aligenie.com
-S	cn	aligfwaf.com
 S	cn	alihive.com
 S	cn	aliimg.com
 S	cn	alikmd.com
@@ -52682,7 +52280,6 @@ S	cn	apk3.com
 S	cn	apk8.com
 S	cn	aplaybox.com
 S	cn	apollo.auto
-S	cn	appchina.com
 S	cn	appeeres.com
 S	cn	appinn.com
 S	cn	appjiagu.com
@@ -52797,9 +52394,7 @@ S	cn	baltamatica.net
 S	cn	bamenzhushou.com
 S	cn	bangcle.com
 S	cn	bangongziyuan.com
-S	cn	bank-of-china.com
 S	cn	bankcomm.com
-S	cn	bankofchina.com
 S	cn	banmaaike.com
 S	cn	banxiaoer.com
 S	cn	banxiaoer.net
@@ -52966,7 +52561,6 @@ S	cn	blurdev.com
 S	cn	blyun.com
 S	cn	bobbns.com
 S	cn	bobo.com
-S	cn	bocamchina.com
 S	cn	bocaviation.com
 S	cn	boccfc.cc
 S	cn	boce.com
@@ -52974,7 +52568,6 @@ S	cn	bocfullertonbank.com
 S	cn	bocgi.com
 S	cn	bocgins.com
 S	cn	bochaai.com
-S	cn	bocichina.com
 S	cn	bocifunds.com
 S	cn	bocigroup.com
 S	cn	bocim.com
@@ -53284,7 +52877,6 @@ S	cn	celersyn.com
 S	cn	centanet.com
 S	cn	centuryenglish.com
 S	cn	cerambath.org
-S	cn	cf-china.info
 S	cn	cf-ns.com
 S	cn	cf-ns.net
 S	cn	cf-ns.site
@@ -53341,61 +52933,6 @@ S	cn	chesicc.com
 S	cn	chesicc.net
 S	cn	chessease.net
 S	cn	cheyisou.com
-S	cn	china-chair.com
-S	cn	china-nengyuan.com
-S	cn	china-sss.com
-S	cn	china-tower.com
-S	cn	china.com
-S	cn	chinaaet.com
-S	cn	chinaamc.com
-S	cn	chinabdh.com
-S	cn	chinabooktrading.com
-S	cn	chinabyte.com
-S	cn	chinacache.com
-S	cn	chinacache.net
-S	cn	chinachugui.com
-S	cn	chinacow.com
-S	cn	chinadongchu.com
-S	cn	chinadsl.net
-S	cn	chinaexpressair.com
-S	cn	chinafix.com
-S	cn	chinafph.com
-S	cn	chinahpsy.com
-S	cn	chinahr.com
-S	cn	chinahtz.com
-S	cn	chinakaoyan.com
-S	cn	chinalawedu.com
-S	cn	chinalions.com
-S	cn	chinalive.com
-S	cn	chinamcloud.com
-S	cn	chinamobile.com
-S	cn	chinamobiledevice.com
-S	cn	chinamobileltd.com
-S	cn	chinanetcenter.com
-S	cn	chinanews.com
-S	cn	chinaott.com
-S	cn	chinapay.com
-S	cn	chinapost-life.com
-S	cn	chinapp.com
-S	cn	chinapp.net
-S	cn	chinapubmed.net
-S	cn	chinaqw.com
-S	cn	chinaso.com
-S	cn	chinasspp.com
-S	cn	chinatelecom-h.com
-S	cn	chinatranslation.net
-S	cn	chinaums.com
-S	cn	chinaunicom.com
-S	cn	chinaunionpay.com
-S	cn	chinaunionpay.net
-S	cn	chinaunix.net
-S	cn	chinauos.com
-S	cn	chinaweiyu.com
-S	cn	chinawutong.com
-S	cn	chinaxiv.org
-S	cn	chinaz.com
-S	cn	chinaz.net
-S	cn	chinazns.com
 S	cn	chinesemooc.org
 S	cn	chiphell.com
 S	cn	chndoi.org
@@ -53489,7 +53026,6 @@ S	cn	clouddn.com
 S	cn	clouddongying.com
 S	cn	cloudflare-cn.com
 S	cn	cloudflareanycast.net
-S	cn	cloudflarechina.cn
 S	cn	cloudflarecn.net
 S	cn	cloudflareglobal.net
 S	cn	cloudflareinsights-cn.com
@@ -53557,8 +53093,6 @@ S	cn	cloudzhuhai.com
 S	cn	clsa.com
 S	cn	cm.baidu.com
 S	cn	cmb-leasing.com
-S	cn	cmbchina.biz
-S	cn	cmbchina.com
 S	cn	cmbimg.com
 S	cn	cmbuat.com
 S	cn	cmcm.com
@@ -53566,7 +53100,6 @@ S	cn	cmcmcdn.com
 S	cn	cmdcxls.com
 S	cn	cmf.biz
 S	cn	cmf.ltd
-S	cn	cmfchina.com
 S	cn	cmgadx.com
 S	cn	cmicapm.com
 S	cn	cmpassport.com
@@ -53614,7 +53147,6 @@ S	cn	cnzz.com
 S	cn	cocodiy.com
 S	cn	cocos.com
 S	cn	code666.com
-S	cn	codechina.net
 S	cn	codeloop.top
 S	cn	coding.me
 S	cn	coding.net
@@ -53637,7 +53169,6 @@ S	cn	commonpcs.com
 S	cn	computeinit.com
 S	cn	comsenz.com
 S	cn	cone-x.com
-S	cn	contentchina.com
 S	cn	coocaa.com
 S	cn	coocaatv.com
 S	cn	cookicut.com
@@ -54101,8 +53632,6 @@ S	cn	easytrip.com
 S	cn	eayyou.com
 S	cn	eb-ind.com
 S	cn	ebasset.com
-S	cn	ebchina.com
-S	cn	ebchinaintl.com
 S	cn	ebfcn.com
 S	cn	ebfortune.com
 S	cn	ebico.com
@@ -54291,7 +53820,6 @@ S	cn	fhyx.com
 S	cn	filez.com
 S	cn	filmorigin.com
 S	cn	fimmu.com
-S	cn	finchina.com
 S	cn	finclip.com
 S	cn	findlawimg.com
 S	cn	findskill.com
@@ -54302,7 +53830,6 @@ S	cn	flashcat.cloud
 S	cn	flashduty.com
 S	cn	fliggy.com
 S	cn	flxdns.com
-S	cn	fly-airchina.com
 S	cn	flycua.com
 S	cn	flyme.com
 S	cn	flymeauto.com
@@ -54314,7 +53841,6 @@ S	cn	fnnas.com
 S	cn	fnnas.net
 S	cn	fnos.net
 S	cn	fnrrc.com
-S	cn	focuschina.com
 S	cn	fofa.info
 S	cn	fofa.so
 S	cn	fofuai.com
@@ -54738,7 +54264,6 @@ S	cn	hgto.cc
 S	cn	hhtravel.com
 S	cn	hiaiabc.com
 S	cn	hiascend.com
-S	cn	hichina.com
 S	cn	hiclc.com
 S	cn	hicloud.com
 S	cn	hifuntv.com
@@ -55404,7 +54929,6 @@ S	cn	joyai.com
 S	cn	joybuy.com
 S	cn	joybuy.es
 S	cn	joying.com
-S	cn	jpmorganchina.com
 S	cn	jpush.io
 S	cn	jpushoa.com
 S	cn	jsbc.com
@@ -55521,7 +55045,6 @@ S	cn	kimi.com
 S	cn	kimiss.com
 S	cn	kimxz.com
 S	cn	kingdee.com
-S	cn	kinghomechina.com
 S	cn	kingsoft-office-service.com
 S	cn	kingsoft.com
 S	cn	kiwa-tech.com
@@ -55821,7 +55344,6 @@ S	cn	liuxiaoer.com
 S	cn	liuxing.com
 S	cn	live800.com
 S	cn	livecdnstatic.com
-S	cn	livechina.com
 S	cn	livesaascdn.com
 S	cn	livesaasvolccdn.com
 S	cn	liweijia.com
@@ -55920,7 +55442,6 @@ S	cn	m1905.com
 S	cn	m6.run
 S	cn	m9.run
 S	cn	ma.run
-S	cn	made-in-china.com
 S	cn	mafengwo.com
 S	cn	mafengwo.net
 S	cn	magedu.com
@@ -55971,7 +55492,6 @@ S	cn	mcbaas.work
 S	cn	mcbang.com
 S	cn	mcbbs.net
 S	cn	mcd.cn
-S	cn	mcdchina.net
 S	cn	mcdemo.show
 S	cn	mcdonalds.com.cn
 S	cn	mchost.guru
@@ -55983,7 +55503,6 @@ S	cn	mdpda.com
 S	cn	mdt.qq.com
 S	cn	me1.ltd
 S	cn	me4399.com
-S	cn	mechina.org
 S	cn	mechrevo.com
 S	cn	media.paperclipclub.net
 S	cn	mediaainet.com
@@ -56006,7 +55525,6 @@ S	cn	meipian.me
 S	cn	meiqia.com
 S	cn	meiqiacloud.com
 S	cn	meiqiausercontent.com
-S	cn	meishichina.com
 S	cn	meishitx.com
 S	cn	meitu.com
 S	cn	meituan.com
@@ -56130,7 +55648,6 @@ S	cn	moji.com
 S	cn	moji001.com
 S	cn	moji002.com
 S	cn	mojicdn.com
-S	cn	mojichina.com
 S	cn	mojidict.com
 S	cn	mojidoc.com
 S	cn	mokahr.com
@@ -56190,14 +55707,12 @@ S	cn	mwcdns.com
 S	cn	mwcloudcdn.com
 S	cn	mxbc.com
 S	cn	mxbc.net
-S	cn	mxhichina.com
 S	cn	my-imcloud.com
 S	cn	my-qcloud.com
 S	cn	my4399.com
 S	cn	my7v.com
 S	cn	myalicdn.com
 S	cn	myapp.com
-S	cn	mychinaunicom.com
 S	cn	mydown.com
 S	cn	mydrivers.com
 S	cn	myelasticsearch.com
@@ -56242,7 +55757,6 @@ S	cn	nanyuenews.com
 S	cn	narwal.com
 S	cn	narwaltech.com
 S	cn	natfrp.com
-S	cn	nattest-china.com
 S	cn	nbdeli.com
 S	cn	nbmzyl.com
 S	cn	nbmzyy.com
@@ -56408,7 +55922,6 @@ S	cn	originalimg.com
 S	cn	originalstatic.com
 S	cn	originalvod.com
 S	cn	osbdf.com
-S	cn	oschina.net
 S	cn	oshwhub.com
 S	cn	oss-cn-beijing.aliyuncs.com
 S	cn	oss-cn-chengdu.aliyuncs.com
@@ -56551,7 +56064,6 @@ S	cn	ppxhhh.com
 S	cn	ppximg.com
 S	cn	ppxstatic.com
 S	cn	ppxvod.com
-S	cn	prestodb-china.com
 S	cn	privateapi.xyz
 S	cn	proximabeta.com
 S	cn	przwt.com
@@ -56658,7 +56170,6 @@ S	cn	qimao.com
 S	cn	qingcache.com
 S	cn	qingcdn.com
 S	cn	qingcloud.com
-S	cn	qingdaochina.org
 S	cn	qingdaonews.com
 S	cn	qingfuwu.com
 S	cn	qingfuwucdn.com
@@ -56799,8 +56310,6 @@ S	cn	rs.sinajs.cn
 S	cn	rtbasia.com
 S	cn	ruan8.com
 S	cn	ruanmei.com
-S	cn	ruby-china.org
-S	cn	rubyconfchina.org
 S	cn	ruguoapp.com
 S	cn	ruiwen.com
 S	cn	rumt-zh.com
@@ -56871,7 +56380,6 @@ S	cn	seewo.com
 S	cn	segmentfault.com
 S	cn	segwayrobotics.com
 S	cn	sekorm.com
-S	cn	senachina.com
 S	cn	sencdn.com
 S	cn	seniverse.com
 S	cn	senlinjimore.com
@@ -56917,7 +56425,6 @@ S	cn	shebiaotm.com
 S	cn	shedunews.net
 S	cn	shejijia.com
 S	cn	shellpub.com
-S	cn	shelter-china.com
 S	cn	shelterdome.net
 S	cn	shengdaosoft.com
 S	cn	shengpay.com
@@ -57082,7 +56589,6 @@ S	cn	speedws.info
 S	cn	speedws.org
 S	cn	speiyou.com
 S	cn	splash-ads.cdn.unity.cn
-S	cn	splash-ads.unitychina.cn
 S	cn	springairlines.com
 S	cn	springtour.com
 S	cn	sptcc.com
@@ -57147,7 +56653,6 @@ S	cn	surerp.com
 S	cn	sursung.com
 S	cn	suu-fun.com
 S	cn	suufun.com
-S	cn	suzuki-china.com
 S	cn	swhysc.com
 S	cn	swsmu.com
 S	cn	sxcxldjy.com
@@ -57655,7 +57160,6 @@ S	cn	unisound.com
 S	cn	unispc.com
 S	cn	uniswdc.com
 S	cn	unityads.unity.cn
-S	cn	unityads.unitychina.cn
 S	cn	uoj.ac
 S	cn	uoko.com
 S	cn	uonline-sh.com
@@ -57997,9 +57501,7 @@ S	cn	whlovehome.com
 S	cn	wicresoft.com
 S	cn	wildfirechat.net
 S	cn	win007.com
-S	cn	win7china.com
 S	cn	win8.net
-S	cn	win8china.com
 S	cn	windfonts.com
 S	cn	windows10zj.com
 S	cn	windows7en.com
@@ -58486,7 +57988,6 @@ S	cn	yuelun.com
 S	cn	yuewen.com
 S	cn	yufuid.com
 S	cn	yufuid.net
-S	cn	yumchina.com
 S	cn	yun
 S	cn	yunaq.com
 S	cn	yunba.io
@@ -58923,7 +58424,6 @@ S	creativecommons	creativecommons.engineering
 S	creativecommons	creativecommons.org
 S	creativecommons	licensebuttons.net
 S	csdn	atomgit.com
-S	csdn	codechina.net
 S	csdn	csdn.com
 S	csdn	csdn.net
 S	csdn	csdn.net.cn
@@ -59154,7 +58654,6 @@ S	deepin	51changxie.com
 S	deepin	51jianxie.cn
 S	deepin	91changxie.com
 S	deepin	changxie.com
-S	deepin	chinauos.com
 S	deepin	deepin.cn
 S	deepin	deepin.com
 S	deepin	deepin.io
@@ -60196,8 +59695,6 @@ S	durex	durex.se
 S	durex	durex.us
 S	durex	durexcam.com
 S	durex	durexcanada.com
-S	durex	durexchina.com
-S	durex	durexchina.com.cn
 S	durex	durexindia.com
 S	durex	durexloveclub.com
 S	durex	durexukraine.com
@@ -60564,7 +60061,6 @@ S	ebay	ebaycar.com
 S	ebay	ebaycareers.com
 S	ebay	ebaycbt.co.kr
 S	ebay	ebaycdn.net
-S	ebay	ebaychina.net
 S	ebay	ebayclassifieds.cn
 S	ebay	ebayclassifieds.com
 S	ebay	ebayclassifieds.com.cn
@@ -61085,8 +60581,6 @@ S	everbright	cebbank.com
 S	everbright	ceblease.com
 S	everbright	eb-ind.com
 S	everbright	ebasset.com
-S	everbright	ebchina.com
-S	everbright	ebchinaintl.com
 S	everbright	ebf.com.cn
 S	everbright	ebfcn.com
 S	everbright	ebfortune.com
@@ -61115,7 +60609,6 @@ S	facebook	atlasonepoint.com
 S	facebook	buyingfacebooklikes.com
 S	facebook	careersatfb.com
 S	facebook	celebgramme.com
-S	facebook	china-facebook.com
 S	facebook	click-url.com
 S	facebook	como-hackearfacebook.com
 S	facebook	crowdtangle.com
@@ -61550,7 +61043,6 @@ S	falungong	bannedbook.net
 S	falungong	bannedbook.org
 S	falungong	bayvoice.net
 S	falungong	broadpressinc.com
-S	falungong	chinaaffairs.org
 S	falungong	dafahao.com
 S	falungong	dajiyuan.com
 S	falungong	dajiyuan.eu
@@ -61638,7 +61130,6 @@ S	falungong	ntdvn.com
 S	falungong	ozvoice.org
 S	falungong	persianepochtimes.com
 S	falungong	renminbao.com
-S	falungong	secretchina.com
 S	falungong	shenyun.com
 S	falungong	shenyun.org
 S	falungong	shenyuncreations.com
@@ -61917,11 +61408,6 @@ S	fluxer	fluxerusercontent.com
 S	flyio	fly.dev
 S	flyio	fly.io
 S	flyio	flyio.net
-S	focuschina	focuschina.com
-S	focuschina	made-in-china.com
-S	focuschina	micstatic.com
-S	focuschina	trademessenger.com
-S	focuschina	vemic.com
 S	fonbet	bk6bba-resources.com
 S	fonbet	bk6bba-resources.ru
 S	fonbet	fon.bet
@@ -63897,7 +63383,6 @@ S	geolocation-!cn	amazon.se
 S	geolocation-!cn	amazon.sg
 S	geolocation-!cn	amazonalexavoxcon.com
 S	geolocation-!cn	amazonauthorinsights.com
-S	geolocation-!cn	amazonaws-china.com
 S	geolocation-!cn	amazonaws.biz
 S	geolocation-!cn	amazonaws.cn
 S	geolocation-!cn	amazonaws.co.uk
@@ -66124,7 +65609,6 @@ S	geolocation-!cn	bloombergbeta.com
 S	geolocation-!cn	bloombergbna.com
 S	geolocation-!cn	bloombergbreakaway.com
 S	geolocation-!cn	bloombergbriefs.com
-S	geolocation-!cn	bloombergchina.com
 S	geolocation-!cn	bloombergenvironment.com
 S	geolocation-!cn	bloombergforeducation.com
 S	geolocation-!cn	bloomberggovernment.com
@@ -66942,7 +66426,6 @@ S	geolocation-!cn	buyitnowshop.net
 S	geolocation-!cn	buymeacoff.ee
 S	geolocation-!cn	buymeacoffee.com
 S	geolocation-!cn	buyminibeatbox.com
-S	geolocation-!cn	buynikechina.com
 S	geolocation-!cn	buyoculus.com
 S	geolocation-!cn	buyonlineheadphones.com
 S	geolocation-!cn	buypass-ssl.com
@@ -67032,7 +66515,6 @@ S	geolocation-!cn	calgon.nl
 S	geolocation-!cn	calgon.pt
 S	geolocation-!cn	calgon.ru
 S	geolocation-!cn	calgon.tv
-S	geolocation-!cn	calgoncarbon-china.com
 S	geolocation-!cn	calgoncarbon.com
 S	geolocation-!cn	calgonit.com
 S	geolocation-!cn	calibre-ebook.com
@@ -67362,7 +66844,6 @@ S	geolocation-!cn	certsign.ro
 S	geolocation-!cn	certum.pl
 S	geolocation-!cn	ceskeporno.cz
 S	geolocation-!cn	cex.io
-S	geolocation-!cn	cf-china.info
 S	geolocation-!cn	cf-ipfs.com
 S	geolocation-!cn	cf-ns.com
 S	geolocation-!cn	cf-ns.net
@@ -67493,20 +66974,6 @@ S	geolocation-!cn	chikiporn.com
 S	geolocation-!cn	chikubank.co.jp
 S	geolocation-!cn	chillingo.com
 S	geolocation-!cn	chimeforchange.org
-S	geolocation-!cn	china-autodesk.com
-S	geolocation-!cn	china-facebook.com
-S	geolocation-!cn	chinaaffairs.org
-S	geolocation-!cn	chinacloud-mobile.cn
-S	geolocation-!cn	chinacloudapi.cn
-S	geolocation-!cn	chinacloudapp.cn
-S	geolocation-!cn	chinacloudsites.cn
-S	geolocation-!cn	chinadecoding.com
-S	geolocation-!cn	chinadigitaltimes.net
-S	geolocation-!cn	chinaeconomicreview.com
-S	geolocation-!cn	chinapress.com.my
-S	geolocation-!cn	chinasex.com.es
-S	geolocation-!cn	chinatimes.com
-S	geolocation-!cn	chinatimes.com.tw
 S	geolocation-!cn	chinchuqi-av.lat
 S	geolocation-!cn	chinese-porn-videos.com
 S	geolocation-!cn	chinese-xnxx.com
@@ -67722,7 +67189,6 @@ S	geolocation-!cn	cloudflareapps.com
 S	geolocation-!cn	cloudflarebolt.com
 S	geolocation-!cn	cloudflarebrowser.com
 S	geolocation-!cn	cloudflarechallenge.com
-S	geolocation-!cn	cloudflarechina.cn
 S	geolocation-!cn	cloudflareclient.com
 S	geolocation-!cn	cloudflarecn.net
 S	geolocation-!cn	cloudflarecp.com
@@ -69317,8 +68783,6 @@ S	geolocation-!cn	durex.se
 S	geolocation-!cn	durex.us
 S	geolocation-!cn	durexcam.com
 S	geolocation-!cn	durexcanada.com
-S	geolocation-!cn	durexchina.com
-S	geolocation-!cn	durexchina.com.cn
 S	geolocation-!cn	durexindia.com
 S	geolocation-!cn	durexloveclub.com
 S	geolocation-!cn	durexukraine.com
@@ -69500,7 +68964,6 @@ S	geolocation-!cn	ebaycar.com
 S	geolocation-!cn	ebaycareers.com
 S	geolocation-!cn	ebaycbt.co.kr
 S	geolocation-!cn	ebaycdn.net
-S	geolocation-!cn	ebaychina.net
 S	geolocation-!cn	ebayclassifieds.cn
 S	geolocation-!cn	ebayclassifieds.com
 S	geolocation-!cn	ebayclassifieds.com.cn
@@ -70028,7 +69491,6 @@ S	geolocation-!cn	etherscan.io
 S	geolocation-!cn	etna.ai
 S	geolocation-!cn	etnet.com.cn
 S	geolocation-!cn	etnet.com.hk
-S	geolocation-!cn	etnetchina.com.cn
 S	geolocation-!cn	etpress.com.hk
 S	geolocation-!cn	etradebook.ru
 S	geolocation-!cn	ettoday.net
@@ -71657,8 +71119,6 @@ S	geolocation-!cn	gfpornbox.com
 S	geolocation-!cn	gfpornmovies.com
 S	geolocation-!cn	gfpornvideos.com
 S	geolocation-!cn	gfrevenge.com
-S	geolocation-!cn	gfw.press
-S	geolocation-!cn	gfw.report
 S	geolocation-!cn	gfx.ms
 S	geolocation-!cn	gfycat.com
 S	geolocation-!cn	gfysex.com
@@ -73146,7 +72606,6 @@ S	geolocation-!cn	hpsoftware.com
 S	geolocation-!cn	hpspeaker.com
 S	geolocation-!cn	hpsprocket.com
 S	geolocation-!cn	hpsso.com
-S	geolocation-!cn	hpstore-china.com
 S	geolocation-!cn	hpstore-emea.com
 S	geolocation-!cn	hpstore.cn
 S	geolocation-!cn	hpstore.com
@@ -76100,7 +75559,6 @@ S	geolocation-!cn	mcchcdn.com
 S	geolocation-!cn	mcd-holdings.co.jp
 S	geolocation-!cn	mcd.cn
 S	geolocation-!cn	mcd.com
-S	geolocation-!cn	mcdchina.net
 S	geolocation-!cn	mcdelivery.co.id
 S	geolocation-!cn	mcdelivery.co.in
 S	geolocation-!cn	mcdelivery.co.kr
@@ -77866,7 +77324,6 @@ S	geolocation-!cn	nikebiz.info
 S	geolocation-!cn	nikebuy.com
 S	geolocation-!cn	nikeby.com
 S	geolocation-!cn	nikecdn.com
-S	geolocation-!cn	nikechina.cn
 S	geolocation-!cn	nikechosen.com
 S	geolocation-!cn	nikecloud.com
 S	geolocation-!cn	nikeclub.com
@@ -78363,7 +77820,6 @@ S	geolocation-!cn	nypost.help
 S	geolocation-!cn	nypostreprints.com
 S	geolocation-!cn	nyt.com
 S	geolocation-!cn	nyt.net
-S	geolocation-!cn	nytchina.com
 S	geolocation-!cn	nytcn.me
 S	geolocation-!cn	nytco.com
 S	geolocation-!cn	nyti.ms
@@ -78402,7 +77858,6 @@ S	geolocation-!cn	ocsp-certum.com
 S	geolocation-!cn	ocsp-responder.com
 S	geolocation-!cn	octocaptcha.com
 S	geolocation-!cn	ocul.us
-S	geolocation-!cn	oculus-china.com
 S	geolocation-!cn	oculus.com
 S	geolocation-!cn	oculus2014.com
 S	geolocation-!cn	oculus3d.com
@@ -78601,7 +78056,6 @@ S	geolocation-!cn	onlynudes.org
 S	geolocation-!cn	onlyprime.ru
 S	geolocation-!cn	onlysiterip.com
 S	geolocation-!cn	onmanorama.com
-S	geolocation-!cn	onmschina.cn
 S	geolocation-!cn	onsalekey.com
 S	geolocation-!cn	onstream.cc
 S	geolocation-!cn	onxxxtube.com
@@ -81121,11 +80575,8 @@ S	geolocation-!cn	second-ns.de
 S	geolocation-!cn	secondns.at
 S	geolocation-!cn	secret-flirt-hub.com
 S	geolocation-!cn	secretbabes.co.uk
-S	geolocation-!cn	secretchina.com
 S	geolocation-!cn	secretubes.com
 S	geolocation-!cn	sectigo.com
-S	geolocation-!cn	sectigochina.com.cdn.cloudflare.net
-S	geolocation-!cn	sectigochina.com
 S	geolocation-!cn	secure-paypal.info
 S	geolocation-!cn	securecloudtransformation.com
 S	geolocation-!cn	securepaypal.info
@@ -82276,7 +81727,6 @@ S	geolocation-!cn	steam.eca.qtlglb.com
 S	geolocation-!cn	steam.naeu.qtlglb.com
 S	geolocation-!cn	steam.ru.qtlglb.com
 S	geolocation-!cn	steam.tv
-S	geolocation-!cn	steamchina.com
 S	geolocation-!cn	steamcommunity.com
 S	geolocation-!cn	steamconnecttest.com
 S	geolocation-!cn	steamcontent.com
@@ -82631,7 +82081,6 @@ S	geolocation-!cn	talksport.com
 S	geolocation-!cn	tamilsexvideos.cc
 S	geolocation-!cn	tampermonkey.net
 S	geolocation-!cn	tamtam.chat
-S	geolocation-!cn	tandberg-china.com
 S	geolocation-!cn	tandberg.com
 S	geolocation-!cn	tandf.co.uk
 S	geolocation-!cn	tandfonline.com
@@ -85365,8 +84814,6 @@ S	geolocation-!cn	xbx.lv
 S	geolocation-!cn	xcafe.com
 S	geolocation-!cn	xcams.com
 S	geolocation-!cn	xcg123.com
-S	geolocation-!cn	xchina.co
-S	geolocation-!cn	xchina.fun
 S	geolocation-!cn	xcity.jp
 S	geolocation-!cn	xcum.com
 S	geolocation-!cn	xda-cdn.com
@@ -86149,7 +85596,6 @@ S	geolocation-!cn	ygugu4.com
 S	geolocation-!cn	yhgwgtv.xyz
 S	geolocation-!cn	yho.com
 S	geolocation-!cn	yhy.cool
-S	geolocation-!cn	yibaochina.com
 S	geolocation-!cn	yibei.org
 S	geolocation-!cn	yimg.com
 S	geolocation-!cn	yimg.jp
@@ -87097,7 +86543,6 @@ D	geolocation-!cn	mdr.ksn.kaspersky-labs.com
 D	geolocation-!cn	medone-education.thieme.com
 D	geolocation-!cn	mensura.cdn-apple.com
 D	geolocation-!cn	mesu-cdn.apple.com.akadns.net
-D	geolocation-!cn	mesu-china.apple.com.akadns.net
 D	geolocation-!cn	mesu.apple.com
 D	geolocation-!cn	misc-assets.itunes.apple.com
 D	geolocation-!cn	ml.cdn-apple.com
@@ -87354,7 +86799,6 @@ D	geolocation-!cn	straitsx-826709081262441084-b790f87a2ae6fd417434295.freshchat.
 D	geolocation-!cn	streamingaudio.itunes.apple.com
 D	geolocation-!cn	su.itunes.apple.com
 D	geolocation-!cn	supercell.helpshift.com
-D	geolocation-!cn	support-china.apple-support.akadns.net
 D	geolocation-!cn	support.apple.com
 D	geolocation-!cn	surface.download.prss.microsoft.com
 D	geolocation-!cn	surface.downloads.prss.microsoft.com
@@ -88092,7 +87536,6 @@ S	geolocation-cn	aamgame.net
 S	geolocation-cn	aamsmart.com
 S	geolocation-cn	aardio.com
 S	geolocation-cn	abc-ca.com
-S	geolocation-cn	abchina.com
 S	geolocation-cn	abdf002.com
 S	geolocation-cn	abhouses.com
 S	geolocation-cn	ac.fun
@@ -88107,9 +87550,6 @@ S	geolocation-cn	acetaffy.club
 S	geolocation-cn	acftu.org
 S	geolocation-cn	acfun.cn
 S	geolocation-cn	acfun.net
-S	geolocation-cn	acfunchina.cn
-S	geolocation-cn	acfunchina.com
-S	geolocation-cn	acfunchina.net
 S	geolocation-cn	acg.tv
 S	geolocation-cn	acgab.cn
 S	geolocation-cn	acgdraw.com
@@ -88197,7 +87637,6 @@ S	geolocation-cn	ads.sina.com
 S	geolocation-cn	ads.sohu.com
 S	geolocation-cn	ads.uc.cn
 S	geolocation-cn	ads.union.jd.com
-S	geolocation-cn	ads.unitychina.cn
 S	geolocation-cn	adscdn.baidu.com
 S	geolocation-cn	adsclick.qq.com
 S	geolocation-cn	adse.wsa.ximalaya.com
@@ -88269,14 +87708,6 @@ S	geolocation-cn	aiqicha.cn
 S	geolocation-cn	aiqicha.com
 S	geolocation-cn	air-matters.com
 S	geolocation-cn	airchangan.com
-S	geolocation-cn	airchina.cn
-S	geolocation-cn	airchina.com
-S	geolocation-cn	airchina.com.cn
-S	geolocation-cn	airchinacargo.com
-S	geolocation-cn	airchinagroup.com
-S	geolocation-cn	airchinalimited.cn
-S	geolocation-cn	airchinalimited.com
-S	geolocation-cn	airchinalimited.com.cn
 S	geolocation-cn	aireads.cn
 S	geolocation-cn	airguilin.com
 S	geolocation-cn	airitilibrary.cn
@@ -88335,7 +87766,6 @@ S	geolocation-cn	aliexpress.com
 S	geolocation-cn	alifanyi.com
 S	geolocation-cn	aligames.com
 S	geolocation-cn	aligenie.com
-S	geolocation-cn	aligfwaf.com
 S	geolocation-cn	alihealth.cn
 S	geolocation-cn	alihealth.com.cn
 S	geolocation-cn	alihive.com
@@ -88488,7 +87918,6 @@ S	geolocation-cn	apk3.com
 S	geolocation-cn	apk8.com
 S	geolocation-cn	aplaybox.com
 S	geolocation-cn	apollo.auto
-S	geolocation-cn	appchina.com
 S	geolocation-cn	appeeres.com
 S	geolocation-cn	appinn.com
 S	geolocation-cn	appjiagu.com
@@ -88630,11 +88059,9 @@ S	geolocation-cn	bamenzhushou.com
 S	geolocation-cn	bandao.cn
 S	geolocation-cn	bangcle.com
 S	geolocation-cn	bangongziyuan.com
-S	geolocation-cn	bank-of-china.com
 S	geolocation-cn	bankcomm.cn
 S	geolocation-cn	bankcomm.com
 S	geolocation-cn	bankofbeijing.com.cn
-S	geolocation-cn	bankofchina.com
 S	geolocation-cn	banmaaike.com
 S	geolocation-cn	banxiaoer.com
 S	geolocation-cn	banxiaoer.net
@@ -88828,7 +88255,6 @@ S	geolocation-cn	bjsubway.com
 S	geolocation-cn	bjyouth.net
 S	geolocation-cn	bkapigw.com
 S	geolocation-cn	bkapps.com
-S	geolocation-cn	bkchina.cn
 S	geolocation-cn	bkclouds.cc
 S	geolocation-cn	bkeconomy.com
 S	geolocation-cn	bktencent.com
@@ -88844,7 +88270,6 @@ S	geolocation-cn	bmac.com.cn
 S	geolocation-cn	bobbns.com
 S	geolocation-cn	bobo.com
 S	geolocation-cn	boc.cn
-S	geolocation-cn	bocamchina.com
 S	geolocation-cn	bocaviation.com
 S	geolocation-cn	boccfc.cc
 S	geolocation-cn	boccfc.cn
@@ -88854,9 +88279,6 @@ S	geolocation-cn	bocfullertonbank.com
 S	geolocation-cn	bocgi.com
 S	geolocation-cn	bocgins.com
 S	geolocation-cn	bochaai.com
-S	geolocation-cn	bocichina.cn
-S	geolocation-cn	bocichina.com
-S	geolocation-cn	bocichina.com.cn
 S	geolocation-cn	bocifunds.cn
 S	geolocation-cn	bocifunds.com
 S	geolocation-cn	bocifunds.com.cn
@@ -89297,7 +88719,6 @@ S	geolocation-cn	centanet.com
 S	geolocation-cn	centuryenglish.com
 S	geolocation-cn	cepsp.cn
 S	geolocation-cn	cerambath.org
-S	geolocation-cn	cf-china.info
 S	geolocation-cn	cf-ns.com
 S	geolocation-cn	cf-ns.net
 S	geolocation-cn	cf-ns.site
@@ -89318,7 +88739,6 @@ S	geolocation-cn	cfund108.com
 S	geolocation-cn	cfzq.com
 S	geolocation-cn	cg3da.com
 S	geolocation-cn	cgames.com
-S	geolocation-cn	cgbchina.com.cn
 S	geolocation-cn	cgigc.com.cn
 S	geolocation-cn	cgws.com
 S	geolocation-cn	cgyouxi.com
@@ -89379,85 +88799,6 @@ S	geolocation-cn	chesicc.org.cn
 S	geolocation-cn	chessease.net
 S	geolocation-cn	cheyisou.com
 S	geolocation-cn	chicalot.cn
-S	geolocation-cn	china-chair.com
-S	geolocation-cn	china-nengyuan.com
-S	geolocation-cn	china-sss.com
-S	geolocation-cn	china-tower.com
-S	geolocation-cn	china.cn
-S	geolocation-cn	china.com
-S	geolocation-cn	china.com.cn
-S	geolocation-cn	china.org.cn
-S	geolocation-cn	chinaaet.com
-S	geolocation-cn	chinaamc.com
-S	geolocation-cn	chinabank.com.cn
-S	geolocation-cn	chinabdh.com
-S	geolocation-cn	chinabooktrading.com
-S	geolocation-cn	chinabyte.com
-S	geolocation-cn	chinacache.com
-S	geolocation-cn	chinacache.net
-S	geolocation-cn	chinacdc.cn
-S	geolocation-cn	chinachugui.com
-S	geolocation-cn	chinaclear.cn
-S	geolocation-cn	chinacow.com
-S	geolocation-cn	chinadevelopment.com.cn
-S	geolocation-cn	chinadongchu.com
-S	geolocation-cn	chinadsl.net
-S	geolocation-cn	chinaepg.cn
-S	geolocation-cn	chinaexpressair.com
-S	geolocation-cn	chinafix.com
-S	geolocation-cn	chinafph.com
-S	geolocation-cn	chinahpsy.com
-S	geolocation-cn	chinahr.com
-S	geolocation-cn	chinahtz.com
-S	geolocation-cn	chinakaoyan.com
-S	geolocation-cn	chinalawedu.com
-S	geolocation-cn	chinalions.com
-S	geolocation-cn	chinalive.com
-S	geolocation-cn	chinamcloud.com
-S	geolocation-cn	chinamobile.com
-S	geolocation-cn	chinamobiledevice.com
-S	geolocation-cn	chinamobileltd.com
-S	geolocation-cn	chinanature.com.cn
-S	geolocation-cn	chinanetcenter.com
-S	geolocation-cn	chinanews.com
-S	geolocation-cn	chinanews.com.cn
-S	geolocation-cn	chinaott.com
-S	geolocation-cn	chinapay.com
-S	geolocation-cn	chinapost-life.com
-S	geolocation-cn	chinapost.cn
-S	geolocation-cn	chinapost.com.cn
-S	geolocation-cn	chinapostdaily.com.cn
-S	geolocation-cn	chinapostnews.cn
-S	geolocation-cn	chinapostnews.com.cn
-S	geolocation-cn	chinapp.com
-S	geolocation-cn	chinapp.net
-S	geolocation-cn	chinapubmed.net
-S	geolocation-cn	chinaqw.com
-S	geolocation-cn	chinaso.com
-S	geolocation-cn	chinasspp.com
-S	geolocation-cn	chinastarmarket.cn
-S	geolocation-cn	chinastock.com.cn
-S	geolocation-cn	chinatea.com.cn
-S	geolocation-cn	chinatelecom-h.com
-S	geolocation-cn	chinatelecom.com.cn
-S	geolocation-cn	chinatowercom.cn
-S	geolocation-cn	chinatranslation.net
-S	geolocation-cn	chinaums.com
-S	geolocation-cn	chinaunicom.cn
-S	geolocation-cn	chinaunicom.com
-S	geolocation-cn	chinaunicom.com.cn
-S	geolocation-cn	chinaunionpay.com
-S	geolocation-cn	chinaunionpay.com.cn
-S	geolocation-cn	chinaunionpay.net
-S	geolocation-cn	chinaunix.net
-S	geolocation-cn	chinauos.com
-S	geolocation-cn	chinaweiyu.com
-S	geolocation-cn	chinawutong.com
-S	geolocation-cn	chinaxiv.org
-S	geolocation-cn	chinayz.com.cn
-S	geolocation-cn	chinaz.com
-S	geolocation-cn	chinaz.net
-S	geolocation-cn	chinazns.com
 S	geolocation-cn	chinesemooc.org
 S	geolocation-cn	chiphell.com
 S	geolocation-cn	chndoi.org
@@ -89567,7 +88908,6 @@ S	geolocation-cn	cloudeagle.cn
 S	geolocation-cn	cloudendpoint.cn
 S	geolocation-cn	cloudflare-cn.com
 S	geolocation-cn	cloudflareanycast.net
-S	geolocation-cn	cloudflarechina.cn
 S	geolocation-cn	cloudflarecn.net
 S	geolocation-cn	cloudflareglobal.net
 S	geolocation-cn	cloudflareinsights-cn.com
@@ -89638,9 +88978,6 @@ S	geolocation-cn	cm.baidu.com
 S	geolocation-cn	cma.cn
 S	geolocation-cn	cmb-leasing.com
 S	geolocation-cn	cmbc.com.cn
-S	geolocation-cn	cmbchina.biz
-S	geolocation-cn	cmbchina.cn
-S	geolocation-cn	cmbchina.com
 S	geolocation-cn	cmbimg.cn
 S	geolocation-cn	cmbimg.com
 S	geolocation-cn	cmbt.cn
@@ -89653,7 +88990,6 @@ S	geolocation-cn	cmdcxls.com
 S	geolocation-cn	cmecloud.cn
 S	geolocation-cn	cmf.biz
 S	geolocation-cn	cmf.ltd
-S	geolocation-cn	cmfchina.com
 S	geolocation-cn	cmft.com.cn
 S	geolocation-cn	cmfunds.cn
 S	geolocation-cn	cmgadx.com
@@ -89722,7 +89058,6 @@ S	geolocation-cn	cocodiy.com
 S	geolocation-cn	cocos.com
 S	geolocation-cn	code666.com
 S	geolocation-cn	codebuddy.cn
-S	geolocation-cn	codechina.net
 S	geolocation-cn	codeloop.top
 S	geolocation-cn	coding.me
 S	geolocation-cn	coding.net
@@ -89746,7 +89081,6 @@ S	geolocation-cn	computeinit.com
 S	geolocation-cn	comsenz.com
 S	geolocation-cn	conac.cn
 S	geolocation-cn	cone-x.com
-S	geolocation-cn	contentchina.com
 S	geolocation-cn	coocaa.com
 S	geolocation-cn	coocaatv.com
 S	geolocation-cn	cookicut.com
@@ -90362,8 +89696,6 @@ S	geolocation-cn	easytrip.com
 S	geolocation-cn	eayyou.com
 S	geolocation-cn	eb-ind.com
 S	geolocation-cn	ebasset.com
-S	geolocation-cn	ebchina.com
-S	geolocation-cn	ebchinaintl.com
 S	geolocation-cn	ebf.com.cn
 S	geolocation-cn	ebfcn.com
 S	geolocation-cn	ebfortune.com
@@ -90609,7 +89941,6 @@ S	geolocation-cn	fhyx.com
 S	geolocation-cn	filez.com
 S	geolocation-cn	filmorigin.com
 S	geolocation-cn	fimmu.com
-S	geolocation-cn	finchina.com
 S	geolocation-cn	finclip.com
 S	geolocation-cn	findlaw.cn
 S	geolocation-cn	findlawimg.com
@@ -90625,7 +89956,6 @@ S	geolocation-cn	fliggy.com
 S	geolocation-cn	flowus.cn
 S	geolocation-cn	flxdns.cn
 S	geolocation-cn	flxdns.com
-S	geolocation-cn	fly-airchina.com
 S	geolocation-cn	flycua.com
 S	geolocation-cn	flyme.cn
 S	geolocation-cn	flyme.com
@@ -90640,7 +89970,6 @@ S	geolocation-cn	fnos.net
 S	geolocation-cn	fnrrc.com
 S	geolocation-cn	focus-img.cn
 S	geolocation-cn	focus.cn
-S	geolocation-cn	focuschina.com
 S	geolocation-cn	fofa.info
 S	geolocation-cn	fofa.so
 S	geolocation-cn	fofuai.com
@@ -91169,7 +90498,6 @@ S	geolocation-cn	hi-butterfly.cn
 S	geolocation-cn	hiaiabc.com
 S	geolocation-cn	hiascend.cn
 S	geolocation-cn	hiascend.com
-S	geolocation-cn	hichina.com
 S	geolocation-cn	hiclc.com
 S	geolocation-cn	hicloud.com
 S	geolocation-cn	hifuntv.com
@@ -91245,7 +90573,6 @@ S	geolocation-cn	honor.cn
 S	geolocation-cn	honor.com
 S	geolocation-cn	honor.com.cn
 S	geolocation-cn	honorfile.com
-S	geolocation-cn	hoopchina.com.cn
 S	geolocation-cn	hophing.cn
 S	geolocation-cn	hophing.com.cn
 S	geolocation-cn	hotfix-api.aliyuncs.com
@@ -91479,7 +90806,6 @@ S	geolocation-cn	i3839.com
 S	geolocation-cn	i4.cn
 S	geolocation-cn	i618.com.cn
 S	geolocation-cn	i8tq.com
-S	geolocation-cn	iachina.cn
 S	geolocation-cn	iadmat.nosdn.127.net
 S	geolocation-cn	iadmatapk.nosdn.127.net
 S	geolocation-cn	iadmusicmat.music.126.net
@@ -91989,7 +91315,6 @@ S	geolocation-cn	joyai.com
 S	geolocation-cn	joybuy.com
 S	geolocation-cn	joybuy.es
 S	geolocation-cn	joying.com
-S	geolocation-cn	jpmorganchina.com
 S	geolocation-cn	jpush.cn
 S	geolocation-cn	jpush.io
 S	geolocation-cn	jpushoa.com
@@ -92122,7 +91447,6 @@ S	geolocation-cn	keke.cn
 S	geolocation-cn	kekeniu.com
 S	geolocation-cn	kemen.cn
 S	geolocation-cn	keniu.com
-S	geolocation-cn	kepuchina.cn
 S	geolocation-cn	keruyun.com
 S	geolocation-cn	kesong.co
 S	geolocation-cn	ketangpai.com
@@ -92144,7 +91468,6 @@ S	geolocation-cn	kimi.com
 S	geolocation-cn	kimiss.com
 S	geolocation-cn	kimxz.com
 S	geolocation-cn	kingdee.com
-S	geolocation-cn	kinghomechina.com
 S	geolocation-cn	kingsoft-office-service.com
 S	geolocation-cn	kingsoft.com
 S	geolocation-cn	kiwa-tech.com
@@ -92500,8 +91823,6 @@ S	geolocation-cn	liuxiaoer.com
 S	geolocation-cn	liuxing.com
 S	geolocation-cn	live800.com
 S	geolocation-cn	livecdnstatic.com
-S	geolocation-cn	livechina.cn
-S	geolocation-cn	livechina.com
 S	geolocation-cn	livehwc3.cn
 S	geolocation-cn	livesaascdn.com
 S	geolocation-cn	livesaasvolccdn.com
@@ -92619,7 +91940,6 @@ S	geolocation-cn	m1905.com
 S	geolocation-cn	m6.run
 S	geolocation-cn	m9.run
 S	geolocation-cn	ma.run
-S	geolocation-cn	made-in-china.com
 S	geolocation-cn	mafengwo.cn
 S	geolocation-cn	mafengwo.com
 S	geolocation-cn	mafengwo.net
@@ -92685,7 +92005,6 @@ S	geolocation-cn	mcbaas.work
 S	geolocation-cn	mcbang.com
 S	geolocation-cn	mcbbs.net
 S	geolocation-cn	mcd.cn
-S	geolocation-cn	mcdchina.net
 S	geolocation-cn	mcdemo.show
 S	geolocation-cn	mcdonalds.com.cn
 S	geolocation-cn	mchost.guru
@@ -92701,7 +92020,6 @@ S	geolocation-cn	mdpda.com
 S	geolocation-cn	mdt.qq.com
 S	geolocation-cn	me1.ltd
 S	geolocation-cn	me4399.com
-S	geolocation-cn	mechina.org
 S	geolocation-cn	mechrevo.com
 S	geolocation-cn	medalink.cn
 S	geolocation-cn	media.paperclipclub.net
@@ -92727,7 +92045,6 @@ S	geolocation-cn	meipian.me
 S	geolocation-cn	meiqia.com
 S	geolocation-cn	meiqiacloud.com
 S	geolocation-cn	meiqiausercontent.com
-S	geolocation-cn	meishichina.com
 S	geolocation-cn	meishitx.com
 S	geolocation-cn	meitu.com
 S	geolocation-cn	meituan.com
@@ -92877,7 +92194,6 @@ S	geolocation-cn	moji.com
 S	geolocation-cn	moji001.com
 S	geolocation-cn	moji002.com
 S	geolocation-cn	mojicdn.com
-S	geolocation-cn	mojichina.com
 S	geolocation-cn	mojidict.com
 S	geolocation-cn	mojidoc.com
 S	geolocation-cn	mokahr.com
@@ -92949,7 +92265,6 @@ S	geolocation-cn	mwcdns.com
 S	geolocation-cn	mwcloudcdn.com
 S	geolocation-cn	mxbc.com
 S	geolocation-cn	mxbc.net
-S	geolocation-cn	mxhichina.com
 S	geolocation-cn	my-imcloud.com
 S	geolocation-cn	my-qcloud.com
 S	geolocation-cn	my4399.com
@@ -92957,7 +92272,6 @@ S	geolocation-cn	my7v.com
 S	geolocation-cn	myalicdn.com
 S	geolocation-cn	myapp.com
 S	geolocation-cn	mybank.cn
-S	geolocation-cn	mychinaunicom.com
 S	geolocation-cn	mydigit.cn
 S	geolocation-cn	mydown.com
 S	geolocation-cn	mydrivers.com
@@ -93018,7 +92332,6 @@ S	geolocation-cn	nanyuenews.com
 S	geolocation-cn	narwal.com
 S	geolocation-cn	narwaltech.com
 S	geolocation-cn	natfrp.com
-S	geolocation-cn	nattest-china.com
 S	geolocation-cn	nbd.com.cn
 S	geolocation-cn	nbdeli.cn
 S	geolocation-cn	nbdeli.com
@@ -93170,7 +92483,6 @@ S	geolocation-cn	okr.com.cn
 S	geolocation-cn	ol-cdn.com
 S	geolocation-cn	ol-img.com
 S	geolocation-cn	oldboyedu.com
-S	geolocation-cn	olympicchannelchina.cn
 S	geolocation-cn	omini-shield.com
 S	geolocation-cn	oncdp.com
 S	geolocation-cn	oneapm.com
@@ -93237,7 +92549,6 @@ S	geolocation-cn	originalimg.com
 S	geolocation-cn	originalstatic.com
 S	geolocation-cn	originalvod.com
 S	geolocation-cn	osbdf.com
-S	geolocation-cn	oschina.net
 S	geolocation-cn	oshwhub.com
 S	geolocation-cn	oss-cn-beijing.aliyuncs.com
 S	geolocation-cn	oss-cn-chengdu.aliyuncs.com
@@ -93330,7 +92641,6 @@ S	geolocation-cn	pep.com.cn
 S	geolocation-cn	perfectlingo.com
 S	geolocation-cn	petalmail.com
 S	geolocation-cn	petalmaps.com
-S	geolocation-cn	petrochina.com.cn
 S	geolocation-cn	pg0.cn
 S	geolocation-cn	pgdt.gtimg.cn
 S	geolocation-cn	pglstatp-sdk-toutiao.com
@@ -93427,7 +92737,6 @@ S	geolocation-cn	ppxhhh.com
 S	geolocation-cn	ppximg.com
 S	geolocation-cn	ppxstatic.com
 S	geolocation-cn	ppxvod.com
-S	geolocation-cn	prestodb-china.com
 S	geolocation-cn	prestodb.net.cn
 S	geolocation-cn	privateapi.xyz
 S	geolocation-cn	procg.cn
@@ -93549,7 +92858,6 @@ S	geolocation-cn	qimao.com
 S	geolocation-cn	qingcache.com
 S	geolocation-cn	qingcdn.com
 S	geolocation-cn	qingcloud.com
-S	geolocation-cn	qingdaochina.org
 S	geolocation-cn	qingdaonews.com
 S	geolocation-cn	qingfuwu.cn
 S	geolocation-cn	qingfuwu.com
@@ -93739,8 +93047,6 @@ S	geolocation-cn	rtbasia.com
 S	geolocation-cn	rtx.com.cn
 S	geolocation-cn	ruan8.com
 S	geolocation-cn	ruanmei.com
-S	geolocation-cn	ruby-china.org
-S	geolocation-cn	rubyconfchina.org
 S	geolocation-cn	rudder.com.cn
 S	geolocation-cn	ruguoapp.com
 S	geolocation-cn	ruijie.com.cn
@@ -93797,7 +93103,6 @@ S	geolocation-cn	scescdn.cn
 S	geolocation-cn	scgchc.com
 S	geolocation-cn	schoopia.com
 S	geolocation-cn	scid.cn
-S	geolocation-cn	sciencechina.cn
 S	geolocation-cn	sciencenet.cn
 S	geolocation-cn	sckg.com
 S	geolocation-cn	sclick.baidu.com
@@ -93841,7 +93146,6 @@ S	geolocation-cn	seewo.com
 S	geolocation-cn	segmentfault.com
 S	geolocation-cn	segwayrobotics.com
 S	geolocation-cn	sekorm.com
-S	geolocation-cn	senachina.com
 S	geolocation-cn	sencdn.com
 S	geolocation-cn	seniverse.com
 S	geolocation-cn	senlinjimore.com
@@ -93901,7 +93205,6 @@ S	geolocation-cn	shebiaotm.com
 S	geolocation-cn	shedunews.net
 S	geolocation-cn	shejijia.com
 S	geolocation-cn	shellpub.com
-S	geolocation-cn	shelter-china.com
 S	geolocation-cn	shelterdome.net
 S	geolocation-cn	shengdaosoft.com
 S	geolocation-cn	shengfm.cn
@@ -94104,7 +93407,6 @@ S	geolocation-cn	speedws.info
 S	geolocation-cn	speedws.org
 S	geolocation-cn	speiyou.com
 S	geolocation-cn	splash-ads.cdn.unity.cn
-S	geolocation-cn	splash-ads.unitychina.cn
 S	geolocation-cn	springairlines.com
 S	geolocation-cn	springtour.com
 S	geolocation-cn	sptcc.com
@@ -94195,7 +93497,6 @@ S	geolocation-cn	sursung.cn
 S	geolocation-cn	sursung.com
 S	geolocation-cn	suu-fun.com
 S	geolocation-cn	suufun.com
-S	geolocation-cn	suzuki-china.com
 S	geolocation-cn	swhysc.com
 S	geolocation-cn	swsc.com.cn
 S	geolocation-cn	swsmu.com
@@ -94837,8 +94138,6 @@ S	geolocation-cn	uniswdc.com
 S	geolocation-cn	unity.cn
 S	geolocation-cn	unity3dcloud.cn
 S	geolocation-cn	unityads.unity.cn
-S	geolocation-cn	unityads.unitychina.cn
-S	geolocation-cn	unitychina.cn
 S	geolocation-cn	univs.cn
 S	geolocation-cn	uoj.ac
 S	geolocation-cn	uoko.com
@@ -95241,9 +94540,7 @@ S	geolocation-cn	whlovehome.com
 S	geolocation-cn	wicresoft.com
 S	geolocation-cn	wildfirechat.net
 S	geolocation-cn	win007.com
-S	geolocation-cn	win7china.com
 S	geolocation-cn	win8.net
-S	geolocation-cn	win8china.com
 S	geolocation-cn	wind.com.cn
 S	geolocation-cn	windfonts.com
 S	geolocation-cn	windows10zj.com
@@ -95827,7 +95124,6 @@ S	geolocation-cn	yufuid.com
 S	geolocation-cn	yufuid.com.cn
 S	geolocation-cn	yufuid.net
 S	geolocation-cn	yuketang.cn
-S	geolocation-cn	yumchina.com
 S	geolocation-cn	yun
 S	geolocation-cn	yunaq.com
 S	geolocation-cn	yunba.io
@@ -97848,7 +97144,6 @@ S	gree	gree.cn
 S	gree	gree.com
 S	gree	gree.com.cn
 S	gree	greeyun.com
-S	gree	kinghomechina.com
 S	gree	tosot.com.cn
 S	gree	zhlyen.com
 S	groq	groq.com
@@ -98189,7 +97484,6 @@ S	hketgroup	eprc.com.hk
 S	hketgroup	etbc.com.hk
 S	hketgroup	etnet.com.cn
 S	hketgroup	etnet.com.hk
-S	hketgroup	etnetchina.com.cn
 S	hketgroup	etpress.com.hk
 S	hketgroup	ettrade.com.hk
 S	hketgroup	etwealth.com
@@ -98377,7 +97671,6 @@ S	hp	hpsoftware.com
 S	hp	hpspeaker.com
 S	hp	hpsprocket.com
 S	hp	hpsso.com
-S	hp	hpstore-china.com
 S	hp	hpstore-emea.com
 S	hp	hpstore.cn
 S	hp	hpstore.com
@@ -99248,7 +98541,6 @@ S	huobi	huobi.sc
 S	huobi	huobiasia.vip
 S	huobi	huobigroup.com
 S	huobi	huobitoken.com
-S	hupu	hoopchina.com.cn
 S	hupu	hupu.com
 S	hupu	hupucdn.com
 S	hupu	shihuo.cn
@@ -100346,7 +99638,6 @@ S	jd	buyjingxi.com
 S	jd	c-nfa.jd.com
 S	jd	caiyu.com
 S	jd	chicalot.cn
-S	jd	chinabank.com.cn
 S	jd	cloud-beijing.com
 S	jd	cloud-hebi.com
 S	jd	cloud-ningbo.com
@@ -100556,7 +99847,6 @@ S	jd	missjia.net
 S	jd	ocwms.com
 S	jd	paidaojia.cn
 S	jd	paipai.com
-S	jd	prestodb-china.com
 S	jd	prestodb.net.cn
 S	jd	qianxun.com
 S	jd	qingzhouip.com
@@ -100619,7 +99909,6 @@ S	jibencaozuo	jbcz.tv
 S	jibencaozuo	jibencaozuo.com
 S	jibencaozuo	media.paperclipclub.net
 S	jiemian	cailianpress.com
-S	jiemian	chinastarmarket.cn
 S	jiemian	cls.cn
 S	jiemian	jiemian.com
 S	jiemian	jiemian.com.cn
@@ -100843,7 +100132,6 @@ S	kanzhongguo	es-visiontimes.com
 S	kanzhongguo	kannewyork.com
 S	kanzhongguo	kanzhongguo.com
 S	kanzhongguo	kanzhongguo.eu
-S	kanzhongguo	secretchina.com
 S	kanzhongguo	trithucvn.net
 S	kanzhongguo	trithucvn.org
 S	kanzhongguo	vct.news
@@ -101081,7 +100369,6 @@ S	kinopub	api.alador.space
 S	kinopub	cdn-service.space
 S	kinopub	cdn2cdn.com
 S	kinopub	cdn2site.com
-S	kinopub	gfw.ovh
 S	kinopub	kino.pub
 S	kinopub	kino.watch
 S	kinopub	kinopub.online
@@ -101156,9 +100443,6 @@ S	kuaikan	v3mh.com
 S	kuaishou	ac.fun
 S	kuaishou	acfun.cn
 S	kuaishou	acfun.net
-S	kuaishou	acfunchina.cn
-S	kuaishou	acfunchina.com
-S	kuaishou	acfunchina.net
 S	kuaishou	adbkwai.com
 S	kuaishou	adkwai.com
 S	kuaishou	adukwai.com
@@ -102574,7 +101858,6 @@ S	mcdonalds	happymealdigital.com
 S	mcdonalds	mcd-holdings.co.jp
 S	mcdonalds	mcd.cn
 S	mcdonalds	mcd.com
-S	mcdonalds	mcdchina.net
 S	mcdonalds	mcdelivery.co.id
 S	mcdonalds	mcdelivery.co.in
 S	mcdonalds	mcdelivery.co.kr
@@ -102623,7 +101906,6 @@ S	meadjohnson	meadjohnson.com.cn
 S	meadjohnson	meadjohnson.com.hk
 S	meadjohnson	meadjohnson.com.tw
 S	meadjohnson	meadjohnson.net
-S	mediachinesegroup	chinapress.com.my
 S	mediachinesegroup	enanyang.my
 S	mediachinesegroup	guangming.com.my
 S	mediachinesegroup	mediachinese.com
@@ -102747,7 +102029,6 @@ S	meta	carstagram.com
 S	meta	cdninstagram.com
 S	meta	celebgramme.com
 S	meta	chickstagram.com
-S	meta	china-facebook.com
 S	meta	click-url.com
 S	meta	como-hackearfacebook.com
 S	meta	componentkit.org
@@ -103199,7 +102480,6 @@ S	meta	nbabot.net
 S	meta	newsfeed.com
 S	meta	nextstop.com
 S	meta	ocul.us
-S	meta	oculus-china.com
 S	meta	oculus.com
 S	meta	oculus2014.com
 S	meta	oculus3d.com
@@ -103452,10 +102732,6 @@ S	microsoft	cegid-cloud.cn
 S	microsoft	centralvalidation.com
 S	microsoft	ch9.ms
 S	microsoft	charticulator.com
-S	microsoft	chinacloud-mobile.cn
-S	microsoft	chinacloudapi.cn
-S	microsoft	chinacloudapp.cn
-S	microsoft	chinacloudsites.cn
 S	microsoft	clarity.ms
 S	microsoft	cloudapp.net
 S	microsoft	cloudappsecurity.com
@@ -103792,7 +103068,6 @@ S	microsoft	onedrive.org
 S	microsoft	onenote.com
 S	microsoft	onenote.net
 S	microsoft	onestore.ms
-S	microsoft	onmschina.cn
 S	microsoft	opensource.guide
 S	microsoft	opentranslatorstothings.org
 S	microsoft	opticsforthecloud.net
@@ -104621,7 +103896,6 @@ S	moji	moji.com
 S	moji	moji001.com
 S	moji	moji002.com
 S	moji	mojicdn.com
-S	moji	mojichina.com
 S	momo	momo.dm
 S	momo	momo5188.com
 S	momo	momomall.com.tw
@@ -105295,7 +104569,6 @@ S	nike	air-nike-shoes.com
 S	nike	airmax360.com
 S	nike	beijingnike.com
 S	nike	betternike.com
-S	nike	buynikechina.com
 S	nike	cheap-nike.com
 S	nike	cheapnikedunks.com
 S	nike	cheapnikeoutlet.com
@@ -105362,7 +104635,6 @@ S	nike	nikebiz.info
 S	nike	nikebuy.com
 S	nike	nikeby.com
 S	nike	nikecdn.com
-S	nike	nikechina.cn
 S	nike	nikechosen.com
 S	nike	nikecloud.com
 S	nike	nikeclub.com
@@ -105862,7 +105134,6 @@ S	nypost	nypost.help
 S	nypost	nypostreprints.com
 S	nytimes	nyt.com
 S	nytimes	nyt.net
-S	nytimes	nytchina.com
 S	nytimes	nytcn.me
 S	nytimes	nytco.com
 S	nytimes	nyti.ms
@@ -105877,7 +105148,6 @@ S	oan	oann.com
 S	oculus	binoculus.com
 S	oculus	buyoculus.com
 S	oculus	ocul.us
-S	oculus	oculus-china.com
 S	oculus	oculus.com
 S	oculus	oculus2014.com
 S	oculus	oculus3d.com
@@ -106143,11 +105413,6 @@ D	origin	cloudsync-prod.s3.amazonaws.com
 D	origin	origin-a.akamaihd.net
 D	origin	rtm.tnt-ea.com
 D	origin	ssl-lvlt.cdn.ea.com
-S	oschina	gitee.com
-S	oschina	gitee.io
-S	oschina	giteeusercontent.com
-S	oschina	moark.com
-S	oschina	oschina.net
 S	oskelly	oskelly.co
 S	oskelly	oskelly.ru
 D	osu	a.ppy.sh
@@ -106687,10 +105952,6 @@ S	perplexity	perplexity.com
 S	perplexity	pplx.ai
 D	perplexity	ppl-ai-file-upload.s3.amazonaws.com
 D	perplexity	pplx-res.cloudinary.com
-S	petrochina	95504.net
-S	petrochina	95504test.com
-S	petrochina	cnpc.com.cn
-S	petrochina	petrochina.com.cn
 S	pgyer	frontjs.com
 S	pgyer	pgyer.com
 S	pgyer	tracup.com
@@ -107817,7 +107078,6 @@ S	rb	calgon.nl
 S	rb	calgon.pt
 S	rb	calgon.ru
 S	rb	calgon.tv
-S	rb	calgoncarbon-china.com
 S	rb	calgoncarbon.com
 S	rb	calgonit.com
 S	rb	cepacol.ca
@@ -107912,8 +107172,6 @@ S	rb	durex.se
 S	rb	durex.us
 S	rb	durexcam.com
 S	rb	durexcanada.com
-S	rb	durexchina.com
-S	rb	durexchina.com.cn
 S	rb	durexindia.com
 S	rb	durexloveclub.com
 S	rb	durexukraine.com
@@ -108658,13 +107916,9 @@ S	ruanmei	ithome.com
 S	ruanmei	lapin365.com
 S	ruanmei	ruanmei.com
 S	ruanmei	saayaa.com
-S	ruanmei	win7china.com
-S	ruanmei	win8china.com
 S	ruanmei	zuihuimai.com
 S	ruby	ruby-lang.org
 S	ruby	rubygems.org
-S	rubychina	ruby-china.org
-S	rubychina	rubyconfchina.org
 S	ruleoflaw	rolfoundation.org
 S	ruleoflaw	rolsociety.org
 S	rumble	rmbl.ws
@@ -109033,8 +108287,6 @@ S	sectigo	oemssl.cn
 S	sectigo	optimumssl.com
 S	sectigo	positivessl.com
 S	sectigo	sectigo.com
-S	sectigo	sectigochina.com.cdn.cloudflare.net
-S	sectigo	sectigochina.com
 S	sectigo	trust-provider.cn
 S	sectigo	trust-provider.com
 S	sectigo	usertrust.com
@@ -109844,7 +109096,6 @@ S	steam	steam.eca.qtlglb.com
 S	steam	steam.naeu.qtlglb.com
 S	steam	steam.ru.qtlglb.com
 S	steam	steam.tv
-S	steam	steamchina.com
 S	steam	steamcommunity.com
 S	steam	steamconnecttest.com
 S	steam	steamcontent.com
@@ -112760,11 +112011,6 @@ S	unext	unext.co.jp
 S	unext	unext.jp
 S	unionpay	95516.com
 S	unionpay	95516.net
-S	unionpay	chinapay.com
-S	unionpay	chinaums.com
-S	unionpay	chinaunionpay.com
-S	unionpay	chinaunionpay.com.cn
-S	unionpay	chinaunionpay.net
 S	unionpay	cup.com.cn
 S	unionpay	cup62.cn
 S	unionpay	unionpay.com
@@ -112783,15 +112029,6 @@ S	unity	unity.com
 S	unity	unity3d.com
 S	unity	unityads.unity3d.com
 S	unity	vivox.com
-S	unitychina	ads.unitychina.cn
-S	unitychina	splash-ads.cdn.unity.cn
-S	unitychina	splash-ads.unitychina.cn
-S	unitychina	u3d.cn
-S	unitychina	unity.cn
-S	unitychina	unity3dcloud.cn
-S	unitychina	unityads.unity.cn
-S	unitychina	unityads.unitychina.cn
-S	unitychina	unitychina.cn
 S	uoliv	liv.ac.uk
 S	uoliv	liverpool.ac.uk
 S	uoliv	livinno.org
@@ -114100,7 +113337,6 @@ S	wangsu	8686c.com
 S	wangsu	cdn20.com
 S	wangsu	cdn30.org
 S	wangsu	cdnmg.com
-S	wangsu	chinanetcenter.com
 S	wangsu	lxdns.cn
 S	wangsu	lxdns.com
 S	wangsu	lxdns.info
@@ -114139,8 +113375,6 @@ S	wanmei	wanmei.com
 S	wanmei	wmsj.cn
 S	wanmei	wmupd.com
 S	wantmedia	benliton.com
-S	wantmedia	chinatimes.com
-S	wantmedia	chinatimes.com.tw
 S	wantmedia	ctee.com.tw
 S	wantmedia	ctitv.com.tw
 S	wantmedia	ctv.com.tw

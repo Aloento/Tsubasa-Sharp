@@ -159,9 +159,9 @@ internal static class DoctorCommand
         if (Environment.Version.Major < 11)
             return Fail("runtime", "E_DOCTOR_RUNTIME_VERSION", "This CLI requires the .NET 11 runtime or newer.", data);
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
-            return Fail("runtime", "E_DOCTOR_PLATFORM_UNSUPPORTED", "This platform is not supported by the CLI runtime baseline (Windows, Linux or macOS).", data);
+            return Fail("runtime", "E_DOCTOR_PLATFORM_UNSUPPORTED", "This platform is not supported by the CLI runtime (Windows, Linux or macOS).", data);
         if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
-            return Fail("runtime", "E_DOCTOR_PLATFORM_ARCHITECTURE", "This CLI baseline requires a 64-bit x64 or arm64 process.", data);
+            return Fail("runtime", "E_DOCTOR_PLATFORM_ARCHITECTURE", "This CLI requires a 64-bit x64 or arm64 process.", data);
 
         return Pass("runtime", $"Supported runtime and platform: {runtimeForm} {runtimeVersion} on {os}/{architecture} ({runtimeIdentifier}).", data);
     }
@@ -331,9 +331,9 @@ internal static class DoctorCommand
         new DoctorNotRun("listener-health", "runtime-only", "E_DOCTOR_RUNTIME_ONLY",
             "The bind preflight only checks availability at check time; it does not prove a service is listening or serving."),
         new DoctorNotRun("tun", "unavailable", "E_DOCTOR_UNAVAILABLE",
-            "TUN and carrier loopback checks are not available in this CLI slice and require platform adapters and privileges."),
+            "TUN and carrier loopback checks are not available in this CLI and require platform adapters and privileges."),
         new DoctorNotRun("route-dns-proxy-residue", "unavailable", "E_DOCTOR_UNAVAILABLE",
-            "Route, DNS and system-proxy residue checks are not implemented in this CLI slice and require privileged platform adapters."),
+            "Route, DNS and system-proxy residue checks are not implemented in this CLI and require privileged platform adapters."),
         new DoctorNotRun("install-permissions", "unavailable", "E_DOCTOR_UNAVAILABLE",
             "Installed file ownership and permission audit is not implemented; it needs concrete paths selected by setup/install."),
     };
@@ -457,7 +457,7 @@ internal static class DoctorCommand
         writer.WriteLine("  --listen HOST:PORT   Validate the listen host (numeric IP, '*' or localhost; no DNS lookup) and try to bind it.");
         writer.WriteLine("  --transport MODE     udp (default) or tcp for the --listen bind preflight. Port must be 1..65535.");
         writer.WriteLine("  --json               Print one UTF-8 JSON object instead of text. Text and JSON expose the same fields.");
-        writer.WriteLine("  --check              Select report-only automation mode (sets check=true); this slice never prompts or repairs.");
+        writer.WriteLine("  --check              Select report-only automation mode (sets check=true); this mode never prompts or repairs.");
         writer.WriteLine("");
         writer.WriteLine("Exit codes (both forms): 0 = every executed check passed; 1 = at least one executed check failed; 2 = usage error.");
         writer.WriteLine("The report always has mode=preflight, complete=false and ok based only on executed checks (pass/fail/skipped).");

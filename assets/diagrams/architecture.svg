@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+  <title id="title">Tsubasa-Sharp architecture</title>
+  <desc id="desc">Clients reach the local proxy or TUN entry, pass through the shared client core and encrypted transport, and exit through the server to the upstream network.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f3faf7"/>
+      <stop offset="1" stop-color="#e8f4f0"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0f3d33" flood-opacity="0.09"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#0e8f75"/>
+    </marker>
+    <style>
+      .title { font: 700 34px "Segoe UI", Inter, Arial, sans-serif; fill: #102a2a; }
+      .subtitle { font: 400 15px "Segoe UI", Inter, Arial, sans-serif; fill: #50656a; }
+      .card { fill: #ffffff; stroke: #d6e4df; stroke-width: 1.5; filter: url(#shadow); }
+      .kicker { font: 700 11px "Segoe UI", Inter, Arial, sans-serif; letter-spacing: 2px; fill: #0e8f75; }
+      .heading { font: 700 21px "Segoe UI", Inter, Arial, sans-serif; fill: #102a2a; }
+      .chip { fill: #f7fbf9; stroke: #dbe7e3; stroke-width: 1.2; }
+      .chip-title { font: 700 15px "Segoe UI", Inter, Arial, sans-serif; fill: #173b3b; }
+      .chip-text { font: 400 12.5px "Segoe UI", Inter, Arial, sans-serif; fill: #5a6c70; }
+      .link { stroke: #0e8f75; stroke-width: 2; fill: none; marker-end: url(#arrow); }
+      .note { font: 400 13px "Segoe UI", Inter, Arial, sans-serif; fill: #50656a; }
+      .note-strong { font: 700 13px "Segoe UI", Inter, Arial, sans-serif; fill: #0b6b58; }
+      .pill { fill: #e4f5ef; }
+    </style>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <circle cx="1218" cy="58" r="120" fill="#d9f2e8" opacity="0.55"/>
+  <circle cx="1140" cy="710" r="150" fill="#d9f2e8" opacity="0.4"/>
+  <text x="48" y="66" class="title">Tsubasa-Sharp architecture</text>
+  <text x="48" y="95" class="subtitle">One client core, several local entry points, and one encrypted tunnel to the server.</text>
+
+  <!-- Client apps -->
+  <g>
+    <rect x="40" y="130" width="260" height="438" rx="20" class="card"/>
+    <text x="64" y="162" class="kicker">CLIENT APPS</text>
+    <text x="64" y="190" class="heading">Where you connect</text>
+    <rect x="64" y="212" width="212" height="66" rx="12" class="chip"/>
+    <text x="80" y="240" class="chip-title">Desktop GUI</text>
+    <text x="80" y="260" class="chip-text">Windows · Linux · macOS</text>
+    <rect x="64" y="290" width="212" height="66" rx="12" class="chip"/>
+    <text x="80" y="318" class="chip-title">Mobile GUI</text>
+    <text x="80" y="338" class="chip-text">Android · iOS</text>
+    <rect x="64" y="368" width="212" height="66" rx="12" class="chip"/>
+    <text x="80" y="396" class="chip-title">Command line</text>
+    <text x="80" y="416" class="chip-text">client · server · relay · tun</text>
+    <rect x="64" y="460" width="212" height="72" rx="12" class="pill"/>
+    <text x="80" y="486" class="note-strong">Local state</text>
+    <text x="80" y="505" class="chip-text">Profiles · share URIs · settings</text>
+    <text x="80" y="521" class="chip-text">Passwords stay in memory</text>
+  </g>
+
+  <!-- Client core -->
+  <g>
+    <rect x="338" y="130" width="298" height="438" rx="20" class="card"/>
+    <text x="362" y="162" class="kicker">CLIENT CORE</text>
+    <text x="362" y="190" class="heading">Shared session engine</text>
+    <rect x="362" y="212" width="250" height="66" rx="12" class="chip"/>
+    <text x="378" y="240" class="chip-title">Local entry points</text>
+    <text x="378" y="260" class="chip-text">SOCKS5 · HTTP relay · TUN + DNS</text>
+    <rect x="362" y="290" width="250" height="66" rx="12" class="chip"/>
+    <text x="378" y="318" class="chip-title">Routing &amp; policy</text>
+    <text x="378" y="338" class="chip-text">Rule sets · fake-IP · direct / proxy</text>
+    <rect x="362" y="368" width="250" height="66" rx="12" class="chip"/>
+    <text x="378" y="396" class="chip-title">Stream engine</text>
+    <text x="378" y="416" class="chip-text">Flow mux · FEC · HARQ · reorder</text>
+    <rect x="362" y="446" width="250" height="66" rx="12" class="chip"/>
+    <text x="378" y="474" class="chip-title">Cryptography &amp; framing</text>
+    <text x="378" y="494" class="chip-text">AEAD · handshake · wire protocol v2</text>
+    <text x="362" y="544" class="note">Offline rule bundle: geosite · geoip · rulesets</text>
+  </g>
+
+  <!-- Transport -->
+  <g>
+    <rect x="668" y="130" width="250" height="438" rx="20" class="card"/>
+    <text x="692" y="162" class="kicker">TRANSPORT</text>
+    <text x="692" y="190" class="heading">Encrypted carrier</text>
+    <rect x="692" y="212" width="202" height="66" rx="12" class="chip"/>
+    <text x="708" y="240" class="chip-title">UDP carrier</text>
+    <text x="708" y="260" class="chip-text">Datagram transport</text>
+    <rect x="692" y="290" width="202" height="66" rx="12" class="chip"/>
+    <text x="708" y="318" class="chip-title">Fake-TCP look</text>
+    <text x="708" y="338" class="chip-text">Stream-shaped datagrams</text>
+    <rect x="692" y="368" width="202" height="66" rx="12" class="chip"/>
+    <text x="708" y="396" class="chip-title">Obfuscation</text>
+    <text x="708" y="416" class="chip-text">QUIC-like · obfs prefix · padding</text>
+    <rect x="692" y="446" width="202" height="66" rx="12" class="pill"/>
+    <text x="708" y="474" class="chip-title">Reliability layer</text>
+    <text x="708" y="494" class="chip-text">FEC repair · retransmit · pacing</text>
+    <text x="692" y="544" class="note">Every packet is authenticated</text>
+  </g>
+
+  <!-- Server -->
+  <g>
+    <rect x="960" y="130" width="280" height="438" rx="20" class="card"/>
+    <text x="984" y="162" class="kicker">SERVER</text>
+    <text x="984" y="190" class="heading">Tunnel exit</text>
+    <rect x="984" y="212" width="232" height="66" rx="12" class="chip"/>
+    <text x="1000" y="240" class="chip-title">Ingress</text>
+    <text x="1000" y="260" class="chip-text">Handshake · auth · replay window</text>
+    <rect x="984" y="290" width="232" height="66" rx="12" class="chip"/>
+    <text x="1000" y="318" class="chip-title">Server core</text>
+    <text x="1000" y="338" class="chip-text">Flow demux · relay · scheduling</text>
+    <rect x="984" y="368" width="232" height="66" rx="12" class="chip"/>
+    <text x="1000" y="396" class="chip-title">Upstream egress</text>
+    <text x="1000" y="416" class="chip-text">Upstream relay or direct outbound</text>
+    <rect x="984" y="446" width="232" height="66" rx="12" class="pill"/>
+    <text x="1000" y="474" class="chip-title">Operations</text>
+    <text x="1000" y="494" class="chip-text">Setup · service · status · upgrade</text>
+    <text x="984" y="544" class="note">Upstream network is reached from here</text>
+  </g>
+
+  <!-- Flow arrows -->
+  <path d="M 300 350 L 334 350" class="link"/>
+  <path d="M 636 350 L 664 350" class="link"/>
+  <path d="M 918 350 L 956 350" class="link"/>
+
+  <!-- Footer flow strip -->
+  <rect x="40" y="600" width="1200" height="84" rx="18" fill="#ffffff" stroke="#d6e4df" stroke-width="1.5" opacity="0.92"/>
+  <text x="64" y="630" class="kicker">DATA PATH</text>
+  <text x="64" y="657" class="note-strong">Local app  →  local proxy or TUN entry  →  client core  →  encrypted carrier  →  server  →  upstream network</text>
+  <text x="64" y="674" class="note">Rule data, profiles, and settings are read and written locally on the client; credentials are handled in memory.</text>
+</svg>

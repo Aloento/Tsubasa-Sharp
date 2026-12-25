@@ -7,8 +7,7 @@ namespace TsubasaSharp.Client.Net;
 /// destination gate → UDP DNS interception → UDP NAT/routing or TCP termination boundary.
 /// Malformed or unsupported packets are dropped with a counted reason and never escape as
 /// exceptions; transport and router failures are likewise caught and counted (fail closed).
-/// <para>Not yet the lock-free data plane of PLAN §5.2: one packet is processed at a time and
-/// replies are serialized by an async write lock.</para>
+/// <para>One packet is processed at a time and replies are serialized by an async write lock.</para>
 /// </summary>
 public sealed class TunPipeline : ITcpPacketSink
 {

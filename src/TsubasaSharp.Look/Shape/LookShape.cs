@@ -98,7 +98,7 @@ public sealed record LookCalibration(
     public string Source { get; init; } = "unknown";
 }
 
-/// <summary>Fixed bounds shared with the ADR and the upstream look code.</summary>
+/// <summary>Fixed bounds shared with the upstream look code.</summary>
 public static class LookShapeLimits
 {
     public const int MaxDatagrams = 16;
@@ -236,7 +236,7 @@ public sealed class LookCalibrationException : Exception
     public LookCalibrationException(string message, Exception inner) : base(message, inner) { }
 }
 
-/// <summary>Stable error codes from ADR D4 (config/CLI wiring is a later slice).</summary>
+/// <summary>Stable error codes for look calibration and site validation.</summary>
 public static class LookErrorCodes
 {
     public const string SiteRequired = "E_LOOK_SITE_REQUIRED";

@@ -460,7 +460,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorIsNew = true;
         _editingId = null;
         _editorId = string.Empty;
-        ClientProfile defaults = ClientProfile.DefaultChinaLossy;
+        ClientProfile defaults = ClientProfile.DefaultLossy;
         _editorName = defaults.Name;
         _editorServerHost = defaults.ServerHost;
         _editorServerPort = defaults.ServerPort.ToString(CultureInfo.InvariantCulture);

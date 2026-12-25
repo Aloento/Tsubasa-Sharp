@@ -396,13 +396,13 @@ public sealed class MatchingTests
             "RULE GEOIP,JP,PROXY(g)\n" +
             "RULE MATCH,REJECT\n";
 
-        RuleMatchResult china = Run(source, RuleMatchContext.FromIp(IPAddress.Parse("203.0.113.5")));
-        Assert.Equal(MatchOutcome.Direct, china.Outcome);
-        Assert.Equal(0, china.RuleIndex);
-        Assert.Equal(RuleType.GeoIp, china.RuleType);
-        Assert.Equal("CN", china.RuleValue);
-        Assert.Equal(MatchField.IpAddress, china.MatchedField);
-        Assert.Equal("203.0.113.5", china.MatchedValue);
+        RuleMatchResult regional = Run(source, RuleMatchContext.FromIp(IPAddress.Parse("203.0.113.5")));
+        Assert.Equal(MatchOutcome.Direct, regional.Outcome);
+        Assert.Equal(0, regional.RuleIndex);
+        Assert.Equal(RuleType.GeoIp, regional.RuleType);
+        Assert.Equal("CN", regional.RuleValue);
+        Assert.Equal(MatchField.IpAddress, regional.MatchedField);
+        Assert.Equal("203.0.113.5", regional.MatchedValue);
 
         RuleMatchResult japan = Run(source, RuleMatchContext.FromIp(IPAddress.Parse("2001:db8:1::1")));
         Assert.Equal(MatchOutcome.Proxy, japan.Outcome);

@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "description": "Upstream internal/fec baseline encoder and decoder emissions. Replay events in order against the referenced source/repair catalogs; expected is the exact upstream decoder output for that call.",
+  "description": "Upstream internal/fec encoder and decoder emissions. Replay events in order against the referenced source/repair catalogs; expected is the exact upstream decoder output for that call.",
   "upstreamCommit": "808c8d6b231d4e1fc29f75843717d72ce63227ff",
-  "generator": "benchmarks/oracle-upstream/m2/fec_decoder_kat_test.go",
+  "generator": "benchmarks/oracle-upstream/fec/fec_decoder_kat_test.go",
   "scenarios": [
     {
       "name": "varied-lengths-losses-1-2-3",

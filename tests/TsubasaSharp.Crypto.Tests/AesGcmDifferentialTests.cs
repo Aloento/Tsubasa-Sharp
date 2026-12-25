@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using TsubasaSharp.Crypto;
 
-// Exercises the experimental internal SIMD backend directly. It is not wired into
-// Aes256GcmKey because M0 benchmarks showed no gain over the BCL AesGcm baseline.
+// Exercises the internal SIMD AES-GCM backend directly and compares its output
+// with the BCL AesGcm implementation.
 namespace TsubasaSharp.Crypto.Tests;
 
 public sealed class AesGcmDifferentialTests
@@ -10,7 +10,7 @@ public sealed class AesGcmDifferentialTests
     [Fact]
     public void SimdAndBcl_AgreeAcrossLengthsAadAndRandomKeys()
     {
-        // The experimental backend is x86 AES/PCLMUL/GFNI-specific; hosted runners may lack GFNI.
+        // The SIMD backend is x86 AES/PCLMUL/GFNI-specific; hosted runners may lack GFNI.
         if (!AesGcmSimd.IsSupported) return;
         var rng = new Random(0x5A17);
         int[] lengths = [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 1200];
@@ -88,7 +88,7 @@ public sealed class AesGcmDifferentialTests
         var destination = Enumerable.Repeat((byte)0xA5, plaintext.Length).ToArray();
         Assert.Throws<AuthenticationTagMismatchException>(() => key.Open(nonce, ciphertext, tag, destination, aad));
         // The BCL backend zeroes the destination buffer on authentication failure; only
-        // the experimental SIMD backend promises not to touch it before tag verification.
+        // the SIMD backend promises not to touch it before tag verification.
         var simdDestination = Enumerable.Repeat((byte)0x5A, plaintext.Length).ToArray();
         Assert.Throws<AuthenticationTagMismatchException>(() => simd.Open(nonce, ciphertext, tag, simdDestination, aad));
         Assert.All(simdDestination, value => Assert.Equal((byte)0x5A, value));

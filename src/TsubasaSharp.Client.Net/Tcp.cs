@@ -84,12 +84,12 @@ public readonly struct TcpTerminationResult
 }
 
 /// <summary>
-/// TCP termination boundary. The real user-space TCP stack adapter is a later M7 slice.
+/// TCP termination boundary implemented by a user-space TCP stack adapter.
 /// <para>Contract for an adapter:</para>
 /// <list type="bullet">
 /// <item>Implement the full TCP state machine (SYN/SYN-ACK/ACK, sequence/ack numbers, window,
 /// retransmission, reassembly, FIN/RST/half-close, options such as timestamps/SACK as scoped by
-/// the stack ADR). This library only parses and validates headers/checksums and forwards packets.</item>
+/// the adapter's contract). This library only parses and validates headers/checksums and forwards packets.</item>
 /// <item>Return zero or more complete IPv4/IPv6 packets for the pipeline to write. The pipeline
 /// does not rewrite or re-validate returned packets.</item>
 /// <item>Treat <see cref="TcpPacketInfo.Payload"/>, <see cref="TcpPacketInfo.Options"/> and

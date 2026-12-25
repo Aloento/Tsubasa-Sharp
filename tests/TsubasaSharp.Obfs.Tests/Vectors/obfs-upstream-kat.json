@@ -3,7 +3,7 @@
   "description": "Deterministic Tsubasa outer-obfs vectors from the pinned upstream Go reference: fixed-nonce wrapping plus datagrams captured from its exported Wrap.",
   "upstreamModule": "github.com/AFK-in-RL/tsubasa",
   "upstreamCommit": "808c8d6b231d4e1fc29f75843717d72ce63227ff",
-  "generator": "benchmarks/oracle-upstream/m4/obfs_kat_generator_test.go",
+  "generator": "benchmarks/oracle-upstream/obfs/obfs_kat_generator_test.go",
   "generatedAtUtc": "2026-12-24T13:40:47Z",
   "keyDerivation": [
     {

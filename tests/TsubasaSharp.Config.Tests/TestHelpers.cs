@@ -5,7 +5,7 @@ namespace TsubasaSharp.Config.Tests;
 
 internal static class TestHelpers
 {
-    public static SetupConfig ValidChina() => SetupConfigExamples.CreateChinaQuicDefaults();
+    public static SetupConfig ValidDefault() => SetupConfigExamples.CreateDefaultQuicDefaults();
 
     public static IReadOnlyList<ConfigDiagnostic> Validate(SetupConfig config) =>
         ConfigValidator.Validate(config).Diagnostics;

@@ -1,0 +1,59 @@
+# Third-Party Notices
+
+Tsubasa-Sharp is released under the GNU Affero General Public License v3.0 only (see [LICENSE](LICENSE)); Copyright (C) 2026 Aloento. Upstream tsubasa names and copyrights belong to their respective authors. Tsubasa-Sharp is an independent rewrite and is not endorsed by or affiliated with the upstream project.
+
+This file summarizes the third-party components, data sets, and reference material that the repository uses or distributes. It is a provenance summary, not legal advice; the applicable license texts control. Where a third-party component ships its own license, that text takes precedence over this summary.
+
+## Runtime and redistributed components
+
+| Component | Version | Use | License | Where to find the text |
+| --- | --- | --- | --- | --- |
+| BouncyCastle.Cryptography | 2.7.0 | Argon2id, X25519 fallback, and ML-KEM-768 primitives used by the cryptography, protocol, and Look libraries | MIT | [Directory.Packages.props](Directory.Packages.props); the NuGet package's `LICENSE.md` |
+| QRCoder | 1.10.0 | QR code rendering for `share qr` output and QR image generation | MIT | [src/TsubasaSharp.Qr/TsubasaSharp.Qr.csproj](src/TsubasaSharp.Qr/TsubasaSharp.Qr.csproj) and the package metadata |
+| Avalonia, Avalonia.Desktop, Avalonia.Themes.Fluent, Avalonia.Fonts.Inter, Avalonia.Android, Avalonia.iOS | 12.2.2 | Cross-platform desktop, Android, and iOS user interface | MIT | [src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj](src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj) and the package metadata |
+| AWS-LC | v5.19.0, commit `99ba05918ab9a80159d7404f8aefc2c21fb668ed` | Preferred AES-256-GCM native backend. Prebuilt shared libraries are checked in for `win-x64`, `linux-x64`, `linux-arm64`, `osx-arm64`, `android-arm64`, and `android-x64`; the source tree is not vendored. The managed cryptographic implementation is the fallback. | New AWS-LC code: Apache-2.0 OR ISC; BoringSSL-derived code: ISC; OpenSSL-derived code: Apache-2.0 | [native/PROVENANCE.md](native/PROVENANCE.md); `LICENSE.aws-lc` and `NOTICE.aws-lc` in each RID directory under `native/` |
+| VpnHood.Net.TcpStack, VpnHood.Net.TcpStack.Abstractions, VpnHood.Net.Packets, VpnHood.Net.Toolkit | 9.1.908 | TCP/IP stack used by the TUN implementation | LGPL-2.1-only | [src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj](src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj) and the package metadata |
+| Microsoft.Extensions.Configuration, Microsoft.Extensions.Configuration.Binder, Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.Logging, Microsoft.Extensions.Logging.Configuration, Microsoft.Extensions.Logging.Console, Microsoft.Extensions.Options.ConfigurationExtensions | 11.0.1 | Configuration, dependency injection, logging, and options support brought in with the TUN TCP stack | MIT | Transitive package metadata of VpnHood.Net.TcpStack 9.1.908 |
+| .NET SDK and .NET runtime | SDK 11.0.101 (pinned in `global.json`); runtime 11.0.1 | Build and run prerequisite. The SDK and runtime are not bundled in this repository. | MIT | [global.json](global.json); the license shipped with your .NET installation |
+
+AWS-LC is distributed only as prebuilt binaries together with the unchanged license and notice files; see [native/PROVENANCE.md](native/PROVENANCE.md) for per-file sizes, hashes, and build provenance. Avalonia and the VpnHood packages bring their own transitive dependencies at restore time; consult each package's metadata for those components.
+
+## Rule data
+
+The `data/rule-data` directory carries pinned, converted rule datasets and their original license files. Conversion is described in [data/rule-data/README.md](data/rule-data/README.md); per-file hashes, source URLs, and entry counts are recorded in [data/rule-data/manifest.json](data/rule-data/manifest.json). The loader verifies the manifest and file hashes before use.
+
+| Data set | Source | Snapshot | Entries | License | File |
+| --- | --- | --- | --- | --- | --- |
+| v2fly-geosite | [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community) `dlc.dat` | Release `20261225104325` | 114,979 | MIT | `geosite-v2fly.tsv` |
+| metacubex-geoip-lite | [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) `geoip-lite.dat` | Release `latest` dated 2026-12-25; the source hash is recorded in the manifest | 15,642 | GPL-3.0-only | `geoip-metacubex-lite.tsv` |
+| metacubex-ads | MetaCubeX/meta-rules-dat, commit `d03eb1d1a9bf8daa5017c98c02595cf00b24d31c` | Category ads list | 910 | GPL-3.0-only | `ruleset-metacubex-ads.tsv` |
+| metacubex-private-domain | MetaCubeX/meta-rules-dat, same commit | Private-domain list | 132 | GPL-3.0-only | `ruleset-metacubex-private-domain.tsv` |
+| metacubex-cn-ip | MetaCubeX/meta-rules-dat, same commit | Regional IP list | 5,404 | GPL-3.0-only | `ruleset-metacubex-cn-ip.tsv` |
+| metacubex-private-ip | MetaCubeX/meta-rules-dat, same commit | Private IP list | 28 | GPL-3.0-only | `ruleset-metacubex-private-ip.tsv` |
+
+The original license texts are kept in `data/rule-data/licenses/`: [MIT for the domain list](data/rule-data/licenses/v2fly-domain-list-community-MIT.txt) and [GPL-3.0-only for the MetaCubeX data](data/rule-data/licenses/MetaCubeX-meta-rules-dat-GPL-3.0.txt). The TSV files converted from MetaCubeX data are derivative works and are distributed under GPL-3.0-only. A small content filter removes rows carrying excluded labels; the manifest counts and hashes describe the filtered output, while the source hashes pin the upstream inputs. The CLI TUN command loads and hash-verifies the bundle through `RuleDataLoader.LoadBundle` when `--rule-manifest` is given. The desktop GUI does not expose TUN capture, the Android VpnService client does not load this bundle, and the iOS build contains only UI.
+
+## Protocol reference
+
+The wire protocol, behavior, known-answer test vectors, and performance results were compared against the upstream tsubasa project at commit `808c8d6b231d4e1fc29f75843717d72ce63227ff`. That reference is used for testing and benchmarking only: upstream source code and binaries are not distributed in this repository and are not part of the product runtime.
+
+At the referenced commit, upstream tsubasa is distributed under the PolyForm Noncommercial License 1.0.0, which is source-available but not an open-source license. Its required notice reads: `Required Notice: Copyright 2026 AFK-in-RL (https://github.com/AFK-in-RL)`. This notice records provenance only and does not imply endorsement or a legal conclusion about license compatibility.
+
+## Build, test, and benchmark tools
+
+These tools are not part of the runtime and are not redistributed with the product:
+
+| Tool | Version | Use | License |
+| --- | --- | --- | --- |
+| xunit | 2.9.3 | Test framework | Apache-2.0 |
+| xunit.runner.visualstudio | 3.1.5 | Test runner adapter | Apache-2.0 |
+| Microsoft.NET.Test.Sdk | 18.13.0 | `dotnet test` host | MIT |
+| Go toolchain | Not pinned | Building reference peers and known-answer test generators | BSD-3-Clause |
+| Python | 3.11 or later for the repository scripts | Data conversion, packaging, and test helper scripts; the scripts use the standard library | PSF License Version 2 |
+
+## Full license texts
+
+- Tsubasa-Sharp itself: [LICENSE](LICENSE) (GNU AGPL v3.0 only).
+- AWS-LC: `LICENSE.aws-lc` and `NOTICE.aws-lc` in each directory under `native/`.
+- Rule data: files under `data/rule-data/licenses/`.
+- Other packages: the license file or metadata included in each NuGet package.

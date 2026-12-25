@@ -110,7 +110,6 @@ DOMAIN-SUFFIX	ads.sohu.com
 DOMAIN-SUFFIX	ads.trafficjunky.net
 DOMAIN-SUFFIX	ads.uc.cn
 DOMAIN-SUFFIX	ads.union.jd.com
-DOMAIN-SUFFIX	ads.unitychina.cn
 DOMAIN-SUFFIX	ads.viqeo.tv
 DOMAIN-SUFFIX	ads.wteam.xyz
 DOMAIN-SUFFIX	ads.yahoo.com
@@ -257,8 +256,6 @@ DOMAIN-SUFFIX	cdn.banclip.com
 DOMAIN-SUFFIX	cdn.eu.amplitude.com
 DOMAIN-SUFFIX	cdp.cloud.unity3d.com
 DOMAIN-SUFFIX	cfts1tifqr.com
-DOMAIN-SUFFIX	china-caa.org
-DOMAIN-SUFFIX	chinaciaf.org
 DOMAIN-SUFFIX	clarity.ms
 DOMAIN-SUFFIX	clck.yandex.ru
 DOMAIN-SUFFIX	clearbit.com
@@ -407,7 +404,6 @@ DOMAIN-SUFFIX	hubcloud.com.cn
 DOMAIN-SUFFIX	hwads-t.api.my7v.com
 DOMAIN-SUFFIX	i-mobile.co.jp
 DOMAIN-SUFFIX	i.snssdk.com
-DOMAIN-SUFFIX	iabchina.cn
 DOMAIN-SUFFIX	iad.apple.com
 DOMAIN-SUFFIX	iadmat.nosdn.127.net
 DOMAIN-SUFFIX	iadmatapk.nosdn.127.net
@@ -645,7 +641,6 @@ DOMAIN-SUFFIX	sngmta.qq.com
 DOMAIN-SUFFIX	socdm.com
 DOMAIN-SUFFIX	spcode.baidu.com
 DOMAIN-SUFFIX	splash-ads.cdn.unity.cn
-DOMAIN-SUFFIX	splash-ads.unitychina.cn
 DOMAIN-SUFFIX	spotxchange.com
 DOMAIN-SUFFIX	sr-client-cfg.amplitude.com
 DOMAIN-SUFFIX	sr-client-cfg.eu.amplitude.com
@@ -710,7 +705,6 @@ DOMAIN-SUFFIX	unioncom.cc
 DOMAIN-SUFFIX	unionimage.baidu.com
 DOMAIN-SUFFIX	unityads.unity.cn
 DOMAIN-SUFFIX	unityads.unity3d.com
-DOMAIN-SUFFIX	unityads.unitychina.cn
 DOMAIN-SUFFIX	upapi.net
 DOMAIN-SUFFIX	uranus.sogou.com
 DOMAIN-SUFFIX	urchin.com

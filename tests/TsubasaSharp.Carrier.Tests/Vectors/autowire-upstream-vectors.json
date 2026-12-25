@@ -3,7 +3,7 @@
   "description": "Deterministic action, state, history, and comparison vectors produced by the pinned upstream Go auto-wire state machine.",
   "upstreamModule": "github.com/AFK-in-RL/tsubasa",
   "upstreamCommit": "808c8d6b231d4e1fc29f75843717d72ce63227ff",
-  "generator": "benchmarks/oracle-upstream/m5-auto/autowire_oracle_test.go",
+  "generator": "benchmarks/oracle-upstream/autowire/autowire_oracle_test.go",
   "constants": {
     "tickNanoseconds": 2000000000,
     "trialTicks": 4,

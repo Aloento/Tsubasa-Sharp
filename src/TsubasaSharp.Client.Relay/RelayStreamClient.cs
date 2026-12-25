@@ -9,7 +9,7 @@ using TsubasaSharp.Streams;
 namespace TsubasaSharp.Client.Relay;
 
 /// <summary>
-/// Reusable relay stream client: v2 UDP handshake with the STREAM capability, provisional TSMS/1
+/// Reusable relay stream client: v2 UDP handshake with the STREAM capability, TSMS/1
 /// multiplexing over STREAM (0x0F) tunnel frames, optional outer obfuscation, and the negotiated
 /// relay UDP datagram extension (0x10 outer frames) when the peer advertises
 /// <see cref="RelayDatagramProtocol.Capability"/>.

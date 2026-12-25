@@ -2,16 +2,20 @@
   <PropertyGroup>
     <IsAndroidTarget Condition="'$(TargetFramework)' != '' and $(TargetFramework.Contains('-android'))">true</IsAndroidTarget>
     <IsAndroidTarget Condition="'$(IsAndroidTarget)' == ''">false</IsAndroidTarget>
-    <OutputType Condition="'$(IsAndroidTarget)' == 'true'">Exe</OutputType>
-    <OutputType Condition="'$(IsAndroidTarget)' != 'true'">WinExe</OutputType>
+    <IsIosTarget Condition="'$(TargetFramework)' != '' and $(TargetFramework.Contains('-ios'))">true</IsIosTarget>
+    <IsIosTarget Condition="'$(IsIosTarget)' == ''">false</IsIosTarget>
+    <IsMobileTarget Condition="'$(IsAndroidTarget)' == 'true' or '$(IsIosTarget)' == 'true'">true</IsMobileTarget>
+    <IsMobileTarget Condition="'$(IsMobileTarget)' == ''">false</IsMobileTarget>
+    <OutputType Condition="'$(IsMobileTarget)' == 'true'">Exe</OutputType>
+    <OutputType Condition="'$(IsMobileTarget)' != 'true'">WinExe</OutputType>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
-    <BuiltInComInteropSupport Condition="'$(IsAndroidTarget)' != 'true'">true</BuiltInComInteropSupport>
-    <ApplicationIcon Condition="'$(IsAndroidTarget)' != 'true'">Assets/app.ico</ApplicationIcon>
+    <BuiltInComInteropSupport Condition="'$(IsMobileTarget)' != 'true'">true</BuiltInComInteropSupport>
+    <ApplicationIcon Condition="'$(IsMobileTarget)' != 'true'">Assets/app.ico</ApplicationIcon>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
-  <!-- Android head: enabled only when the caller explicitly targets the Android TFM.
-       The default net11.0 desktop path (and m0-desktop.yml) stays unchanged. -->
+  <!-- Mobile heads are enabled only when the caller explicitly targets a mobile TFM.
+       The default net11.0 desktop path stays unchanged. -->
   <PropertyGroup Condition="'$(IsAndroidTarget)' == 'true'">
     <SupportedOSPlatformVersion>31.0</SupportedOSPlatformVersion>
     <ApplicationId>io.github.aloento.tsubasharp</ApplicationId>
@@ -25,15 +29,26 @@
     <RuntimeIdentifiers>android-arm64;android-x64</RuntimeIdentifiers>
   </PropertyGroup>
 
+  <!-- iOS head: the shared Avalonia single-view app plus a small platform adapter. -->
+  <PropertyGroup Condition="'$(IsIosTarget)' == 'true'">
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <ApplicationId>io.github.aloento.tsubasharp</ApplicationId>
+    <ApplicationTitle>Tsubasa-Sharp</ApplicationTitle>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <DefineConstants>$(DefineConstants);IOS</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="Avalonia" />
-    <PackageReference Include="Avalonia.Desktop" Condition="'$(IsAndroidTarget)' != 'true'" />
+    <PackageReference Include="Avalonia.Desktop" Condition="'$(IsMobileTarget)' != 'true'" />
     <PackageReference Include="Avalonia.Android" VersionOverride="12.2.2" Condition="'$(IsAndroidTarget)' == 'true'" />
+    <PackageReference Include="Avalonia.iOS" VersionOverride="12.2.2" Condition="'$(IsIosTarget)' == 'true'" />
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
-    <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
-    <ProjectReference Include="..\TsubasaSharp.Presentation\TsubasaSharp.Presentation.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
-    <ProjectReference Include="..\TsubasaSharp.SystemProxy\TsubasaSharp.SystemProxy.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
+    <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" Condition="'$(IsMobileTarget)' != 'true'" />
+    <ProjectReference Include="..\TsubasaSharp.Presentation\TsubasaSharp.Presentation.csproj" Condition="'$(IsMobileTarget)' != 'true'" />
+    <ProjectReference Include="..\TsubasaSharp.SystemProxy\TsubasaSharp.SystemProxy.csproj" Condition="'$(IsMobileTarget)' != 'true'" />
     <!-- Real Android data plane: shared TUN pipeline, DNS/rules/routing and relay client. Kept Android-only
          so the desktop head keeps using its existing project references. -->
     <ProjectReference Include="..\TsubasaSharp.Tun.Runtime\TsubasaSharp.Tun.Runtime.csproj" Condition="'$(IsAndroidTarget)' == 'true'" />
@@ -41,8 +56,9 @@
 
   <ItemGroup>
     <Compile Remove="Platforms/Android/**/*.cs" />
+    <Compile Remove="Platforms/iOS/**/*.cs" />
     <AvaloniaResource Include="Assets/logo.png" />
-    <AvaloniaResource Include="Assets/app.ico" />
+    <AvaloniaResource Include="Assets/app.ico" Condition="'$(IsMobileTarget)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsAndroidTarget)' == 'true'">
@@ -59,5 +75,16 @@
     <AndroidResource Include="Platforms/Android/Resources/**/*">
       <Link>Resources/%(RecursiveDir)%(Filename)%(Extension)</Link>
     </AndroidResource>
+  </ItemGroup>
+  <ItemGroup Condition="'$(IsIosTarget)' == 'true'">
+    <Compile Include="..\TsubasaSharp.Client.Core\*.cs" Link="ClientCore\%(Filename)%(Extension)" />
+    <!-- Share and Presentation are compiled in as source, mirroring the Android head; the desktop head
+         references those projects instead and adds the system proxy bridge. -->
+    <Compile Include="..\TsubasaSharp.Share\*.cs" Link="Share\%(Filename)%(Extension)" />
+    <Compile Include="..\TsubasaSharp.Presentation\**\*.cs"
+             Exclude="..\TsubasaSharp.Presentation\bin\**;..\TsubasaSharp.Presentation\obj\**"
+             Link="Presentation\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Remove="Program.cs" />
+    <Compile Include="Platforms/iOS/**/*.cs" />
   </ItemGroup>
 </Project>

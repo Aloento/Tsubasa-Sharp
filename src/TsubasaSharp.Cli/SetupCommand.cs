@@ -141,7 +141,7 @@ internal static class SetupCommand
             steps.Add($"The share URI file at '{uriFile}' contains a secret password; keep it owner-only and delete it after import.");
         if (qrPng is not null)
             steps.Add($"The QR PNG at '{qrPng}' contains the share URI and password; keep it owner-only and delete it after import.");
-        steps.Add("No service was installed or started and no look-site probe was run; service installation and upgrade/rollback commands remain planned follow-up work.");
+        steps.Add("No service was installed or started and no look-site probe was run; service installation and upgrade/rollback commands are not available.");
         string[] nextSteps = steps.ToArray();
 
         // Write the secret PNG first so a QR write failure leaves a new config/URI file untouched.

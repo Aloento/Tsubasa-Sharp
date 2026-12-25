@@ -5,7 +5,7 @@ namespace TsubasaSharp.Streams;
 
 /// <summary>
 /// Minimal local reliable multiplexed stream transport over an unreliable datagram callback.
-/// This is a provisional Tsubasa-Sharp protocol (TSMS/1) and is not upstream streams wire-compatible.
+/// This is the Tsubasa-Sharp TSMS/1 protocol and is not upstream streams wire-compatible.
 /// </summary>
 public sealed class StreamMux : IAsyncDisposable
 {

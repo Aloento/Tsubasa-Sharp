@@ -6,14 +6,14 @@ using System.Runtime.Intrinsics.X86;
 namespace TsubasaSharp.Crypto.Fec;
 
 /// <summary>
-/// Systematic GF(256) stripe encoder for Tsubasa v2's baseline repair scheme.
+/// Systematic GF(256) stripe encoder for Tsubasa v2's repair scheme.
 /// Each source symbol is the two-byte big-endian payload length followed by the
 /// payload, zero-extended to the stripe's symbol length E = max(payload)+2 and
 /// padded to a 64-byte multiple for the SIMD kernels. A repair is a seed-selected
 /// random linear combination of the source symbols: seed = repairSeed(generation,
 /// repairIndex), coefficients from xorshift64 with zero mapped to one. This
 /// matches internal/fec of the upstream reference so a repair symbol can be
-/// checked byte-for-byte. The seeded/'mixed' upgrade is not part of M0 baseline.
+/// checked byte-for-byte. Seeded/mixed coefficient variants are not implemented.
 /// All buffers are allocated in the constructor; AddSource/Seal allocate nothing.
 /// </summary>
 public sealed class FecStripeEncoder
@@ -68,7 +68,7 @@ public sealed class FecStripeEncoder
     /// <summary>Padded byte stride needed for a pinned pre-prefixed source buffer.</summary>
     public static int GetPaddedSymbolLength(int maxPayloadLength) => Align64(maxPayloadLength + LengthPrefixSize);
 
-    /// <summary>Which FEC kernel the current process will use; reported by the M0 benchmark.</summary>
+    /// <summary>Which FEC kernel the current process will use.</summary>
     public static string ActivePath => GfniMatrices is not null ? "gfni512" : Avx2.IsSupported ? "avx2-pshufb" : "scalar-table";
 
     private static int Align64(int value) => (value + SimdStride - 1) & ~(SimdStride - 1);
@@ -219,7 +219,7 @@ public sealed class FecStripeEncoder
         }
     }
 
-    /// <summary>Baseline (non-mixed) coefficient stream: xorshift64 with zero bytes mapped to one.</summary>
+    /// <summary>Standard (non-mixed) coefficient stream: xorshift64 with zero bytes mapped to one.</summary>
     public static void FillCoefficients(Span<byte> destination, uint seed)
     {
         unchecked

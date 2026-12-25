@@ -57,7 +57,7 @@ Options (the uppercase environment variables are defaults):
   -h, --help          show this help
 
 Environment only:
-  PUBLISH_AOT=1       NativeAOT publish (PLAN 5.3). Any other value is refused:
+  PUBLISH_AOT=1       NativeAOT publish. Any other value is refused:
                       this pipeline does not produce dev/non-AOT packages, and
                       the hardened unit's MemoryDenyWriteExecute=yes would
                       break a CoreCLR/JIT build.
@@ -140,7 +140,7 @@ esac
 case "$PUBLISH_AOT" in
   1|true|TRUE|yes|YES|on|ON) ;;
   0|false|FALSE|no|NO|off|OFF)
-    die "PUBLISH_AOT=$PUBLISH_AOT is refused: release packages are NativeAOT-only (PLAN 5.3) and the hardened unit's MemoryDenyWriteExecute=yes breaks CoreCLR/JIT builds; use 'dotnet run' or a local build for CoreCLR development"
+    die "PUBLISH_AOT=$PUBLISH_AOT is refused: release packages are NativeAOT-only and the hardened unit's MemoryDenyWriteExecute=yes breaks CoreCLR/JIT builds; use 'dotnet run' or a local build for CoreCLR development"
     ;;
   *) die "PUBLISH_AOT must be 1 (NativeAOT); got '$PUBLISH_AOT'" ;;
 esac

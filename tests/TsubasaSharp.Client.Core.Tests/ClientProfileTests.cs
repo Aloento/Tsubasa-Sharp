@@ -2,14 +2,14 @@ namespace TsubasaSharp.Client.Core.Tests;
 
 public sealed class ClientProfileTests
 {
-    private static ClientProfile ChinaLossy => ClientProfile.DefaultChinaLossy;
+    private static ClientProfile LossyProfile => ClientProfile.DefaultLossy;
 
     [Fact]
-    public void DefaultChinaLossy_ExposesRequestedMeasuredCandidateValues()
+    public void DefaultLossy_ExposesRequestedMeasuredCandidateValues()
     {
-        ClientProfile profile = ClientProfile.DefaultChinaLossy;
+        ClientProfile profile = ClientProfile.DefaultLossy;
 
-        Assert.Equal("china-lossy-v1", profile.Name);
+        Assert.Equal("lossy-v1", profile.Name);
         Assert.Equal("127.0.0.1", profile.ServerHost);
         Assert.Equal(443, profile.ServerPort);
         Assert.Equal("TSUBASA_PASSWORD", profile.PasswordEnvironmentVariable);
@@ -34,7 +34,7 @@ public sealed class ClientProfileTests
         Assert.Equal(ObfsPrefix.Off, profile.ObfsPrefix);
         Assert.Equal("TSUBASA_PASSWORD", profile.PasswordEnvironmentVariable);
         profile.Validate();
-        Assert.NotEqual(ClientProfile.DefaultChinaLossy, profile);
+        Assert.NotEqual(ClientProfile.DefaultLossy, profile);
     }
 
     [Theory]
@@ -45,7 +45,7 @@ public sealed class ClientProfileTests
     [InlineData(16, 8, true)]
     public void Validate_AcceptsFecBoundaries(int generation, int repairs, bool harq)
     {
-        ClientProfile profile = ChinaLossy with { FecGeneration = generation, FecRepairs = repairs, Harq = harq };
+        ClientProfile profile = LossyProfile with { FecGeneration = generation, FecRepairs = repairs, Harq = harq };
 
         profile.Validate();
         Assert.Equal(generation, profile.FecGeneration);
@@ -60,7 +60,7 @@ public sealed class ClientProfileTests
     [InlineData(int.MaxValue)]
     public void Validate_RejectsFecGenerationOutsideRange(int generation)
     {
-        ClientProfile profile = ChinaLossy with { FecGeneration = generation };
+        ClientProfile profile = LossyProfile with { FecGeneration = generation };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(profile.Validate);
         Assert.Equal(nameof(ClientProfile.FecGeneration), error.Field);
@@ -73,7 +73,7 @@ public sealed class ClientProfileTests
     [InlineData(int.MaxValue)]
     public void Validate_RejectsFecRepairsOutsideRange(int repairs)
     {
-        ClientProfile profile = ChinaLossy with { FecRepairs = repairs };
+        ClientProfile profile = LossyProfile with { FecRepairs = repairs };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(profile.Validate);
         Assert.Equal(nameof(ClientProfile.FecRepairs), error.Field);
@@ -82,12 +82,12 @@ public sealed class ClientProfileTests
     [Fact]
     public void Validate_HarqRequiresPositiveRepairs()
     {
-        ClientProfile invalid = ChinaLossy with { FecRepairs = 0, Harq = true };
+        ClientProfile invalid = LossyProfile with { FecRepairs = 0, Harq = true };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(invalid.Validate);
         Assert.Equal(nameof(ClientProfile.FecRepairs), error.Field);
 
-        (ChinaLossy with { FecRepairs = 0, Harq = false }).Validate();
+        (LossyProfile with { FecRepairs = 0, Harq = false }).Validate();
     }
 
     [Theory]
@@ -97,7 +97,7 @@ public sealed class ClientProfileTests
     [InlineData(int.MaxValue)]
     public void Validate_RejectsServerPortOutsideRange(int port)
     {
-        ClientProfile profile = ChinaLossy with { ServerPort = port };
+        ClientProfile profile = LossyProfile with { ServerPort = port };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(profile.Validate);
         Assert.Equal(nameof(ClientProfile.ServerPort), error.Field);
@@ -108,7 +108,7 @@ public sealed class ClientProfileTests
     [InlineData(65535)]
     public void Validate_AcceptsServerPortBoundaries(int port)
     {
-        ClientProfile profile = ChinaLossy with { ServerPort = port };
+        ClientProfile profile = LossyProfile with { ServerPort = port };
 
         profile.Validate();
         Assert.Equal(port, profile.ServerPort);
@@ -125,7 +125,7 @@ public sealed class ClientProfileTests
     [InlineData("exa\tmple.com")]
     public void Validate_RejectsHostWithWhitespaceOrEmpty(string? host)
     {
-        ClientProfile profile = ChinaLossy with { ServerHost = host! };
+        ClientProfile profile = LossyProfile with { ServerHost = host! };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(profile.Validate);
         Assert.Equal(nameof(ClientProfile.ServerHost), error.Field);
@@ -138,7 +138,7 @@ public sealed class ClientProfileTests
     [InlineData("[2001:db8::1]")]
     public void Validate_AcceptsNonWhitespaceHosts(string host)
     {
-        ClientProfile profile = ChinaLossy with { ServerHost = host };
+        ClientProfile profile = LossyProfile with { ServerHost = host };
 
         profile.Validate();
         Assert.Equal(host, profile.ServerHost);
@@ -156,7 +156,7 @@ public sealed class ClientProfileTests
     [InlineData(" TSUBASA_PASSWORD")]
     public void Validate_RejectsPasswordEnvironmentVariableThatIsNotUppercaseIdentifier(string? variable)
     {
-        ClientProfile profile = ChinaLossy with { PasswordEnvironmentVariable = variable! };
+        ClientProfile profile = LossyProfile with { PasswordEnvironmentVariable = variable! };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(profile.Validate);
         Assert.Equal(nameof(ClientProfile.PasswordEnvironmentVariable), error.Field);
@@ -168,7 +168,7 @@ public sealed class ClientProfileTests
     [InlineData("PASSWORD_2")]
     public void Validate_AcceptsUppercasePasswordEnvironmentIdentifier(string variable)
     {
-        ClientProfile profile = ChinaLossy with { PasswordEnvironmentVariable = variable };
+        ClientProfile profile = LossyProfile with { PasswordEnvironmentVariable = variable };
 
         profile.Validate();
         Assert.Equal(variable, profile.PasswordEnvironmentVariable);
@@ -177,8 +177,8 @@ public sealed class ClientProfileTests
     [Fact]
     public void Validate_EnforcesPasswordEnvironmentVariableLengthLimit()
     {
-        (ChinaLossy with { PasswordEnvironmentVariable = new string('A', ClientProfile.MaxEnvironmentVariableLength) }).Validate();
-        ClientProfile tooLong = ChinaLossy with { PasswordEnvironmentVariable = new string('A', ClientProfile.MaxEnvironmentVariableLength + 1) };
+        (LossyProfile with { PasswordEnvironmentVariable = new string('A', ClientProfile.MaxEnvironmentVariableLength) }).Validate();
+        ClientProfile tooLong = LossyProfile with { PasswordEnvironmentVariable = new string('A', ClientProfile.MaxEnvironmentVariableLength + 1) };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(tooLong.Validate);
         Assert.Equal(nameof(ClientProfile.PasswordEnvironmentVariable), error.Field);
@@ -193,7 +193,7 @@ public sealed class ClientProfileTests
     [InlineData("bad\nname")]
     public void Validate_RejectsEmptyOrUncleanName(string? name)
     {
-        ClientProfile profile = ChinaLossy with { Name = name! };
+        ClientProfile profile = LossyProfile with { Name = name! };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(profile.Validate);
         Assert.Equal(nameof(ClientProfile.Name), error.Field);
@@ -202,9 +202,9 @@ public sealed class ClientProfileTests
     [Fact]
     public void Validate_AcceptsReadableNameAndEnforcesLengthLimit()
     {
-        (ChinaLossy with { Name = "My 中文 Profile" }).Validate();
-        (ChinaLossy with { Name = new string('x', ClientProfile.MaxNameLength) }).Validate();
-        ClientProfile tooLong = ChinaLossy with { Name = new string('x', ClientProfile.MaxNameLength + 1) };
+        (LossyProfile with { Name = "My 中文 Profile" }).Validate();
+        (LossyProfile with { Name = new string('x', ClientProfile.MaxNameLength) }).Validate();
+        ClientProfile tooLong = LossyProfile with { Name = new string('x', ClientProfile.MaxNameLength + 1) };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(tooLong.Validate);
         Assert.Equal(nameof(ClientProfile.Name), error.Field);
@@ -216,7 +216,7 @@ public sealed class ClientProfileTests
     [InlineData(99)]
     public void Validate_RejectsUndefinedObfsPrefix(int value)
     {
-        ClientProfile profile = ChinaLossy with { ObfsPrefix = (ObfsPrefix)value };
+        ClientProfile profile = LossyProfile with { ObfsPrefix = (ObfsPrefix)value };
 
         ClientProfileValidationException error = Assert.Throws<ClientProfileValidationException>(profile.Validate);
         Assert.Equal(nameof(ClientProfile.ObfsPrefix), error.Field);

@@ -5,7 +5,7 @@ namespace TsubasaSharp.Config.Tests;
 
 public sealed class ValidatorTests
 {
-    private static SetupConfig Valid() => TestHelpers.ValidChina();
+    private static SetupConfig Valid() => TestHelpers.ValidDefault();
 
     [Fact]
     public void RootSchemaVersionProfile_AndMetadata_AreValidated()

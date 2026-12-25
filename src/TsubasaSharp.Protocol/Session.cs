@@ -6,7 +6,7 @@ namespace TsubasaSharp.Protocol;
 
 /// <summary>
 /// Established v2 data-plane session. Phase 0 keys come from the handshake; optional phase 1
-/// keys can be installed by a future PQ exchange. Each (phase, path) has its own send
+/// keys can be installed through InstallPhaseOneKeys. Each (phase, path) has its own send
 /// counter and replay window. Open authenticates before touching its replay window.
 /// </summary>
 public sealed class Session : IDisposable
@@ -116,7 +116,7 @@ public sealed class Session : IDisposable
     /// <summary>
     /// Installs phase-1 keys from clientToServer/serverToClient and switches new sends to
     /// phase 1. Phase-0 keys remain available for receive. This is the low-level key hook;
-    /// deriving those keys from a PQ exchange belongs to a later milestone.
+    /// deriving those keys from a PQ exchange is not implemented.
     /// </summary>
     public void InstallPhaseOneKeys(ReadOnlySpan<byte> clientToServerKey, ReadOnlySpan<byte> serverToClientKey)
     {

@@ -6,7 +6,7 @@ public sealed class TunNameValidationTests
     [InlineData(null)]
     [InlineData("tun0")]
     [InlineData("tun15")]
-    [InlineData("tsubasa-m0tun")]
+    [InlineData("tsubasa-tun")]
     [InlineData("abcdefghijklmno")]
     public void LinuxName_Valid_IsAccepted(string? name)
     {

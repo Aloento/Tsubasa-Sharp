@@ -89,7 +89,7 @@ public sealed record PingFrame : StreamFrame
 
 /// <summary>
 /// REPAIR = 0x07 | first uv | span uv | k uv | seed u32 BE | len uv | coded[len].
-/// This slice only carries and validates REPAIR; it does not compute or apply FEC.
+/// Carries and validates REPAIR; FEC is not computed or applied.
 /// </summary>
 public sealed record RepairFrame(ulong First, ulong Span, ulong K, uint Seed, ReadOnlyMemory<byte> Coded) : StreamFrame
 {

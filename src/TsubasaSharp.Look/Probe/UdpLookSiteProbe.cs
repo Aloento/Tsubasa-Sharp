@@ -4,7 +4,7 @@ using System.Net.Sockets;
 
 namespace TsubasaSharp.Look;
 
-/// <summary>ADR section 4 probe interface; returns only valid first-flight samples.</summary>
+/// <summary>Probe interface; returns only valid first-flight samples.</summary>
 public interface ISiteFirstFlightProbe
 {
     Task<LookCalibration> ProbeAsync(string siteHost, int sitePort, string sni, CancellationToken ct);

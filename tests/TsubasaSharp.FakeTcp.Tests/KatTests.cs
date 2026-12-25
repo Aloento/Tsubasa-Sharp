@@ -6,7 +6,7 @@ namespace TsubasaSharp.FakeTcp.Tests;
 
 /// <summary>
 /// Replays the byte-level known-answer vectors produced by the upstream Go oracle
-/// (benchmarks/oracle-upstream/m5/faketcp_kat_generator_test.go) against the managed implementation.
+/// (benchmarks/oracle-upstream/faketcp/faketcp_kat_generator_test.go) against the managed implementation.
 /// </summary>
 public sealed class KatTests
 {
@@ -14,7 +14,7 @@ public sealed class KatTests
 
     private static KatFile Load()
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "Vectors", "m5-faketcp-kat.json");
+        string path = Path.Combine(AppContext.BaseDirectory, "Vectors", "faketcp-kat.json");
         Assert.True(File.Exists(path), "missing KAT vector file: " + path);
         KatFile? kat = JsonSerializer.Deserialize<KatFile>(File.ReadAllText(path), JsonOptions);
         Assert.NotNull(kat);
@@ -127,7 +127,7 @@ public sealed class KatTests
         Assert.Equal(1, kat.Schema);
         Assert.Equal("github.com/AFK-in-RL/tsubasa", kat.UpstreamModule);
         Assert.Equal("808c8d6b231d4e1fc29f75843717d72ce63227ff", kat.UpstreamCommit);
-        Assert.Equal("benchmarks/oracle-upstream/m5/faketcp_kat_generator_test.go", kat.Generator);
+        Assert.Equal("benchmarks/oracle-upstream/faketcp/faketcp_kat_generator_test.go", kat.Generator);
         Assert.Equal(34, kat.Checksums.Count);
         Assert.True(kat.TcpChecksums.Count >= 7);
         Assert.True(kat.UdpChecksums.Count >= 8);

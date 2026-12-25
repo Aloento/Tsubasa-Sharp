@@ -1,6 +1,6 @@
 namespace TsubasaSharp.Update;
 
-/// <summary>Inputs a future platform installer needs when turning a staged update into an installation plan.</summary>
+/// <summary>Inputs a platform installer needs when turning a staged update into an installation plan.</summary>
 public sealed record UpdateInstallOptions
 {
     /// <summary>Directory the installer may use for extraction or helper files. If null the installer chooses its own app-owned path.</summary>
@@ -11,7 +11,7 @@ public sealed record UpdateInstallOptions
 }
 
 /// <summary>
-/// Inert install plan for UI confirmation and a future platform handoff. Constructing or holding a plan performs
+/// Inert install plan for UI confirmation and platform handoff. Constructing or holding a plan performs
 /// no extraction, process launch, elevation or file replacement.
 /// </summary>
 public sealed record UpdateInstallPlan
@@ -32,7 +32,7 @@ public sealed record UpdateInstallPlan
 }
 
 /// <summary>
-/// Platform handoff seam for a future implementation. CreatePlan must be pure and must reject descriptors that do
+/// Platform handoff seam. CreatePlan must be pure and must reject descriptors that do
 /// not belong to this installer's platform. InstallAsync is the only place that may hand off to an OS installer,
 /// and is intentionally not implemented by this library; there is no fake OS replacement here.
 /// </summary>

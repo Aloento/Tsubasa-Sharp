@@ -84,7 +84,7 @@ public sealed class ClientProfileCatalogTests : IDisposable
     public async Task SaveThenRead_RoundTrips_AndWritesVersionOneEnvelope()
     {
         var catalog = new ClientProfileCatalog(_temp.File("nested", "profiles"));
-        ClientProfile profile = ClientProfile.DefaultChinaLossy with
+        ClientProfile profile = ClientProfile.DefaultLossy with
         {
             Name = "Résumé 中文",
             ServerHost = "2001:db8::1",

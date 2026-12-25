@@ -27,7 +27,7 @@ internal static class CommandLine
 
     public static void WriteGeneral(TextWriter writer)
     {
-        writer.WriteLine("tsubasa-sharp - Tsubasa v2 plain-UDP tunnel (M1 baseline, capabilities=0)");
+        writer.WriteLine("tsubasa-sharp - Tsubasa v2 UDP tunnel and proxy tools");
         writer.WriteLine("Usage:");
         writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
@@ -52,7 +52,7 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp update check [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--json]");
         writer.WriteLine("  tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind KIND] [--updates-dir DIR] [--json]");
         writer.WriteLine("");
-        writer.WriteLine("Operational baseline: version prints build/runtime metadata (--version --json is the PLAN form);");
+        writer.WriteLine("Version prints build/runtime metadata (--version --json is the JSON form);");
         writer.WriteLine("doctor runs offline preflight checks and lists runtime-only/unavailable checks in notRun;");
         writer.WriteLine("status reports stopped/running/unknown from a service state file with explicit evidence sources.");
         writer.WriteLine("doctor exit codes: 0 all executed checks pass, 1 any executed check fails, 2 usage error;");
@@ -67,8 +67,8 @@ internal static class CommandLine
         writer.WriteLine("update check/download verify the ECDSA P-256 signed update feed (tsubasa.update-feed v1), never trust unverified fields, and only stage a hash-verified asset without installing or executing it.");
         writer.WriteLine("update feed URL comes from --feed or TSUBASA_UPDATE_FEED (none is built in or contacted at startup); run 'tsubasa-sharp update --help' for channels, JSON schemas and exit codes.");
         writer.WriteLine("");
-        writer.WriteLine("Relay/socks5 are the M3 first-slice local proxy experiment: relay terminates a");
-        writer.WriteLine("v2 UDP session with capabilities=0x8 and accepts the provisional TSMS/1 stream");
+        writer.WriteLine("Relay/socks5 provide local proxy servers: relay terminates a");
+        writer.WriteLine("v2 UDP session with capabilities=0x8 and accepts the TSMS/1 stream");
         writer.WriteLine("multiplexer carried in STREAM (0x0f) frames; socks5 binds one mixed no-auth port for");
         writer.WriteLine("SOCKS5 CONNECT and HTTP proxy clients (absolute-form HTTP requests and CONNECT),");
         writer.WriteLine("relaying through that session. Target host names are resolved by the relay, never");
@@ -106,11 +106,11 @@ internal static class CommandLine
         writer.WriteLine("tunnel. --fec keeps capabilities at 0 and wraps DATA/FRAG in upstream-compatible outer");
         writer.WriteLine("FECDATA/FECREPAIR frames, flushing a partial generation every 20 ms. --harq adds");
         writer.WriteLine("a NACK-driven repair loop and retains recent sealed generations for it; it");
-        writer.WriteLine("requires FEC and keeps capabilities at 0. Without --harq the baseline FEC");
+        writer.WriteLine("requires FEC and keeps capabilities at 0. Without --harq the FEC");
         writer.WriteLine("frames are unchanged. --reorder opts into receive-side reordering of the inner");
         writer.WriteLine("DATA/FRAG sequence after fragment reassembly and outer FEC recovery, with a");
-        writer.WriteLine("hold timer and bounded late-accept window. Without it the baseline immediate-");
-        writer.WriteLine("delivery path is unchanged. PROBEREQ/PROBE are used only for adaptive loss detection; this slice has no PQ or carries.");
+        writer.WriteLine("hold timer and bounded late-accept window. Without it the immediate-");
+        writer.WriteLine("delivery path is unchanged. PROBEREQ/PROBE are used only for adaptive loss detection; no post-quantum or carrier-layer features are included.");
     }
 
     public static void WriteClient(TextWriter writer)
@@ -148,7 +148,7 @@ internal static class CommandLine
         writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen UDP. Terminates v2 sessions (password PSK, capabilities=0x8 stream only),");
-        writer.WriteLine("decodes provisional TSMS/1 STREAM frames, and opens each accepted stream as a TCP connection");
+        writer.WriteLine("decodes TSMS/1 STREAM frames, and opens each accepted stream as a TCP connection");
         writer.WriteLine("to its target. Domain names are resolved on this relay. No outer FEC, reorder, or PQ.");
         writer.WriteLine("With --obfs, the relay speaks only to obfuscated clients.");
     }
@@ -160,7 +160,7 @@ internal static class CommandLine
         writer.WriteLine("");
         writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port: the first byte 0x05");
         writer.WriteLine("selects SOCKS5 CONNECT; HTTP proxy clients can send absolute-form http:// requests or");
-        writer.WriteLine("CONNECT host:port tunnels. Streams are multiplexed with provisional TSMS/1 over a v2");
+        writer.WriteLine("CONNECT host:port tunnels. Streams are multiplexed with TSMS/1 over a v2");
         writer.WriteLine("UDP session (capabilities=0x8) to a relay command, and target host names are resolved");
         writer.WriteLine("only by that relay. SOCKS5 supports IPv4, IPv6 and domain CONNECT targets; BIND and");
         writer.WriteLine("UDP ASSOCIATE are refused. HTTP requests rewrite the request line to origin-form,");
@@ -187,7 +187,7 @@ internal static class CommandLine
         writer.WriteLine("");
         writer.WriteLine("Profile notes: the password is read only from the environment variable named by the profile");
         writer.WriteLine("(when --password is absent); a missing or empty variable is an error naming that variable.");
-        writer.WriteLine("The profile is still validated in full, but its FEC, HARQ and reorder fields do not apply in socks5 stream mode yet;");
+        writer.WriteLine("The profile is still validated in full, but its FEC, HARQ and reorder fields do not apply in socks5 stream mode;");
         writer.WriteLine("one warning on stderr names the ignored fields (fecGeneration, fecRepairs, harq, reorder).");
         writer.WriteLine("");
         writer.WriteLine("--control event contract (v=1):");

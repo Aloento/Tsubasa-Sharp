@@ -1,14 +1,12 @@
-# Auto-update feed contract (v1, planning artifact)
 
-Status: **producer + client-library contract; no end-to-end auto-update flow yet.**
+# Auto-update feed contract (v1)
+
 The release workflow produces `update-feed.json`, signs it, verifies it, and
 ships verification tooling. The repository's `src/TsubasaSharp.Update` library
 provides a C# feed model/verifier, checker, downloader, staging store and HTTPS
 fetcher for this format. No CLI, Avalonia or Android entry point wires the
-library to a user flow, no installer handoff is implemented, and nothing in the
-product runs an automatic update check or contacts an update endpoint. This
-document fixes the byte-level format so app and feed work can integrate without
-changing released signatures.
+library into an in-app update flow yet. This document fixes the byte-level
+format for feed producers and app integration.
 
 ## 1. Trust model
 
@@ -94,8 +92,8 @@ Top-level properties (required unless marked optional):
 | `publishedAt` | UTC timestamp `YYYY-MM-DDTHH:MM:SSZ` |
 | `generatedAt` | UTC timestamp `YYYY-MM-DDTHH:MM:SSZ` |
 | `minVersion` (optional) | minimum installed version allowed to upgrade directly from; if installed < `minVersion`, an intermediate upgrade is required (Rollout semantics); must not exceed `version` |
-| `releaseNotes` (optional) | text, at most 16 KiB; not emitted by the v1 release workflow |
-| `assets` | non-empty array, at most 128 entries (this workflow emits 9) |
+| `releaseNotes` (optional) | text, at most 16 KiB; not emitted by the release workflow |
+| `assets` | non-empty array, at most 128 entries (the release workflow emits 11) |
 | `signature` | envelope from section 1 |
 
 Each asset:
@@ -115,24 +113,33 @@ Release workflow assets:
 
 | platform | kind | rid / abis | file |
 | --- | --- | --- | --- |
-| `linux` | `cli` | `linux-x64` | `tsubasa-sharp-<version>-linux-x64.tar.gz` |
 | `windows` | `cli` | `win-x64` | `tsubasa-sharp-<version>-win-x64.zip` |
+| `windows` | `cli` | `win-arm64` | `tsubasa-sharp-<version>-win-arm64.zip` |
+| `linux` | `cli` | `linux-x64` | `tsubasa-sharp-<version>-linux-x64.tar.gz` |
+| `linux` | `cli` | `linux-arm64` | `tsubasa-sharp-<version>-linux-arm64.tar.gz` |
 | `macos` | `cli` | `osx-arm64` | `tsubasa-sharp-<version>-osx-arm64.tar.gz` |
-| `windows` | `desktop` | `win-x64` | `tsubasa-sharp-app-<version>-win-x64.zip` |
-| `linux` | `desktop` | `linux-x64` | `tsubasa-sharp-app-<version>-linux-x64.tar.gz` |
-| `macos` | `desktop` | `osx-arm64` | `tsubasa-sharp-app-<version>-osx-arm64.zip` |
-| `windows` | `installer` | `win-x64` | `tsubasa-sharp-installer-<version>-win-x64.zip` |
-| `macos` | `installer` | `osx-arm64` | `tsubasa-sharp-installer-<version>-osx-arm64.tar.gz` |
-| `android` | `apk` | `["arm64-v8a", "x86_64"]` | `tsubasa-sharp-android-<version>.apk` |
+| `windows` | `desktop` | `win-x64` | `tsubasa-sharp-client-<version>-win-x64.zip` |
+| `windows` | `desktop` | `win-arm64` | `tsubasa-sharp-client-<version>-win-arm64.zip` |
+| `linux` | `desktop` | `linux-x64` | `tsubasa-sharp-client-<version>-linux-x64.tar.gz` |
+| `linux` | `desktop` | `linux-arm64` | `tsubasa-sharp-client-<version>-linux-arm64.tar.gz` |
+| `macos` | `desktop` | `osx-arm64` | `tsubasa-sharp-client-<version>-osx-arm64.tar.gz` |
+| `android` | `apk` | `["arm64-v8a", "x86_64"]` | `tsubasa-sharp-android-<version>-universal.apk` |
 
-The Linux CLI tarball is the existing `packaging/linux/build-release.sh` flat
-payload (server install scripts included) and is also the artifact named by the
-signed Rollout manifest `rollout-manifest-linux-x64.json`. The Android ABI list
-mirrors the Android project `RuntimeIdentifiers` (`android-arm64;android-x64`).
+The Linux CLI tarballs use the same flat layout as
+`packaging/linux/build-release.sh` (server install scripts included); the
+linux-x64 archive is also the artifact named by the signed Rollout manifest
+`rollout-manifest-linux-x64.json`. The Android ABI list mirrors the Android
+project `RuntimeIdentifiers` (`android-arm64;android-x64`).
+
+GitHub Release assets also include the self-signed iOS IPA, the four one-click
+server install scripts (English and Simplified Chinese, PowerShell and shell),
+release notes, signing material and checksums. Only the 11 artifacts in the
+table above are listed in `update-feed.json`; the iOS IPA and the standalone
+installer scripts are not part of the update feed.
 
 ## 4. Feed endpoint and file contract (to be hosted later)
 
-No update host exists in this repository or was configured by this change. A
+No update host is configured in this repository. A
 future publisher should serve this layout over HTTPS from a stable origin, for
 example (illustrative placeholder only):
 
@@ -147,7 +154,7 @@ https://updates.example.com/tsubasa-sharp/<channel>/<file>        # each asset i
 - Required transport: HTTPS with certificate validation, bounded response size (feed ≤ 256 KiB; asset bounded by expected `size`), bounded redirects on the same origin. Never downgrade to HTTP.
 - Caching: `latest.json` should be short-lived (`Cache-Control: no-cache` or a few minutes); assets are immutable per version and may be cached for long periods. ETag / If-None-Match is an optimisation only; cached feeds still need signature verification every time.
 - Publication is atomic in effect: upload assets first, then the feed; never replace a feed before all referenced assets return the right bytes.
-- The repository release workflow only uploads a GitHub Actions artifact; it does not publish to this or any endpoint. Deployment credentials and hosting are out of scope.
+- The release workflow publishes the signed feed and its assets as GitHub Release assets; it does not deploy to an update host. Deployment credentials and hosting are out of scope.
 
 ## 5. Planned end-to-end client flow (library pieces exist; app flow is not wired)
 
@@ -165,31 +172,31 @@ Rollout remains a separate mechanism for the Linux CLI/server:
 the same canonical JSON and signature envelope but **not** the feed schema;
 `Rollout` must not be asked to parse `update-feed.json`.
 
-## 6. What exists today vs. integration points
+## 6. Producer, tooling and integration points
 
 Producer and tooling in this scope:
 
 - `scripts/release/update_feed.py` — build/sign/check CLI (`sign`, `check`).
-- `scripts/release/release_schema.py`, `canonical_json.py`, `signing.py`, `p256.py` — stdlib-only validation, canonicalization and ECDSA; copies ship in each bundle under `tools/` for offline verification.
-- `.github/workflows/release.yml` — produces the signed feed, public key, Rollout manifest and release bundle as a GitHub Actions artifact. It does not upload to an update host.
+- `scripts/release/release_schema.py`, `canonical_json.py`, `signing.py`, `p256.py` — stdlib-only validation, canonicalization and ECDSA; copies ship in `release-tools-<version>.zip` for offline verification.
+- `.github/workflows/release.yml` — publishes the signed feed, public key, Rollout manifest and release bundle as GitHub Release assets. It does not deploy to an update host.
 - Rollout C# code (`ReleaseManifestVerifier`, `ReleaseTrustStore`, `ReleaseManifestJson`) — verifies `rollout-manifest-linux-x64.json`; its parser accepts only the Rollout schema and must not be asked to parse `update-feed.json`.
 
 Client library in the repository (`src/TsubasaSharp.Update`, net11.0; not referenced by the CLI/Avalonia/Android entry points):
 
 - `UpdateFeedVerifier.Verify(json, UpdateTrustStore, feedUri, ...)` verifies the signature and schema through `UpdateFeedJson` / `UpdateFeedValidation`.
 - `UpdateTrustStore` / `UpdateVerificationKey.Parse(keyId, publicKeyPem)` hold explicitly trusted keys. `UpdateTrustStore.Default` pins only key id `tsubasa-demo-2026` (demo public key; no private key is checked in).
-- `UpdateChecker`, `UpdateDownloader`, `UpdateStagingStore`, `UpdateHttpFetcher` and `UpdatePlatforms` cover checking, HTTPS download, staging and platform/asset selection. `IUpdateInstaller` is only a planning interface: there is no concrete installer or handoff.
+- `UpdateChecker`, `UpdateDownloader`, `UpdateStagingStore`, `UpdateHttpFetcher` and `UpdatePlatforms` cover checking, HTTPS download, staging and platform/asset selection. `IUpdateInstaller` is only an interface: there is no concrete installer or handoff.
 - Limits enforced by `UpdateLimits`: feed 256 KiB, 128 assets, 16 KiB notes, 256-character relative path, 512 MiB per downloaded asset. The Python schema allows a larger integer range by itself; the C# client is stricter.
 - `scripts/release/dotnet_interop.py` exercises this integration locally against the actual C# projects and passes (both signed documents verify, canonical payload SHA-256 values match, tampered copies are rejected).
 
-Not present (honest gaps):
+Not present in the current client:
 
 - No CLI/Avalonia/Android code calls `TsubasaSharp.Update`: no update check on startup or on demand, no update UI or channel setting, no installer handoff, no rollback, no telemetry. A passing verifier is not a shipped auto-updater.
 - **Trust-anchor mismatch:** standard CI signs the feed with key id `ephemeral-demo` (or `RELEASE_SIGNING_KEY_ID`), while `UpdateTrustStore.Default` trusts only `tsubasa-demo-2026`. Such a feed fails `Default` verification. The app must construct a trust store from a key it explicitly trusts out of band (for example the bundle's `release-signing-public.pem` and its signature `keyId`, obtained over a trusted channel), or maintainers must configure a real release key secret and pin its public key in the app. Do not add a trust-on-first-use shortcut that accepts feed-supplied keys.
 - No production release public key is checked in; no real HTTPS endpoint is hosted or configured; no publisher/deployment job exists; no Android in-app updater or key-rotation runbook exists.
 - The CI feed signs `commit`; the library's assets list carries relative names and per-asset hashes, but no end-to-end app download/install test exists.
 
-Recommended next steps (owner: app/update integration, not this packaging scope):
+Integration points for app/update work:
 
 - Wire a caller-owned trust store built from pinned out-of-band public keys (or provision a release key whose public half is pinned) and pass the feed URI.
 - Add an opt-in manual/background check, surface version/notes, require user consent, then verify size/SHA-256 during download and call a concrete installer once one exists; add rollback and staging cleanup.
@@ -210,6 +217,6 @@ RELEASE_SIGNING_KEY_PEM=... RELEASE_SIGNING_KEY_ID=stable-2026 \
   --public-key-out release-signing-public.pem
 ```
 
-The same commands work from a release bundle as `python3 tools/update_feed.py ...`
-and `python3 tools/rollout_manifest.py ...`. `check` never reads a public key
+From an extracted `release-tools-<version>.zip` the same commands are
+`python3 update_feed.py ...` and `python3 rollout_manifest.py ...`. `check` never reads a public key
 from the feed; the caller supplies the trusted key file explicitly.

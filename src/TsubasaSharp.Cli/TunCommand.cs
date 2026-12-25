@@ -79,7 +79,7 @@ internal static class TunCommand
         writer.WriteLine("DOMAIN-KEYWORD rules; GEOSITE sites whose entries are DOMAIN, DOMAIN-SUFFIX or DOMAIN-KEYWORD (no");
         writer.WriteLine("DOMAIN-REGEX entry); and domain-only RULE-SET datasets (only those three domain entry kinds). Those");
         writer.WriteLine("rules accept PROXY or REJECT. Add a final MATCH,PROXY(group), MATCH,REJECT or MATCH,DIRECT.");
-        writer.WriteLine("Non-MATCH DIRECT is refused: domain-dependent DIRECT is not yet represented end to end");
+        writer.WriteLine("Non-MATCH DIRECT is refused: domain-dependent DIRECT is not supported end to end");
         writer.WriteLine("by the DNS bridge and flow router. MATCH,DIRECT is accepted only when the selected OS platform can");
         writer.WriteLine("construct captured-upstream socket protection for direct TCP and UDP sockets (SO_BINDTODEVICE on");
         writer.WriteLine("Linux; IP_UNICAST_IF or IPV6_UNICAST_IF plus an upstream bind on Windows); otherwise it is refused");
@@ -126,7 +126,7 @@ internal static class TunCommand
         writer.WriteLine("Ctrl+C; Stop restores routes, DNS and the proxy journal state.");
         writer.WriteLine("Errors: E_TUN_RULES_UNREADABLE, E_TUN_RULE_DATA_INVALID, E_TUN_RULES_INVALID, E_TUN_RULES_UNSUPPORTED, E_TUN_RELAY_ADDRESS,");
         writer.WriteLine("E_TUN_OPTIONS_INVALID, E_TUN_RUN_FAILED, E_TUN_STOP_FAILED, E_TUN_RESTORE_PENDING.");
-        writer.WriteLine("Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error. TUN is not wired into the desktop UI yet.");
+        writer.WriteLine("Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error. The desktop UI does not provide TUN setup.");
     }
 
     internal static async Task<int> RunAsync(

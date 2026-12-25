@@ -11,10 +11,10 @@ using TsubasaSharp.Crypto.Fec;
 namespace TsubasaSharp.Benchmarks;
 
 /// <summary>
-/// M0 synthetic hot loop: for each generation, seal K packets of 1200-byte
+/// Synthetic hot loop: for each generation, seal K packets of 1200-byte
 /// plaintext with AES-256-GCM (16-byte AAD), then feed the K sealed frames
 /// (ciphertext||tag, 1216 bytes) to the FEC encoder as sources and produce R
-/// repair symbols. The Go oracle in benchmarks/oracle/m0hot executes the same
+/// repair symbols. The Go oracle in benchmarks/oracle/hotloop executes the same
 /// sequence with upstream internal/vaes and internal/fec. All options and
 /// buffer sizes are fixed before timing; the hot loop allocates nothing on the
 /// C# side.

@@ -28,7 +28,7 @@ public static class ConfigToolEntry
 
         if (args.Length == 1 && args[0] == "sample")
         {
-            stdout.Write(SetupConfigJson.Serialize(SetupConfigExamples.CreateChinaQuicDefaults()));
+            stdout.Write(SetupConfigJson.Serialize(SetupConfigExamples.CreateDefaultQuicDefaults()));
             stdout.Write('\n');
             return 0;
         }
@@ -56,7 +56,7 @@ public static class ConfigToolEntry
             ConfigLoadResult result = SetupConfigLoader.Load(text);
             if (result.IsValid)
             {
-                stdout.WriteLine("OK: tsubasa-sharp.setup schemaVersion=1 profile=china");
+                stdout.WriteLine("OK: tsubasa-sharp.setup schemaVersion=1 profile=default");
                 return 0;
             }
 
@@ -76,16 +76,16 @@ public static class ConfigToolEntry
 
     private static void WriteHelp(TextWriter stdout)
     {
-        stdout.WriteLine("tsubasa-sharp-config - 读取/生成 Tsubasa-Sharp setup 配置的只读工具（未接入默认 CLI）");
+        stdout.WriteLine("tsubasa-sharp-config - 读取/生成 Tsubasa-Sharp setup 配置的只读工具");
         stdout.WriteLine("用法:");
         stdout.WriteLine("  tsubasa-sharp-config --help");
         stdout.WriteLine("  tsubasa-sharp-config sample");
         stdout.WriteLine("  tsubasa-sharp-config validate <path|->");
         stdout.WriteLine("");
-        stdout.WriteLine("sample    输出 china 默认示例 JSON 到 stdout（使用 *.example 占位，不含时间戳，不读取秘密，不写文件）。");
+        stdout.WriteLine("sample    输出默认示例 JSON 到 stdout（使用 *.example 占位，不含时间戳，不读取秘密，不写文件）。");
         stdout.WriteLine("validate  严格解析并校验 JSON 文件（或 stdin），不探测网络、不读取密码值。");
         stdout.WriteLine("");
         stdout.WriteLine("退出码: 0 有效/帮助/sample；2 用法、IO 或配置校验失败（诊断在 stderr）。");
-        stdout.WriteLine("schema: tsubasa-sharp.setup / schemaVersion 1 / profile china（自有格式，尚非运行中客户端 Profile）。");
+        stdout.WriteLine("schema: tsubasa-sharp.setup / schemaVersion 1 / profile default（自有 setup 格式）。");
     }
 }

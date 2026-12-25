@@ -52,7 +52,7 @@ internal static class UpdateCommand
         "",
         "download replaces any same-slot incomplete or old staged file atomically only after size and SHA-256 match",
         "the signed feed. It writes only inside the staging root, persists a non-secret state.json and never executes",
-        "or installs the artifact. Use the library's IUpdateInstaller seam for a future explicit installer.",
+        "or installs the artifact. Use the library's IUpdateInstaller seam for an explicit installer.",
         "",
         "Exit codes:",
         "  check:    0 upToDate, available or noReleaseForPlatform; 1 error or cancelled; 2 usage error.",

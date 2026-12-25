@@ -104,7 +104,7 @@ public sealed class FecDecoderTests
         var file = VectorLoader.Load<FecDecoderKatFile>("fec-decoder-kat.json");
         Assert.Equal(1, file.Schema);
         Assert.Equal("808c8d6b231d4e1fc29f75843717d72ce63227ff", file.UpstreamCommit);
-        Assert.Equal("benchmarks/oracle-upstream/m2/fec_decoder_kat_test.go", file.Generator);
+        Assert.Equal("benchmarks/oracle-upstream/fec/fec_decoder_kat_test.go", file.Generator);
         Assert.Equal(5, file.Scenarios.Length);
 
         var requiredNames = new[]

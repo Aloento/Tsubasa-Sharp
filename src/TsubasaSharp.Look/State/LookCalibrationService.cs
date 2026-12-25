@@ -1,6 +1,6 @@
 namespace TsubasaSharp.Look;
 
-/// <summary>ADR section 4 shape source: ready samples plus explicit refresh.</summary>
+/// <summary>Look shape source: ready samples plus explicit refresh.</summary>
 public interface ILookShapeSource
 {
     bool TryGetReady(out IReadOnlyList<LookFirstFlightShape> samples);
@@ -14,7 +14,7 @@ public enum LookCalibrationState
     Degraded = 2,
 }
 
-/// <summary>Refresh cadence and retry bounds from ADR D1 (values match upstream defaults).</summary>
+/// <summary>Refresh cadence and retry bounds (values match upstream defaults).</summary>
 public sealed record LookRefreshPolicy
 {
     public TimeSpan RefreshInterval { get; init; } = TimeSpan.FromHours(6);

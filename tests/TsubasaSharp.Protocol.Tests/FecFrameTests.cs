@@ -10,9 +10,9 @@ public sealed class FecFrameTests
     private static byte[] Hex(string value) => Convert.FromHexString(value);
     private static string ToHex(ReadOnlySpan<byte> value) => Convert.ToHexString(value).ToLowerInvariant();
 
-    private static M2FecFrameKatVectors LoadKat() =>
-        JsonSerializer.Deserialize<M2FecFrameKatVectors>(TestVectors.Read("m2-fec-frames-kat.json"), JsonOptions)
-        ?? throw new InvalidOperationException("m2-fec-frames-kat.json is missing or empty");
+    private static FecFrameKatVectors LoadKat() =>
+        JsonSerializer.Deserialize<FecFrameKatVectors>(TestVectors.Read("fec-frames-kat.json"), JsonOptions)
+        ?? throw new InvalidOperationException("fec-frames-kat.json is missing or empty");
 
     private static void AssertZeroPadding(ReadOnlySpan<byte> bytes)
     {
@@ -502,19 +502,19 @@ public sealed class FecFrameTests
     }
 }
 
-internal sealed class M2FecFrameKatVectors
+internal sealed class FecFrameKatVectors
 {
     public int Schema { get; set; }
     public string Description { get; set; } = "";
     public string UpstreamModule { get; set; } = "";
     public string UpstreamCommit { get; set; } = "";
     public string GeneratedAtUtc { get; set; } = "";
-    public M2FecFrameKatData[] FecData { get; set; } = Array.Empty<M2FecFrameKatData>();
-    public M2FecFrameKatRepair[] FecRepair { get; set; } = Array.Empty<M2FecFrameKatRepair>();
-    public M2FecFrameKatNack[] Nack { get; set; } = Array.Empty<M2FecFrameKatNack>();
+    public FecFrameKatData[] FecData { get; set; } = Array.Empty<FecFrameKatData>();
+    public FecFrameKatRepair[] FecRepair { get; set; } = Array.Empty<FecFrameKatRepair>();
+    public FecFrameKatNack[] Nack { get; set; } = Array.Empty<FecFrameKatNack>();
 }
 
-internal sealed class M2FecFrameKatData
+internal sealed class FecFrameKatData
 {
     public string Name { get; set; } = "";
     public uint Gen { get; set; }
@@ -523,7 +523,7 @@ internal sealed class M2FecFrameKatData
     public string WireHex { get; set; } = "";
 }
 
-internal sealed class M2FecFrameKatRepair
+internal sealed class FecFrameKatRepair
 {
     public string Name { get; set; } = "";
     public uint Gen { get; set; }
@@ -535,15 +535,15 @@ internal sealed class M2FecFrameKatRepair
     public string WireHex { get; set; } = "";
 }
 
-internal sealed class M2FecFrameKatNack
+internal sealed class FecFrameKatNack
 {
     public string Name { get; set; } = "";
-    public M2FecFrameKatEntry[] Entries { get; set; } = Array.Empty<M2FecFrameKatEntry>();
+    public FecFrameKatEntry[] Entries { get; set; } = Array.Empty<FecFrameKatEntry>();
     public int PadTo { get; set; }
     public string WireHex { get; set; } = "";
 }
 
-internal sealed class M2FecFrameKatEntry
+internal sealed class FecFrameKatEntry
 {
     public uint Gen { get; set; }
     public ushort Have { get; set; }

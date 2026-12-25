@@ -1,4 +1,4 @@
-#if !ANDROID
+#if !ANDROID && !IOS
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation;
 using TsubasaSharp.SystemProxy;

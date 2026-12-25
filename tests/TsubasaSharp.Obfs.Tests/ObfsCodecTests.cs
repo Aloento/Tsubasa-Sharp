@@ -7,7 +7,7 @@ namespace TsubasaSharp.Obfs.Tests;
 
 public sealed class ObfsCodecTests
 {
-    private static readonly byte[] Psk = Encoding.ASCII.GetBytes("m4-obfs-unit-test-psk");
+    private static readonly byte[] Psk = Encoding.ASCII.GetBytes("obfs-unit-test-psk");
 
     public static TheoryData<int> RoundTripSizes => new() { 0, 1, 16, 128, 1200, 65500 };
 
@@ -17,7 +17,7 @@ public sealed class ObfsCodecTests
         (string Name, byte[] Psk, string KeyHex)[] cases =
         [
             ("upstream-phrase", Encoding.ASCII.GetBytes("a sufficiently long pre-shared key for obfs"), "e85d18618369787ea9857fa380be0892080b551cd35f6d9c99715275842ad63a"),
-            ("independent", Encoding.ASCII.GetBytes("m4-obfs-independent-check"), "032bc055fec63ff9af509dc3cfb60efb78a4d3164e5775ac8607cf83f3709740"),
+            ("independent", Encoding.ASCII.GetBytes("obfs-independent-check"), "520b0adfc35d1b1d0bcb2fcdad283044c8910d666f85eab5f302aef76c1a2a43"),
             ("empty", [], "7ad2da9d886020dce6e90c65fb9a06c35798c9c60ffa3d3c02ec3f4ca1596940"),
             ("pattern32", Enumerable.Range(0, 32).Select(static i => (byte)i).ToArray(), "2cf090f39087d6cab9861e96112f534c53fee5c7c461b3c37a40662bdad27316"),
         ];
@@ -248,7 +248,7 @@ public sealed class ObfsCodecTests
     [Fact]
     public void DeterministicWrap_MatchesIndependentAesCtrComputation()
     {
-        byte[] psk = Encoding.ASCII.GetBytes("m4-obfs-independent-check");
+        byte[] psk = Encoding.ASCII.GetBytes("obfs-independent-check");
         byte[] payload = Pattern(37);
         byte[] nonce = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB];
         byte[] prefix = [0xDE, 0xAD, 0xBE, 0xEF, 0x42];

@@ -6,7 +6,7 @@ namespace TsubasaSharp.Config.Tests;
 
 public sealed class ToolTests
 {
-    private static string SamplePath => Path.Combine(AppContext.BaseDirectory, "samples", "china-default.json");
+    private static string SamplePath => Path.Combine(AppContext.BaseDirectory, "samples", "default.json");
 
     [Theory]
     [InlineData("--help")]
@@ -19,14 +19,14 @@ public sealed class ToolTests
         Assert.Empty(result.Stderr);
         Assert.Contains("sample", result.Stdout, StringComparison.Ordinal);
         Assert.Contains("validate <path|->", result.Stdout, StringComparison.Ordinal);
-        Assert.Contains("未接入默认 CLI", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("profile default", result.Stdout, StringComparison.Ordinal);
     }
 
     [Fact]
     public void Sample_WritesExactSampleJsonToStdoutOnly()
     {
         ToolResult result = Run(["sample"]);
-        string expected = SetupConfigJson.Serialize(SetupConfigExamples.CreateChinaQuicDefaults()) + "\n";
+        string expected = SetupConfigJson.Serialize(SetupConfigExamples.CreateDefaultQuicDefaults()) + "\n";
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(expected, result.Stdout);
@@ -40,7 +40,7 @@ public sealed class ToolTests
         ToolResult fileResult = Run(["validate", SamplePath]);
         Assert.Equal(0, fileResult.ExitCode);
         Assert.Empty(fileResult.Stderr);
-        Assert.Equal("OK: tsubasa-sharp.setup schemaVersion=1 profile=china\n", fileResult.Stdout);
+        Assert.Equal("OK: tsubasa-sharp.setup schemaVersion=1 profile=default\n", fileResult.Stdout);
 
         string sample = File.ReadAllText(SamplePath);
         ToolResult stdinResult = Run(["validate", "-"], sample);
@@ -52,7 +52,7 @@ public sealed class ToolTests
     [Fact]
     public void Validate_ReportsEveryErrorOnStderrAndExitsTwo()
     {
-        SetupConfig invalid = TestHelpers.ValidChina();
+        SetupConfig invalid = TestHelpers.ValidDefault();
         invalid = invalid with { Setup = invalid.Setup! with { MinimumPasswordBytes = 1 } };
         invalid = TestHelpers.WithObfuscation(invalid, invalid.Transport!.Obfuscation! with
         {

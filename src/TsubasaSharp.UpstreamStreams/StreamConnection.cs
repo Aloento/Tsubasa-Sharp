@@ -6,7 +6,7 @@ namespace TsubasaSharp.UpstreamStreams;
 /// Minimal reliable stream connection speaking the upstream Tsubasa stream wire format:
 /// numbered packets with TALLY reports, OPEN/STREAM/FIN/RESET, MAXDATA/WINDOWS flow control,
 /// and retransmission of unacknowledged packets driven by Tick. FEC (REPAIR/MEMBER) and
-/// DATAGRAM/ACKFREQ are parsed but not acted on in this slice.
+/// DATAGRAM/ACKFREQ are parsed but not acted on.
 /// </summary>
 public sealed class StreamConnection
 {
@@ -287,7 +287,7 @@ public sealed class StreamConnection
                 OnWindowsLocked(windows);
                 break;
             default:
-                // PING, ACKFREQ, DATAGRAM, MEMBER, REPAIR: parsed, not acted on in this slice.
+                // PING, ACKFREQ, DATAGRAM, MEMBER, REPAIR: parsed, not acted on.
                 break;
         }
     }

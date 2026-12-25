@@ -1,4 +1,0 @@
-[components-bcl-control] mode=components exit=0 duration=49.7s
-  component=aead-only medianLogicalGBps=2.25335836648862 minNs=8320.97608058933 maxNs=8759.32244464169
-  component=fec-only medianLogicalGBps=13.5969610707186 minNs=1360.27595400464 maxNs=1592.53569396197
-  component=combined medianLogicalGBps=1.96508621583301 minNs=9287.46656595176 maxNs=9909.86536123884

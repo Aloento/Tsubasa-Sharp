@@ -282,7 +282,7 @@ public sealed class ShareProfileTests
 
         ClientProfile mapped = share.ToClientProfile();
 
-        ClientProfile expected = ClientProfile.DefaultChinaLossy with
+        ClientProfile expected = ClientProfile.DefaultLossy with
         {
             Name = share.Name,
             ServerHost = share.ServerHost,
@@ -297,8 +297,8 @@ public sealed class ShareProfileTests
         Assert.Equal(expected, mapped);
         mapped.Validate();
 
-        Assert.Equal("TSUBASA_PASSWORD", ClientProfile.DefaultChinaLossy.PasswordEnvironmentVariable);
-        Assert.Equal(ShareProfile.DefaultPasswordEnvironmentVariable, ClientProfile.DefaultChinaLossy.PasswordEnvironmentVariable);
+        Assert.Equal("TSUBASA_PASSWORD", ClientProfile.DefaultLossy.PasswordEnvironmentVariable);
+        Assert.Equal(ShareProfile.DefaultPasswordEnvironmentVariable, ClientProfile.DefaultLossy.PasswordEnvironmentVariable);
         Assert.Equal("TSUBASA_PASSWORD", ClientProfile.Basic.PasswordEnvironmentVariable);
 
         ClientProfile defaultMapped = TestData.Basic().ToClientProfile();

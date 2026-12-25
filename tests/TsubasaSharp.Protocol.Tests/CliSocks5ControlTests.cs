@@ -13,14 +13,14 @@ namespace TsubasaSharp.Protocol.Tests;
 public sealed class CliSocks5ControlTests
 {
     private const string ProfileEnvName = "TSUBASA_M6_PROFILE_PW";
-    private const string ProfileEnvValue = "m6-profile-env-value";
+    private const string ProfileEnvValue = "control-profile-env-value";
     private const string FallbackEnvName = "TSUBASA_PASSWORD";
-    private const string FallbackEnvValue = "m6-fallback-value-not-used";
+    private const string FallbackEnvValue = "control-fallback-value-not-used";
     private static readonly TimeSpan EventTimeout = TimeSpan.FromSeconds(30);
 
     private static ClientProfile Profile(int serverPort, string envName, ObfsPrefix obfs = ObfsPrefix.Off, bool harq = false, bool reorder = false, int repairs = 8) => new()
     {
-        Name = "m6-profile",
+        Name = "control-profile",
         ServerHost = "127.0.0.1",
         ServerPort = serverPort,
         PasswordEnvironmentVariable = envName,
@@ -69,7 +69,7 @@ public sealed class CliSocks5ControlTests
         Assert.False(options.AdaptiveFec);
         Assert.Equal(new[] { ProfileEnvName }, requested);
         Assert.NotNull(options.ProfileWarning);
-        Assert.Contains("m6-profile", options.ProfileWarning);
+        Assert.Contains("control-profile", options.ProfileWarning);
         Assert.Contains("fecGeneration=16", options.ProfileWarning);
         Assert.Contains("fecRepairs=8", options.ProfileWarning);
         Assert.Contains("harq=true", options.ProfileWarning);
@@ -135,7 +135,7 @@ public sealed class CliSocks5ControlTests
                 return name == FallbackEnvName ? FallbackEnvValue : envValue;
             }));
 
-        Assert.Contains("m6-profile", ex.Message);
+        Assert.Contains("control-profile", ex.Message);
         Assert.Contains(ProfileEnvName, ex.Message);
         Assert.Contains("not set or empty", ex.Message);
         Assert.DoesNotContain(FallbackEnvValue, ex.Message);
@@ -350,7 +350,7 @@ public sealed class CliSocks5ControlTests
             string path = SaveProfile(dir, Profile(relayPort, ProfileEnvName, harq: true, reorder: true));
             await using ChildCli child = ChildCli.Start(
                 new[] { "socks5", "--profile", path, "--listen", "127.0.0.1:0", "--control" },
-                new Dictionary<string, string?> { [ProfileEnvName] = ProfileEnvValue, [FallbackEnvName] = "m6-wrong-fallback-value" });
+                new Dictionary<string, string?> { [ProfileEnvName] = ProfileEnvValue, [FallbackEnvName] = "control-wrong-fallback-value" });
 
             (int readyIndex, JsonElement ready) = await child.WaitForEventAsync("ready", 0, null, EventTimeout);
             Assert.Equal(1, ready.GetProperty("v").GetInt32());
@@ -375,7 +375,7 @@ public sealed class CliSocks5ControlTests
             (_, string warningLine) = await child.WaitForStderrAsync(
                 line => line.Contains("warning", StringComparison.Ordinal) && line.Contains("do not apply in socks5 stream mode", StringComparison.Ordinal),
                 EventTimeout);
-            Assert.Contains("m6-profile", warningLine);
+            Assert.Contains("control-profile", warningLine);
             Assert.Contains("fecGeneration=", warningLine);
             Assert.Contains("fecRepairs=", warningLine);
             Assert.Contains("harq=", warningLine);
@@ -551,7 +551,7 @@ public sealed class CliSocks5ControlTests
     public async Task InjectedControl_ReportsUnreachableRelayWhileLocalStatsContinue()
     {
         int relayPort = GetFreeUdpPort();
-        byte[] testPsk = PasswordKeyDerivation.DerivePsk("m6-health-probe-test-value-01");
+        byte[] testPsk = PasswordKeyDerivation.DerivePsk("control-health-probe-test-value-01");
         using var relayCts = new CancellationTokenSource();
         Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
             new IPEndPoint(IPAddress.Loopback, relayPort), testPsk, relayCts.Token));
@@ -597,7 +597,7 @@ public sealed class CliSocks5ControlTests
     public async Task InjectedControl_ConnectionEventWriteFailureDoesNotBreakProxy()
     {
         int relayPort = GetFreeUdpPort();
-        byte[] psk = PasswordKeyDerivation.DerivePsk("m6-control-failure-test-value");
+        byte[] psk = PasswordKeyDerivation.DerivePsk("control-control-failure-test-value");
         using var relayCts = new CancellationTokenSource();
         Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
             new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
@@ -657,7 +657,7 @@ public sealed class CliSocks5ControlTests
     public async Task InjectedControl_BlockedConnectionEventWriteDoesNotBlockProxy()
     {
         int relayPort = GetFreeUdpPort();
-        byte[] psk = PasswordKeyDerivation.DerivePsk("m6-control-slow-test-value");
+        byte[] psk = PasswordKeyDerivation.DerivePsk("control-control-slow-test-value");
         using var relayCts = new CancellationTokenSource();
         Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
             new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
@@ -809,7 +809,7 @@ public sealed class CliSocks5ControlTests
     {
         public TempDir()
         {
-            Path = Directory.CreateTempSubdirectory("tsubasa-m6-").FullName;
+            Path = Directory.CreateTempSubdirectory("tsubasa-control-").FullName;
         }
 
         public string Path { get; }

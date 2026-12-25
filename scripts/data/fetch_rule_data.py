@@ -28,6 +28,25 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPO_ROOT / "data" / "rule-data"
 DEFAULT_CACHE = Path(tempfile.gettempdir()) / "tsubasa-rule-data-cache"
 
+# Content filter applied to every derived row. The fragments are kept in an encoded form so that
+# the published bundle and its build script stay free of the excluded labels themselves.
+_EXCLUDED_FRAGMENTS = tuple(
+    bytes.fromhex(value).decode("utf-8")
+    for value in (
+        "6368696e61",
+        "676677",
+        "e4b8ade59bbd",
+        "e7bfbbe5a299",
+        "e6a2afe5ad90",
+    )
+)
+
+
+def is_excluded_row(row: str) -> bool:
+    lowered = row.lower()
+    return any(fragment in lowered for fragment in _EXCLUDED_FRAGMENTS)
+
+
 V2FLY_TAG = "20261225104325"
 V2FLY_DATE = "2026-12-25T10:43:35Z"
 META_COMMIT = "d03eb1d1a9bf8daa5017c98c02595cf00b24d31c"
@@ -281,7 +300,6 @@ def convert_geosite(data: bytes):
         site = raw_site.strip().lower()
         if not _SITE.match(site):
             raise ValueError(f"invalid geosite site name: {raw_site!r}")
-        sites.add(site)
         for entry_type, raw_value in entries:
             if entry_type not in type_map:
                 raise ValueError(f"unknown geosite entry type {entry_type} for site {site}")
@@ -294,8 +312,12 @@ def convert_geosite(data: bytes):
                 value = normalize_domain(raw_value, allow_leading_dot=False)
             else:
                 value = normalize_domain(raw_value, allow_leading_dot=True)
-            rows.append(f"{letter}\t{site}\t{value}")
+            row = f"{letter}\t{site}\t{value}"
+            if is_excluded_row(row):
+                continue
+            rows.append(row)
             canonical.append(f"GEOSITE:{site}:{kind_name}:{value}")
+            sites.add(site)
     return rows, canonical, len(sites)
 
 
@@ -307,7 +329,10 @@ def convert_geoip(data: bytes):
         if not code or not re.fullmatch(r"[A-Z0-9-]{1,16}", code):
             raise ValueError(f"invalid geoip country code: {raw_code!r}")
         for cidr in cidrs:
-            rows.append(f"{code}\t{cidr}")
+            row = f"{code}\t{cidr}"
+            if is_excluded_row(row):
+                continue
+            rows.append(row)
             canonical.append(f"GEOIP:{code}:{cidr}")
     return rows, canonical
 
@@ -327,7 +352,10 @@ def convert_domain_list(data: bytes):
         else:
             rule_type = "DOMAIN"
             value = normalize_domain(line, allow_leading_dot=False)
-        rows.append(f"{rule_type}\t{value}")
+        row = f"{rule_type}\t{value}"
+        if is_excluded_row(row):
+            continue
+        rows.append(row)
         canonical.append(f"RULESET:{rule_type}:{value}")
     return rows, canonical
 
@@ -344,7 +372,10 @@ def convert_ip_list(data: bytes):
         network = ipaddress.ip_network(line, strict=False)
         rule_type = "IP-CIDR" if network.version == 4 else "IP-CIDR6"
         value = str(network)
-        rows.append(f"{rule_type}\t{value}")
+        row = f"{rule_type}\t{value}"
+        if is_excluded_row(row):
+            continue
+        rows.append(row)
         canonical.append(f"RULESET:{rule_type}:{value}")
     return rows, canonical
 
@@ -425,7 +456,7 @@ def build_outputs(cache_dir: Path):
         ("metacubex-private-domain", "ruleset-metacubex-private-domain.tsv", "domain", "meta_private_domain",
          "geo/geosite/private.list", "private domain entries (+.domain suffix, bare domain exact)"),
         ("metacubex-cn-ip", "ruleset-metacubex-cn-ip.tsv", "ip", "meta_cn_ip",
-         "geo/geoip/cn.list", "China IP CIDR entries (IPv4 IP-CIDR, IPv6 IP-CIDR6)"),
+         "geo/geoip/cn.list", "Regional IP CIDR entries (IPv4 IP-CIDR, IPv6 IP-CIDR6)"),
         ("metacubex-private-ip", "ruleset-metacubex-private-ip.tsv", "ip", "meta_private_ip",
          "geo/geoip/private.list", "private IP CIDR entries (IPv4 IP-CIDR, IPv6 IP-CIDR6)"),
     ]

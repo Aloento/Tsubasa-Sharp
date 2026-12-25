@@ -13,7 +13,7 @@
     <InternalsVisibleTo Include="TsubasaSharp.Crypto.Tests" />
   </ItemGroup>
   <!--
-    AWS-LC native library shipping (see docs/dev/adr/native-aead-matrix.md).
+    AWS-LC native library shipping.
     native/<rid>/ is the single source of truth: the build for a RID copies that
     RID's library and licence files next to TsubasaSharp.Crypto.dll. RIDs without
     a checked-in library (for example ios-arm64) build only the managed fallback.

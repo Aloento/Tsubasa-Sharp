@@ -1,51 +1,80 @@
-# Tsubasa-Sharp user documentation (English)
+# Tsubasa-Sharp Documentation
 
-> Last updated: 2026-12-25 · Snapshot baseline `ae7c4c0` · Status: development preview; not a v1.0 release, and no G0–G14 gate is fully passed
+**English** | [简体中文](../zh-CN/index.md) · [Project README](../../README.md)
 
-[简体中文](../zh-CN/index.md) · **English**
+Tsubasa-Sharp is a tunnel server and cross-platform client written in C# 15 / .NET 11. The server accepts authenticated UDP tunnel sessions and relays TCP streams and UDP datagrams. Clients reach the server directly from the CLI, through a local SOCKS5/HTTP proxy, or (on the command line) through a TUN device. A shared Avalonia UI provides desktop and mobile clients.
 
-## What this is and where it stands
+![Tsubasa-Sharp component architecture](../../assets/diagrams/architecture.svg)
 
-Tsubasa-Sharp is an in-progress C# 15 / .NET 11 tunnel server and native client. It targets upstream tsubasa wire protocol v2 and two carriers, UDP and fake-TCP. This snapshot has a buildable CLI, desktop preview, Linux server packaging slice, one live Linux TUN run, bounded proxy UDP, rule/DNS libraries and signed-update foundations. It is still not a fully accepted product that can replace a daily VPN.
+## Start here
 
-The root [README](../../README.md) and [PLAN](../PLAN.md) are authoritative for goals and acceptance; this page and its translations describe the committed snapshot at `ae7c4c0`. There is no published public binary download channel or formal installer. The [Release workflow](../../.github/workflows/release.yml) succeeded at `ae7c4c0` in run `51813733907` and produced the GitHub Actions artifact `tsubasa-sharp-release-0.1.0-preview.1` (388227234 bytes); it is not a GitHub Release, public release, supported download channel, or installation acceptance.
+| Goal | Read |
+| --- | --- |
+| Install the server and client for the first time | [Getting Started](getting-started.md) |
+| Run the server as a service, upgrade or roll back | [Server](server.md) |
+| Use the desktop, Android, iOS or CLI client | [Client](client.md) |
+| Look up commands, flags and exit codes | [CLI Reference](cli.md) |
+| Understand server config, client profiles, share URIs and rules | [Configuration](configuration.md) |
+| Learn how the protocol, cryptography and streams work | [Protocol](protocol.md) |
+| Review the threat model and secret handling | [Security & Privacy](security.md) |
+| Build, test, package or contribute | [Development](development.md) |
+| Diagnose problems, uninstall or find an FAQ answer | [Operations & Troubleshooting](operations.md) |
 
-## Current scope at a glance
+## What is in the box
 
-| Area | Present at `ae7c4c0` | Honest boundary |
-|---|---|---|
-| CLI and diagnostics | `version`, offline `doctor`, file-based `status`, `setup server`, `serve`, `share inspect/export/qr`, `relay`, mixed `socks5`, `tun` | Help listing is not acceptance; `doctor` does not inspect services, TUN or installation; `status` reads one file; no `setup` installer flow or automatic repair |
-| Local proxy | `socks5` serves no-auth SOCKS5 CONNECT and limited HTTP proxy on a loopback port over an authenticated relay stream tunnel carrying TLS/TCP; `relay`/`socks5` negotiate capability `0x108` (streams `0x8` + UDP datagram extension `0x100`) | The local proxy listener still accepts only TCP and has no UDP ASSOCIATE; the UDP extension is used only by the TUN/relay path. No BIND, HTTP keep-alive, full-browser acceptance or authenticated local proxy |
-| TUN / DNS / rules | Privileged foreground `tun --profile`; one normal lifecycle run in an isolated Linux netns; proxy UDP through the authenticated relay extension; final `MATCH,DIRECT` only with platform socket protection | No leak packet capture, crash recovery, long soak or live Windows Wintun/macOS/Android run; CLI still supports narrow rules; DoH/DoT and the broader rule bridge are not wired into TUN; no UI TUN |
-| System proxy / desktop UI | Five-page shared Avalonia preview; can start a mixed-proxy session; explicit system-proxy capture covers HTTP/HTTPS with limited Windows WinINet live loopback evidence | Only partial Windows smoke/proxy live checks; no browser/HTTPS E2E, live Linux/macOS UI or accessibility acceptance; UI has no TUN/DNS/rules page |
-| Server and packaging | `setup server` generates strict config/share URI/QR; `serve` runs a foreground UDP relay; Linux packaging, install/uninstall scripts and signed `upgrade`/`rollback`/`rollout` commands | Linux server install/upgrade/rollback still lacks a live systemd run; no published formal archive or production signing key |
-| Release and update foundations | The Release workflow succeeded at `ae7c4c0` and produced GitHub Actions artifacts; it defines three-platform CLI/desktop builds, an Android demo APK, Windows/macOS scripts, a Linux manifest, and a signed update feed. `TsubasaSharp.Update` verifies a signed feed and downloads over HTTPS into staging | Artifacts are not a GitHub Release or public download; install scripts were not run live; macOS is ad-hoc and this Android build used an ephemeral self-signed demo key, with no store or notarization; Update is not wired into CLI/UI/Android and does not execute/unpack/replace |
-| DNS/rule data and transport libraries | Bundled `data/rule-data` GeoIP/GeoSite/RuleSet subsets with a manifest; DoH/DoT transport/factory libraries; broader domain policy bridge (keyword/regex, GeoSite, RuleSet domains) | Library-level only; CLI TUN still rejects unwired rule types, and IP/CIDR/port/GeoIP/process conditions are never pretended to work; no online TUN DoH/DoT validation |
-| Protocol and carriers | v2 UDP baseline with FEC/HARQ/reorder/obfs; Happy Eyeballs domain dialing (IPv4 first, 250 ms stagger); FakeTcp reliable endpoint in libraries; Carrier coordinator in libraries | FakeTcp/Carrier are not wired into the real product data plane; no automatic carrier switching, PQ or accepted upstream-streams compatibility; proxy UDP is best effort with no retransmission/reordering |
-| Android | VpnService host, consent/notification, TUN lifecycle and engine seam; Release workflow defines and has produced a demo/self-signed APK artifact | No production engine factory; by source it only reports `Blocked`/`EngineUnavailable`, never `Running`; no UI wiring, device acceptance or store release, and not a working phone VPN |
+- **Server:** a self-contained NativeAOT executable with `setup server`, `serve`, status reporting, and Linux rollout commands. Server archives are published for Linux x64/arm64 and Windows x64/arm64, plus a macOS arm64 CLI-only archive without a background service. One-click installer scripts configure a Linux systemd service or a Windows per-user background Scheduled Task.
+- **Desktop client:** Avalonia 12 UI for Windows x64/arm64, Linux x64/arm64, and macOS arm64. It manages local profiles, share URIs, connection lifecycle, language/theme, and the optional system proxy.
+- **Android client:** a universal APK with a real VPN-service tunnel engine; starting it requires Android VPN consent. It has not been validated on physical hardware in this repository's checks. **iOS build:** a self-signed IPA containing only the shared UI, for manual sideloading, with no Network Extension or tunnel engine yet. Neither is distributed through an app store.
+- **CLI:** the same executable can run a tunnel client/server, local mixed proxy, TUN session, diagnostics, share tools, release verification, and staging downloads.
+- **Data and native pieces:** pinned open rule data under `data/rule-data`, and prebuilt AWS-LC libraries under `native` for the AES-GCM backend, with managed fallback.
 
-## Read by task
+## Platform support at a glance
 
-| Goal | Start here |
-|---|---|
-| Run from source and understand the boundary | [Quick start and preview scope](quick-start.md) · [Installation](installation.md) |
-| Install/uninstall and recover existing changes | [Installation](installation.md) · [Uninstall, cleanup, and recovery](uninstall-recovery.md) |
-| Use the desktop UI or system proxy | [Client UI and current actions](client-ui.md) · [Configuration and local data](configuration.md) |
-| Use a local SOCKS5/HTTP proxy or TUN | [Proxy modes and limits](proxy-modes.md) · [TUN, DNS, and rules](tun-dns-rules.md) |
-| Look up CLI commands/options/JSON | [CLI command reference](cli.md) |
-| Troubleshoot | [Troubleshooting](troubleshooting.md) · [FAQ](faq.md) |
-| Understand safety boundaries and unfinished work | [Security and privacy](security-privacy.md) · [Known limitations and roadmap](limitations-roadmap.md) |
-| Read implementation slices, tests and gates | [Protocol overview](protocol-preview.md) · [Verification status](verification.md) |
+| Capability | Windows | Linux | macOS | Android | iOS |
+| --- | --- | --- | --- | --- | --- |
+| Server | x64, arm64 archive; per-user background Scheduled Task installer | x64, arm64 archive; systemd service installer and CLI rollout | CLI-only archive; no background service | Not applicable | Not applicable |
+| Desktop GUI | x64, arm64 | x64, arm64 | arm64 | Not applicable | Not applicable |
+| Mobile app | Not applicable | Not applicable | Not applicable | APK with VpnService engine | Sideloaded IPA with UI only; no tunnel engine |
+| CLI local proxy client | Yes | Yes | Yes | No | No |
+| CLI TUN mode | Yes, requires Wintun | Yes, requires tunnel privileges | Not implemented | Not built | Not built |
+| TUN capture in GUI | No | No | No | VpnService UI | No |
 
-## Evidence entry points
+Platform archives are listed on the [Releases](https://github.com/Aloento/Tsubasa-Sharp/releases) page. Exact asset names can change between releases; use the release notes to pick an archive for your platform and CPU.
 
-- [2026-12-25 full-plan progress evidence (section 0 is current)](../dev/evidence/plan-progress-2026-12-25-zh.md)
-- [Live TUN/relay run in an isolated Linux network namespace](../dev/evidence/live-tun-relay-2026-12-25-zh.md)
-- [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
-- [PLAN](../PLAN.md) · [root README](../../README.md)
+## How the pieces fit
 
-Current local test baseline (recorded at `5f1f659`): 26 projects, 3124 passed / 4 skipped / 0 failed. Final baseline `ae7c4c0` CI run `51813734612` and Release run `51813733907` both succeeded; see [Verification status](verification.md) for scope. These numbers are not G0–G14 acceptance.
+1. **Applications** connect to the local mixed proxy listener, or on the CLI TUN path their packets enter a virtual network interface.
+2. The **client** resolves the destination, chooses a proxy or direct route according to the available policy, and opens a stream or datagram flow through the tunnel.
+3. The **protocol layer** authenticates the session over UDP and carries encrypted stream frames (TSMS/1 in the product proxy path) or the authenticated UDP datagram extension.
+4. The **relay server** terminates the tunnel, connects to the requested TCP target, and returns traffic on the same session.
+5. Server-side **rollout and update tools** verify signed metadata before switching a release or staging a download.
 
----
+## Terms used in these pages
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md)
+- **v2 session:** an authenticated association over UDP between the client and a relay or server. Its handshake, keys, and frame families are described in [Protocol](protocol.md).
+- **PSK:** the pre-shared key derived from the shared password with Argon2id. A client profile stores the name of the password environment variable, not the password itself.
+- **TSMS/1:** the stream multiplexer negotiated by the `relay` and `socks5` commands. It is not the upstream streams codec; see [Protocol](protocol.md#streams-and-local-proxy).
+- **Authenticated UDP datagram extension:** capability `0x100`, used by the TUN data plane to carry proxied UDP through the relay. It is best effort and not repaired by FEC.
+- **Outer FEC and HARQ:** optional wire-level repair around the direct `client`/`server` commands. The full relay command `serve` accepts only the baseline tuning without outer FEC, HARQ, or reordering.
+- **Obfuscation (`--obfs`):** PSK-authenticated AES-256-CTR wrapping of wire datagrams with an optional prefix style. It changes packet bytes but is not a TLS implementation and does not hide traffic volume or timing.
+- **Client profile:** a validated JSON description of a server, tuning, and routing preferences, stored under the local application data directory. It never stores the password and is limited to 64 profiles per store.
+- **TUN data plane:** the IPv4 packet pipeline that joins routing, DNS, TCP termination, relay streams, and the datagram extension. It is used by the privileged CLI `tun` command and Android `VpnService`; desktop pages do not expose it as a TUN toggle.
+- **Share URI:** a `tsubasa-sharp://v1/share?...` value containing a complete profile and the password in plaintext. A QR image or exported URI is a credential; inspect output without `--json` may still reveal sensitive fields.
+- **Rule, Global, and Direct:** routing choices for client flows where the UI or command exposes them. Rule consults the built-in rule data or a supplied TUN rule manifest; there is no subscription or remote rule update.
+- **Rollout:** Linux service management with a signed release manifest, installed service unit, health-check, and journal. **Update feed:** a signed catalog checked by `update check`; downloads are verified and staged only, never installed automatically.
+## Current boundaries
+
+The documentation describes what ships today. Several subsystems are libraries rather than wired product paths, and the following limits apply throughout:
+
+- The product data path uses **UDP**. The fake-TCP transport, carrier auto-selection, look-alike first flights, and wire padding are not enabled in the CLI or GUI.
+- Android has a VPN-service tunnel client but has not been validated on physical hardware here. iOS contains only the shared UI and cannot establish a VPN yet.
+- The desktop GUI offers no TUN capture mode. TUN is a foreground, privileged CLI command with a narrower rule language than the Rules library; IPv6, ICMP, and per-process routing are not supported.
+- `serve` accepts only the relay baseline tuning for FEC, HARQ, and reorder. The direct `server` command exposes the UDP tuning options for testing, but it is a simple single-upstream forwarder, not the full relay.
+- The local SOCKS5/HTTP listener has no authentication and should be bound to loopback. The HTTP side is limited to CONNECT and single absolute-form plain HTTP requests.
+- The update checker verifies signed feeds and stages a verified download only. It does not install or execute an update, and no feed URL is built in.
+- iOS builds are manually signed and sideloaded; there is no App Store listing, TestFlight flow, or automatic update path.
+- This is an actively developed project, not a claim of complete upstream compatibility or of resistance to every network filter. Read [Protocol](protocol.md) and [Security & Privacy](security.md) before relying on a boundary for a sensitive deployment.
+
+## License and notices
+
+The project is licensed under AGPL-3.0-only; see [LICENSE](../../LICENSE). Third-party libraries, native binaries, data, and reference material are credited in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md).

@@ -7,9 +7,9 @@ runtime use needs no network access and no new NuGet packages. Total bundle size
 
 | Dataset | Kind | Upstream | Pinned revision | Entries | License |
 | --- | --- | --- | --- | ---: | --- |
-| `v2fly-geosite` | GEOSITE | [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community) `dlc.dat` | release `20261225104325` | 115,745 | MIT |
+| `v2fly-geosite` | GEOSITE | [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community) `dlc.dat` | release `20261225104325` | 114,979 | MIT |
 | `metacubex-geoip-lite` | GEOIP | [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) `geoip-lite.dat` | release `latest`, published 2026-12-25 | 15,642 | GPL-3.0-only |
-| `metacubex-ads` | RULE-SET | MetaCubeX `geo/geosite/category-ads-all.list` | commit `d03eb1d1a9bf8daa5017c98c02595cf00b24d31c` | 916 | GPL-3.0-only |
+| `metacubex-ads` | RULE-SET | MetaCubeX `geo/geosite/category-ads-all.list` | commit `d03eb1d1a9bf8daa5017c98c02595cf00b24d31c` | 910 | GPL-3.0-only |
 | `metacubex-private-domain` | RULE-SET | MetaCubeX `geo/geosite/private.list` | same commit | 132 | GPL-3.0-only |
 | `metacubex-cn-ip` | RULE-SET | MetaCubeX `geo/geoip/cn.list` | same commit | 5,404 | GPL-3.0-only |
 | `metacubex-private-ip` | RULE-SET | MetaCubeX `geo/geoip/private.list` | same commit | 28 | GPL-3.0-only |
@@ -61,8 +61,12 @@ access is needed only for this rebuild/check step.
 
 ## Scope notes
 
-- GEOSITE includes all upstream sites (including site names containing `!`); only v2fly `dlc.dat`
-  is bundled. Rule-set modes other than the picked domain lists / lite GeoIP are not bundled.
+- A small content filter in `fetch_rule_data.py` drops upstream rows carrying labels from the
+  project's exclusion list; manifest counts, site counts, and canonical hashes describe the
+  filtered output. Upstream source hashes still pin the unmodified inputs.
+- GEOSITE includes every upstream site that still has entries after the content filter (including
+  site names containing `!`); only v2fly `dlc.dat` is bundled. Rule-set modes other than the picked
+  domain lists / lite GeoIP are not bundled.
 - The large MetaCubeX `cn` geosite list and full `geosite.dat`/`geoip.dat` binaries are not bundled.
 - Regex entries are validated by the Rules and DNS policy engines with non-backtracking .NET
   regular expressions (case-insensitive and culture-invariant).

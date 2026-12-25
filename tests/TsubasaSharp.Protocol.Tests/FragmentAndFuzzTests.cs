@@ -20,8 +20,8 @@ public sealed class FragmentAndFuzzTests
         var f1 = ReassemblerTestHelpers.FragmentFrame(reassembler, message, msgId: 0x1234, seq: 0x55667788, offset: 100, length: 100);
         var f2 = ReassemblerTestHelpers.FragmentFrame(reassembler, message, msgId: 0x1234, seq: 0x55667788, offset: 200, length: 100);
 
-        Assert.False(reassembler.TryPush(f2, out var m2));
-        Assert.Null(m2);
+        Assert.False(reassembler.TryPush(f2, out var secondMessage));
+        Assert.Null(secondMessage);
         Assert.Equal(1, reassembler.Count);
         Assert.Equal(300, reassembler.BufferedBytes);
         Assert.False(reassembler.TryPush(f0, out _));
@@ -103,8 +103,8 @@ public sealed class FragmentAndFuzzTests
         Assert.Equal(2, reassembler.Count);
         Assert.Equal(20, reassembler.BufferedBytes);
         Assert.False(reassembler.TryPush(FragFrame(msgId: 1, seq: 1, offset: 4, total: 10, data: new byte[6]), out _));
-        Assert.True(reassembler.TryPush(FragFrame(msgId: 3, seq: 1, offset: 4, total: 10, data: new byte[6]), out var m3));
-        Assert.Equal(10, m3!.Length);
+        Assert.True(reassembler.TryPush(FragFrame(msgId: 3, seq: 1, offset: 4, total: 10, data: new byte[6]), out var thirdMessage));
+        Assert.Equal(10, thirdMessage!.Length);
         Assert.Equal(1, reassembler.Count);
 
         // Byte budget: a message larger than the remaining budget evicts older partials first.

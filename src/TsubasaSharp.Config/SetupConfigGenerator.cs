@@ -3,24 +3,24 @@ using System.Globalization;
 namespace TsubasaSharp.Config;
 
 /// <summary>
-/// china 默认配置生成请求。没有隐式输入：端口、主机、上游与本地监听须由调用者给出；
+/// 默认配置生成请求。没有隐式输入：端口、主机、上游与本地监听须由调用者给出；
 /// 时间戳仅在显式提供 GeneratedAtUtc 时写入。所有字段在生成后都经过 ConfigValidator。
 /// </summary>
-public sealed record ChinaDefaultsRequest
+public sealed record SetupDefaultsRequest
 {
     /// <summary>客户端拨号的服务端主机（IP 或 DNS）。无固定默认，必须填写。</summary>
     public string? ServerHost { get; init; }
 
-    /// <summary>服务端监听地址，PLAN 未指定具体地址；默认 0.0.0.0，可改为双栈/具体网卡。</summary>
+    /// <summary>服务端监听地址；默认 0.0.0.0，可改为双栈/具体网卡。</summary>
     public string ServerListenHost { get; init; } = "0.0.0.0";
 
-    /// <summary>China profile 默认端口 443。</summary>
+    /// <summary>默认 profile 端口 443。</summary>
     public int ServerPort { get; init; } = 443;
 
-    /// <summary>服务端出站上游端点（具体转发协议由后续集成决定）。无默认，必须填写。</summary>
+    /// <summary>服务端出站上游端点（具体转发协议由上层集成决定）。无默认，必须填写。</summary>
     public EndpointConfig? Upstream { get; init; }
 
-    /// <summary>客户端本地监听端点。无 PLAN 默认，必须填写。</summary>
+    /// <summary>客户端本地监听端点。无默认，必须填写。</summary>
     public EndpointConfig? ClientListen { get; init; }
 
     /// <summary>look=quic 的合格站点（探测由 setup/doctor 负责，本库不探测）。</summary>
@@ -57,10 +57,10 @@ public static class SetupConfigGenerator
     public const string DefaultPasswordEnvironmentName = "TSUBASA_PASSWORD";
 
     /// <summary>
-    /// 生成 china 默认 setup 配置并立即校验。缺少 look-site（quic）或 obfsPrefix（obfs）时拒绝生成；
+    /// 生成默认 setup 配置并立即校验。缺少 look-site（quic）或 obfsPrefix（obfs）时拒绝生成；
     /// 不会退回裸 look 或默认直连。
     /// </summary>
-    public static SetupConfig CreateChinaDefaults(ChinaDefaultsRequest request)
+    public static SetupConfig CreateDefaults(SetupDefaultsRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -107,7 +107,7 @@ public static class SetupConfigGenerator
         {
             Schema = SetupConfig.SchemaName,
             SchemaVersion = SetupConfig.CurrentSchemaVersion,
-            Profile = SetupProfile.China,
+            Profile = SetupProfile.Default,
             Metadata = new SetupMetadata
             {
                 Generator = GeneratorName,
@@ -214,7 +214,7 @@ public static class SetupConfigExamples
     public const int ExampleClientListenPort = 1080;
     public const string ExampleLookSiteHost = "look-site.example";
 
-    public static ChinaDefaultsRequest CreateChinaQuicRequest() => new()
+    public static SetupDefaultsRequest CreateDefaultQuicRequest() => new()
     {
         ServerHost = ExampleServerHost,
         ServerListenHost = ExampleServerListenHost,
@@ -226,6 +226,6 @@ public static class SetupConfigExamples
         GeneratedAtUtc = null,
     };
 
-    public static SetupConfig CreateChinaQuicDefaults() =>
-        SetupConfigGenerator.CreateChinaDefaults(CreateChinaQuicRequest());
+    public static SetupConfig CreateDefaultQuicDefaults() =>
+        SetupConfigGenerator.CreateDefaults(CreateDefaultQuicRequest());
 }

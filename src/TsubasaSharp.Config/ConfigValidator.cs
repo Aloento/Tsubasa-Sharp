@@ -71,9 +71,9 @@ public static class ConfigValidator
         {
             AddRequired(diagnostics, "$.profile", "profile");
         }
-        else if (config.Profile is not SetupProfile.China)
+        else if (config.Profile is not SetupProfile.Default)
         {
-            Add(diagnostics, "E_PROFILE_UNSUPPORTED", "$.profile", "仅支持 profile=china。");
+            Add(diagnostics, "E_PROFILE_UNSUPPORTED", "$.profile", "仅支持 profile=default。");
         }
     }
 
@@ -344,7 +344,7 @@ public static class ConfigValidator
         RequireBool(diagnostics, transport.Multipath, "$.transport.multipath", "multipath");
         if (transport.Multipath == true)
         {
-            Add(diagnostics, "E_MULTIPATH_UNSUPPORTED", "$.transport.multipath", "当前切片不支持多路径；multipath 必须为 false。");
+            Add(diagnostics, "E_MULTIPATH_UNSUPPORTED", "$.transport.multipath", "多路径未实现；multipath 必须为 false。");
         }
     }
 

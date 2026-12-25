@@ -18,10 +18,10 @@
       "sourceSha256": "34559bed1abe78fe55c7955ff2394a05475f901e4504302e216128649b650ad7",
       "file": "geosite-v2fly.tsv",
       "fileFormat": "geosite-v1",
-      "fileSha256": "3ee280229ad0fb7f98c36d51698d0b27089a26eec1693aebd60b15b71a110ccc",
-      "datasetSha256": "5e50c157780c623217096f7b5cca1929e3d4d562430faade8a7a7fd684f4122a",
-      "entryCount": 115745,
-      "siteCount": 1564,
+      "fileSha256": "21c392baaea09670e9b676802998b98ad67711b4e193ca8314bd49fa3d7d92c6",
+      "datasetSha256": "f3d23788e0cc337846b3a2f99b12f801b5652c8721bffb723d70236bc20f4d99",
+      "entryCount": 114979,
+      "siteCount": 1548,
       "notes": "All upstream sites; attributes are ignored; protobuf Domain->DOMAIN-SUFFIX, Full->DOMAIN, Plain->DOMAIN-KEYWORD, Regex->DOMAIN-REGEX."
     },
     {
@@ -59,9 +59,9 @@
       "sourceSha256": "ba7cdf55b128262e21b81c1d8a804a445aaaf66e8592618077de087be4b6387a",
       "file": "ruleset-metacubex-ads.tsv",
       "fileFormat": "ruleset-v1",
-      "fileSha256": "f91f747f24592d964f258d5b8c4d7754d5e7c7861ad9bd841c621ee23d19cc3c",
-      "datasetSha256": "4ce32594d5252674a21999190d2227d12eda5724c6ea013f8ae5ee078628b017",
-      "entryCount": 916,
+      "fileSha256": "7c1fce8e91a4d230b307ddfb27d48f6eea35a4b080de15bbf757bc5ec91cd3c5",
+      "datasetSha256": "67b994fd82e5902b8f784940895ae2a37d892de6c03ac5944d54ca47ef7d4100",
+      "entryCount": 910,
       "notes": "category-ads-all domain entries (+.domain suffix, bare domain exact)."
     },
     {
@@ -102,7 +102,7 @@
       "fileSha256": "1539d5a8a50a5c0f8c3424170f49818e78e36405b65a6d5a34e3b88ddd00eafd",
       "datasetSha256": "b602550a0e47c841d7c3136f9b0c3c782c493248d6e4b12cf7ea16063d1edbbf",
       "entryCount": 5404,
-      "notes": "China IP CIDR entries (IPv4 IP-CIDR, IPv6 IP-CIDR6)."
+      "notes": "Regional IP CIDR entries (IPv4 IP-CIDR, IPv6 IP-CIDR6)."
     },
     {
       "kind": "ruleset",

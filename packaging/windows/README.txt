@@ -1,8 +1,12 @@
-Tsubasa-Sharp desktop + CLI — Windows installer bundle
-=========================================================
+Tsubasa-Sharp desktop + CLI bundle — Windows (x64 / arm64)
+===========================================================
 
-Requirements: Windows 10 or later (x64), PowerShell 5.1 or later.
+Requirements: Windows 10 or later (x64 or arm64), PowerShell 5.1 or later.
 No administrator rights are needed: this is a per-user installation.
+
+The archive is tsubasa-sharp-client-<version>-win-x64.zip or
+tsubasa-sharp-client-<version>-win-arm64.zip. Use install-server-en.ps1 or
+install-server-zh-CN.ps1 from the GitHub Release to install only the server.
 
 Install
 -------
@@ -20,9 +24,9 @@ Install
 What gets installed
 --------------------
   Default directory: %LOCALAPPDATA%\Programs\Tsubasa-Sharp
-    cli\tsubasa-sharp.exe                 NativeAOT CLI
+    cli\tsubasa-sharp.exe                 NativeAOT CLI (with server installer scripts)
     app\TsubasaSharp.App.Avalonia.exe     Avalonia desktop app
-    uninstall.ps1, VERSION, README.txt, SHA256SUMS, .tsubasa-install-marker
+    uninstall.ps1, VERSION, README.txt, BUILD-INFO.txt, SHA256SUMS, .tsubasa-install-marker
 
 install.ps1 first verifies every file against the bundled SHA256SUMS, then
 copies the payload, adds the CLI directory to the user PATH, creates Desktop

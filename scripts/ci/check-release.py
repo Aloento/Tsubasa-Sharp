@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Static checks for the cross-platform release workflows and packaging tooling.
+"""Static checks for the release workflows, packaging layout and release tooling.
 
-This checker is intentionally local and offline: it parses workflow YAML (when
-PyYAML is available), checks the release job/artifact/signing wiring, lints the
-shell and PowerShell installers, compiles the Python release modules, and runs
-the repository privacy rules over this task's owned scope (so new, not-yet-git-
-tracked files are covered too). It never builds, signs or uploads anything.
+Offline only: parses workflow YAML (PyYAML required), verifies the final-release
+wiring in .github/workflows/ci.yml and release.yml, checks release tool asset
+naming, lints shell/PowerShell/Python syntax, and runs the privacy rules over the
+owned scope. It never builds, signs or uploads anything.
 """
 from __future__ import annotations
 
@@ -17,31 +16,41 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parents[2]
 
-RIDS = ("linux-x64", "win-x64", "osx-arm64")
-DESKTOP_RIDS = RIDS
+RIDS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")
+INSTALLERS = (
+    "install-server-en.ps1", "install-server-zh-CN.ps1",
+    "install-server-en.sh", "install-server-zh-CN.sh",
+)
 REQUIRED_FILES = (
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
-    ".github/workflows/m0-android.yml",
-    ".github/workflows/m0-desktop.yml",
-    ".github/workflows/m1-cli-nativeaot.yml",
     "packaging/README.md",
     "packaging/UPDATE-CONTRACT.md",
+    "packaging/install-server/install-server-en.sh",
+    "packaging/install-server/install-server-zh-CN.sh",
+    "packaging/install-server/install-server-en.ps1",
+    "packaging/install-server/install-server-zh-CN.ps1",
+    "packaging/linux/CLIENT-README.txt",
     "packaging/linux/INSTALL.txt",
     "packaging/linux/build-release.sh",
     "packaging/linux/install.sh",
-    "packaging/linux/tsubasa-sharp.service",
+    "packaging/linux/install-desktop.sh",
     "packaging/linux/uninstall.sh",
+    "packaging/linux/uninstall-desktop.sh",
+    "packaging/linux/tsubasa-sharp.service",
     "packaging/macos/README.txt",
     "packaging/macos/install.zsh",
     "packaging/macos/uninstall.zsh",
     "packaging/windows/README.txt",
     "packaging/windows/install.ps1",
     "packaging/windows/uninstall.ps1",
+    "packaging/windows/server/install-server.ps1",
+    "packaging/windows/server/uninstall-server.ps1",
+    "packaging/windows/server/README.txt",
     "scripts/ci/check-package.py",
     "scripts/ci/check-release.py",
     "scripts/release/android_sign.py",
@@ -51,6 +60,7 @@ REQUIRED_FILES = (
     "scripts/release/dotnet_interop.py",
     "scripts/release/package_cli.py",
     "scripts/release/package_desktop.py",
+    "scripts/release/package_ios.py",
     "scripts/release/p256.py",
     "scripts/release/release_schema.py",
     "scripts/release/rollout_manifest.py",
@@ -58,6 +68,11 @@ REQUIRED_FILES = (
     "scripts/release/signing.py",
     "scripts/release/smoke_archive.py",
     "scripts/release/update_feed.py",
+    "src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj",
+    "src/TsubasaSharp.App.Avalonia/Platforms/iOS/AppDelegate.cs",
+    "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Main.cs",
+    "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Info.plist",
+    "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Entitlements.plist",
 )
 
 EXPECTED_SECRETS = (
@@ -68,6 +83,7 @@ EXPECTED_SECRETS = (
     "RELEASE_SIGNING_KEY_PEM",
     "RELEASE_SIGNING_KEY_ID",
 )
+MARKER_RE = re.compile(r"\b[MGL][0-9]+\b")
 
 
 class Report:
@@ -101,24 +117,24 @@ def job(jobs: Dict[str, Any], name: str) -> Dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def steps_of(j: Dict[str, Any]) -> List[Dict[str, Any]]:
-    steps = j.get("steps")
+def steps_of(value: Dict[str, Any]) -> List[Dict[str, Any]]:
+    steps = value.get("steps")
     if not isinstance(steps, list):
         return []
     return [step for step in steps if isinstance(step, dict)]
 
 
-def run_text(j: Dict[str, Any]) -> str:
-    return "\n".join(str(step.get("run", "")) for step in steps_of(j))
+def run_text(value: Dict[str, Any]) -> str:
+    return "\n".join(str(step.get("run", "")) for step in steps_of(value))
 
 
-def job_text(j: Dict[str, Any]) -> str:
-    return json.dumps(j, ensure_ascii=False, sort_keys=True)
+def job_text(value: Dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 
-def upload_names(j: Dict[str, Any]) -> List[str]:
+def upload_names(value: Dict[str, Any]) -> List[str]:
     names: List[str] = []
-    for step in steps_of(j):
+    for step in steps_of(value):
         uses = str(step.get("uses", ""))
         with_block = step.get("with")
         if uses.startswith("actions/upload-artifact@") and isinstance(with_block, dict):
@@ -128,20 +144,21 @@ def upload_names(j: Dict[str, Any]) -> List[str]:
     return names
 
 
-def download_patterns(j: Dict[str, Any]) -> List[str]:
-    patterns: List[str] = []
-    for step in steps_of(j):
+def download_names(value: Dict[str, Any]) -> List[str]:
+    names: List[str] = []
+    for step in steps_of(value):
         uses = str(step.get("uses", ""))
         with_block = step.get("with")
         if uses.startswith("actions/download-artifact@") and isinstance(with_block, dict):
-            pattern = with_block.get("pattern")
-            if isinstance(pattern, str):
-                patterns.append(pattern)
-    return patterns
+            for key in ("name", "pattern"):
+                name = with_block.get(key)
+                if isinstance(name, str):
+                    names.append(name)
+    return names
 
 
-def matrix_includes(j: Dict[str, Any]) -> List[Dict[str, Any]]:
-    strategy = j.get("strategy")
+def matrix_includes(value: Dict[str, Any]) -> List[Dict[str, Any]]:
+    strategy = value.get("strategy")
     if not isinstance(strategy, dict):
         return []
     matrix = strategy.get("matrix")
@@ -164,11 +181,14 @@ def parse_workflows(report: Report, root: Path) -> Dict[str, Any]:
     if not files:
         report.check(False, "workflow YAML files exist", "no .yml/.yaml under .github/workflows")
         return {}
+    names = sorted(path.name for path in files)
+    report.check(names == ["ci.yml", "release.yml"], "workflow set is exactly ci.yml and release.yml (no obsolete workflow files)", "got %r" % names)
     try:
         import yaml  # type: ignore
     except ImportError:
-        report.skip("workflow YAML syntax (%d files)" % len(files), "PyYAML is not installed; install PyYAML to enable workflow validation")
+        report.check(False, "PyYAML is available for workflow validation", "install PyYAML (python -m pip install pyyaml)")
         return {}
+
     class UniqueKeyLoader(yaml.SafeLoader):
         pass
 
@@ -209,68 +229,77 @@ def parse_workflows(report: Report, root: Path) -> Dict[str, Any]:
     return parsed
 
 
-def check_release_workflow(report: Report, wf: Dict[str, Any], parsed: Dict[str, Any]) -> None:
-    triggers = wf.get("on")
-    if triggers is None:
-        triggers = wf.get(True)  # PyYAML 1.1 reads an unquoted `on:` key as True.
+def _triggers(wf: Dict[str, Any]) -> Any:
+    value = wf.get("on")
+    if value is None:
+        value = wf.get(True)
+    return value
+
+
+def check_matrix(report: Report, job_name: str, value: Dict[str, Any]) -> None:
+    includes = matrix_includes(value)
+    by_rid = {str(item.get("rid")): item for item in includes}
+    report.check(set(by_rid) == set(RIDS), "%s matrix covers all five RIDs" % job_name, "got %s" % sorted(by_rid))
+    os_ok = True
+    for rid, prefix in (("linux-x64", "ubuntu-"), ("linux-arm64", "ubuntu-"), ("win-x64", "windows-"), ("win-arm64", "windows-"), ("osx-arm64", "macos-")):
+        os_name = str(by_rid.get(rid, {}).get("os", ""))
+        if not os_name.startswith(prefix):
+            os_ok = False
+    report.check(os_ok, "%s matrix runs each RID on its native hosted OS family" % job_name, "%r" % by_rid)
+
+
+def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
+    triggers = _triggers(wf)
     if isinstance(triggers, dict):
         report.check("workflow_dispatch" in triggers, "release workflow has workflow_dispatch")
         push = triggers.get("push")
         tags = push.get("tags") if isinstance(push, dict) else None
         tags_ok = (tags == "v*") or (isinstance(tags, list) and "v*" in tags)
-        report.check(tags_ok, "release workflow runs for v* tags", "push.tags=%r" % (tags,))
+        report.check(tags_ok, "release workflow runs for v* tag pushes", "push.tags=%r" % (tags,))
     else:
         report.check(False, "release workflow triggers are a mapping", "on=%r" % (triggers,))
-    report.check(wf.get("permissions") == {"contents": "read"}, "release workflow is read-only (permissions.contents=read)", "got permissions=%r" % (wf.get("permissions"),))
+    report.check(wf.get("permissions") == {"contents": "write"}, "release workflow can create a GitHub Release (permissions.contents=write)", "got permissions=%r" % (wf.get("permissions"),))
+    report.check(isinstance(wf.get("concurrency"), (dict, str)), "release workflow defines a concurrency group")
 
     jobs = wf.get("jobs") if isinstance(wf.get("jobs"), dict) else {}
-    wanted = ("meta", "cli", "desktop", "android", "assemble")
-    report.check(all(name in jobs for name in wanted), "release defines meta/cli/desktop/android/assemble jobs", "found: " + ", ".join(sorted(jobs)))
+    wanted = ("meta", "cli", "desktop", "android", "ios", "assemble")
+    report.check(all(name in jobs for name in wanted), "release defines meta/cli/desktop/android/ios/assemble jobs", "found: " + ", ".join(sorted(jobs)))
     meta = job(jobs, "meta")
     cli = job(jobs, "cli")
     desktop = job(jobs, "desktop")
     android = job(jobs, "android")
+    ios = job(jobs, "ios")
     assemble = job(jobs, "assemble")
 
-    for job_name, value in (("cli", cli), ("desktop", desktop)):
-        includes = matrix_includes(value)
-        by_rid = {str(item.get("rid")): item for item in includes}
-        report.check(set(by_rid) == set(RIDS), "%s matrix covers native RIDs linux-x64, win-x64, osx-arm64" % job_name, "got %s" % sorted(by_rid))
-        os_ok = True
-        for rid, prefix in (("linux-x64", "ubuntu-"), ("win-x64", "windows-"), ("osx-arm64", "macos-")):
-            os_name = str(by_rid.get(rid, {}).get("os", ""))
-            if not os_name.startswith(prefix):
-                os_ok = False
-        report.check(os_ok, "%s matrix runs each RID on its native hosted OS family" % job_name, "%r" % by_rid)
+    check_matrix(report, "cli", cli)
+    check_matrix(report, "desktop", desktop)
 
     cli_runs = run_text(cli)
     report.check("src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" in cli_runs, "CLI job publishes the real TsubasaSharp.Cli project")
-    report.check("PublishAot=true" in cli_runs, "CLI job enables NativeAOT (PublishAot=true)")
-    report.check("PUBLISH_AOT=1" in cli_runs and "packaging/linux/build-release.sh" in cli_runs, "Linux CLI uses packaging/linux/build-release.sh NativeAOT tarball path")
-    report.check("scripts/release/package_cli.py" in cli_runs and "scripts/release/smoke_archive.py" in cli_runs, "Windows/macOS CLI is packaged and smoke-checked by release scripts")
+    report.check("PublishAot=true" in cli_runs and "SelfContained=true" in cli_runs, "CLI job publishes a self-contained NativeAOT binary for every RID")
+    report.check("scripts/release/package_cli.py" in cli_runs and "--smoke" in cli_runs, "CLI archives are packaged and smoke-checked by package_cli.py")
+    report.check("packaging/windows/server" in cli_runs and "install-server.ps1" in cli_runs and "uninstall-server.ps1" in cli_runs, "Windows server archive receives the server install/uninstall scripts")
+    report.check("packaging/linux" in cli_runs and "install.sh" in cli_runs and "uninstall.sh" in cli_runs and "tsubasa-sharp.service" in cli_runs, "Linux server archive receives install.sh, uninstall.sh and the systemd unit")
     report.check("release-cli-${{ matrix.rid }}" in upload_names(cli), "CLI job uploads artifact release-cli-<rid>", "got %r" % upload_names(cli))
 
     desktop_runs = run_text(desktop)
     report.check("src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj" in desktop_runs, "desktop job publishes the real Avalonia app project")
     report.check("dotnet publish" in desktop_runs and "--self-contained true" in desktop_runs, "desktop job publishes a self-contained Avalonia app")
-    report.check("scripts/release/package_desktop.py" in desktop_runs, "desktop job packages app via package_desktop.py")
+    report.check("PublishReadyToRun=true" in desktop_runs, "desktop job enables ReadyToRun")
+    report.check("scripts/release/package_desktop.py" in desktop_runs and "--cli-archive" in desktop_runs, "desktop job packages app via package_desktop.py with the matching server archive")
+    report.check("release-cli-${{ matrix.rid }}" in download_names(desktop), "desktop job downloads the server artifact for its RID", "got %r" % download_names(desktop))
     report.check("release-desktop-${{ matrix.rid }}" in upload_names(desktop), "desktop job uploads artifact release-desktop-<rid>", "got %r" % upload_names(desktop))
 
     android_env = android.get("env") if isinstance(android.get("env"), dict) else {}
     tfm = android_env.get("ANDROID_TFM")
     report.check(tfm == "net11.0-android37.0", "Android job targets net11.0-android37.0", "ANDROID_TFM=%r" % (tfm,))
-    m0_android = parsed.get(".github/workflows/m0-android.yml")
-    if isinstance(m0_android, dict):
-        m0_env = m0_android.get("env") if isinstance(m0_android.get("env"), dict) else {}
-        if m0_env.get("ANDROID_TFM"):
-            report.check(tfm == m0_env.get("ANDROID_TFM"), "Android release TFM matches the existing m0-android workflow")
     android_runs = run_text(android)
     android_full = job_text(android)
     report.check("dotnet workload install android" in android_runs, "Android job installs the .NET Android workload")
     report.check("platforms;android-37.0" in android_runs and "build-tools;37.0.0" in android_runs, "Android job installs API 37 SDK/build tools")
-    report.check("scripts/release/android_sign.py prepare" in android_runs and "scripts/release/android_sign.py collect" in android_runs, "Android job prepares and collects release signing evidence")
+    report.check("scripts/release/android_sign.py prepare" in android_runs and "scripts/release/android_sign.py collect" in android_runs, "Android job prepares and collects signing evidence")
     report.check("dotnet restore" in android_runs and '-p:TargetFramework="$ANDROID_TFM"' in android_runs, "Android job restores the workload TFM via TargetFramework")
-    report.check('dotnet publish' in android_runs and '-f "$ANDROID_TFM"' in android_runs and "-p:AndroidKeyStore=true" in android_runs, "Android job publishes an explicitly signed APK")
+    report.check("dotnet publish" in android_runs and '-f "$ANDROID_TFM"' in android_runs and "-p:AndroidKeyStore=true" in android_runs, "Android job publishes an explicitly signed APK")
     report.check("AndroidPackageFormat=apk" in android_runs and "AndroidEnableProfiledAot=false" in android_runs, "Android publish keeps APK format and disabled profiled AOT")
     for secret in ("ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"):
         report.check("secrets." + secret in android_full, "Android signing reads GitHub secret " + secret)
@@ -282,13 +311,23 @@ def check_release_workflow(report: Report, wf: Dict[str, Any], parsed: Dict[str,
     report.check("release-android" in upload_names(android), "Android job uploads artifact release-android", "got %r" % upload_names(android))
     report.check("artifacts/release/android/out/" in android_full and "GITHUB_STEP_SUMMARY" in android_runs, "Android job uploads collected APK/cert/hashes and reports signing info")
 
-    report.check("scripts/release/build_release.py" in run_text(assemble), "assemble job calls build_release.py")
-    report.check("--release-input artifacts/release-input" in run_text(assemble), "assemble job consumes downloaded platform artifacts")
-    report.check("release-*" in download_patterns(assemble), "assemble job downloads release-* artifacts", "got %r" % download_patterns(assemble))
+    ios_runs = run_text(ios)
+    ios_full = job_text(ios)
+    report.check(str(ios.get("runs-on", "")).startswith("macos-"), "iOS job runs on a macOS runner", "runs-on=%r" % (ios.get("runs-on"),))
+    report.check("dotnet workload install ios" in ios_runs, "iOS job installs the .NET iOS workload")
+    report.check("net11.0-ios" in ios_runs and "ios-arm64" in ios_runs, "iOS job publishes for net11.0-ios / ios-arm64")
+    report.check("EnableCodeSigning=false" in ios_runs and "codesign --force --deep --sign -" in ios_runs, "iOS job builds unsigned and ad-hoc signs locally without Apple credentials")
+    report.check("scripts/release/package_ios.py" in ios_runs, "iOS job packages the IPA via package_ios.py")
+    report.check("release-ios" in upload_names(ios), "iOS job uploads artifact release-ios", "got %r" % upload_names(ios))
+    report.check("secrets." not in ios_full, "iOS job needs no Apple signing secrets")
+
+    assemble_runs = run_text(assemble)
+    report.check("scripts/release/build_release.py" in assemble_runs, "assemble job calls build_release.py")
+    report.check("--release-input artifacts/release-input" in assemble_runs, "assemble job consumes downloaded platform artifacts")
+    report.check("release-*" in download_names(assemble), "assemble job downloads release-* artifacts", "got %r" % download_names(assemble))
     assemble_full = job_text(assemble)
     for secret in ("RELEASE_SIGNING_KEY_PEM", "RELEASE_SIGNING_KEY_ID"):
         report.check("secrets." + secret in assemble_full, "assemble job reads GitHub secret " + secret)
-    assemble_runs = run_text(assemble)
     report.check("scripts/release/update_feed.py check" in assemble_runs, "assemble job independently checks the signed update feed")
     report.check("scripts/release/rollout_manifest.py verify" in assemble_runs, "assemble job independently verifies the signed Rollout manifest")
     report.check("sha256sum -c" in assemble_runs and "SHA256SUMS" in assemble_runs, "assemble job verifies SHA256SUMS")
@@ -297,47 +336,106 @@ def check_release_workflow(report: Report, wf: Dict[str, Any], parsed: Dict[str,
     if isinstance(needs, str):
         needs = [needs]
     needed = set(needs) if isinstance(needs, list) else set()
-    report.check({"meta", "cli", "desktop", "android"} <= needed, "assemble waits for meta, cli, desktop and android jobs", "needs=%r" % (needs,))
+    report.check({"meta", "cli", "desktop", "android", "ios"} <= needed, "assemble waits for meta, cli, desktop, android and ios jobs", "needs=%r" % (needs,))
+    report.check("gh release view" in assemble_runs and "release create" in assemble_runs and "gh release upload" in assemble_runs and "--clobber" in assemble_runs, "assemble job creates or reuses the GitHub Release and uploads assets with --clobber")
+    report.check("--notes-file" in assemble_runs and "RELEASE-NOTES.md" in assemble_runs, "GitHub Release uses the generated release notes")
+    report.check(bool(re.search(r"GH_TOKEN.*github\.token", assemble_full)), "GitHub Release step authenticates with the workflow token")
+    report.check("if ! gh release view" in assemble_runs, "GitHub Release creation is idempotent on re-run")
 
     release_secrets = set(re.findall(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)", job_text(wf)))
     report.check(set(EXPECTED_SECRETS) <= release_secrets, "release workflow references the six documented secret names", "found: " + ", ".join(sorted(release_secrets)))
     unexpected = sorted(release_secrets - set(EXPECTED_SECRETS))
     report.check(not unexpected, "release workflow uses no undocumented secrets", "unexpected: " + ", ".join(unexpected))
     all_runs = "\n".join(run_text(job(jobs, name)) for name in jobs)
-    publish_commands = re.findall(r"(?im)^\s*(?:git\s+push|gh\s+release\s+create|twine\s+upload|docker\s+push)\b", all_runs)
-    report.check(not publish_commands, "release workflow only uploads Actions artifacts (no push/publish commands)", "matched: %r" % (publish_commands,))
+    forbidden = re.findall(r"(?im)^\s*(?:git\s+push|twine\s+upload|docker\s+push)\b", all_runs)
+    report.check(not forbidden, "release workflow never pushes git commits or uploads to other registries", "matched: %r" % (forbidden,))
 
     meta_runs = run_text(meta)
-    report.check("version=" in meta_runs and "channel=" in meta_runs and "GITHUB_OUTPUT" in meta_runs and "Resolve version" in job_text(meta), "meta job resolves and exports release version metadata")
+    report.check("version=" in meta_runs and "channel=" in meta_runs and "GITHUB_OUTPUT" in meta_runs, "meta job resolves and exports release version metadata")
+    report.check("published_at=" in meta_runs and "commit=" in meta_runs, "meta job exports commit and published_at")
+    report.check("workflow_dispatch" in meta_runs or "REF_TYPE" in meta_runs, "meta job handles tag push and manual dispatch versions")
 
 
-def check_ci_wiring(report: Report, parsed: Dict[str, Any]) -> None:
-    ci = parsed.get(".github/workflows/ci.yml")
-    if not isinstance(ci, dict):
-        report.skip("CI workflow wiring", "ci.yml YAML unavailable")
-        return
+def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
+    triggers = _triggers(ci)
+    report.check(isinstance(triggers, dict) and "push" in triggers and "pull_request" in triggers, "CI workflow runs on push and pull_request")
+    report.check(ci.get("permissions") == {"contents": "read"}, "CI workflow is read-only", "got permissions=%r" % (ci.get("permissions"),))
+    report.check(isinstance(ci.get("concurrency"), (dict, str)), "CI workflow defines a concurrency group")
     jobs = ci.get("jobs") if isinstance(ci.get("jobs"), dict) else {}
-    steps = []
+    for name in ("checks", "build-test", "project-sanity"):
+        report.check(name in jobs, "CI defines job " + name)
+    steps: List[Dict[str, Any]] = []
     for value in jobs.values():
         if isinstance(value, dict):
             steps.extend(steps_of(value))
     runs = "\n".join(str(step.get("run", "")) for step in steps)
-    names = "\n".join(str(step.get("name", "")) for step in steps)
-    report.check("python3 scripts/ci/check-release.py" in runs, "CI runs scripts/ci/check-release.py")
-    report.check("python3 scripts/release/selftest.py" in runs, "CI runs scripts/release/selftest.py")
-    report.check("Linux packaging static check" in names and "python3 scripts/ci/check-package.py" in runs, "CI keeps the existing Linux packaging static check")
-    report.check("check-privacy.py" in runs, "CI keeps the privacy regression scan")
-    report.check("TsubasaSharp.slnx" in runs and "dotnet test" in runs, "CI keeps the existing solution build/test steps")
-    m1 = parsed.get(".github/workflows/m1-cli-nativeaot.yml")
-    report.check(isinstance(m1, dict) and isinstance(m1.get("jobs"), dict) and bool(m1.get("jobs")), "existing m1 NativeAOT smoke workflow still parses")
-    m0 = parsed.get(".github/workflows/m0-android.yml")
-    report.check(isinstance(m0, dict) and isinstance(m0.get("jobs"), dict) and bool(m0.get("jobs")), "existing m0 Android workflow still parses")
+    report.check("scripts/ci/check-privacy.py" in runs, "CI runs the privacy regression scan")
+    report.check("scripts/ci/check-docs.py" in runs, "CI runs the documentation link check")
+    report.check("scripts/ci/check-package.py" in runs, "CI runs the packaging configuration check")
+    report.check("scripts/ci/check-release.py" in runs, "CI runs the release configuration check")
+    report.check("scripts/release/selftest.py" in runs, "CI runs the release tooling self-test")
+    report.check("yaml.safe_load" in runs, "CI validates workflow YAML syntax")
+    report.check("bash -n" in runs and "ParseFile" in runs, "CI lints shell and PowerShell packaging scripts")
+    build_test = job(jobs, "build-test")
+    strategy = build_test.get("strategy") if isinstance(build_test.get("strategy"), dict) else {}
+    matrix = strategy.get("matrix") if isinstance(strategy.get("matrix"), dict) else {}
+    os_list = matrix.get("os") if isinstance(matrix.get("os"), list) else []
+    report.check(set(os_list) == {"windows-latest", "ubuntu-latest"}, "CI build-test covers Windows and Ubuntu", "os=%r" % (os_list,))
+    bt_runs = run_text(build_test)
+    report.check("TsubasaSharp.slnx" in bt_runs and "dotnet restore" in bt_runs and "dotnet build" in bt_runs and "dotnet test" in bt_runs, "CI build-test restores, builds and tests TsubasaSharp.slnx")
+    report.check("TSUBASA_AEAD_REQUIRE_NATIVE" in job_text(build_test), "CI tests require the native AEAD backend")
+    sanity_runs = run_text(job(jobs, "project-sanity"))
+    report.check("plistlib" in sanity_runs and "Platforms" in sanity_runs and "Avalonia.iOS" in sanity_runs, "CI project sanity validates iOS plists and the Avalonia.iOS target switch")
+    report.check("TsubasaSharp.App.Avalonia.csproj" in sanity_runs and "dotnet build" in sanity_runs, "CI project sanity builds the desktop head for the default TFM")
+    all_ci_text = json.dumps(ci)
+    report.check(not re.search(r"\bm[01]-[a-z]", all_ci_text, re.IGNORECASE), "CI workflow contains no obsolete milestone workflow references")
+
+
+def check_release_tooling(report: Report, root: Path) -> None:
+    release_dir = root / "scripts" / "release"
+    if str(release_dir) not in sys.path:
+        sys.path.insert(0, str(release_dir))
+    try:
+        import android_sign  # type: ignore
+        import build_release  # type: ignore
+        import package_cli  # type: ignore
+        import package_desktop  # type: ignore
+        import package_ios  # type: ignore
+    except Exception as exc:
+        report.check(False, "release tooling modules import", "%s: %s" % (type(exc).__name__, exc))
+        return
+    report.check(tuple(build_release.CLI_RIDS) == RIDS, "build_release.CLI_RIDS lists the five server RIDs", "got %r" % (build_release.CLI_RIDS,))
+    report.check(tuple(build_release.DESKTOP_RIDS) == RIDS, "build_release.DESKTOP_RIDS lists the five desktop RIDs", "got %r" % (build_release.DESKTOP_RIDS,))
+    report.check(tuple(package_desktop.SUPPORTED_RIDS) == RIDS, "package_desktop.SUPPORTED_RIDS lists the five desktop RIDs", "got %r" % (package_desktop.SUPPORTED_RIDS,))
+    report.check(tuple(build_release.INSTALLER_FILES) == INSTALLERS, "build_release.INSTALLER_FILES matches the four bilingual installer scripts", "got %r" % (build_release.INSTALLER_FILES,))
+    expected_cli = {
+        "win-x64": "tsubasa-sharp-1.2.3-win-x64.zip",
+        "win-arm64": "tsubasa-sharp-1.2.3-win-arm64.zip",
+        "linux-x64": "tsubasa-sharp-1.2.3-linux-x64.tar.gz",
+        "linux-arm64": "tsubasa-sharp-1.2.3-linux-arm64.tar.gz",
+        "osx-arm64": "tsubasa-sharp-1.2.3-osx-arm64.tar.gz",
+    }
+    report.check(all(build_release.cli_archive_name("1.2.3", rid) == name for rid, name in expected_cli.items()), "server archive names are deterministic for all five RIDs")
+    expected_desktop = {rid: "tsubasa-sharp-client-1.2.3-" + rid + (".zip" if rid.startswith("win-") else ".tar.gz") for rid in RIDS}
+    report.check(all(build_release.desktop_archive_name("1.2.3", rid) == name for rid, name in expected_desktop.items()), "desktop archive names are deterministic for all five RIDs")
+    report.check(build_release.android_apk_name("1.2.3") == "tsubasa-sharp-android-1.2.3-universal.apk", "Android APK asset name is versioned and universal")
+    report.check(build_release.android_certificate_names("1.2.3") == ("tsubasa-sharp-android-1.2.3-universal.cert.pem", "tsubasa-sharp-android-1.2.3-universal.cert.der"), "Android certificate asset names are versioned")
+    report.check(build_release.ios_ipa_name("1.2.3") == "tsubasa-sharp-ios-1.2.3-selfsigned.ipa", "iOS IPA asset name is versioned and self-signed")
+    report.check(package_ios.IPA_PREFIX == "Payload/TsubasaSharp.App.app/", "iOS IPA uses a single Payload/TsubasaSharp.App.app prefix", "got %r" % package_ios.IPA_PREFIX)
+    report.check(build_release.IOS_BUNDLE_ID == "io.github.aloento.tsubasharp" and package_desktop.BUNDLE_ID == "io.github.aloento.tsubasharp" and package_ios.BUNDLE_ID == "io.github.aloento.tsubasharp", "bundle id is consistent across iOS, macOS and release metadata")
+    report.check(build_release.NOTES_FILE == "RELEASE-NOTES.md", "release notes file is RELEASE-NOTES.md")
+    cli_help = package_cli.build_parser().format_help() if hasattr(package_cli, "build_parser") else ""
+    report.check("--extra-file" in cli_help or "--extra-file" in read_text(release_dir / "package_cli.py"), "package_cli exposes --extra-file")
+    android_src = read_text(release_dir / "android_sign.py")
+    report.check("tsubasa-sharp-android-{version}-universal" in android_src, "android_sign produces the versioned universal APK base name")
+    selftest_src = read_text(release_dir / "selftest.py")
+    report.check("package_ios" in selftest_src and "ios_ipa_layout_has_single_payload_prefix" in selftest_src, "selftest covers the iOS IPA layout")
+    report.check("build_release_ephemeral_bundle_and_installers" in selftest_src, "selftest covers the assembled release bundle and installer scripts")
 
 
 def check_shell_syntax(report: Report, root: Path) -> None:
     packaging = root / "packaging"
     scripts = sorted(p for p in packaging.rglob("*") if p.is_file() and p.suffix in (".sh", ".zsh")) if packaging.is_dir() else []
-    scripts += sorted((root / "scripts" / "release").glob("*.sh"))
     if not scripts:
         report.check(False, "packaging shell scripts exist", "no .sh/.zsh files found")
         return
@@ -353,7 +451,7 @@ def check_shell_syntax(report: Report, root: Path) -> None:
     if zsh_scripts:
         zsh = shutil.which("zsh")
         if not zsh:
-            report.skip("zsh -n syntax (%d files)" % len(zsh_scripts), "zsh not found on PATH; the macOS CLI job runs zsh -n there")
+            report.skip("zsh -n syntax (%d files)" % len(zsh_scripts), "zsh not found on PATH; CI runs bash -n there")
         else:
             for path in zsh_scripts:
                 rel = path.relative_to(root).as_posix()
@@ -368,7 +466,7 @@ def check_powershell_syntax(report: Report, root: Path) -> None:
         return
     pwsh = shutil.which("pwsh")
     if not pwsh:
-        report.skip("PowerShell parser (%d files)" % len(files), "pwsh not found on PATH; install PowerShell 7 to enable parser checks")
+        report.skip("PowerShell parser (%d files)" % len(files), "pwsh not found on PATH; CI runs the parser on ubuntu-latest")
         return
     for path in files:
         rel = path.relative_to(root).as_posix()
@@ -384,9 +482,10 @@ def check_powershell_syntax(report: Report, root: Path) -> None:
 
 def check_python_syntax(report: Report, root: Path) -> None:
     files = sorted((root / "scripts" / "release").glob("*.py"))
-    checker = root / "scripts" / "ci" / "check-release.py"
-    if checker.is_file():
-        files.append(checker)
+    for rel in ("scripts/ci/check-release.py", "scripts/ci/check-package.py"):
+        path = root / rel
+        if path.is_file():
+            files.append(path)
     bad: List[str] = []
     for path in files:
         rel = path.relative_to(root).as_posix()
@@ -407,29 +506,40 @@ def load_privacy_rules(root: Path):
     return module.RULES
 
 
-def privacy_scope_files(root: Path) -> List[Path]:
+def scope_files(root: Path) -> List[Path]:
     files: List[Path] = []
-    for rel_base in (".github/workflows", "packaging", "scripts/release"):
+    for rel_base in (".github/workflows", "packaging", "scripts/release", "src/TsubasaSharp.App.Avalonia"):
         base = root / rel_base
-        if base.is_dir():
-            for path in sorted(base.rglob("*")):
-                if path.is_file() and "__pycache__" not in path.parts and path.suffix.lower() not in (".pyc", ".pyo", ".zip", ".gz", ".tar", ".apk"):
-                    files.append(path)
-    checker = root / "scripts" / "ci" / "check-release.py"
-    if checker.is_file():
-        files.append(checker)
-    return files
+        if not base.is_dir():
+            continue
+        for path in sorted(base.rglob("*")):
+            if not path.is_file():
+                continue
+            parts = set(path.parts)
+            if "__pycache__" in parts or "bin" in path.parts or "obj" in path.parts:
+                continue
+            if "Platforms" in path.parts and "Android" in path.parts and "Resources" in path.parts:
+                continue
+            if path.suffix.lower() in (".pyc", ".pyo", ".zip", ".gz", ".tar", ".apk", ".png", ".ico", ".dll", ".exe", ".so", ".dylib"):
+                continue
+            files.append(path)
+    for rel in ("scripts/ci/check-release.py", "scripts/ci/check-package.py"):
+        path = root / rel
+        if path.is_file():
+            files.append(path)
+    return sorted(set(files))
 
 
-def check_privacy_scope(report: Report, root: Path) -> None:
+def check_scope_privacy_and_markers(report: Report, root: Path) -> None:
     try:
         rules = load_privacy_rules(root)
     except Exception as exc:
         report.check(False, "privacy rules load", "%s: %s" % (type(exc).__name__, exc))
         return
-    files = privacy_scope_files(root)
+    files = scope_files(root)
     scanned = 0
     findings: List[str] = []
+    markers: List[str] = []
     for path in files:
         raw = path.read_bytes()
         if b"\0" in raw[:4096]:
@@ -444,7 +554,10 @@ def check_privacy_scope(report: Report, root: Path) -> None:
             for category, pattern in rules:
                 if pattern.search(line):
                     findings.append("%s:%d:%s" % (rel, lineno, category))
+            if MARKER_RE.search(line):
+                markers.append("%s:%d" % (rel, lineno))
     report.check(not findings, "privacy scan: %d owned text files" % scanned, "%d finding(s): %s" % (len(findings), ", ".join(findings[:12])))
+    report.check(not markers, "no milestone-style marker tokens in owned files", "%d finding(s): %s" % (len(markers), ", ".join(markers[:12])))
     report.check(scanned > 0, "privacy scan covered at least one file")
 
 
@@ -455,14 +568,19 @@ def main() -> int:
     parsed = parse_workflows(report, ROOT)
     release = parsed.get(".github/workflows/release.yml")
     if isinstance(release, dict):
-        check_release_workflow(report, release, parsed)
+        check_release_workflow(report, release)
     else:
-        report.skip("release workflow structure", "release.yml YAML unavailable (PyYAML missing or parse failed)")
-    check_ci_wiring(report, parsed)
+        report.skip("release workflow structure", "release.yml YAML unavailable")
+    ci = parsed.get(".github/workflows/ci.yml")
+    if isinstance(ci, dict):
+        check_ci_workflow(report, ci)
+    else:
+        report.skip("CI workflow structure", "ci.yml YAML unavailable")
+    check_release_tooling(report, ROOT)
     check_shell_syntax(report, ROOT)
     check_powershell_syntax(report, ROOT)
     check_python_syntax(report, ROOT)
-    check_privacy_scope(report, ROOT)
+    check_scope_privacy_and_markers(report, ROOT)
     print("release packaging static check: %d passed, %d failed, %d skipped" % (report.passed, report.failed, report.skipped))
     return 1 if report.failed else 0
 

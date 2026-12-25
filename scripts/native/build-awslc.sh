@@ -4,8 +4,7 @@
 #   scripts/native/build-awslc.sh <rid> [repo-root]
 #
 # Supported RIDs: linux-x64, linux-arm64 (cross), android-arm64, android-x64,
-#                 osx-arm64. Windows libraries are built with MSVC in an
-#                 Actions runner (see scripts/native/README.md for flags); iOS
+#                 osx-arm64. Windows libraries are built with MSVC; iOS
 #                 intentionally has no AWS-LC build (managed fallback only).
 #
 # Requirements: bash, curl, tar, sha256sum, cmake, ninja, a C compiler.

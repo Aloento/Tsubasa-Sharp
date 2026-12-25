@@ -1,5 +1,5 @@
-Tsubasa-Sharp desktop + CLI — macOS (arm64) installer bundle
-==============================================================
+Tsubasa-Sharp desktop + CLI bundle — macOS (arm64)
+===================================================
 
 Requirements: macOS 12 or later on Apple silicon (arm64). Intel Macs are not
 supported by this bundle. No sudo / administrator rights are required.
@@ -7,8 +7,11 @@ supported by this bundle. No sudo / administrator rights are required.
 Install
 -------
 1. Extract the complete tarball:
-     tar -xzf tsubasa-sharp-installer-<version>-osx-arm64.tar.gz
-     cd tsubasa-sharp-installer-<version>-osx-arm64
+     tar -xzf tsubasa-sharp-client-<version>-osx-arm64.tar.gz
+     cd tsubasa-sharp-client-<version>-osx-arm64
+
+   The archive contains TsubasaSharp.app/, cli/tsubasa-sharp, install.zsh,
+   uninstall.zsh, README.txt, VERSION, BUILD-INFO.txt and SHA256SUMS.
 2. Run the installer from Terminal:
      zsh install.zsh
 3. Start the CLI with ~/.local/bin/tsubasa-sharp (add ~/.local/bin to PATH if

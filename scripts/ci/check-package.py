@@ -822,6 +822,87 @@ def check_sensitive(texts: dict[Path, str], root: Path, chk: Findings) -> str | 
     return f"secret/private-data scan clean ({len(texts)} file(s))"
 
 
+RELEASE_FILES = (
+    "packaging/README.md",
+    "packaging/install-server/install-server-en.sh",
+    "packaging/install-server/install-server-zh-CN.sh",
+    "packaging/install-server/install-server-en.ps1",
+    "packaging/install-server/install-server-zh-CN.ps1",
+    "packaging/linux/CLIENT-README.txt",
+    "packaging/linux/install-desktop.sh",
+    "packaging/linux/uninstall-desktop.sh",
+    "packaging/windows/server/install-server.ps1",
+    "packaging/windows/server/uninstall-server.ps1",
+    "packaging/windows/server/README.txt",
+    "packaging/windows/README.txt",
+    "packaging/windows/install.ps1",
+    "packaging/windows/uninstall.ps1",
+    "packaging/macos/README.txt",
+    "packaging/macos/install.zsh",
+    "packaging/macos/uninstall.zsh",
+)
+RELEASE_SH_FILES = (
+    "packaging/install-server/install-server-en.sh",
+    "packaging/install-server/install-server-zh-CN.sh",
+    "packaging/linux/install-desktop.sh",
+    "packaging/linux/uninstall-desktop.sh",
+)
+
+
+def check_release_installers(repo_root: Path, chk: Findings) -> str | None:
+    """Validate the one-click server installers and desktop bundle scripts."""
+    missing = [rel for rel in RELEASE_FILES if not (repo_root / rel).is_file()]
+    if missing:
+        chk.error("missing release installer file(s): " + ", ".join(missing))
+    texts: dict[str, str] = {}
+    for rel in RELEASE_FILES:
+        path = repo_root / rel
+        if not path.is_file():
+            continue
+        raw = path.read_bytes()
+        if raw.startswith(b"\xef\xbb\xbf"):
+            raw = raw[3:]
+        if b"\r\n" in raw:
+            chk.error(rel + ": CRLF line endings (use LF)")
+        try:
+            texts[rel] = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            chk.error(rel + ": not valid UTF-8")
+        if b"PRIVATE KEY-----" in raw:
+            chk.error(rel + ": contains a private key literal")
+    bash = shutil.which("bash")
+    if not bash:
+        chk.skip("bash not found on PATH; one-click shell installer syntax skipped")
+    else:
+        for rel in RELEASE_SH_FILES:
+            if rel in texts:
+                result = subprocess.run([bash, "-n", rel], cwd=repo_root, capture_output=True, text=True)
+                if result.returncode != 0:
+                    chk.error(rel + ": bash -n failed: " + (result.stderr or result.stdout).strip())
+
+    def require(rel: str, *needles: str) -> None:
+        text = texts.get(rel)
+        if text is None:
+            return
+        for needle in needles:
+            if needle not in text:
+                chk.error(rel + ": missing required text " + repr(needle))
+
+    for rel in ("packaging/install-server/install-server-en.sh", "packaging/install-server/install-server-zh-CN.sh"):
+        require(rel, "SHA256SUMS", "sha256sum", "releases", "install.sh", "server.json", "systemctl", "--archive", "--rid", "--version", "--no-service")
+    require("packaging/install-server/install-server-zh-CN.sh", "安装")
+    for rel in ("packaging/install-server/install-server-en.ps1", "packaging/install-server/install-server-zh-CN.ps1"):
+        require(rel, "SHA256SUMS", "Get-FileHash", "Expand-Archive", "install-server.ps1", "ArchivePath", "releases")
+    require("packaging/install-server/install-server-zh-CN.ps1", "安装")
+    require("packaging/windows/server/install-server.ps1", "Register-ScheduledTask", "Tsubasa-Sharp Server", "server.json", "SHA256SUMS", "install-server.ps1")
+    require("packaging/windows/server/uninstall-server.ps1", "Unregister-ScheduledTask", "Tsubasa-Sharp Server")
+    require("packaging/windows/README.txt", "tsubasa-sharp-client-", "install-server-en.ps1", "BUILD-INFO.txt")
+    require("packaging/macos/README.txt", "tsubasa-sharp-client-", "install.zsh", "TsubasaSharp.app")
+    require("packaging/linux/CLIENT-README.txt", "TsubasaSharp.App.Avalonia", "install.sh", "uninstall.sh")
+    require("packaging/README.md", "tsubasa-sharp-client-", "tsubasa-sharp-ios-", "selfsigned.ipa", "universal.apk", "install-server-zh-CN.ps1", "install-server-en.sh", "gh release", "windows-11-arm", "linux-arm64")
+    return f"{len(RELEASE_FILES) - len(missing)} release installer files present; one-click server installers and desktop scripts verified"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Static checks for packaging/linux (Tsubasa-Sharp Linux server package).")
     parser.add_argument(
@@ -855,6 +936,8 @@ def main(argv: list[str] | None = None) -> int:
         results.append(check_safety(package_dir, texts, chk))
         results.append(check_references(package_dir, texts, chk))
         results.append(check_sensitive(texts, package_dir, chk))
+        if package_dir == DEFAULT_PACKAGE_DIR.resolve():
+            results.append(check_release_installers(REPO_ROOT, chk))
 
     for result in results:
         if result:

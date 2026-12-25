@@ -8,7 +8,7 @@ namespace TsubasaSharp.UpstreamStreams.Tests;
 /// <summary>Byte vectors generated from upstream internal/stream internals (commit 808c8d6).</summary>
 public sealed class StreamKatTests
 {
-    private static JsonElement Root => JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Vectors", "m3-streams-kat.json"))).RootElement;
+    private static JsonElement Root => JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Vectors", "streams-kat.json"))).RootElement;
 
     private static byte[] Bytes(string hex) => Convert.FromHexString(hex);
     private static string Hex(ReadOnlySpan<byte> bytes) => Convert.ToHexString(bytes).ToLowerInvariant();

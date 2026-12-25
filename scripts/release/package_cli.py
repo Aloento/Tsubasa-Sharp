@@ -5,6 +5,9 @@ Output layout (flat archive root): tsubasa-sharp[.exe] (renamed from the .NET
 publish output), all other publish files, VERSION, BUILD-INFO.txt and SHA256SUMS.
 Windows builds use zip; other platforms use tar.gz. Archive names match
 packaging/linux/build-release.sh: tsubasa-sharp-<version>-<rid>.<ext>.
+
+--extra-file NAME=PATH copies an additional regular file into the archive root
+(for example the Windows server install/uninstall scripts and README.txt).
 """
 from __future__ import annotations
 
@@ -85,6 +88,7 @@ def package_cli(
     output_dir: str | Path,
     commit: str = "unknown",
     smoke: bool = False,
+    extra_files: dict[str, str | Path] | None = None,
 ) -> Path:
     validate_runtime_identifier(rid, "rid")
     if not is_release_version(version):
@@ -100,6 +104,18 @@ def package_cli(
         stage = Path(temporary) / "payload"
         stage.mkdir()
         source_name, destination_name = _copy_publish_files(publish, stage, rid)
+        for name, source in (extra_files or {}).items():
+            if "/" in name or "\\" in name or name in ("", ".", ".."):
+                raise PackagingError(f"extra file name must be a plain file name: {name!r}")
+            source_path = Path(source)
+            if source_path.is_symlink() or not source_path.is_file():
+                raise PackagingError(f"extra file source is not a regular file: {source_path}")
+            target = stage / name
+            if target.exists():
+                raise PackagingError(f"extra file would overwrite an archive member: {name}")
+            shutil.copyfile(source_path, target)
+            if name.endswith((".sh", ".zsh")):
+                target.chmod(0o755)
         (stage / "VERSION").write_text(version + "\n", encoding="utf-8", newline="\n")
         packaged_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         (stage / "BUILD-INFO.txt").write_text(
@@ -136,11 +152,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--commit", default="unknown")
     parser.add_argument("--smoke", action="store_true", help="extract the final archive and run --help plus --version --json")
+    parser.add_argument(
+        "--extra-file", action="append", default=[], metavar="NAME=PATH",
+        help="copy an additional file into the archive root (repeatable)",
+    )
     args = parser.parse_args(argv)
+    extra_files: dict[str, str] = {}
+    for item in args.extra_file:
+        name, separator, source = item.partition("=")
+        if not separator or not name or not source:
+            parser.error(f"--extra-file expects NAME=PATH, got {item!r}")
+        extra_files[name] = source
     try:
         package_cli(
             rid=args.rid, version=args.version, publish_dir=args.publish_dir,
             output_dir=args.output_dir, commit=args.commit, smoke=args.smoke,
+            extra_files=extra_files,
         )
     except (OSError, ArchiveError, SchemaError, PackagingError, SmokeError, ValueError) as exc:
         print(f"package CLI: FAIL: {exc}", file=sys.stderr)

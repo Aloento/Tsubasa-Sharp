@@ -52,7 +52,7 @@ public sealed class ClientSessionCoordinator : IAsyncDisposable
     /// <param name="systemProxy">OS system proxy adapter; null means system proxy capture is unavailable.</param>
     /// <param name="initialCaptureMode">
     /// Initial capture preference. Only <see cref="ClientCaptureMode.None"/> and
-    /// <see cref="ClientCaptureMode.SystemProxy"/> are meaningful in this slice; TUN is not implemented.
+    /// <see cref="ClientCaptureMode.SystemProxy"/> are accepted; TUN is not implemented.
     /// </param>
     public ClientSessionCoordinator(
         ClientSessionOptions? sessionOptions = null,

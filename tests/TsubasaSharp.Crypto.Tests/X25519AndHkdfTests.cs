@@ -13,8 +13,8 @@ public sealed class X25519AndHkdfTests
     [Fact]
     public void X25519_BuiltIn_MatchesRfc7748Section61()
     {
-        // This is the primary path on the M0 Windows host; the suite fails loudly if a
-        // future runtime drops support, so the ADR can be revisited rather than silently
+        // This is the primary path on Windows; the suite fails loudly if a runtime
+        // drops support rather than silently
         // exercising only the fallback.
         Assert.True(X25519Agreement.BuiltInSupported);
 

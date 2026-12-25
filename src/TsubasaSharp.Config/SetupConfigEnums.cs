@@ -5,8 +5,8 @@ namespace TsubasaSharp.Config;
 [JsonConverter(typeof(StrictStringEnumConverter<SetupProfile>))]
 public enum SetupProfile
 {
-    [JsonStringEnumMemberName("china")]
-    China = 0,
+    [JsonStringEnumMemberName("default")]
+    Default = 0,
 }
 
 [JsonConverter(typeof(StrictStringEnumConverter<ObfuscationMode>))]

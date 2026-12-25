@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import plistlib
+import shutil
 import stat
 import sys
 import tarfile
@@ -34,6 +35,7 @@ import build_release
 import canonical_json
 import package_cli
 import package_desktop
+import package_ios
 import p256
 import release_schema
 import rollout_manifest
@@ -275,7 +277,9 @@ def package_cli_builds_platform_archives():
         root = Path(temporary)
         cases = [
             ("win-x64", "TsubasaSharp.Cli.exe", b"MZ" + b"\x00" * 32, "tsubasa-sharp.exe", ".zip"),
+            ("win-arm64", "TsubasaSharp.Cli.exe", b"MZ" + b"\x00" * 32, "tsubasa-sharp.exe", ".zip"),
             ("linux-x64", "TsubasaSharp.Cli", b"\x7fELF" + b"\x00" * 32, "tsubasa-sharp", ".tar.gz"),
+            ("linux-arm64", "TsubasaSharp.Cli", b"\x7fELF" + b"\x00" * 32, "tsubasa-sharp", ".tar.gz"),
             ("osx-arm64", "TsubasaSharp.Cli", b"\xcf\xfa\xed\xfe" + b"\x00" * 32, "tsubasa-sharp", ".tar.gz"),
         ]
         for rid, source_name, magic, executable, extension in cases:
@@ -284,8 +288,13 @@ def package_cli_builds_platform_archives():
             (publish / source_name).write_bytes(magic)
             (publish / "extra.txt").write_text("extra", encoding="utf-8")
             out = root / f"out-{rid}"
+            extra = {}
+            if rid == "win-x64":
+                extra = {"install-server.ps1": root / "install-server.ps1", "README.txt": root / "README.txt"}
+                (root / "install-server.ps1").write_text("# installer", encoding="utf-8")
+                (root / "README.txt").write_text("readme", encoding="utf-8")
             archive = package_cli.package_cli(
-                rid=rid, version=VERSION, publish_dir=publish, output_dir=out, commit=COMMIT,
+                rid=rid, version=VERSION, publish_dir=publish, output_dir=out, commit=COMMIT, extra_files=extra,
             )
             assert archive.name == f"tsubasa-sharp-{VERSION}-{rid}{extension}"
             assert archive_utils.verify_sha256_sidecar(archive) == archive_utils.sha256_file(archive)
@@ -295,7 +304,10 @@ def package_cli_builds_platform_archives():
             assert (extracted / "VERSION").read_text(encoding="utf-8").strip() == VERSION
             info = (extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
             assert "kind=cli" in info and "runtime=NativeAOT" in info and f"rid={rid}" in info and f"commit={COMMIT}" in info
-            assert set(archive_utils.verify_sha256sums(extracted)) == {"extra.txt", executable, "VERSION", "BUILD-INFO.txt"}
+            expected = {"extra.txt", executable, "VERSION", "BUILD-INFO.txt"} | set(extra)
+            assert set(archive_utils.verify_sha256sums(extracted)) == expected
+            if extra:
+                assert (extracted / "install-server.ps1").read_text(encoding="utf-8") == "# installer"
         bad_publish = root / "bad-publish"
         bad_publish.mkdir()
         (bad_publish / "TsubasaSharp.Cli.exe").write_bytes(b"not an executable")
@@ -313,35 +325,95 @@ def package_desktop_builds_archives_and_plist():
     assert_raises(package_desktop.PackagingError, package_desktop.make_info_plist, VERSION, "bad build")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
+        win_cli_publish = root / "win-cli-publish"
+        win_cli_publish.mkdir()
+        (win_cli_publish / "TsubasaSharp.Cli.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        win_cli = package_cli.package_cli(rid="win-x64", version=VERSION, publish_dir=win_cli_publish, output_dir=root / "win-cli-out", commit=COMMIT)
         win_publish = root / "win-publish"
         win_publish.mkdir()
         (win_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (win_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
+            json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
+            encoding="utf-8",
+        )
         win_archive = package_desktop.package_desktop(
             rid="win-x64", version=VERSION, publish_dir=win_publish, output_dir=root / "win-out", commit=COMMIT, build_number="42",
+            cli_archive=win_cli,
         )
-        assert win_archive.name == f"tsubasa-sharp-app-{VERSION}-win-x64.zip"
+        assert win_archive.name == f"tsubasa-sharp-client-{VERSION}-win-x64.zip"
         win_extracted = root / "win-extracted"
         archive_utils.extract_archive(win_archive, win_extracted)
-        assert (win_extracted / "TsubasaSharp.App.Avalonia.exe").is_file()
-        assert "kind=desktop" in (win_extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
-        assert (win_extracted / "VERSION").read_text(encoding="utf-8").strip() == VERSION
+        assert (win_extracted / "app" / "TsubasaSharp.App.Avalonia.exe").is_file()
+        assert (win_extracted / "cli" / "tsubasa-sharp.exe").is_file()
+        for required in ("install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt"):
+            assert (win_extracted / required).is_file(), required
+        info = (win_extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
+        assert "kind=desktop" in info and "runtime=CoreCLR self-contained" in info
         archive_utils.verify_sha256sums(win_extracted)
+        bad_publish = root / "bad-desktop"
+        bad_publish.mkdir()
+        (bad_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (bad_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
+            json.dumps({"runtimeOptions": {"framework": {"name": "Microsoft.NETCore.App", "version": "11.0.0"}}}),
+            encoding="utf-8",
+        )
+        exc = assert_raises(package_desktop.PackagingError, package_desktop.package_desktop, rid="win-x64", version=VERSION, publish_dir=bad_publish, output_dir=root / "bad-out", commit=COMMIT, cli_archive=win_cli)
+        assert "self-contained" in str(exc)
+        empty_publish = root / "empty-desktop"
+        empty_publish.mkdir()
+        (empty_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        assert_raises(package_desktop.PackagingError, package_desktop.package_desktop, rid="win-x64", version=VERSION, publish_dir=empty_publish, output_dir=root / "bad-out", commit=COMMIT, cli_archive=win_cli)
         linux_publish = root / "linux-publish"
         linux_publish.mkdir()
         (linux_publish / "TsubasaSharp.App.Avalonia").write_bytes(b"\x7fELF" + b"\x00" * 32)
-        linux_archive = package_desktop.package_desktop(
-            rid="linux-x64", version=VERSION, publish_dir=linux_publish, output_dir=root / "linux-out", commit=COMMIT, build_number="42",
+        (linux_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
+            json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
+            encoding="utf-8",
         )
-        assert linux_archive.name == f"tsubasa-sharp-app-{VERSION}-linux-x64.tar.gz"
+        linux_archive = package_desktop.package_desktop(
+            rid="linux-arm64", version=VERSION, publish_dir=linux_publish, output_dir=root / "linux-out", commit=COMMIT, build_number="42",
+        )
+        assert linux_archive.name == f"tsubasa-sharp-client-{VERSION}-linux-arm64.tar.gz"
         linux_extracted = root / "linux-extracted"
         archive_utils.extract_archive(linux_archive, linux_extracted)
         assert (linux_extracted / "TsubasaSharp.App.Avalonia").is_file()
+        for required in ("install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt"):
+            assert (linux_extracted / required).is_file(), required
         archive_utils.verify_sha256sums(linux_extracted)
         if sys.platform != "darwin":
             mac_publish = root / "mac-publish"
             mac_publish.mkdir()
             (mac_publish / "TsubasaSharp.App.Avalonia").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
             exc = assert_raises(package_desktop.PackagingError, package_desktop.package_desktop, rid="osx-arm64", version=VERSION, publish_dir=mac_publish, output_dir=root / "mac-out", commit=COMMIT)
+            assert "macOS host" in str(exc)
+
+
+@test
+def ios_ipa_layout_has_single_payload_prefix():
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        stage = root / "stage"
+        stage.mkdir()
+        (stage / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": package_ios.BUNDLE_ID,
+            "CFBundleDisplayName": package_ios.APP_DISPLAY_NAME,
+            "CFBundleExecutable": package_ios.APP_BINARY,
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": "1",
+        }))
+        (stage / package_ios.APP_BINARY).write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+        ipa = root / "test.ipa"
+        archive_utils.make_zip_from_dir(stage, ipa, prefix=package_ios.IPA_PREFIX)
+        with zipfile.ZipFile(ipa) as bundle:
+            names = bundle.namelist()
+        assert "Payload/TsubasaSharp.App.app/Info.plist" in names
+        assert all(name.startswith("Payload/TsubasaSharp.App.app/") for name in names)
+        assert not any(name.startswith("Payload/TsubasaSharp.App.app/Payload/") for name in names)
+        build_release._validate_ios_ipa(ipa, VERSION)
+        source = Path(package_ios.__file__).read_text(encoding="utf-8")
+        assert "make_zip_from_dir(app, archive, prefix=IPA_PREFIX)" in source
+        if sys.platform != "darwin":
+            exc = assert_raises(package_ios.PackagingError, package_ios.package_ios, app_dir=stage, version=VERSION, output_dir=root / "out")
             assert "macOS host" in str(exc)
 
 
@@ -408,54 +480,82 @@ def signing_subprocess_preserves_binary_der_and_text_outputs():
 def _make_fake_release_input(root: Path) -> Path:
     inputs = root / "release-input"
     inputs.mkdir()
+    cli_magic = {
+        "win-x64": ("TsubasaSharp.Cli.exe", b"MZ" + b"\x00" * 32),
+        "win-arm64": ("TsubasaSharp.Cli.exe", b"MZ" + b"\x00" * 32),
+        "linux-x64": ("TsubasaSharp.Cli", b"\x7fELF" + b"\x00" * 32),
+        "linux-arm64": ("TsubasaSharp.Cli", b"\x7fELF" + b"\x00" * 32),
+        "osx-arm64": ("TsubasaSharp.Cli", b"\xcf\xfa\xed\xfe" + b"\x00" * 32),
+    }
     with tempfile.TemporaryDirectory() as staging_name:
         staging = Path(staging_name)
-        cli_magic = {
-            "linux-x64": ("TsubasaSharp.Cli", b"\x7fELF" + b"\x00" * 32),
-            "win-x64": ("TsubasaSharp.Cli.exe", b"MZ" + b"\x00" * 32),
-            "osx-arm64": ("TsubasaSharp.Cli", b"\xcf\xfa\xed\xfe" + b"\x00" * 32),
-        }
+        cli_archives: dict[str, Path] = {}
         for rid, (name, magic) in cli_magic.items():
             publish = staging / f"cli-publish-{rid}"
             publish.mkdir()
             (publish / name).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
             out = inputs / f"release-cli-{rid}"
-            archive = package_cli.package_cli(rid=rid, version=VERSION, publish_dir=publish, output_dir=out, commit=COMMIT)
-            assert archive.parent == out
-        for rid, name, magic, ext in (
-            ("win-x64", "TsubasaSharp.App.Avalonia.exe", b"MZ" + b"\x00" * 32, "zip"),
-            ("linux-x64", "TsubasaSharp.App.Avalonia", b"\x7fELF" + b"\x00" * 32, "tar.gz"),
+            extra = {}
+            if rid.startswith("win-"):
+                extra = {
+                    file_name: package_desktop.PACKAGING_DIR / "windows" / "server" / file_name
+                    for file_name in ("install-server.ps1", "uninstall-server.ps1", "README.txt")
+                }
+            elif rid.startswith("linux-"):
+                extra = {
+                    file_name: package_desktop.PACKAGING_DIR / "linux" / file_name
+                    for file_name in ("install.sh", "uninstall.sh", "tsubasa-sharp.service")
+                }
+            cli_archives[rid] = package_cli.package_cli(
+                rid=rid, version=VERSION, publish_dir=publish, output_dir=out, commit=COMMIT, extra_files=extra,
+            )
+        for rid, name, magic in (
+            ("win-x64", "TsubasaSharp.App.Avalonia.exe", b"MZ" + b"\x00" * 32),
+            ("win-arm64", "TsubasaSharp.App.Avalonia.exe", b"MZ" + b"\x00" * 32),
+            ("linux-x64", "TsubasaSharp.App.Avalonia", b"\x7fELF" + b"\x00" * 32),
+            ("linux-arm64", "TsubasaSharp.App.Avalonia", b"\x7fELF" + b"\x00" * 32),
         ):
             publish = staging / f"desktop-publish-{rid}"
             publish.mkdir()
             (publish / name).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
-            out = inputs / f"release-desktop-{rid}"
-            archive = package_desktop.package_desktop(rid=rid, version=VERSION, publish_dir=publish, output_dir=out, commit=COMMIT, build_number="42")
-            assert archive.parent == out
-        # package_desktop cannot build the macOS app off macOS; synthesize the
-        # already shaped desktop zip to exercise bundle aggregation locally.
-        mac_stage = staging / "mac-desktop-stage"
-        app_contents = mac_stage / "TsubasaSharp.app" / "Contents"
-        (app_contents / "MacOS").mkdir(parents=True)
-        (app_contents / "Info.plist").write_bytes(package_desktop.make_info_plist(VERSION, "42"))
-        (app_contents / "PkgInfo").write_text("APPL????", encoding="utf-8")
-        (app_contents / "MacOS" / "TsubasaSharp.App.Avalonia").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+            (publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
+                json.dumps({"runtimeOptions": {"tfm": "net11.0", "includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
+                encoding="utf-8",
+            )
+            package_desktop.package_desktop(
+                rid=rid, version=VERSION, publish_dir=publish, output_dir=inputs / f"release-desktop-{rid}",
+                commit=COMMIT, build_number="42", cli_archive=cli_archives.get(rid),
+            )
+        mac_stage = staging / "mac-client-stage"
+        app = mac_stage / "TsubasaSharp.app" / "Contents"
+        (app / "MacOS").mkdir(parents=True)
+        (app / "Info.plist").write_bytes(package_desktop.make_info_plist(VERSION, "42"))
+        (app / "PkgInfo").write_text("APPL????", encoding="utf-8")
+        (app / "MacOS" / "TsubasaSharp.App.Avalonia").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+        archive_utils.extract_archive(cli_archives["osx-arm64"], mac_stage / "cli")
+        for script_name in ("install.zsh", "uninstall.zsh", "README.txt"):
+            shutil.copyfile(package_desktop.PACKAGING_DIR / "macos" / script_name, mac_stage / script_name)
+        (mac_stage / "VERSION").write_text(VERSION + "\n", encoding="utf-8", newline="\n")
+        (mac_stage / "BUILD-INFO.txt").write_text("kind=desktop\nruntime=CoreCLR self-contained\nrid=osx-arm64\n", encoding="utf-8", newline="\n")
+        archive_utils.write_sha256sums(mac_stage)
         mac_out = inputs / "release-desktop-osx-arm64"
-        mac_archive = mac_out / f"tsubasa-sharp-app-{VERSION}-osx-arm64.zip"
-        archive_utils.make_zip_from_dir(mac_stage, mac_archive)
+        mac_out.mkdir()
+        mac_archive = mac_out / build_release.desktop_archive_name(VERSION, "osx-arm64")
+        archive_utils.make_tar_gz_from_dir(mac_stage, mac_archive)
         archive_utils.write_sha256_sidecar(mac_archive)
         android = inputs / "release-android"
         android.mkdir()
-        apk_name = f"tsubasa-sharp-android-{VERSION}.apk"
+        android_base = f"tsubasa-sharp-android-{VERSION}-universal"
+        apk_name = android_base + ".apk"
         apk_bytes = b"PK\x03\x04fake-apk-payload"
         (android / apk_name).write_bytes(apk_bytes)
         archive_utils.write_sha256_sidecar(android / apk_name)
         der = b"\x30\x82\x01\x00fake-certificate-der"
         cert_sha = hashlib.sha256(der).hexdigest()
-        (android / f"tsubasa-sharp-android-{VERSION}.cert.der").write_bytes(der)
-        (android / f"tsubasa-sharp-android-{VERSION}.cert.pem").write_text("fake certificate pem\n", encoding="utf-8")
+        (android / (android_base + ".cert.der")).write_bytes(der)
+        (android / (android_base + ".cert.pem")).write_text("fake certificate pem\n", encoding="utf-8")
         (android / "apksigner-verify.txt").write_text(
             "Verifies\n" + f"Signer #1 certificate SHA-256 digest: {cert_sha}\n", encoding="utf-8",
         )
@@ -468,6 +568,21 @@ def _make_fake_release_input(root: Path) -> Path:
             "certSha256Fingerprint": android_sign._fingerprint(cert_sha),
             "apksignerVerified": True,
         }, indent=2) + "\n", encoding="utf-8")
+        ios = inputs / "release-ios"
+        ios.mkdir()
+        ipa = ios / build_release.ios_ipa_name(VERSION)
+        ios_stage = staging / "ios-stage"
+        ios_stage.mkdir()
+        (ios_stage / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "io.github.aloento.tsubasharp",
+            "CFBundleDisplayName": "Tsubasa-Sharp",
+            "CFBundleExecutable": "TsubasaSharp.App.Avalonia",
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": "1",
+        }))
+        (ios_stage / "TsubasaSharp.App.Avalonia").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+        archive_utils.make_zip_from_dir(ios_stage, ipa, prefix="Payload/TsubasaSharp.App.app/")
+        archive_utils.write_sha256_sidecar(ipa)
     return inputs
 
 
@@ -483,34 +598,37 @@ def build_release_ephemeral_bundle_and_installers():
                 published_at=PUBLISHED, generated_at=GENERATED, workflow="Release", run_id="123", run_attempt="1", ref="refs/tags/v1.2.3-rc.1",
             )
         assert summary["mode"] == "ephemeral-demo" and summary["key_id"] == "ephemeral-demo"
-        assert summary["artifacts"] == 9 and summary["feed_assets"] == 9 and summary["android_mode"] == "ephemeral-demo"
+        assert summary["artifacts"] == 11 and summary["feed_assets"] == 11 and summary["android_mode"] == "ephemeral-demo"
         names = {path.name for path in out.iterdir()}
         expected = {
-            f"tsubasa-sharp-{VERSION}-linux-x64.tar.gz", f"tsubasa-sharp-{VERSION}-win-x64.zip", f"tsubasa-sharp-{VERSION}-osx-arm64.tar.gz",
-            f"tsubasa-sharp-app-{VERSION}-win-x64.zip", f"tsubasa-sharp-app-{VERSION}-linux-x64.tar.gz", f"tsubasa-sharp-app-{VERSION}-osx-arm64.zip",
-            f"tsubasa-sharp-installer-{VERSION}-win-x64.zip", f"tsubasa-sharp-installer-{VERSION}-osx-arm64.tar.gz",
-            f"tsubasa-sharp-android-{VERSION}.apk", f"tsubasa-sharp-android-{VERSION}.cert.pem", f"tsubasa-sharp-android-{VERSION}.cert.der",
+            *[build_release.cli_archive_name(VERSION, rid) for rid in ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")],
+            *[build_release.desktop_archive_name(VERSION, rid) for rid in ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")],
+            build_release.android_apk_name(VERSION),
+            f"tsubasa-sharp-android-{VERSION}-universal.cert.pem",
+            f"tsubasa-sharp-android-{VERSION}-universal.cert.der",
+            build_release.ios_ipa_name(VERSION),
             "apksigner-verify.txt", "android-signing.json", "signing-info.txt",
-            "rollout-manifest-linux-x64.json", "update-feed.json", "release-manifest.json",
-            "release-signing-public.pem", "release-signing-public.pem.sha256", "SIGNING.txt", "README.txt", "SHA256SUMS", "tools",
+            "rollout-manifest-linux-x64.json", "update-feed.json", "release-manifest.json", "RELEASE-NOTES.md",
+            "release-signing-public.pem", "release-signing-public.pem.sha256", "SIGNING.txt", "README.txt", "SHA256SUMS",
+            f"release-tools-{VERSION}.zip", *build_release.INSTALLER_FILES,
         }
         missing = expected - names
         assert not missing, f"missing bundle files: {sorted(missing)}"
-        assert (out / "tools" / "update_feed.py").is_file() and (out / "tools" / "p256.py").is_file()
+        assert not (out / "tools").exists()
         archive_utils.verify_sha256sums(out)
-        # No generated artifact may contain a private key block; the ephemeral
-        # private key must exist only in memory.
+        with zipfile.ZipFile(out / f"release-tools-{VERSION}.zip") as tools_zip:
+            assert {"update_feed.py", "p256.py", "rollout_manifest.py", "release_schema.py"} <= set(tools_zip.namelist())
         for path in out.rglob("*"):
             if path.is_file():
                 assert b"PRIVATE KEY-----" not in path.read_bytes(), path
         signing_text = (out / "SIGNING.txt").read_text(encoding="utf-8")
         assert "Release signing mode: ephemeral-demo" in signing_text and "EPHEMERAL DEMO RELEASE KEY" in signing_text
-        assert "DEMO ANDROID SIGNING" in signing_text
+        assert "DEMO ANDROID SIGNING" in signing_text and "iOS IPA" in signing_text and "ad-hoc" in signing_text
         bundle = json.loads((out / "release-manifest.json").read_text(encoding="utf-8"))
         release_schema.validate_release_bundle(bundle)
         assert bundle["version"] == VERSION and bundle["commit"] == COMMIT and bundle["channel"] == "beta"
         assert bundle["source"] == {"workflow": "Release", "runId": "123", "runAttempt": "1", "ref": "refs/tags/v1.2.3-rc.1"}
-        assert len(bundle["artifacts"]) == 9 and bundle["signing"]["mode"] == "ephemeral-demo"
+        assert len(bundle["artifacts"]) == 11 and bundle["signing"]["mode"] == "ephemeral-demo"
         assert bundle["signing"]["keyId"] == "ephemeral-demo"
         public_key = p256.load_public_key((out / "release-signing-public.pem").read_text(encoding="utf-8"))
         assert bundle["signing"]["publicKeySha256"] == p256.spki_sha256(public_key)
@@ -519,21 +637,58 @@ def build_release_ephemeral_bundle_and_installers():
             feed, public_key, expected_key_id="ephemeral-demo", assets_dir=out,
             required_platforms=("windows", "linux", "macos", "android"),
         )
-        assert verified_feed["version"] == VERSION and verified_feed["channel"] == "beta" and len(verified_feed["assets"]) == 9
+        assert verified_feed["version"] == VERSION and verified_feed["channel"] == "beta" and len(verified_feed["assets"]) == 11
         android_asset = next(asset for asset in feed["assets"] if asset["platform"] == "android")
         assert android_asset["abis"] == ["arm64-v8a", "x86_64"] and "rid" not in android_asset
+        cli_slots = {(asset["platform"], asset["rid"]) for asset in feed["assets"] if asset["kind"] == "cli"}
+        assert cli_slots == {("windows", "win-x64"), ("windows", "win-arm64"), ("linux", "linux-x64"), ("linux", "linux-arm64"), ("macos", "osx-arm64")}
+        desktop_slots = {(asset["platform"], asset["rid"]) for asset in feed["assets"] if asset["kind"] == "desktop"}
+        assert desktop_slots == cli_slots
         rollout = json.loads((out / "rollout-manifest-linux-x64.json").read_text(encoding="utf-8"))
         verified_rollout = rollout_manifest.verify_manifest_document(rollout, public_key, expected_key_id="ephemeral-demo")
         assert verified_rollout["artifact"] == f"tsubasa-sharp-{VERSION}-linux-x64.tar.gz"
         assert verified_rollout["sha256"] == archive_utils.sha256_file(out / verified_rollout["artifact"])
         assert verified_rollout["runtimeIdentifier"] == "linux-x64"
-        with zipfile.ZipFile(out / f"tsubasa-sharp-installer-{VERSION}-win-x64.zip") as installer:
-            win_names = set(installer.namelist())
-            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe", "cli/SHA256SUMS", "app/SHA256SUMS"} <= win_names
-            assert installer.read("VERSION").decode("utf-8").strip() == VERSION
-        with tarfile.open(out / f"tsubasa-sharp-installer-{VERSION}-osx-arm64.tar.gz") as installer:
-            mac_names = set(installer.getnames())
-            assert {"install.zsh", "uninstall.zsh", "README.txt", "VERSION", "SHA256SUMS", "cli/tsubasa-sharp", "TsubasaSharp.app/Contents/Info.plist", "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia"} <= mac_names
+        with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-x64")) as client:
+            win_names = set(client.namelist())
+            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe"} <= win_names
+            assert client.read("VERSION").decode("utf-8").strip() == VERSION
+            assert "runtime=CoreCLR self-contained" in client.read("BUILD-INFO.txt").decode("utf-8")
+        with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-arm64")) as client:
+            assert "app/TsubasaSharp.App.Avalonia.exe" in client.namelist()
+        with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-x64")) as server:
+            assert {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt"} <= set(server.namelist())
+        with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-arm64")) as server:
+            assert "install-server.ps1" in server.namelist()
+        with tarfile.open(out / build_release.desktop_archive_name(VERSION, "osx-arm64")) as client_mac:
+            mac_names = set(client_mac.getnames())
+            assert {"install.zsh", "uninstall.zsh", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp", "TsubasaSharp.app/Contents/Info.plist", "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia"} <= mac_names
+        with tarfile.open(out / build_release.desktop_archive_name(VERSION, "linux-arm64")) as client_linux:
+            linux_names = set(client_linux.getnames())
+            assert {"install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt", "TsubasaSharp.App.Avalonia"} <= linux_names
+        with zipfile.ZipFile(out / build_release.ios_ipa_name(VERSION)) as ipa:
+            ipa_names = ipa.namelist()
+            assert "Payload/TsubasaSharp.App.app/Info.plist" in ipa_names
+            assert "Payload/TsubasaSharp.App.app/TsubasaSharp.App.Avalonia" in ipa_names
+            assert not any(name.startswith("Payload/TsubasaSharp.App.app/Payload/") for name in ipa_names)
+        for installer in build_release.INSTALLER_FILES:
+            assert (out / installer).stat().st_size > 100
+        notes = (out / "RELEASE-NOTES.md").read_text(encoding="utf-8")
+        assert build_release.ios_ipa_name(VERSION) in notes and "install-server-zh-CN.sh" in notes
+        readme = (out / "README.txt").read_text(encoding="utf-8")
+        assert "install-server-en.ps1" in readme and build_release.ios_ipa_name(VERSION) in readme
+        tampered = root / "tampered"
+        shutil.copytree(inputs, tampered)
+        bad_client = tampered / "release-desktop-win-x64" / build_release.desktop_archive_name(VERSION, "win-x64")
+        bad_client.unlink()
+        (bad_client.parent / (bad_client.name + ".sha256")).unlink()
+        bad_stage = root / "bad-client-stage"
+        archive_utils.extract_archive(inputs / "release-desktop-win-x64" / build_release.desktop_archive_name(VERSION, "win-x64"), bad_stage)
+        (bad_stage / "BUILD-INFO.txt").write_text("kind=desktop\nruntime=framework-dependent\nrid=win-x64\n", encoding="utf-8")
+        archive_utils.make_zip_from_dir(bad_stage, bad_client)
+        archive_utils.write_sha256_sidecar(bad_client)
+        exc = assert_raises(build_release.ReleaseError, build_release.build_release, version=VERSION, commit=COMMIT, channel="beta", release_input=tampered, output_dir=root / "bad-release", published_at=PUBLISHED, generated_at=GENERATED)
+        assert "self-contained" in str(exc)
 
 
 @test

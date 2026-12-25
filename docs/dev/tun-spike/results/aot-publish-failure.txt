@@ -1,4 +1,0 @@
-  正在确定要还原的项目…
-  已还原 <repo>\docs\dev\tun-spike\TunStackSpike.csproj (用时 22 毫秒)。
-  TunStackSpike -> <repo>\docs\dev\tun-spike\bin\Release\net11.0\win-x64\TunStackSpike.dll
-%USERPROFILE%\.nuget\packages\microsoft.dotnet.ilcompiler\11.0.1\build\Microsoft.NETCore.Native.Windows.targets(152,5): error : vswhere.exe failed to locate Visual Studio with Microsoft.VisualStudio.Component.VC.Tools.x86.x64. Ensure you have all the required prerequisites documented at https://aka.ms/nativeaot-prerequisites, in particular the Desktop Development for C++ workload in Visual Studio. For ARM64 development also install C++ ARM64 build tools. [<repo>\docs\dev\tun-spike\TunStackSpike.csproj]

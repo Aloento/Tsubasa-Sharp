@@ -120,7 +120,7 @@ public sealed class QuicLookSessionContext
     public int HandshakeAckExtraBytes { get; init; } = -1;
 }
 
-/// <summary>ADR section 4 interface for sending after an authenticated handshake.</summary>
+/// <summary>Interface for sending after an authenticated handshake.</summary>
 public interface IClientCoverFlightSender
 {
     ValueTask SendAfterHandshakeAsync(QuicLookSessionContext context, CancellationToken ct);

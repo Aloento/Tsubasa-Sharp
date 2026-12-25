@@ -10,7 +10,7 @@ namespace TsubasaSharp.Protocol.Tests;
 
 public sealed class CliSocks5MixedProxyTests
 {
-    private const string SampleText = "m7-http-proxy-value";
+    private const string SampleText = "http-proxy-value";
     private static readonly TimeSpan EventTimeout = TimeSpan.FromSeconds(30);
 
     [Fact]

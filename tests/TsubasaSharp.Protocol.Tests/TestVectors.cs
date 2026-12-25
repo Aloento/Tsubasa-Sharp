@@ -13,24 +13,24 @@ internal static class TestVectors
         return File.ReadAllText(path);
     }
 
-    public static M1KatVectors LoadM1Kat() =>
-        JsonSerializer.Deserialize<M1KatVectors>(Read("m1-handshake-kat.json"), Options)
-        ?? throw new InvalidOperationException("m1-handshake-kat.json is missing or empty");
+    public static HandshakeKatVectors LoadHandshakeKat() =>
+        JsonSerializer.Deserialize<HandshakeKatVectors>(Read("handshake-kat.json"), Options)
+        ?? throw new InvalidOperationException("handshake-kat.json is missing or empty");
 
     public static SessionKeyScheduleVector LoadSessionKeySchedule() =>
         JsonSerializer.Deserialize<SessionKeyScheduleVector>(Read("session-key-schedule.json"), Options)
         ?? throw new InvalidOperationException("session-key-schedule.json is missing or empty");
 }
 
-internal sealed class M1KatVectors
+internal sealed class HandshakeKatVectors
 {
     public int Schema { get; set; }
     public string PskHex { get; set; } = "";
-    public M1NormalKat Normal { get; set; } = new();
-    public M1RefusalKat Refusal { get; set; } = new();
+    public HandshakeNormalKat Normal { get; set; } = new();
+    public HandshakeRefusalKat Refusal { get; set; } = new();
 }
 
-internal sealed class M1NormalKat
+internal sealed class HandshakeNormalKat
 {
     public string InitiatorPrivateKeyHex { get; set; } = "";
     public string InitiatorPublicKeyHex { get; set; } = "";
@@ -66,7 +66,7 @@ internal sealed class M1NormalKat
     public string S2CPacket0Hex { get; set; } = "";
 }
 
-internal sealed class M1RefusalKat
+internal sealed class HandshakeRefusalKat
 {
     public string InitiatorPrivateKeyHex { get; set; } = "";
     public string InitiatorPublicKeyHex { get; set; } = "";

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Assemble the Tsubasa-Sharp release bundle from the workflow job artifacts.
+"""Assemble the Tsubasa-Sharp GitHub Release payload from workflow job artifacts.
 
 Input layout (as downloaded by actions/download-artifact with pattern release-*):
-  release-cli-{linux-x64,win-x64,osx-arm64}/tsubasa-sharp-<version>-<rid>.<ext>(.sha256)
-  release-desktop-{win-x64,linux-x64,osx-arm64}/tsubasa-sharp-app-<version>-<rid>.<ext>(.sha256)
-  release-android/tsubasa-sharp-android-<version>.apk(+ .sha256, .cert.pem, .cert.der)
+  release-cli-<rid>/tsubasa-sharp-<version>-<rid>.zip|tar.gz(+.sha256)   rid in CLI_RIDS
+  release-desktop-<rid>/tsubasa-sharp-client-<version>-<rid>.zip|tar.gz(+.sha256)
+  release-android/tsubasa-sharp-android-<version>-universal.apk(+.sha256, .cert.pem, .cert.der)
   release-android/android-signing.json, signing-info.txt, apksigner-verify.txt
+  release-ios/tsubasa-sharp-ios-<version>-selfsigned.ipa(+.sha256)
 
-Output: every uploaded artifact, two installer bundles (Windows zip, macOS tar.gz),
-a signed Rollout manifest for the Linux CLI tarball, a signed update feed (planned
-client contract), the release public key, an unsigned bundle summary, SIGNING.txt,
-README.txt, offline verifier tools and SHA256SUMS.
+Output: every release asset (5 server CLI archives, 5 desktop client archives,
+Android universal APK + signing evidence, ad-hoc signed iOS IPA, bilingual server
+install scripts, release tools zip, signed Rollout manifest for the Linux x64
+server tarball, signed update feed, public key, unsigned release summary,
+SIGNING.txt, README.txt, RELEASE-NOTES.md and SHA256SUMS).
 
 Signing key: RELEASE_SIGNING_KEY_PEM holds a P-256 private key PEM (PKCS#8 or
 SEC1). When it is absent an ephemeral demo key is generated for this run; the
@@ -21,18 +23,21 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import plistlib
 import re
 import shutil
 import sys
+import tarfile
 import tempfile
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from archive_utils import (
-    ArchiveError, extract_archive, make_tar_gz_from_dir, make_zip_from_dir,
-    sha256_file, verify_sha256_sidecar, verify_sha256sums, write_sha256_sidecar, write_sha256sums,
+    ArchiveError, make_zip_from_dir, sha256_file, verify_sha256_sidecar,
+    verify_sha256sums, write_sha256_sidecar, write_sha256sums,
 )
 from canonical_json import document_text
 from package_cli import PackagingError
@@ -48,15 +53,22 @@ from rollout_manifest import (
 )
 from update_feed import build_update_feed, sign_update_feed, verify_feed
 
-CLI_RIDS = ("linux-x64", "win-x64", "osx-arm64")
-DESKTOP_RIDS = ("win-x64", "linux-x64", "osx-arm64")
+CLI_RIDS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")
+DESKTOP_RIDS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")
 ANDROID_ABIS = ("arm64-v8a", "x86_64")
+IOS_RID = "ios-arm64"
+IOS_BUNDLE_ID = "io.github.aloento.tsubasharp"
+INSTALLER_FILES = (
+    "install-server-en.ps1", "install-server-zh-CN.ps1",
+    "install-server-en.sh", "install-server-zh-CN.sh",
+)
 MODE_PROVIDED = "provided-key"
 MODE_DEMO = "ephemeral-demo"
 PUBLIC_KEY_FILE = "release-signing-public.pem"
 ROLLOUT_FILE = "rollout-manifest-linux-x64.json"
 FEED_FILE = "update-feed.json"
 BUNDLE_FILE = "release-manifest.json"
+NOTES_FILE = "RELEASE-NOTES.md"
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGING_DIR = REPO_ROOT / "packaging"
@@ -76,14 +88,37 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _platform_for(rid: str) -> str:
+    if rid.startswith("win-"):
+        return "windows"
+    if rid.startswith("linux-"):
+        return "linux"
+    if rid.startswith("osx-"):
+        return "macos"
+    raise ReleaseError(f"no release platform for RID {rid!r}")
+
+
 def cli_archive_name(version: str, rid: str) -> str:
     extension = "zip" if rid.startswith("win-") else "tar.gz"
     return f"tsubasa-sharp-{version}-{rid}.{extension}"
 
 
 def desktop_archive_name(version: str, rid: str) -> str:
-    extension = "zip" if rid.startswith(("win-", "osx-")) else "tar.gz"
-    return f"tsubasa-sharp-app-{version}-{rid}.{extension}"
+    extension = "zip" if rid.startswith("win-") else "tar.gz"
+    return f"tsubasa-sharp-client-{version}-{rid}.{extension}"
+
+
+def android_apk_name(version: str) -> str:
+    return f"tsubasa-sharp-android-{version}-universal.apk"
+
+
+def android_certificate_names(version: str) -> tuple[str, str]:
+    base = f"tsubasa-sharp-android-{version}-universal"
+    return base + ".cert.pem", base + ".cert.der"
+
+
+def ios_ipa_name(version: str) -> str:
+    return f"tsubasa-sharp-ios-{version}-selfsigned.ipa"
 
 
 def _prepare_output_dir(output_dir: str | Path) -> Path:
@@ -112,6 +147,99 @@ def _load_json(path: Path) -> dict:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ReleaseError(f"cannot read JSON from {path}: {exc}") from exc
+
+
+def _archive_members(path: Path) -> set[str]:
+    if path.name.endswith(".zip"):
+        with zipfile.ZipFile(path) as bundle:
+            return {info.filename for info in bundle.infolist() if not info.is_dir()}
+    with tarfile.open(path, "r:gz") as bundle:
+        return {member.name for member in bundle.getmembers() if member.isfile()}
+
+
+def _archive_read(path: Path, member: str) -> bytes:
+    if path.name.endswith(".zip"):
+        with zipfile.ZipFile(path) as bundle:
+            return bundle.read(member)
+    with tarfile.open(path, "r:gz") as bundle:
+        handle = bundle.extractfile(member)
+        if handle is None:
+            raise ReleaseError(f"{path.name} has no readable member {member}")
+        with handle:
+            return handle.read()
+
+
+def _check_version_member(path: Path, version: str) -> None:
+    try:
+        value = _archive_read(path, "VERSION").decode("utf-8").strip()
+    except (KeyError, UnicodeDecodeError) as exc:
+        raise ReleaseError(f"{path.name} has no usable VERSION file: {exc}") from exc
+    if value != version:
+        raise ReleaseError(f"{path.name} VERSION is {value!r}, expected {version!r}")
+
+
+def _validate_cli_archive(rid: str, path: Path, version: str) -> None:
+    names = _archive_members(path)
+    required = {"VERSION", "SHA256SUMS"}
+    if rid.startswith("win-"):
+        required |= {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
+    elif rid.startswith("linux-"):
+        required |= {"tsubasa-sharp", "install.sh", "uninstall.sh", "tsubasa-sharp.service"}
+    else:
+        required |= {"tsubasa-sharp", "BUILD-INFO.txt"}
+    missing = required - names
+    if missing:
+        raise ReleaseError(f"server archive {path.name} is missing: " + ", ".join(sorted(missing)))
+    _check_version_member(path, version)
+    if "BUILD-INFO.txt" in names:
+        info = _archive_read(path, "BUILD-INFO.txt").decode("utf-8", "replace")
+        if "runtime=NativeAOT" not in info:
+            raise ReleaseError(f"server archive {path.name} is not recorded as a NativeAOT build")
+
+
+def _validate_client_archive(rid: str, path: Path, version: str) -> None:
+    names = _archive_members(path)
+    required = {"VERSION", "SHA256SUMS", "BUILD-INFO.txt", "README.txt"}
+    if rid.startswith("win-"):
+        required |= {"app/TsubasaSharp.App.Avalonia.exe", "cli/tsubasa-sharp.exe", "install.ps1", "uninstall.ps1"}
+    elif rid.startswith("osx-"):
+        required |= {
+            "TsubasaSharp.app/Contents/Info.plist",
+            "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia",
+            "cli/tsubasa-sharp", "install.zsh", "uninstall.zsh",
+        }
+    else:
+        required |= {"TsubasaSharp.App.Avalonia", "install.sh", "uninstall.sh"}
+    missing = required - names
+    if missing:
+        raise ReleaseError(f"client archive {path.name} is missing: " + ", ".join(sorted(missing)))
+    _check_version_member(path, version)
+    info = _archive_read(path, "BUILD-INFO.txt").decode("utf-8", "replace")
+    if "runtime=CoreCLR self-contained" not in info:
+        raise ReleaseError(f"client archive {path.name} is not a self-contained CoreCLR build")
+    if rid.startswith("osx-"):
+        plist = plistlib.loads(_archive_read(path, "TsubasaSharp.app/Contents/Info.plist"))
+        if plist.get("CFBundleIdentifier") != IOS_BUNDLE_ID:
+            raise ReleaseError(f"macOS client archive {path.name} has an unexpected bundle identifier")
+        if plist.get("CFBundleShortVersionString") != version:
+            raise ReleaseError(f"macOS client archive {path.name} has an unexpected short version")
+
+
+def _validate_ios_ipa(path: Path, version: str) -> None:
+    prefix = "Payload/TsubasaSharp.App.app/"
+    with zipfile.ZipFile(path) as bundle:
+        names = set(bundle.namelist())
+        plist_name = prefix + "Info.plist"
+        if plist_name not in names:
+            raise ReleaseError(f"{path.name} is not an IPA with Payload/TsubasaSharp.App.app/Info.plist")
+        info = plistlib.loads(bundle.read(plist_name))
+    if info.get("CFBundleIdentifier") != IOS_BUNDLE_ID:
+        raise ReleaseError(f"{path.name} has an unexpected CFBundleIdentifier")
+    if info.get("CFBundleShortVersionString") != version:
+        raise ReleaseError(f"{path.name} has an unexpected CFBundleShortVersionString")
+    executable = info.get("CFBundleExecutable")
+    if not isinstance(executable, str) or prefix + executable not in names:
+        raise ReleaseError(f"{path.name} is missing its CFBundleExecutable")
 
 
 def _select_signing_key() -> tuple[PrivateKey, str, str]:
@@ -151,47 +279,6 @@ def _asset(platform: str, kind: str, path: Path, *, rid: str | None = None, abis
     return record
 
 
-def _stage_windows_installer(stage: Path, windows_cli: Path, windows_desktop: Path, version: str, out: Path) -> Path:
-    (stage / "cli").mkdir(parents=True)
-    (stage / "app").mkdir(parents=True)
-    for name in ("install.ps1", "uninstall.ps1", "README.txt"):
-        shutil.copyfile(_require_file(PACKAGING_DIR / "windows" / name), stage / name)
-    (stage / "VERSION").write_text(version + "\n", encoding="utf-8", newline="\n")
-    extract_archive(windows_cli, stage / "cli")
-    extract_archive(windows_desktop, stage / "app")
-    for required in ("cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe"):
-        if not (stage / required).is_file():
-            raise ReleaseError(f"Windows installer staging is missing {required}")
-    write_sha256sums(stage)
-    archive = out / f"tsubasa-sharp-installer-{version}-win-x64.zip"
-    make_zip_from_dir(stage, archive)
-    write_sha256_sidecar(archive)
-    verify_sha256_sidecar(archive)
-    return archive
-
-
-def _stage_macos_installer(stage: Path, macos_cli: Path, macos_desktop: Path, version: str, out: Path) -> Path:
-    (stage / "cli").mkdir(parents=True)
-    for name in ("install.zsh", "uninstall.zsh", "README.txt"):
-        shutil.copyfile(_require_file(PACKAGING_DIR / "macos" / name), stage / name)
-    (stage / "VERSION").write_text(version + "\n", encoding="utf-8", newline="\n")
-    extract_archive(macos_cli, stage / "cli")
-    extract_archive(macos_desktop, stage)
-    for required in (
-        "cli/tsubasa-sharp",
-        "TsubasaSharp.app/Contents/Info.plist",
-        "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia",
-    ):
-        if not (stage / required).is_file():
-            raise ReleaseError(f"macOS installer staging is missing {required}")
-    write_sha256sums(stage)
-    archive = out / f"tsubasa-sharp-installer-{version}-osx-arm64.tar.gz"
-    make_tar_gz_from_dir(stage, archive)
-    write_sha256_sidecar(archive)
-    verify_sha256_sidecar(archive)
-    return archive
-
-
 def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_sha: str, android: dict) -> str:
     lines = [
         f"Tsubasa-Sharp {version} (commit {commit}) — signing record",
@@ -215,11 +302,17 @@ def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_s
         "  Linux archives — no GPG or minisign detached signature",
         "",
         "Android APK:",
-        f"  Signing mode: {android['mode']}" + (" (self-signed demo keystore generated inside the CI job)" if android["mode"] == MODE_DEMO else " (keystore from repository secrets)"),
+        "  Signing mode: " + str(android["mode"]) + (" (self-signed demo keystore generated inside the CI job)" if android["mode"] == MODE_DEMO else " (keystore from repository secrets)"),
         f"  Signer certificate SHA-256: {android['certSha256']}",
         f"  Signer certificate fingerprint: {android['certSha256Fingerprint']}",
         "  Verification evidence: apksigner-verify.txt, android-signing.json",
         "  The keystore and its passwords are not part of this bundle.",
+        "",
+        "iOS IPA:",
+        "  The IPA is code-signed with the ad-hoc identity (codesign --force --sign -).",
+        "  There is no Apple Developer account, provisioning profile or notarization involved.",
+        "  Stock devices may refuse the IPA; re-sign with your own identity or use a sideload tool.",
+        "  The iOS head is a UI preview without a packet-tunnel engine.",
         "",
     ]
     if mode == MODE_DEMO:
@@ -252,58 +345,141 @@ def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_s
 
 def _readme_text(*, version: str, commit: str, channel: str, published_at: str, generated_at: str) -> str:
     lines = [
-        f"Tsubasa-Sharp release bundle {version}",
+        f"Tsubasa-Sharp release {version}",
         "=" * 72,
         f"Commit: {commit}",
         f"Channel: {channel}",
         f"Published (UTC): {published_at}",
         f"Generated (UTC): {generated_at}",
         "",
-        "This directory is the complete release bundle. Verify file integrity first:",
+        "Verify file integrity first:",
         "  Linux:   sha256sum -c SHA256SUMS",
         "  macOS:   shasum -a 256 -c SHA256SUMS",
-        "  Windows: install.ps1 checks SHA256SUMS; or compare Get-FileHash output manually.",
+        "  Windows: Get-FileHash -Algorithm SHA256 <file>; compare with SHA256SUMS",
         "SHA256SUMS covers every file except itself. It is integrity metadata, not a signature.",
         "",
-        "Contents",
-        "--------",
-        f"  tsubasa-sharp-{version}-<rid>.tar.gz|zip          NativeAOT CLI (linux-x64, win-x64, osx-arm64)",
-        f"  tsubasa-sharp-app-{version}-<rid>.tar.gz|zip      Avalonia desktop (linux-x64, win-x64, osx-arm64)",
-        f"  tsubasa-sharp-installer-{version}-win-x64.zip     Windows per-user installer/portable bundle",
-        f"  tsubasa-sharp-installer-{version}-osx-arm64.tar.gz macOS .app + CLI installer bundle",
-        f"  tsubasa-sharp-android-{version}.apk                signed Android APK",
-        f"  tsubasa-sharp-android-{version}.cert.pem|.cert.der APK signing certificate",
+        "Server / CLI (NativeAOT, self-contained executable):",
+        f"  tsubasa-sharp-{version}-win-x64.zip, -win-arm64.zip",
+        f"  tsubasa-sharp-{version}-linux-x64.tar.gz, -linux-arm64.tar.gz",
+        f"  tsubasa-sharp-{version}-osx-arm64.tar.gz",
+        "  Windows zips add install-server.ps1 / uninstall-server.ps1; Linux tarballs add",
+        "  install.sh / uninstall.sh / tsubasa-sharp.service; the macOS tarball is CLI only.",
+        "",
+        "Desktop client (CoreCLR self-contained, never framework-dependent):",
+        f"  tsubasa-sharp-client-{version}-win-x64.zip, -win-arm64.zip   (install.ps1, uninstall.ps1)",
+        f"  tsubasa-sharp-client-{version}-osx-arm64.tar.gz               (install.zsh, uninstall.zsh)",
+        f"  tsubasa-sharp-client-{version}-linux-x64.tar.gz, -linux-arm64.tar.gz (install.sh, uninstall.sh)",
+        "  Windows/macOS client archives also carry cli/ next to app/ or TsubasaSharp.app.",
+        "",
+        "Mobile:",
+        f"  {android_apk_name(version)}   signed Android universal APK",
+        f"  {android_certificate_names(version)[0]} / .cert.der   APK signing certificate",
         "  apksigner-verify.txt, android-signing.json, signing-info.txt   Android signing evidence",
+        f"  {ios_ipa_name(version)}   ad-hoc signed iOS IPA (no Apple Developer account)",
+        "",
+        "One-click server installers (download the matching server archive unless it sits next",
+        "to the script, verify SHA256SUMS, install, create the config if missing, install the",
+        "background service/task and print next steps):",
+        "  install-server-en.ps1, install-server-zh-CN.ps1   Windows x64/arm64",
+        "  install-server-en.sh, install-server-zh-CN.sh     Linux x64/arm64",
+        "",
+        "Manifests and verification:",
         f"  {ROLLOUT_FILE}    signed Rollout manifest for the Linux x64 CLI tarball",
-        f"  {FEED_FILE}                      signed auto-update feed (nine assets)",
+        f"  {FEED_FILE}                      signed auto-update feed",
         f"  {PUBLIC_KEY_FILE}          public key for both signed documents",
         f"  {BUNDLE_FILE}             unsigned release summary: version, commit, artifacts, hashes",
+        f"  release-tools-{version}.zip               stdlib-only Python verifiers and schemas",
         "  SIGNING.txt                               signing mode, scope and limitations",
-        "  <archive>.sha256                          per-archive sidecar hashes",
-        "  tools/                                    stdlib-only Python verifiers copied from scripts/release",
+        "  <archive>.sha256                          per-asset sidecar hashes",
         "",
-        "Verify the signed documents (Python 3.10+; no third-party packages)",
-        "------------------------------------------------------------------",
-        "  python3 tools/update_feed.py check --feed update-feed.json \\",
-        "      --public-key release-signing-public.pem --assets-dir . \\",
-        "      --require-platforms windows,linux,macos,android",
-        f"  python3 tools/rollout_manifest.py verify --input {ROLLOUT_FILE} \\",
-        f"      --public-key {PUBLIC_KEY_FILE} --artifact tsubasa-sharp-{version}-linux-x64.tar.gz",
+        "Verify the signed documents (extract release-tools-<version>.zip; Python 3.10+, stdlib only)",
+        "---------------------------------------------------------------------------------------",
+        "  (extract the zip into a tools/ directory inside the release bundle, then cd tools)",
+        "  python3 update_feed.py check --feed ../update-feed.json --public-key ../release-signing-public.pem --assets-dir .. --require-platforms windows,linux,macos,android",
+        f"  python3 rollout_manifest.py verify --input ../{ROLLOUT_FILE} --public-key ../{PUBLIC_KEY_FILE} --artifact ../tsubasa-sharp-{version}-linux-x64.tar.gz",
         "",
         "Install notes",
         "-------------",
-        "  Windows: extract tsubasa-sharp-installer-<version>-win-x64.zip, read README.txt, run install.ps1.",
-        "  macOS:   extract tsubasa-sharp-installer-<version>-osx-arm64.tar.gz, read README.txt, run install.zsh.",
-        "  Linux:   extract the CLI or desktop tarball; CLI contains tsubasa-sharp and SHA256SUMS.",
-        "  Android: sideload the APK; trust the signer certificate in <apk>.cert.pem/.cert.der.",
+        "  Windows server: run install-server-en.ps1 (or install-server-zh-CN.ps1); it creates a",
+        "    per-user Scheduled Task that runs the server at logon (not a Windows SCM service).",
+        "  Linux server:   run install-server-en.sh / install-server-zh-CN.sh with sudo; it uses",
+        "    systemd and enables tsubasa-sharp.service.",
+        "  Windows client: extract the win-x64/win-arm64 client zip and run install.ps1.",
+        "  macOS client:   extract the osx-arm64 client tar.gz and run zsh install.zsh.",
+        "  Linux client:   extract the linux-x64/linux-arm64 client tar.gz and run ./install.sh.",
+        "  Android:        sideload the APK; trust the signer certificate in <apk>.cert.pem/.cert.der.",
+        "  iOS:            the IPA is ad-hoc signed for sideloading/re-signing only; not App Store.",
         "",
-        "Read SIGNING.txt before trusting this bundle. The update feed follows the",
-        "packaging/UPDATE-CONTRACT.md contract; the TsubasaSharp.Update library can verify and",
-        "download it, but this bundle does not include an app-side update flow or installer handoff.",
-        "Automatic updates are not provided by this bundle.",
+        "Read SIGNING.txt before trusting this release. The update feed follows the",
+        "packaging/UPDATE-CONTRACT.md contract; no app-side automatic updater is shipped.",
         "",
     ]
     return "\n".join(lines)
+
+
+def _notes_markdown(*, version: str, commit: str, channel: str, mode: str, android_mode: str) -> str:
+    lines = [
+        f"# Tsubasa-Sharp {version}",
+        "",
+        f"Channel: {channel} · Commit: {commit} · Version tag: v{version}",
+        "",
+        "## Downloads",
+        "",
+        "| Platform | Server / CLI (NativeAOT) | Desktop client (self-contained) |",
+        "| --- | --- | --- |",
+        f"| Windows x64 | tsubasa-sharp-{version}-win-x64.zip | tsubasa-sharp-client-{version}-win-x64.zip |",
+        f"| Windows arm64 | tsubasa-sharp-{version}-win-arm64.zip | tsubasa-sharp-client-{version}-win-arm64.zip |",
+        f"| Linux x64 | tsubasa-sharp-{version}-linux-x64.tar.gz | tsubasa-sharp-client-{version}-linux-x64.tar.gz |",
+        f"| Linux arm64 | tsubasa-sharp-{version}-linux-arm64.tar.gz | tsubasa-sharp-client-{version}-linux-arm64.tar.gz |",
+        f"| macOS arm64 | tsubasa-sharp-{version}-osx-arm64.tar.gz | tsubasa-sharp-client-{version}-osx-arm64.tar.gz |",
+        "",
+        f"- Android universal APK: `{android_apk_name(version)}`",
+        f"- iOS self-signed IPA: `{ios_ipa_name(version)}` (ad-hoc signed; no Apple Developer account)",
+        "- Server installers: `install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, `install-server-zh-CN.sh`",
+        f"- Integrity: `SHA256SUMS`, per-asset `.sha256` files, `SIGNING.txt`, `README.txt`, `{BUNDLE_FILE}`",
+        f"- Signed documents: `{FEED_FILE}`, `{ROLLOUT_FILE}`, `{PUBLIC_KEY_FILE}`",
+        f"- Verifiers: `release-tools-{version}.zip`",
+        "",
+        "## Install",
+        "",
+        "- **Server (Windows):** `powershell -ExecutionPolicy Bypass -File .\\install-server-en.ps1` (or `install-server-zh-CN.ps1`). Downloads and verifies this release, creates the config, registers the per-user Scheduled Task `Tsubasa-Sharp Server` at logon and prints next steps. It is a background task, not a Windows SCM service.",
+        "- **Server (Linux):** `sudo bash install-server-en.sh` (or `install-server-zh-CN.sh`). Verifies the release, installs the versioned payload, creates `/etc/tsubasa-sharp/server.json` if missing, runs `rollout bootstrap` and enables the systemd unit `tsubasa-sharp.service`.",
+        "- **Desktop client:** Windows zip -> `install.ps1`; macOS tar.gz -> `zsh install.zsh`; Linux tar.gz -> `./install.sh`.",
+        f"- **Android:** `adb install {android_apk_name(version)}` or sideload the APK.",
+        "- **iOS:** the IPA is ad-hoc signed (`codesign --force --sign -`) for manual sideloading or re-signing. Stock devices may need a sideload tool or your own signing identity; no Apple account, provisioning profile or App Store distribution is involved.",
+        "- The one-click scripts also work offline: put `SHA256SUMS` and the matching server archive beside the script.",
+        "",
+        "## Verification",
+        "",
+        "```",
+        "sha256sum -c SHA256SUMS          # Linux",
+        "shasum -a 256 -c SHA256SUMS      # macOS",
+        "Get-FileHash -Algorithm SHA256 <file>   # Windows, compare with SHA256SUMS",
+        "```",
+        "",
+        "## Signing and platform notes",
+        "",
+        f"- Release signing key mode: `{mode}`. With `RELEASE_SIGNING_KEY_PEM`/`RELEASE_SIGNING_KEY_ID` set the signed documents use the provided key; otherwise an ephemeral demo key is only a consistency proof for this run.",
+        f"- Android signing mode: `{android_mode}`. Without `ANDROID_KEYSTORE_*` secrets the APK uses an ephemeral self-signed demo key; later builds will not update it in place.",
+        "- Windows executables are unsigned; SmartScreen may warn. The macOS app is ad-hoc signed only, not notarized; Gatekeeper may block it.",
+        "- The iOS head is a UI preview without a packet-tunnel engine. Android has no production tunnel engine.",
+        "- The update feed and release manifest are informational; no app-side automatic installer is included.",
+        "",
+        "Full signing scope is in SIGNING.txt; installation details are in README.txt.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _stage_tools(out: Path, version: str) -> Path:
+    archive = out / f"release-tools-{version}.zip"
+    with tempfile.TemporaryDirectory(prefix="tsubasa-release-tools-", dir=str(out.parent)) as temporary:
+        stage = Path(temporary)
+        for name in VERIFIER_FILES:
+            shutil.copyfile(_require_file(REPO_ROOT / "scripts" / "release" / name), stage / name)
+        make_zip_from_dir(stage, archive)
+    write_sha256_sidecar(archive)
+    return archive
 
 
 def build_release(
@@ -339,6 +515,7 @@ def build_release(
         archive = _require_file(source_dir / cli_archive_name(version, rid))
         _require_file(source_dir / (archive.name + ".sha256"))
         verify_sha256_sidecar(archive)
+        _validate_cli_archive(rid, archive, version)
         cli_archives[rid] = archive
     desktop_archives: dict[str, Path] = {}
     for rid in DESKTOP_RIDS:
@@ -346,12 +523,13 @@ def build_release(
         archive = _require_file(source_dir / desktop_archive_name(version, rid))
         _require_file(source_dir / (archive.name + ".sha256"))
         verify_sha256_sidecar(archive)
+        _validate_client_archive(rid, archive, version)
         desktop_archives[rid] = archive
     android_dir = inputs / "release-android"
-    android_apk = _require_file(android_dir / f"tsubasa-sharp-android-{version}.apk")
-    android_basename = f"tsubasa-sharp-android-{version}"
-    android_pem = _require_file(android_dir / (android_basename + ".cert.pem"))
-    android_der = _require_file(android_dir / (android_basename + ".cert.der"))
+    android_apk = _require_file(android_dir / android_apk_name(version))
+    android_pem_name, android_der_name = android_certificate_names(version)
+    android_pem = _require_file(android_dir / android_pem_name)
+    android_der = _require_file(android_dir / android_der_name)
     for required in ("apksigner-verify.txt", "signing-info.txt", "android-signing.json"):
         _require_file(android_dir / required)
     _require_file(android_dir / (android_apk.name + ".sha256"))
@@ -373,49 +551,47 @@ def build_release(
     verify_text = (android_dir / "apksigner-verify.txt").read_text(encoding="utf-8")
     if str(android_cert_sha).lower() not in verify_text.lower():
         raise ReleaseError("apksigner-verify.txt does not contain the signer certificate digest")
+    ios_dir = inputs / "release-ios"
+    ios_ipa = _require_file(ios_dir / ios_ipa_name(version))
+    _require_file(ios_dir / (ios_ipa.name + ".sha256"))
+    verify_sha256_sidecar(ios_ipa)
+    _validate_ios_ipa(ios_ipa, version)
+    installer_sources: dict[str, Path] = {}
+    for name in INSTALLER_FILES:
+        installer_sources[name] = _require_file(PACKAGING_DIR / "install-server" / name)
 
     key, key_id, mode = _select_signing_key()
     public_key = key.public_key
     out = _prepare_output_dir(output_dir)
 
-    # Copy the per-job artifacts (archives, APK, certificates, signing evidence).
-    for archive in list(cli_archives.values()) + list(desktop_archives.values()):
+    for archive in cli_archives.values():
+        shutil.copyfile(archive, out / archive.name)
+        shutil.copyfile(archive.parent / (archive.name + ".sha256"), out / (archive.name + ".sha256"))
+    for archive in desktop_archives.values():
         shutil.copyfile(archive, out / archive.name)
         shutil.copyfile(archive.parent / (archive.name + ".sha256"), out / (archive.name + ".sha256"))
     for source in (android_apk, android_dir / (android_apk.name + ".sha256"), android_pem, android_der,
                    android_dir / "apksigner-verify.txt", android_dir / "signing-info.txt",
                    android_dir / "android-signing.json"):
         shutil.copyfile(source, out / source.name)
-    for name in VERIFIER_FILES:
-        (out / "tools").mkdir(exist_ok=True)
-        shutil.copyfile(_require_file(REPO_ROOT / "scripts" / "release" / name), out / "tools" / name)
+    shutil.copyfile(ios_ipa, out / ios_ipa.name)
+    shutil.copyfile(ios_dir / (ios_ipa.name + ".sha256"), out / (ios_ipa.name + ".sha256"))
+    for name, source in installer_sources.items():
+        shutil.copyfile(source, out / name)
+        if name.endswith(".sh"):
+            (out / name).chmod(0o755)
+    tools_zip = _stage_tools(out, version)
 
     (out / PUBLIC_KEY_FILE).write_text(public_key.to_pem(), encoding="utf-8", newline="\n")
     public_sha = spki_sha256(public_key)
     write_sha256_sidecar(out / PUBLIC_KEY_FILE)
 
-    shared_assets = [
-        _asset("linux", "cli", out / cli_archives["linux-x64"].name, rid="linux-x64"),
-        _asset("windows", "cli", out / cli_archives["win-x64"].name, rid="win-x64"),
-        _asset("macos", "cli", out / cli_archives["osx-arm64"].name, rid="osx-arm64"),
-        _asset("windows", "desktop", out / desktop_archives["win-x64"].name, rid="win-x64"),
-        _asset("linux", "desktop", out / desktop_archives["linux-x64"].name, rid="linux-x64"),
-        _asset("macos", "desktop", out / desktop_archives["osx-arm64"].name, rid="osx-arm64"),
-    ]
-
-    with tempfile.TemporaryDirectory(prefix="tsubasa-release-stage-", dir=str(out.parent)) as temporary:
-        stage_root = Path(temporary)
-        windows_installer = _stage_windows_installer(
-            stage_root / "win-installer", cli_archives["win-x64"], desktop_archives["win-x64"], version, out
-        )
-        macos_installer = _stage_macos_installer(
-            stage_root / "macos-installer", cli_archives["osx-arm64"], desktop_archives["osx-arm64"], version, out
-        )
-    shared_assets += [
-        _asset("windows", "installer", windows_installer, rid="win-x64"),
-        _asset("macos", "installer", macos_installer, rid="osx-arm64"),
-        _asset("android", "apk", out / android_apk.name, abis=ANDROID_ABIS),
-    ]
+    shared_assets: list[dict] = []
+    for rid in CLI_RIDS:
+        shared_assets.append(_asset(_platform_for(rid), "cli", out / cli_archives[rid].name, rid=rid))
+    for rid in DESKTOP_RIDS:
+        shared_assets.append(_asset(_platform_for(rid), "desktop", out / desktop_archives[rid].name, rid=rid))
+    shared_assets.append(_asset("android", "apk", out / android_apk.name, abis=ANDROID_ABIS))
 
     rollout_unsigned = {
         "schema": SCHEMA_MANIFEST,
@@ -475,8 +651,12 @@ def build_release(
         _readme_text(version=version, commit=commit, channel=channel, published_at=published, generated_at=generated),
         encoding="utf-8", newline="\n",
     )
+    (out / NOTES_FILE).write_text(
+        _notes_markdown(version=version, commit=commit, channel=channel, mode=mode, android_mode=android_mode),
+        encoding="utf-8", newline="\n",
+    )
 
-    # Final integrity layer: covers every file in the bundle except SHA256SUMS itself.
+    # Final integrity layer: covers every file in the release except SHA256SUMS itself.
     file_count = write_sha256sums(out)
     verify_sha256sums(out)
     verified_feed = verify_feed(
@@ -498,6 +678,8 @@ def build_release(
         "artifacts": len(shared_assets),
         "files": file_count,
         "feed_assets": len(verified_feed["assets"]),
+        "ios_ipa": ios_ipa.name,
+        "tools_zip": tools_zip.name,
     }
 
 
@@ -507,7 +689,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--commit", required=True)
     parser.add_argument("--channel", default="stable")
     parser.add_argument("--release-input", required=True, help="directory containing release-* artifact directories")
-    parser.add_argument("--output-dir", required=True, help="empty/new directory to receive the assembled bundle")
+    parser.add_argument("--output-dir", required=True, help="empty/new directory to receive the assembled release")
     parser.add_argument("--published-at", default=None)
     parser.add_argument("--generated-at", default=None)
     parser.add_argument("--workflow", default="")

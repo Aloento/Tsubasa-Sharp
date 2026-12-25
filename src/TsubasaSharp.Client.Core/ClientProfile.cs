@@ -77,11 +77,11 @@ public sealed record ClientProfile
     public required bool Reorder { get; init; }
     public required ObfsPrefix ObfsPrefix { get; init; }
 
-    // Candidate matching the flags of the sole v19 CN-NL goodput win. It is
-    // not automatically selected and is neither a global optimum nor a lossless preset.
-    public static ClientProfile DefaultChinaLossy { get; } = new()
+    // Candidate profile tuned for lossy links. It is not automatically selected
+    // and is neither a global optimum nor a lossless preset.
+    public static ClientProfile DefaultLossy { get; } = new()
     {
-        Name = "china-lossy-v1",
+        Name = "lossy-v1",
         ServerHost = "127.0.0.1",
         ServerPort = 443,
         PasswordEnvironmentVariable = "TSUBASA_PASSWORD",

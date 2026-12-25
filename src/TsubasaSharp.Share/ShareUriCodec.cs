@@ -14,7 +14,7 @@ namespace TsubasaSharp.Share;
 /// </summary>
 public static class ShareUriCodec
 {
-    /// <summary>URI scheme, as fixed by the project plan.</summary>
+    /// <summary>Share URI scheme.</summary>
     public const string Scheme = "tsubasa-sharp";
 
     /// <summary>Current share format version.</summary>

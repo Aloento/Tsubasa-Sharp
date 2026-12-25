@@ -12,6 +12,6 @@
     <ProjectReference Include="../../src/TsubasaSharp.UpstreamStreams/TsubasaSharp.UpstreamStreams.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="Vectors/m3-streams-kat.json" CopyToOutputDirectory="PreserveNewest" Link="Vectors/m3-streams-kat.json" />
+    <Content Include="Vectors/streams-kat.json" CopyToOutputDirectory="PreserveNewest" Link="Vectors/streams-kat.json" />
   </ItemGroup>
 </Project>

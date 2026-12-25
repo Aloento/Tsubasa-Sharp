@@ -153,7 +153,7 @@ public sealed class TunPipelineOptions
     public bool VerifyIpv4HeaderChecksum { get; init; } = true;
     /// <summary>Verify UDP/TCP checksums before routing. Disable only for devices with checksum offload.</summary>
     public bool VerifyTransportChecksums { get; init; } = true;
-    /// <summary>PLAN §6.4: IPv6 is off by default; received IPv6 packets are dropped and counted.</summary>
+    /// <summary>IPv6 is off by default; received IPv6 packets are dropped and counted.</summary>
     public bool AllowIpv6 { get; init; }
     /// <summary>Intercept UDP destination port 53 and hand it to <see cref="IDnsInterceptor"/>.</summary>
     public bool InterceptDns { get; init; } = true;

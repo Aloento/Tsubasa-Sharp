@@ -10,7 +10,7 @@ param(
 
 # End-to-end reproduction for the real Linux TUN + VpnHood.Net.TcpStack echo gate.
 # Only E2 (<mesh-ip>) is supported by default. Remote state lives under
-# /tmp/tsubasa-tun plus one tsubasa-m0tun interface and its 10.253.0.0/30 route;
+# /tmp/tsubasa-tun plus one tsubasa-tun interface and its 10.253.0.0/30 route;
 # this script refuses to start if either already exists and verifies cleanup in finally.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -48,7 +48,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $publishDir 'TunRealExample') -PathT
 }
 
 # 2. Refuse to run unless the remote host has none of our previous state.
-$precheck = (& ssh @sshOptions $RemoteHost 'if ip link show dev tsubasa-m0tun >/dev/null 2>&1; then echo TUN_EXISTS; elif [ -e /tmp/tsubasa-tun ]; then echo DIR_EXISTS; else echo CLEAN; fi') -join "`n"
+$precheck = (& ssh @sshOptions $RemoteHost 'if ip link show dev tsubasa-tun >/dev/null 2>&1; then echo TUN_EXISTS; elif [ -e /tmp/tsubasa-tun ]; then echo DIR_EXISTS; else echo CLEAN; fi') -join "`n"
 if ($LASTEXITCODE -ne 0 -or $precheck.Trim() -ne 'CLEAN') { throw "Remote precheck failed (need CLEAN): $precheck" }
 
 # 3. Stage the publish output and scripts under one directory named tsubasa-tun, then
@@ -67,12 +67,12 @@ $runExit = 1
 $cleanupSucceeded = $false
 try {
     # 4. Run the wrapper on E2. It captures baseline, runs the harness (which creates, configures and deletes the TUN),
-    #    captures the after snapshot, and removes any leftover tsubasa-m0tun in its EXIT trap.
+    #    captures the after snapshot, and removes any leftover tsubasa-tun in its EXIT trap.
     & ssh @sshOptions $RemoteHost "cd /tmp/tsubasa-tun && RUN_LABEL=$RunLabel PAYLOAD_BYTES=$PayloadBytes TIMEOUT_SECONDS=$TimeoutSeconds ./remote-run.sh"
     $runExit = $LASTEXITCODE
     if ($runExit -ne 0) { Write-Warning "remote-run.sh exited $runExit; fetching logs before cleanup" }
 
-    # 5. Fetch this run's logs and copy them under docs/dev/evidence/tun-real-*.
+    # 5. Fetch this run's logs and copy them under artifacts/evidence/tun-real-*.
     if (Test-Path -LiteralPath $helperRunRoot) { Remove-Item -LiteralPath $helperRunRoot -Recurse -Force }
     New-Item -ItemType Directory -Path $helperRunRoot -Force | Out-Null
     & scp @sshOptions -r "${RemoteHost}:/tmp/tsubasa-tun/logs" $helperRunRoot
@@ -94,7 +94,7 @@ finally {
     $cleanupScript = @'
 set -u
 echo "== helper cleanup (UTC) =="; date -u +%FT%TZ
-if ip link show dev tsubasa-m0tun >/dev/null 2>&1; then sudo -n ip link del tsubasa-m0tun && echo "deleted leftover tsubasa-m0tun"; else echo "OK: interface tsubasa-m0tun absent"; fi
+if ip link show dev tsubasa-tun >/dev/null 2>&1; then sudo -n ip link del tsubasa-tun && echo "deleted leftover tsubasa-tun"; else echo "OK: interface tsubasa-tun absent"; fi
 if [ -e /tmp/tsubasa-tun ]; then
   target=$(readlink -f /tmp/tsubasa-tun)
   echo "resolved target=$target"
@@ -103,7 +103,7 @@ else
   echo "OK: /tmp/tsubasa-tun already absent"
 fi
 fail=0
-if ip link show dev tsubasa-m0tun >/dev/null 2>&1; then echo "FAIL: interface tsubasa-m0tun exists"; fail=1; else echo "OK: interface tsubasa-m0tun absent"; fi
+if ip link show dev tsubasa-tun >/dev/null 2>&1; then echo "FAIL: interface tsubasa-tun exists"; fail=1; else echo "OK: interface tsubasa-tun absent"; fi
 if ip -4 route show 10.253.0.0/30 | grep -q .; then echo "FAIL: route 10.253.0.0/30 exists"; fail=1; else echo "OK: route 10.253.0.0/30 absent"; fi
 if ip route show table all | grep -F -q -e "10.253." -e tsubasa; then echo "FAIL: route-table entry exists"; fail=1; else echo "OK: no 10.253/tsubasa route entries"; fi
 if [ -e /tmp/tsubasa-tun ]; then echo "FAIL: /tmp/tsubasa-tun exists"; fail=1; else echo "OK: /tmp/tsubasa-tun absent"; fi
@@ -127,4 +127,4 @@ echo "HELPER CLEANUP: PASS"
 
 if (-not $cleanupSucceeded) { throw 'Remote cleanup verification failed.' }
 if ($runExit -ne 0) { throw "Real TUN echo run failed (remote-run.sh exit $runExit); logs were fetched." }
-Write-Host "PASS: helper run payload=$PayloadBytes label=$RunLabel; evidence under docs/dev/evidence/tun-real-*"
+Write-Host "PASS: helper run payload=$PayloadBytes label=$RunLabel; evidence under artifacts/evidence/tun-real-*"

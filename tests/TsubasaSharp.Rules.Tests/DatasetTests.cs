@@ -590,7 +590,7 @@ public sealed class DatasetTests
         Assert.Equal(MatchField.Port, ruleSetHit.MatchedField);
         Assert.Equal("8443", ruleSetHit.MatchedValue);
 
-        // Default dataset names were replaced and no longer resolve at compile time.
+        // Default dataset names are not built in; referencing one reports a compile-time diagnostic.
         IReadOnlyList<RuleDiagnostic> unknown = TestEngines.Fail(
             "RULE GEOIP,CN,DIRECT\nRULE GEOSITE,example,DIRECT\nRULE RULE-SET,builtin-example,DIRECT\nRULE MATCH,REJECT\n",
             RuleErrorCodes.UnknownDataset,

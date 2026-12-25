@@ -422,7 +422,7 @@ internal static class Program
     {
         log.Line("usage: TunRealExample [--tun NAME] [--local IP] [--peer IP] [--port PORT] [--client SCRIPT]");
         log.Line("                        [--payload BYTES] [--timeout SECONDS]");
-        log.Line("  defaults: --tun tsubasa-m0tun --local 10.253.0.1 --peer 10.253.0.2 --port 29123");
+        log.Line("  defaults: --tun tsubasa-tun --local 10.253.0.1 --peer 10.253.0.2 --port 29123");
         log.Line("            --payload 65536 --timeout 45; --client is optional (without it the server accepts external clients)");
         log.Line("  the isolated test subnet is fixed to a /30 and the local/peer addresses must be two distinct IPv4 addresses in it");
     }
@@ -439,7 +439,7 @@ internal static class Program
     {
         public static Options Parse(string[] args)
         {
-            var tun = "tsubasa-m0tun";
+            var tun = "tsubasa-tun";
             var local = "10.253.0.1";
             var peer = "10.253.0.2";
             var prefix = 30;

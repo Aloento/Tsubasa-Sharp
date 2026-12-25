@@ -289,11 +289,11 @@ public sealed class RelayUdpClientTests
             UdpOptions = new RelayUdpOptions { MaxQueuedDatagrams = 2 },
         });
         RelayUdpFlow flow = await client.OpenUdpAsync("127.0.0.1", echo.EndPoint.Port);
-        for (int i = 0; i < 5; i++) await flow.SendAsync(Encoding.ASCII.GetBytes($"m{i}"));
+        for (int i = 0; i < 5; i++) await flow.SendAsync(Encoding.ASCII.GetBytes($"msg{i}"));
         await RelayTestData.UntilAsync(() => flow.DroppedDatagrams == 3 && flow.ReceivedDatagrams == 2,
             $"2 queued and 3 dropped (got recv={flow.ReceivedDatagrams} dropped={flow.DroppedDatagrams})");
-        Assert.Equal("m0"u8.ToArray(), await ReceiveAsync(flow));
-        Assert.Equal("m1"u8.ToArray(), await ReceiveAsync(flow));
+        Assert.Equal("msg0"u8.ToArray(), await ReceiveAsync(flow));
+        Assert.Equal("msg1"u8.ToArray(), await ReceiveAsync(flow));
         await Assert.ThrowsAsync<TimeoutException>(() => flow.ReceiveAsync(TimeSpan.FromMilliseconds(150)).AsTask());
         await flow.SendAsync("after"u8.ToArray());
         Assert.Equal("after"u8.ToArray(), await ReceiveAsync(flow));

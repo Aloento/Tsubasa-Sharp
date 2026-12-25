@@ -33,9 +33,9 @@ public readonly struct FlowDecision
 }
 
 /// <summary>
-/// M7 seam for rule evaluation. The pipeline calls it for every non-DNS, non-protected UDP
+/// Rule evaluation seam. The pipeline calls it for every non-DNS, non-protected UDP
 /// flow. <paramref name="domain"/> is the restored original domain when fake-IP / DNS mapping is
-/// available (always null in this foundation slice). Implementations must be thread-safe if the
+/// available (null when no DNS mapping is configured). Implementations must be thread-safe if the
 /// pipeline is used with other callers.
 /// </summary>
 public interface IFlowRouter

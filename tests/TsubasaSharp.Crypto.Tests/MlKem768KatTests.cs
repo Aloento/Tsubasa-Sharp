@@ -60,8 +60,8 @@ public sealed class MlKem768KatTests
     [Fact]
     public void DotNetBuiltInMlKem_ReportsSupportWithoutThrowing()
     {
-        // Recorded by the ADR: on the M0 Windows 10 host .NET 11 reports false for
-        // MLKem.IsSupported, which is why the portable BouncyCastle implementation
+        // On Windows 10 with .NET 11, MLKem.IsSupported reports false, which is why
+        // the portable BouncyCastle implementation
         // is the primary ML-KEM-768 path. Do not assert true here.
         var supported = System.Security.Cryptography.MLKem.IsSupported;
         Assert.True(supported || !supported);

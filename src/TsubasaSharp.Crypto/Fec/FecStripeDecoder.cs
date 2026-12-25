@@ -15,16 +15,16 @@ public sealed record FecRecoveredSymbol(
     bool Reconstructed);
 
 /// <summary>
-/// Decoder for Tsubasa's baseline outer FEC stripe scheme. Sources carry raw
+/// Decoder for Tsubasa's outer FEC stripe scheme. Sources carry raw
 /// payloads; repairs are versions of the largest source symbol padded with a
 /// two-byte big-endian payload length. Repair coefficients are generated from the
 /// caller-supplied seed, so this decoder is independent of how an encoder picked
-/// that seed. The seeded/mixed coefficient upgrade is not implemented here.
+/// that seed. Seeded/mixed coefficient variants are not implemented here.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Up to 1024 sources and coded symbols of at most 65535 bytes are accepted,
-/// matching the baseline wire bounds. Repair equations are retained for a generation
+/// matching the wire bounds. Repair equations are retained for a generation
 /// until at most <c>k + 8</c> distinct seeds have arrived.
 /// </para>
 /// <para>
