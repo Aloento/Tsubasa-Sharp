@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TsubasaSharp.Rollout</RootNamespace>
+    <AssemblyName>TsubasaSharp.Rollout</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TsubasaSharp.Rollout.Tests" />
+  </ItemGroup>
+</Project>
