@@ -113,6 +113,8 @@ jobs:
           set -euo pipefail
           dotnet restore src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
             -p:TargetFramework="$ANDROID_TFM" --nologo 2>&1 | tee artifacts/android-shell/restore.log
+          dotnet restore src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj \
+            --nologo 2>&1 | tee artifacts/android-shell/restore-runtime.log
 
       - name: Publish Release APK
         shell: bash
