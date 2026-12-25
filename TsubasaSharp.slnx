@@ -26,4 +26,14 @@
   <Project Path="tests/TsubasaSharp.FakeTcp.Tests/TsubasaSharp.FakeTcp.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
   <Project Path="tests/TsubasaSharp.Client.Core.Tests/TsubasaSharp.Client.Core.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Client.Net/TsubasaSharp.Client.Net.csproj" />
+  <Project Path="tests/TsubasaSharp.Client.Net.Tests/TsubasaSharp.Client.Net.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Dns/TsubasaSharp.Dns.csproj" />
+  <Project Path="tests/TsubasaSharp.Dns.Tests/TsubasaSharp.Dns.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Rules/TsubasaSharp.Rules.csproj" />
+  <Project Path="tests/TsubasaSharp.Rules.Tests/TsubasaSharp.Rules.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.SystemProxy/TsubasaSharp.SystemProxy.csproj" />
+  <Project Path="tests/TsubasaSharp.SystemProxy.Tests/TsubasaSharp.SystemProxy.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Presentation/TsubasaSharp.Presentation.csproj" />
+  <Project Path="tests/TsubasaSharp.Presentation.Tests/TsubasaSharp.Presentation.Tests.csproj" />
 </Solution>
