@@ -364,6 +364,34 @@ def android_signing_preconditions_and_env_output():
         assert android_sign._fingerprint("abcdef") == "AB:CD:EF"
 
 
+@test
+def apksigner_certificate_output_old_and_build_tools_37_formats():
+    sha_a = "ab" * 32
+    sha_b = "cd" * 32
+    old = f"Verifies\nNumber of signers: 1\nSigner #1 certificate SHA-256 digest: {sha_a}\n"
+    assert android_sign.parse_apksigner_certificate_sha256_digests(old) == [sha_a]
+    # build-tools 37.0.0 labels certificates by signing scheme instead of Signer #N.
+    new = (
+        "Verifies\nVerified using v1 scheme (JAR signing): false\n"
+        f"V2 Signer: certificate SHA-256 digest: {sha_a}\n"
+        f"V3.0 Signer: certificate SHA-256 digest: {sha_a}\n"
+    )
+    assert android_sign.parse_apksigner_certificate_sha256_digests(new) == [sha_a]
+    multi = (
+        f"V2 Signer: certificate SHA-256 digest: {sha_a}\n"
+        f"V3.1 Signer #2: certificate SHA-256 digest: {sha_b}\n"
+        f"V3.1 Signer #1: certificate SHA-256 digest: {sha_a}\n"
+    )
+    assert android_sign.parse_apksigner_certificate_sha256_digests(multi) == [sha_a, sha_b]
+    # Public-key digests and truncated/invalid certificate lines must not be accepted.
+    noise = (
+        f"V2 Signer: public key SHA-256 digest: {sha_a}\n"
+        "V3.0 Signer: certificate SHA-256 digest: not-a-digest\n"
+        f"V3.0 Signer: certificate SHA-256 digest: {sha_a} trailing\n"
+    )
+    assert android_sign.parse_apksigner_certificate_sha256_digests(noise) == []
+
+
 def _make_fake_release_input(root: Path) -> Path:
     inputs = root / "release-input"
     inputs.mkdir()

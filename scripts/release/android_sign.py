@@ -188,6 +188,29 @@ def _fingerprint(hex_digest: str) -> str:
     return ":".join(hex_digest[i:i + 2].upper() for i in range(0, len(hex_digest), 2))
 
 
+def parse_apksigner_certificate_sha256_digests(output: str) -> list[str]:
+    """Return unique signer certificate SHA-256 digests from ``apksigner --print-certs`` output.
+
+    Build-tools 35 and earlier label signers as ``Signer #1``; build-tools 37 labels
+    the same certificates by signing scheme (``V2 Signer:``, ``V3.0 Signer:`` or
+    ``V3.1 Signer #2:``).  Several schemes may name the same certificate, so the
+    result is de-duplicated case-insensitively while preserving first-seen order.
+    """
+    pattern = re.compile(
+        r"^(?:Signer #\d+|V\d+(?:\.\d+)? Signer(?: #\d+)?):? "
+        r"certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",
+        re.MULTILINE,
+    )
+    digests: list[str] = []
+    seen: set[str] = set()
+    for match in pattern.finditer(output):
+        value = match.group(1).lower()
+        if value not in seen:
+            seen.add(value)
+            digests.append(value)
+    return digests
+
+
 def _export_certificate(keytool: str, keystore: str, alias: str, store_password: str) -> tuple[bytes, bytes]:
     env_extra = {"TSUBASA_KEYTOOL_STORE_PASSWORD": store_password}
     common = [keytool, "-exportcert", "-alias", alias, "-keystore", keystore, "-storepass:env", "TSUBASA_KEYTOOL_STORE_PASSWORD"]
@@ -248,9 +271,12 @@ def collect_apk(
 
     apksigner = _find_apksigner()
     verify = _run([apksigner, "verify", "--verbose", "--print-certs", str(apk)])
-    signer_digests = re.findall(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", verify.stdout)
+    signer_digests = parse_apksigner_certificate_sha256_digests(verify.stdout)
     if not signer_digests:
-        raise AndroidSigningError("apksigner verify did not report a signer certificate SHA-256 digest")
+        raise AndroidSigningError(
+            "apksigner verify did not report a signer certificate SHA-256 digest "
+            "(expected a 'Signer #N' or '<scheme> Signer' certificate SHA-256 line)"
+        )
 
     keytool = _find_tool("keytool")
     cert_pem, cert_der = _export_certificate(keytool, keystore, alias, store_password)
@@ -286,7 +312,7 @@ def collect_apk(
         "certDerSha256": hashlib.sha256(cert_der).hexdigest(),
         "apksignerVerified": True,
         "signerCount": len(signer_digests),
-        "signerCertificates": sorted({value.lower() for value in signer_digests}),
+        "signerCertificates": sorted(signer_digests),
         "sourceApk": str(apk.relative_to(Path(workspace))).replace(os.sep, "/"),
         "commit": commit,
         "version": version,
