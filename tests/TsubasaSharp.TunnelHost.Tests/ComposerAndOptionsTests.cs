@@ -3,6 +3,7 @@ using TsubasaSharp.Client.Net;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Dns;
 using TsubasaSharp.Rules;
+using TsubasaSharp.Tun.Runtime;
 using Xunit;
 using DnsResolver = TsubasaSharp.Dns.DnsResolver;
 using DnsResolverOptions = TsubasaSharp.Dns.DnsResolverOptions;
@@ -317,5 +318,67 @@ public sealed class ComposerAndOptionsTests
         Assert.Null(interceptorOnly.DnsResolver);
         Assert.Same(interceptor, interceptorOnly.DnsInterceptor);
         Assert.NotNull(interceptorOnly.RuleEngine);
+    }
+
+    [Fact]
+    public void Options_default_to_gvisor_and_composer_threads_netstack_and_ipv6_into_the_data_plane()
+    {
+        using var folder = new TempFolder();
+        var platform = new FakeTunnelPlatform(folder.JournalPath);
+        TunnelHostOptions options = TestOptions.Create(platform, folder.JournalPath);
+        options.Validate();
+        Assert.Equal(TunNetstack.Gvisor, options.Netstack);
+        Assert.Null(options.GvisorHelperPath);
+        Assert.False(options.EnableIpv6);
+
+        var device = new FakeTunDevice();
+        Tun.Runtime.TunDataPlaneOptions gvisor = TunnelDataPlaneComposer.CreateOptions(options, device);
+        Assert.NotNull(gvisor.GvisorNetstack);
+        Assert.Null(gvisor.GvisorNetstack!.HelperPath);
+        Assert.Equal(options.Mtu, gvisor.GvisorNetstack.Mtu);
+        Assert.False(gvisor.PipelineOptions!.AllowIpv6);
+
+        var managedOptions = new TunnelHostOptions
+        {
+            DnsServers = [TestOptions.DnsPrimary],
+            RuleText = TestOptions.RejectAllRules,
+            Platform = platform,
+            DeviceFactory = _ => device,
+            JournalPath = folder.JournalPath,
+            Netstack = TunNetstack.Managed,
+        };
+        managedOptions.Validate();
+        Tun.Runtime.TunDataPlaneOptions managed = TunnelDataPlaneComposer.CreateOptions(managedOptions, device);
+        Assert.Null(managed.GvisorNetstack);
+        Assert.False(managed.PipelineOptions!.AllowIpv6);
+
+        var ipv6Options = new TunnelHostOptions
+        {
+            DnsServers = [TestOptions.DnsPrimary],
+            RuleText = TestOptions.RejectAllRules,
+            Platform = platform,
+            DeviceFactory = _ => device,
+            JournalPath = folder.JournalPath,
+            Netstack = TunNetstack.Gvisor,
+            GvisorHelperPath = "C:/tools/gvisor-helper.exe",
+            EnableIpv6 = true,
+            EnableFakeIp = false,
+        };
+        ipv6Options.Validate();
+        Tun.Runtime.TunDataPlaneOptions ipv6 = TunnelDataPlaneComposer.CreateOptions(ipv6Options, device);
+        Assert.NotNull(ipv6.GvisorNetstack);
+        Assert.Equal("C:/tools/gvisor-helper.exe", ipv6.GvisorNetstack!.HelperPath);
+        Assert.True(ipv6.PipelineOptions!.AllowIpv6);
+
+        var invalid = new TunnelHostOptions
+        {
+            DnsServers = [TestOptions.DnsPrimary],
+            RuleText = TestOptions.RejectAllRules,
+            Platform = platform,
+            JournalPath = folder.JournalPath,
+            Netstack = TunNetstack.Managed,
+            GvisorHelperPath = "helper",
+        };
+        Assert.Throws<ArgumentException>(invalid.Validate);
     }
 }

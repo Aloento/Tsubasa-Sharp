@@ -3,6 +3,7 @@ using TsubasaSharp.Client.Core;
 using TsubasaSharp.Dns;
 using TsubasaSharp.Rules;
 using TsubasaSharp.Tun;
+using TsubasaSharp.Tun.Runtime;
 using TsubasaSharp.TunnelHost;
 
 namespace TsubasaSharp.Protocol.Tests;
@@ -343,6 +344,28 @@ public sealed partial class CliServerProductTests
         for (int i = 0; i < 50 && !finite.IsCancellationRequested; i++)
             await Task.Delay(100);
         Assert.True(finite.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void Tun_Parse_DefaultsToGvisor_AndMapsNetstackIpv6AndHelperOptions()
+    {
+        TunCliOptions defaults = TunCommand.Parse(["--profile", "profile.json"]);
+        Assert.Equal(TunNetstack.Gvisor, defaults.Netstack);
+        Assert.Null(defaults.GvisorHelperPath);
+        Assert.False(defaults.EnableIpv6);
+
+        TunCliOptions managed = TunCommand.Parse(["--profile", "profile.json", "--netstack", "managed"]);
+        Assert.Equal(TunNetstack.Managed, managed.Netstack);
+        Assert.Null(managed.GvisorHelperPath);
+
+        TunCliOptions ipv6 = TunCommand.Parse(["--profile", "profile.json", "--netstack", "gvisor", "--gvisor-helper", "C:/tools/gvisor-helper.exe", "--ipv6"]);
+        Assert.Equal(TunNetstack.Gvisor, ipv6.Netstack);
+        Assert.Equal("C:/tools/gvisor-helper.exe", ipv6.GvisorHelperPath);
+        Assert.True(ipv6.EnableIpv6);
+
+        Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "lwip"]));
+        Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "managed", "--gvisor-helper", "helper"]));
+        Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--ipv6", "true"]));
     }
 
     private sealed class CliTunFakePlatform : ITunnelPlatform
