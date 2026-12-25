@@ -1,21 +1,23 @@
 # Uninstall, cleanup, and recovery
 
-> Last updated: 2026-12-25 · Baseline `b9db154` · Status: Linux server packaging includes uninstall and signed rollout commands (not OS-executed here); no Windows/macOS uninstaller or published installer; manual source-preview cleanup below
+> Last updated: 2026-12-25 · Baseline `ae7c4c0` · Status: Linux server packaging includes uninstall and signed rollout commands (not OS-executed here); no Windows/macOS uninstaller or published installer; manual source-preview cleanup below
 
 [简体中文](../zh-CN/uninstall-recovery.md) · **English**
 
 ## What exists and what does not
 
-No formal desktop or mobile installer has been published. The committed `packaging/linux/` slice contains a server `install.sh` and `uninstall.sh`, a hardened systemd unit, and signed rollout commands `upgrade`/`rollback`/`rollout status|recover|bootstrap`; this environment has not executed them on Linux. There is no matching Windows uninstaller, macOS helper, Android app-uninstall flow, or published signed release. Automatic updates, live look-site checks, release-key generation, and general product recovery remain unavailable. `version`, offline `doctor`, and state-file `status` are diagnostics only: they detect no system-proxy residue and perform no rollback. For a source-only preview, stop processes, check the system proxy, and clean local data manually in this order.
+No formal desktop or mobile installer or signed public download has been published. The committed `packaging/linux/` slice contains a server `install.sh` and `uninstall.sh`, a hardened systemd unit, and signed rollout commands `upgrade`/`rollback`/`rollout status|recover|bootstrap`; this environment has not executed them on a live Linux host. Release run `51813733907` at `ae7c4c0` succeeded, producing GitHub Actions artifacts for three-platform builds, an Android demo APK (ephemeral self-signed demo key this run), and related outputs; Windows/macOS packaging scripts and the Linux manifest/update feed are defined but the scripts were not run live, and there is no GitHub Release, public download, or installable release. There is no matching Windows uninstaller, macOS helper, production Android app uninstall flow, or production-signed release.
+
+Library-level signed-feed verification and HTTPS staging in `TsubasaSharp.Update` are not a wired automatic update: there is no desktop/CLI/Android update entry, production trust pinning, verify-then-execute/unpack/replace, or general rollback. `version`, offline `doctor`, and state-file `status` are diagnostics only: they detect no system-proxy residue and perform no rollback. For a source-only preview, stop processes, check the system proxy and TUN journal, and clean local data manually in this order.
 
 ## 1. Stop the session and processes first
 
 1. Click **Stop** on the desktop preview Dashboard and wait for the disconnected state.
 2. Close the app window normally so it can try to stop its child process and disable a system proxy that it enabled. The coordinator attempts restore on stop, failure, and dispose; tests include fake-backend/ViewModel plus the opt-in Windows WinINet checks below. Afterward verify child processes and the real system proxy yourself.
-3. For `relay`, `socks5`, `client`, or `server` started directly in a terminal, press **Ctrl+C** there and wait for a normal exit.
+3. For `relay`, `socks5`, `client`, `server`, or `tun` started directly in a terminal, press **Ctrl+C** there (or let `--run-seconds` end normally), wait for exit, and read restoration messages.
 4. Confirm no leftover `TsubasaSharp.Cli` or `tsuba-sharp` process that you started remains, and local ports are no longer listening. Do not "end every dotnet process": that can kill unrelated projects.
 
-If the UI or terminal exited abnormally, relaunch the app to trigger its one-time system-proxy recovery (next section) before deciding whether to delete data.
+If the UI or terminal exited abnormally, relaunch the app to trigger its one-time system-proxy recovery (next section). If abnormal `tun` exit left a pending journal, follow section 6 before deleting data.
 
 ## 2. System-proxy recovery
 
@@ -38,7 +40,8 @@ After closing the app and handling the system proxy, inspect the data root `Loca
 | `profiles/active-profile` | Clears the active-profile selection; choose again next time |
 | `shell-theme.txt`, `shell-language.txt` | Restore the default Light theme and Simplified Chinese UI |
 | `system-proxy-ledger.json` | Handle only after confirming the OS proxy is restored/no longer needs recovery; do not delete while it still points at this app |
-| Entire `TsubasaSharp` data root | Deletes all local preview data; back up profiles you need and re-check proxy/processes first |
+| `tunnel-host.journal.json` | Remove only when there is no pending restore; preserve it for recovery, see section 6 |
+| Entire `TsubasaSharp` data root | Deletes all local preview data; back up profiles you need and re-check proxy, TUN restore, and processes first |
 
 The Windows data root is normally `%LOCALAPPDATA%\TsubasaSharp`; Linux is normally `${XDG_DATA_HOME:-~/.local/share}/TsubasaSharp`; other platforms use .NET local application data. See [Configuration and local data](configuration.md). Manual deletion cannot be undone; there is no built-in cleanup wizard.
 
@@ -71,17 +74,17 @@ If you also want to remove generated folders, manually handle only `bin`/`obj` a
 
 ## 6. Rollback and recovery boundaries
 
-- Signed `rollback` exists only for the Linux packaged server rollout layout: it restores the single retained previous release after verification and health checks, not desktop apps, source builds, configuration, or the OS proxy. If a source rollback is necessary, build a known-good source version in a separate directory; this is a developer manual operation with no compatibility or migration guarantee. For transaction recovery use `rollout recover`; after a failed `rollout bootstrap` there is no journal, so rerun `rollout bootstrap` instead. Use `rollout status` to inspect the ledger.
-- TUN residue: a clean `tun` stop restores routes/DNS. If it reports pending restore or the process crashed, rerun `tun --profile PATH` with the same journal/interface after fixing the cause so `TunnelHost` can restore the stale journal before starting. There is no standalone `tun recover` command. Do not delete a pending journal or hand-edit OS routes/DNS unless you know how to restore them. `tun` is CLI-only; no live privileged TUN run or crash-recovery acceptance exists here.
+- Signed `rollback` exists only for the Linux packaged server rollout layout: it restores the single retained previous release after verification and health checks, not desktop apps, source builds, configuration, or the OS proxy. If a source rollback is necessary, build a known-good source version in a separate directory; this is a developer manual operation with no compatibility or migration guarantee. For transaction recovery use `rollout recover`; after a failed `rollout bootstrap` there is no journal, so rerun `rollout bootstrap` instead. Use `rollout status` to inspect the ledger. These commands have not been accepted on a live systemd host.
+- **TUN residue:** in one isolated Linux netns live run, a clean 75-second exit 0 removed the interface/journal and restored `/etc/resolv.conf`. That proves the normal cleanup path, not crash-recovery acceptance. If the command reports pending restore (`E_TUN_RESTORE_PENDING` / `E_TUN_STOP_FAILED`) or exits abnormally, first preserve the journal selected by `--journal PATH` (default `LocalApplicationData/TsubasaSharp/tunnel-host.journal.json`) and do not hand-edit OS routes/DNS. After fixing the cause, rerun `tun --profile PATH` with the **same journal and interface** so `TunnelHost` recovers the stale journal before starting; note that `--run-seconds` does not make the session permanent. There is no standalone `tun recover`. With `--linux-dns-backend resolvconf`, the journal records the old `/etc/resolv.conf` target and content and attempts exact write-back; if the journal is corrupt/locked or restore still fails, inspect and repair the controlled host's original DNS configuration manually rather than applying a generic file.
+- **System-proxy residue:** first try Disable in Settings or relaunch to trigger recovery. If still uncertain, inspect and restore the proxy manually using OS facilities. `doctor` is offline preflight and does not inspect or repair system-proxy residue.
 - Profiles support v1 only; no v0/v2 migration. The UI reports/skips corrupt or invalid files and does not overwrite them silently. Keep the original before restoring/fixing from a copy; there is no built-in profile version history.
 - Session-start failure or a leftover child: try UI Stop and normal exit first, then end the specific CLI process you started. Do not rush to delete local data; you would lose profile and diagnostic clues.
-- System-proxy residue: first try Disable in Settings or relaunch to trigger recovery. If still uncertain, inspect and restore the proxy manually using OS facilities. `doctor` is offline preflight and does not inspect or repair system-proxy residue.
-- Android/iOS: there is no installable user release today, so there is no Android uninstall or iOS extension-removal procedure. `5fa8d0a` commits a VpnService host with no registered engine, and later commits keep only the host seam and OS-version guards (`b0dcf22`); no UI integration, engine factory, or installable package exists. By source it reports Blocked/EngineUnavailable and never Running. CI emulator smoke is not a user package or device acceptance.
+- Android/iOS: there is no installable production user release today, so there is no Android uninstall or iOS extension-removal procedure. `5fa8d0a` commits a VpnService host with no registered engine; later commits keep only the host seam and OS-version guards (`b0dcf22`), with no UI integration, engine factory, or production app. By source it reports Blocked/EngineUnavailable and never Running. The Release workflow produced this ephemeral self-signed demo APK as a GitHub Actions artifact for build-artifact checks only, not a working VPN or formal release; CI emulator smoke is not a user package or device acceptance.
 
 ## 7. What to keep
 
-To keep participating in the preview or diagnosing issues, keep a copy of `profiles/` and avoid publishing real servers/passwords or unreviewed logs. The docs and [PLAN](../PLAN.md) contain no real user addresses or secrets; examples use reserved documentation values only. See [Security and privacy](security-privacy.md) for more boundaries.
+To keep participating in the preview or diagnosing issues, keep a copy of `profiles/` and avoid publishing real servers/passwords or unreviewed logs. The docs and [PLAN](../PLAN.md) contain no real user addresses or secrets; examples use reserved documentation values only. See [Security and privacy](security-privacy.md) for more boundaries and [TUN, DNS, and rules](tun-dns-rules.md) for TUN prerequisites and flags.
 
 ---
 
-[简体中文](../zh-CN/uninstall-recovery.md) · [English](uninstall-recovery.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/uninstall-recovery.md) · [English](uninstall-recovery.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md) · [Latest progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md)

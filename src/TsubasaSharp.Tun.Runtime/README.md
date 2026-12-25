@@ -118,7 +118,7 @@ await plane.DisposeAsync();
 
 ### 默认 socket 保护的限制
 
-`ISocketProtector` 默认是 `null`，即直连 TCP/UDP socket 不调用任何平台保护，按主机路由表发送；在真实 TUN 场景中这可能导致直连 socket 的流量再次被 TUN 捕获形成回环，或绕过预期保护。生产接线必须提供平台实现（例如 Android `VpnService.protect(Socket)`；其他平台按各自机制实现）或用 `DirectTcpConnector` / `DirectUdpTransport` 注入受控传输。本切片不包含任何平台保护的具体实现。
+`ISocketProtector` 默认仍是 `null`，库本身不选择平台实现。生产 `tun` 入口由 `TsubasaSharp.TunnelHost` 根据 OS 注入：Linux 使用 `LinuxInterfaceSocketProtector`（`SO_BINDTODEVICE` 固定到捕获的物理网卡，通常需要 root/CAP_NET_RAW）；Windows 使用 `WindowsUpstreamSocketProtector`（`IP_UNICAST_IF` / `IPV6_UNICAST_IF` 固定到捕获的上游网卡并绑定捕获的本地地址）。保护失败使流拒绝/关闭，不回退直连。Android `VpnService.protect` 仍未接生产引擎工厂；Linux 特权 netns 实测见 [实机 TUN 证据](../../docs/dev/evidence/live-tun-relay-2026-12-25-zh.md)，Windows Wintun 未实跑。
 
 ## 生命周期与所有权
 
@@ -156,11 +156,11 @@ dotnet test tests/TsubasaSharp.Tun.Runtime.Tests/TsubasaSharp.Tun.Runtime.Tests.
 
 ## 未验证项与限制
 
-- **不包含真实 TUN 系统配置**：未实现网卡/路由/DNS 系统设置；`TunDeviceFactory` 只创建搬包设备。测试未在真实 TUN、Windows Wintun 或 Linux tun 设备上运行，也未在管理员/真实网卡抓包环境下验证。
+- **库本身不包含真实 TUN 系统配置**：网卡/路由/DNS/journal 由 `TsubasaSharp.TunnelHost` 与 CLI `tun` 负责；`TunDeviceFactory` 只创建搬包设备。Linux `/dev/net/tun` 特权 netns 实测见证据文档（单次短时、非抓包验收）；Windows Wintun/macOS/Android 真机未实跑，未做长期泄漏或崩溃恢复验收。
 - **代理 UDP 的范围**：relay flow 是关联请求/回复 socket，不是通用 NAT 或监听：每个 flow 固定一个由 relay 解析并校验的 host/port，relay 可以拒绝 loopback/链路本地等目标；没有按包改变目标、端口预测、广播/组播或本地服务监听。数据报不重传、不保序、不去重；每 flow 接收队列（`RelayUdpOptions.MaxQueuedDatagrams`，默认 64）与适配器共享队列（默认 1024）满时丢弃并计数。
 - **代理 UDP 与 NAT 生命周期的间隙**：`UdpNat` 的空闲/容量淘汰不通知传输层；同一 `localPort` 在旧 flow 尚未被 relay 关闭或适配器释放前被 NAT 重新分配给不同 `remote` 时，适配器的发送会因绑定冲突失败，直到旧绑定移除。没有按 `localPort` 主动释放 flow 的接口。
-- **未验证真实 TUN 上的代理 UDP**：端到端证据来自内存 `FakeTunDevice` + `TunPipeline` + 真实 `TunDataPlane`/`UdpNat`/`RelayProxyUdpTransport`/relay 与本机 UDP echo；没有在操作系统 TUN 设备或真实公网 relay 上验证。
-- **平台 socket 保护未实现/未验证**：仅提供 `ISocketProtector` seam；未包含 Windows/Android 具体保护实现，未在 Android `VpnService` 或 Windows 上验证绕过 TUN 的行为。默认无保护，生产接线者必须自行提供。
+- **代理 UDP 的验证范围**：库级测试使用 `FakeTunDevice`；Linux 特权 netns 的一次实测已验证经真实 TUN/relay UDP flow 的 echo（见证据文档）。Windows/macOS/Android 与真实公网 relay 未验证，仍为 best effort、无 NAT 淘汰联动。
+- **平台 socket 保护**：库提供 `LinuxInterfaceSocketProtector` 与 `WindowsUpstreamSocketProtector`，生产 `TunnelHost` 在 Linux/Windows 注入；Linux 实机已跑通直连 socket，Windows Wintun 与 Android 未实跑，Android 尚无生产保护接线。默认 `null` 仅供调用者自行注入或测试。
 - **受保护目的地分类边界**：`ProtectedDestination` 仅覆盖未指定、环回、链路本地、组播、广播地址（以及它们的 IPv4-mapped IPv6 形式）。RFC1918 私有地址（如 `192.168.x.x`、`10.x.x.x`）不属于该分类；显式 DIRECT 规则仍可访问它们，是否拦截局域网目的地需由规则明确表达。
 - **本地/受保护 DNS 地址**：现有 `TunPipeline` 在 DNS 拦截之前丢弃受保护目的地，因此发往环回/链路本地等地址的端口 53 查询不会到达 `IDnsInterceptor`；测试通过向未受保护的 TEST-NET 目的地发 DNS 查询并在拦截后由 loopback UDP 假服务器应答来验证转发路径。未验证真实系统的 DNS 服务地址（如本地 stub resolver）配置。
 - **直连 UDP 会话生命周期**：`DirectUdpDatagramTransport` 不做空闲超时回收，也不与 `UdpNat` 的空闲淘汰同步；UDP 会话仅在发送错误或 `DisposeAsync` 时关闭，数量上限为 `MaxSessions`（满后新会话失败计数）。

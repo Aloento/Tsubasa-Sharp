@@ -1,6 +1,6 @@
 # 配置与本地数据
 
-> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：客户端预览档案 v1，另有独立的服务端配置 v1；不是完整客户端配置模型
+> 最后更新：2026-12-25 · 基线 `ae7c4c0` · 状态：客户端预览档案 v1，另有独立的服务端配置 v1；不是完整客户端配置模型
 
 **简体中文** · [English](../en/configuration.md)
 
@@ -50,7 +50,7 @@ UI 档案使用严格外层信封与 camelCase 字段：
 
 ## 本地存储与档案目录
 
-UI 数据根目录是操作系统 `LocalApplicationData` 下的 `TsubasaSharp`：Windows 正常为 `%LOCALAPPDATA%\TsubasaSharp`，Linux 为 `${XDG_DATA_HOME:-~/.local/share}/TsubasaSharp`；其他平台遵循 .NET 本地应用数据目录。没有安装器时，这些目录只在 UI 写入时创建。
+UI 数据根目录是操作系统 `LocalApplicationData` 下的 `TsubasaSharp`：Windows 正常为 `%LOCALAPPDATA%\TsubasaSharp`，Linux 为 `${XDG_DATA_HOME:-~/.local/share}/TsubasaSharp`；其他平台遵循 .NET 本地应用数据目录。源码运行时，这些目录只在 UI 写入时创建。安装脚本与发布工作流不会改变本页描述的 profile 格式。
 
 | 数据根目录下的路径 | 内容 |
 |---|---|
@@ -112,7 +112,7 @@ UI 数据根目录是操作系统 `LocalApplicationData` 下的 `TsubasaSharp`�
 
 ## 尚未实现的配置能力
 
-没有图形化规则/DNS 编辑器、UI TUN 控制、节点组、延迟组、进程规则、规则集下载、二维码扫描、Clash/订阅导入、加密备份、云同步或多配置生成。UI 不渲染 QR、不保存 share 文件。手改当前 v1 档案不能启用 PLAN 的目标行为。见[安全与隐私](security-privacy.md)。
+没有图形化规则/DNS 编辑器、UI TUN 控制、节点组、延迟组、进程规则、规则集下载、二维码扫描、Clash/订阅导入、加密备份、云同步或多配置生成。UI 不渲染 QR、不保存 share 文件，也没有更新入口。DoH/DoT 传输、内置 `data/rule-data` 与签名更新校验/HTTPS 暂存是独立库，不是 profile 字段，也未接 TUN/UI/CLI 更新流程。手改当前 v1 档案不能启用 PLAN 的目标行为。见[安全与隐私](security-privacy.md)。
 
 ---
 

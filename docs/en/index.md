@@ -1,55 +1,51 @@
 # Tsubasa-Sharp user documentation (English)
 
-> Last updated: 2026-12-25 · Snapshot baseline `b9db154` · Status: development preview; not a v1.0 release and no G0–G14 gate is fully passed
+> Last updated: 2026-12-25 · Snapshot baseline `ae7c4c0` · Status: development preview; not a v1.0 release, and no G0–G14 gate is fully passed
 
 [简体中文](../zh-CN/index.md) · **English**
 
-## Read this first
+## What this is and where it stands
 
-Tsubasa-Sharp is an in-progress C# 15 / .NET 11 tunnel server and native client. It targets upstream tsubasa wire protocol v2 and two carriers, UDP and fake-TCP. This snapshot has product-shaped CLI, desktop and Linux server slices, but it is **not an installable, generally supported VPN product**. The [2026-12-25 progress evidence](../dev/evidence/plan-progress-2026-12-25-zh.md) records a local Release build with 0 warnings/errors and **2951 passed, 4 skipped (all explicitly opt-in live/E2E), 0 failed across 25 test projects**. Those are local slice results; they do not close a gate (see [Verification status](verification.md)).
+Tsubasa-Sharp is an in-progress C# 15 / .NET 11 tunnel server and native client. It targets upstream tsubasa wire protocol v2 and two carriers, UDP and fake-TCP. This snapshot has a buildable CLI, desktop preview, Linux server packaging slice, one live Linux TUN run, bounded proxy UDP, rule/DNS libraries and signed-update foundations. It is still not a fully accepted product that can replace a daily VPN.
 
-The root [README](../../README.md) and [PLAN](../PLAN.md) are authoritative for goals and acceptance; this page and its translations describe only the committed snapshot at `b9db154`. No public installer, signed release archive, accepted privileged TUN run, real Linux/systemd install-upgrade-rollback run, or Android data-plane release exists yet. Uncommitted or later work is not assumed here.
+The root [README](../../README.md) and [PLAN](../PLAN.md) are authoritative for goals and acceptance; this page and its translations describe the committed snapshot at `ae7c4c0`. There is no published public binary download channel or formal installer. The [Release workflow](../../.github/workflows/release.yml) succeeded at `ae7c4c0` in run `51813733907` and produced the GitHub Actions artifact `tsubasa-sharp-release-0.1.0-preview.1` (388227234 bytes); it is not a GitHub Release, public release, supported download channel, or installation acceptance.
 
-## Status at a glance
+## Current scope at a glance
 
-| Area | Committed at `b9db154` | Honest boundary |
+| Area | Present at `ae7c4c0` | Honest boundary |
 |---|---|---|
-| Diagnostics | `version`/`--version`, offline `doctor`, read-only `status` plus `--json` | `doctor` is offline preflight and `status` reads a service-state file; neither probes or repairs the network or service manager |
-| Server setup and serve | `setup server` writes a strict v1 server config, random 32-byte password and share URI (text or files; terminal/PNG QR). `serve --config` runs a foreground UDP relay and heartbeats state | `setup` never installs/starts a service, changes firewall rules, or probes reachability. `serve` is not a daemon installer. `serve` accepts only relay-baseline FEC/HARQ/reorder values |
-| Signed rollout and Linux package | Linux package slice builds a NativeAOT archive, installs a versioned payload/stable `current` link and hardened systemd unit, and has an uninstaller. CLI `upgrade`, `rollback`, `rollout bootstrap\|recover\|status` handle signed manifests, backup/switch/health/auto-recovery | Scripts are statically/helper checked, **not executed on real Linux/systemd**, and no NativeAOT archive or signed manifest is produced here. SHA256SUMS is not a signature. Only Linux server rollout is covered; no desktop/macOS installer or published package |
-| Local proxy | `socks5` is one no-auth mixed TCP port: SOCKS5 CONNECT, HTTP CONNECT, and one absolute-form plain HTTP/1.x request; provisional TSMS/1 relay | No SOCKS5 BIND/UDP ASSOCIATE, HTTP keep-alive/upgrades, or request authentication; not upstream-streams wire compatible. No full-browser acceptance |
-| Desktop UI | Five pages, zh-Hans/en-US, Light/Dark/System; share URI/file import; conditional export-to-clipboard; lifecycle and explicit system-proxy capture | No TUN/DNS/rule UI or QR scan. System-proxy backend for Windows is HTTP/HTTPS only; opt-in Windows loopback HTTP tests passed, but no browser/HTTPS E2E, no Linux/macOS live validation, and no leak-free claim. G14 not passed |
-| TUN / DNS / rules | Foreground privileged CLI `tun --profile` composes real device adapters, `TunnelHost` OS route/DNS ownership and recovery journal, `Tun.Runtime`, VpnHood TCP terminator adapter, Routing and DNS policy bridge for a limited rule subset | IPv4 only; accepted rules are GROUP plus DOMAIN/DOMAIN-SUFFIX with PROXY/REJECT actions and a final MATCH,PROXY/REJECT; every DIRECT rule is rejected and only TCP is forwarded; relay proxy UDP is not implemented; DoH/DoT not wired; desktop UI has no TUN control. **No real privileged TUN run has been executed**; real OS mutation/recovery and G12/G13 are unverified |
-| Android | `VpnService` host/consent/notification/TUN lifecycle and engine seam | No production engine factory; source reports `Blocked`/`EngineUnavailable` and never `Running`; no UI integration, device acceptance, new APK, or signed release |
-| Share and QR | Versioned share URI, random password generation, strict import, redacted export; terminal/PNG QR; UI import and conditional copy | URIs/QR contain the plaintext password; no encryption, signing, QR scanner, or encrypted backup. Redacted checksum is not a signature |
-| Protocol and carriers | v2 UDP baseline with FEC/HARQ/reorder/obfs; local mixed-proxy stream path; FakeTcp reliable endpoint in library; Carrier coordinator library | FakeTcp/Carrier are not wired into a real product data plane, no automatic carrier switching, no PQ, no real TCP/TLS slow fallback. All gates G0–G14 remain unpassed |
+| CLI and diagnostics | `version`, offline `doctor`, file-based `status`, `setup server`, `serve`, `share inspect/export/qr`, `relay`, mixed `socks5`, `tun` | Help listing is not acceptance; `doctor` does not inspect services, TUN or installation; `status` reads one file; no `setup` installer flow or automatic repair |
+| Local proxy | `socks5` serves no-auth SOCKS5 CONNECT and limited HTTP proxy on a loopback port over an authenticated relay stream tunnel carrying TLS/TCP; `relay`/`socks5` negotiate capability `0x108` (streams `0x8` + UDP datagram extension `0x100`) | The local proxy listener still accepts only TCP and has no UDP ASSOCIATE; the UDP extension is used only by the TUN/relay path. No BIND, HTTP keep-alive, full-browser acceptance or authenticated local proxy |
+| TUN / DNS / rules | Privileged foreground `tun --profile`; one normal lifecycle run in an isolated Linux netns; proxy UDP through the authenticated relay extension; final `MATCH,DIRECT` only with platform socket protection | No leak packet capture, crash recovery, long soak or live Windows Wintun/macOS/Android run; CLI still supports narrow rules; DoH/DoT and the broader rule bridge are not wired into TUN; no UI TUN |
+| System proxy / desktop UI | Five-page shared Avalonia preview; can start a mixed-proxy session; explicit system-proxy capture covers HTTP/HTTPS with limited Windows WinINet live loopback evidence | Only partial Windows smoke/proxy live checks; no browser/HTTPS E2E, live Linux/macOS UI or accessibility acceptance; UI has no TUN/DNS/rules page |
+| Server and packaging | `setup server` generates strict config/share URI/QR; `serve` runs a foreground UDP relay; Linux packaging, install/uninstall scripts and signed `upgrade`/`rollback`/`rollout` commands | Linux server install/upgrade/rollback still lacks a live systemd run; no published formal archive or production signing key |
+| Release and update foundations | The Release workflow succeeded at `ae7c4c0` and produced GitHub Actions artifacts; it defines three-platform CLI/desktop builds, an Android demo APK, Windows/macOS scripts, a Linux manifest, and a signed update feed. `TsubasaSharp.Update` verifies a signed feed and downloads over HTTPS into staging | Artifacts are not a GitHub Release or public download; install scripts were not run live; macOS is ad-hoc and this Android build used an ephemeral self-signed demo key, with no store or notarization; Update is not wired into CLI/UI/Android and does not execute/unpack/replace |
+| DNS/rule data and transport libraries | Bundled `data/rule-data` GeoIP/GeoSite/RuleSet subsets with a manifest; DoH/DoT transport/factory libraries; broader domain policy bridge (keyword/regex, GeoSite, RuleSet domains) | Library-level only; CLI TUN still rejects unwired rule types, and IP/CIDR/port/GeoIP/process conditions are never pretended to work; no online TUN DoH/DoT validation |
+| Protocol and carriers | v2 UDP baseline with FEC/HARQ/reorder/obfs; Happy Eyeballs domain dialing (IPv4 first, 250 ms stagger); FakeTcp reliable endpoint in libraries; Carrier coordinator in libraries | FakeTcp/Carrier are not wired into the real product data plane; no automatic carrier switching, PQ or accepted upstream-streams compatibility; proxy UDP is best effort with no retransmission/reordering |
+| Android | VpnService host, consent/notification, TUN lifecycle and engine seam; Release workflow defines and has produced a demo/self-signed APK artifact | No production engine factory; by source it only reports `Blocked`/`EngineUnavailable`, never `Running`; no UI wiring, device acceptance or store release, and not a working phone VPN |
 
-## Page index
+## Read by task
 
-| Page | Contents |
+| Goal | Start here |
 |---|---|
-| [Quick start and preview scope](quick-start.md) | Build, run diagnostics, make a local server config, try the local proxy/UI, inspect current scope |
-| [Installation](installation.md) | Source build, Linux package/rollout slice, install prerequisites, update and limits |
-| [Client UI and current actions](client-ui.md) | Five pages, lifecycle/capture states, share UI, system proxy, Windows-only smoke evidence |
-| [Configuration and local data](configuration.md) | Profile v1, server config v1, paths, presets, share/QR formats, CLI discovery |
-| [Proxy modes and limits](proxy-modes.md) | Mixed local proxy, UDP forwarder, explicit system-proxy capture, TUN CLI, non-guarantees |
-| [TUN, DNS, and rules](tun-dns-rules.md) | CLI entry point, OS requirements, accepted rules, fake-IP/DNS policy, journal, limits |
-| [CLI command reference](cli.md) | All commands/options, `tun`, setup/serve/share, signed rollout, JSON, exit and error codes |
-| [Troubleshooting](troubleshooting.md) | Diagnostics, config/share, TUN recovery, rollout failures, proxy/UI problems, logs |
-| [Uninstall, cleanup, and recovery](uninstall-recovery.md) | Linux uninstaller, rollout/TUN/system-proxy recovery, local data, what to keep |
-| [Security and privacy](security-privacy.md) | Threat boundaries, privileged TUN, signed rollouts, secrets, logs, no leak-free claim |
-| [Protocol overview](protocol-preview.md) | Wired paths, libraries, TUN/TunnelHost, proxy lifecycle, Share/QR, rollout |
-| [Verification status and reading the evidence](verification.md) | 25-project counts, opt-in live tests, static checks, gaps, gates and reproduction |
-| [Frequently asked questions](faq.md) | Source/install, TUN, upgrade/rollback, proxy, Android, diagnostics, cleanup |
-| [Known limitations and roadmap](limitations-roadmap.md) | Current delivery gaps, protocol/UI/OS limits, gate status and next priorities |
+| Run from source and understand the boundary | [Quick start and preview scope](quick-start.md) · [Installation](installation.md) |
+| Install/uninstall and recover existing changes | [Installation](installation.md) · [Uninstall, cleanup, and recovery](uninstall-recovery.md) |
+| Use the desktop UI or system proxy | [Client UI and current actions](client-ui.md) · [Configuration and local data](configuration.md) |
+| Use a local SOCKS5/HTTP proxy or TUN | [Proxy modes and limits](proxy-modes.md) · [TUN, DNS, and rules](tun-dns-rules.md) |
+| Look up CLI commands/options/JSON | [CLI command reference](cli.md) |
+| Troubleshoot | [Troubleshooting](troubleshooting.md) · [FAQ](faq.md) |
+| Understand safety boundaries and unfinished work | [Security and privacy](security-privacy.md) · [Known limitations and roadmap](limitations-roadmap.md) |
+| Read implementation slices, tests and gates | [Protocol overview](protocol-preview.md) · [Verification status](verification.md) |
 
-## Documentation conventions
+## Evidence entry points
 
-- Examples use reserved documentation addresses (`example.com`, `198.51.100.0/24`), loopback `127.0.0.1`, or wildcard `0.0.0.0` as a listen address, with test password `doc-test-password`. None is a real deployment.
-- Each page states its date and baseline, links to its mirror, and ends with root [README](../../README.md), [PLAN](../PLAN.md), and evidence links. Use [scripts/ci/check-docs.py](../../scripts/ci/check-docs.py) to check the 15-page-per-language mirror and relative links.
-- Wording such as preview, library-only, not wired, not live-tested, or not accepted is a usage boundary. Passing tests or static checks does not mean G0–G14, a production release, or security review passed.
-- These pages do not claim undetectable operation, universal bypass, or leak-free DNS. See [Security and privacy](security-privacy.md) and [Known limitations](limitations-roadmap.md).
+- [2026-12-25 full-plan progress evidence (section 0 is current)](../dev/evidence/plan-progress-2026-12-25-zh.md)
+- [Live TUN/relay run in an isolated Linux network namespace](../dev/evidence/live-tun-relay-2026-12-25-zh.md)
+- [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+- [PLAN](../PLAN.md) · [root README](../../README.md)
+
+Current local test baseline (recorded at `5f1f659`): 26 projects, 3124 passed / 4 skipped / 0 failed. Final baseline `ae7c4c0` CI run `51813734612` and Release run `51813733907` both succeeded; see [Verification status](verification.md) for scope. These numbers are not G0–G14 acceptance.
 
 ---
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [2026-12-25 progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md)
+[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md)

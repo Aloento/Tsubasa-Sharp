@@ -1,18 +1,27 @@
 # Installation (source run, Linux installer, and limits)
 
-> Last updated: 2026-12-25 · Baseline `b9db154` · Status: no published installer or signed archive; source run plus a Linux server packaging/rollout slice that is not live-validated on Linux/systemd
+> Last updated: 2026-12-25 · Baseline `ae7c4c0` · Status: no published installer or signed archive; source run is available; a successful Release workflow produced GitHub Actions artifacts, but install scripts and Linux/systemd rollout are still not live-validated
 
 [简体中文](../zh-CN/installation.md) · **English**
 
 ## Current status
 
-There is **no published** Windows/macOS installer, `.deb`, `.dmg`, `.pkg`, signed APK, release zip, or supported download channel. CI/local build logs are evidence, not downloads. The target UX in [PLAN](../PLAN.md) is not a claim of availability.
+There is **no published** Windows/macOS installer, `.deb`, `.dmg`, `.pkg`, formally signed APK, release zip, or supported download channel. CI/local logs and Actions artifacts are verification evidence, not a user download channel. The target UX in [PLAN](../PLAN.md) is not a claim of availability.
 
-What is committed at `b9db154`:
+What is committed, defined, and backed by a successful workflow run at `ae7c4c0`:
 
-- Source builds and the committed CLI/desktop preview described below.
-- A Linux **server** packaging slice in `packaging/linux/`: NativeAOT archive build script, `install.sh`, hardened `tsubasa-sharp.service`, `uninstall.sh`, and `INSTALL.txt`. `scripts/ci/check-package.py` performs static and helper-level checks. These scripts have **not been executed on a real Linux/systemd host** in this checkout, and no NativeAOT archive has been produced here. Checksums detect changed bytes; they are not signatures.
-- CLI `setup server`, `serve`, `share inspect|export|qr`, `version`, offline `doctor`, file-based `status`, and signed rollout commands `upgrade`, `rollback`, `rollout bootstrap|recover|status`. These do not create a published installer, probe reachability, or change firewall rules.
+- Source builds and the CLI/desktop preview below; this is the path available now without relying on a public download.
+- A Linux **server** packaging slice in `packaging/linux/`: NativeAOT archive build script, `install.sh`, hardened `tsubasa-sharp.service`, `uninstall.sh`, and `INSTALL.txt`. `scripts/ci/check-package.py` performs static and helper-level checks. These scripts have **not completed a live Linux/systemd install/upgrade acceptance**, and signed rollout commands still have no real systemd run evidence. Checksums detect changed bytes; they are not signatures.
+- The `.github/workflows/release.yml` Release workflow definition and Windows/macOS install/uninstall scripts (`packaging/windows`, `packaging/macos`): manual/tag-triggered three-platform CLI/desktop builds, Android APK, Linux rollout manifest/update feed and verifier tools. See the next section for the successful run and artifact limits.
+- CLI `setup server`, `serve`, `share inspect|export|qr`, `version`, offline `doctor`, file-based `status`, and signed rollout commands `upgrade`, `rollback`, `rollout bootstrap|recover|status`. `setup` only creates files; it installs no system service, probes no reachability and changes no firewall.
+- The `TsubasaSharp.Update` signed-feed verification and HTTPS staging library (not wired into CLI/UI/Android, and it does not execute/unpack/replace), plus bundled `data/rule-data` and DoH/DoT transport libraries; none of these is an installer.
+
+## Release workflow and platform scripts (current limits)
+
+- **GitHub Actions status:** recorded Actions runs show CI run `51813734612` and Release run `51813733907` both succeeded at final baseline `ae7c4c0`. All Release jobs passed, including the signed Android release APK and the signed `assemble` release bundle. Artifact `tsubasa-sharp-release-0.1.0-preview.1` (388227234 bytes) was uploaded as a GitHub Actions workflow artifact. The assemble log reports `signing=provided-key` (the configured repository demo signing key; its key id is masked in public logs) and `android=ephemeral-demo`. This Android build used an ephemeral self-signed demo key because no persistent Android signing secrets were configured; it is not production trust. The workflow created no GitHub Release, push, or deployment, so **this is not a public download or formal installer**. Linux/systemd installation, Windows/macOS scripts, and Windows/macOS TUN remain unvalidated on their live systems.
+- **Workflow outputs and limits:** NativeAOT CLI and self-contained desktop packages for Windows x64, Linux x64 and macOS arm64; Android APK (persistent configured key when supplied, otherwise a temporary self-signed demo key per run); Windows/macOS install/uninstall scripts; Linux rollout manifest, ECDSA P-256-signed update feed, public key, `SHA256SUMS` and verifier tools. Artifacts upload as GitHub Actions artifacts (produced at `ae7c4c0` in run `51813733907`); the workflow neither creates a GitHub Release nor pushes/deploys.
+- **Signing and trust:** without `RELEASE_SIGNING_KEY_PEM`, each run generates a temporary demo signing key; there is no pinned production release trust root. `UpdateTrustStore.Default` trusts only the public demo key and cannot directly verify every CI artifact. Windows has no Authenticode; macOS is ad-hoc signed only (Gatekeeper may block), with no Developer ID/notarization; Android uses a self-signed/demo key. Nothing is published to official stores. `SHA256SUMS` and an unsigned summary are not publisher identity signatures.
+- **Scripts not run live:** Windows/macOS install/uninstall scripts have not been run for acceptance on those systems this round and must not be treated as supported installers; Linux install/service scripts also have no live systemd run. No production install/update handoff exists: the Update library does not execute, unpack or replace files, and CLI/UI/Android have no update entry point.
 
 ## Source prerequisites
 
@@ -20,7 +29,7 @@ What is committed at `b9db154`:
 - **Source**: this repository; run commands from its root.
 - **PowerShell 7 or bash** to enter commands; **Python 3** for documentation/package checkers.
 - Go, Node.js, Android SDK, clang, and zlib development headers are only needed for specific experiments, the Android target, or Linux NativeAOT packaging.
-- **Platform validation**: the recorded 25-project local Release run is on Windows (2951 passed, 4 opt-in skips); see [Verification status](verification.md) and the [progress evidence](../dev/evidence/plan-progress-2026-12-25-zh.md). It does not accept privileged TUN, real Linux/systemd install/upgrade, macOS, browser/HTTPS system-proxy behavior, or Android devices.
+- **Platform validation**: the current record (local Windows Release at the `5f1f659` test snapshot) is 26 projects, 3124 passed, 4 opt-in skips, 0 failed; see [Verification status](verification.md) and the [progress evidence](../dev/evidence/plan-progress-2026-12-25-zh.md). An isolated Linux netns also has one live TUN normal-lifecycle record. These do not accept full G12/G13, real Linux/systemd install/upgrade, macOS, browser/HTTPS system-proxy behavior or Android devices.
 
 ## Build and run from source
 
@@ -37,7 +46,7 @@ If `dotnet` is not on `PATH`, use the installed SDK path (for example `%USERPROF
 |---|---|---|
 | CLI | `src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll` | `dotnet <dll>`; a Windows `.exe` sits beside it |
 | Desktop preview | `src/TsubasaSharp.App.Avalonia/bin/Release/net11.0/TsubasaSharp.App.Avalonia.dll` | Avalonia UI with `dotnet <dll>` |
-| Android | Android toolchain build | VpnService host exists; no production engine factory, UI integration, or usable signed phone VPN |
+| Android | Android toolchain / Release workflow (demo/self-signed artifacts) | VpnService host and a workflow APK artifact exist; no production engine factory, UI integration, device acceptance or usable phone VPN |
 
 Help and docs call the tool `tsubasa-sharp`, but a source build is named `TsubasaSharp.Cli` and is **not installed on PATH**. Invoke it with `dotnet run --project src/TsubasaSharp.Cli -c Release -- ...` or the built DLL. Read the [CLI reference](cli.md) before running network, privileged, or rollout commands.
 
@@ -51,9 +60,9 @@ dotnet run --project src/TsubasaSharp.Cli -c Release -- doctor
 
 The desktop preview defaults to Simplified Chinese/Light, has five pages, can import a share URI/file, and launches a local mixed SOCKS5/HTTP `socks5 --profile ... --control` child. It requires a discoverable CLI (set `TSUBASA_CLI_PATH` to the built CLI file if needed and restart). System-proxy capture is an explicit choice, not automatic; see [Client UI](client-ui.md). The local setup/serve example is in [Quick start](quick-start.md).
 
-### Privileged TUN CLI (unverified live)
+### Privileged TUN CLI (one live Linux run, not a general install experience)
 
-`tun --profile PATH` is now a real committed CLI entry point, not just a library. It creates an IPv4 TUN interface and owns OS routes/DNS through `TunnelHost`; it needs administrator/root and platform prerequisites (Linux iproute2 + resolvectl/systemd-resolved and `/dev/net/tun`; Windows elevated PowerShell networking modules plus an external `wintun.dll` and existing adapter or `--create-adapter`). It is **not wired into the desktop UI** and has not been run against a real TUN in this checkout. Do not use it as a turnkey VPN. Read [TUN, DNS, and rules](tun-dns-rules.md) and the [CLI TUN section](cli.md) before considering it; test only on a disposable authorized host.
+`tun --profile PATH` is the committed foreground privileged CLI: it creates an IPv4 TUN interface and owns OS routes/DNS through `TunnelHost`. It needs administrator/root and platform prerequisites (Linux iproute2 + resolvectl or resolv.conf backend, `CAP_NET_ADMIN`, `/dev/net/tun`; Windows elevated networking configuration, an external `wintun.dll` and an existing adapter or `--create-adapter`). Linux has one 75-second normal-lifecycle run in an isolated netns, verifying route/DNS takeover, fake-IP+relay TCP, domain REJECT, proxy UDP echo and exit restoration; it is one run and not complete G12/G13. **Windows Wintun, macOS and Android have not been run live, and TUN is not wired into the desktop UI.** Do not use it as a turnkey VPN; read [TUN, DNS, and rules](tun-dns-rules.md) and the [CLI TUN section](cli.md) before considering it, only on a disposable authorized host.
 
 ## Linux server packaging and rollout slice
 
@@ -103,13 +112,13 @@ Upgrade/rollback/rollout exit **0** for success or already active, **1** for fai
 
 ## macOS, Android, and iOS
 
-- **macOS desktop**: source-build Avalonia shell only here; no signed app bundle, Mac acceptance, or published build.
-- **Android**: source has a VpnService host with consent/notification/TUN lifecycle and an engine seam, but no production engine factory is registered. By source it reports `Blocked`/`EngineUnavailable` and never `Running`; there is no UI integration, device acceptance, new APK, or signed release. Do not treat it as a phone VPN.
+- **macOS desktop/install scripts**: source-build Avalonia shell; all three desktop jobs succeeded in the Release workflow, which includes `.app` packaging and defines `packaging/macos/install.zsh`/`uninstall.zsh`; signing is ad-hoc with no Developer ID/notarization, the scripts were not run live this round, and there is no formal release or Mac device acceptance.
+- **Android**: source has a VpnService host with consent/notification/TUN lifecycle and an engine seam, but no production engine factory is registered. By source it reports `Blocked`/`EngineUnavailable` and never `Running`; there is no UI integration or device acceptance. At `ae7c4c0` the Release workflow produced a signed Android release APK GitHub Actions artifact (with an ephemeral self-signed demo key because no persistent secrets were configured, not production trust), but it has no working production engine; there is no official store release. Do not treat it as a phone VPN.
 - **iOS**: conditional v1.1 scope; nothing is implemented or installable.
 
 ## Updating a source preview and build failures
 
-For a source checkout, obtain newer source and rebuild; the signed rollout commands do not update a source tree. Only the Linux packaged layout has scripted upgrade/rollback and uninstall.
+For a source checkout, obtain newer source and rebuild; the signed rollout commands do not update a source tree, and `TsubasaSharp.Update` does not install updates. Only the Linux packaged layout has scripted upgrade/rollback and uninstall; platform install scripts and an update entry point remain unrun/unwired.
 
 If the build fails, compare the SDK with [global.json](../../global.json), read the first full error, and use the exact project path. Linux NativeAOT archive builds cannot run on a Windows host or without clang/zlib. If parallel work holds `bin`/`obj` locks, retry or use an independent output directory; do not kill other processes. See [Troubleshooting](troubleshooting.md).
 

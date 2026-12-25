@@ -1,6 +1,6 @@
 # CLI 命令参考
 
-> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：开发预览；包含提权 `tun` 与签名 `upgrade`/`rollback`/`rollout` 命令，但没有已发布安装器，也没有真实特权 TUN 或 Linux/systemd rollout 实机证据
+> 最后更新：2026-12-25 · 基线 `ae7c4c0` · 状态：开发预览；包含提权 `tun` 与签名 `upgrade`/`rollback`/`rollout` 命令；Linux TUN 已有一次隔离实跑，但仍无已发布安装器或真实 Linux/systemd rollout 验收
 
 **简体中文** · [English](../en/cli.md)
 
@@ -20,7 +20,7 @@ dotnet src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll --help
 - **退出码：** help 为 0；缺失/无效参数、未知命令与用法错误为 2；运行/配置/校验失败为 1。`setup server`/`serve`/`share`：0 成功，1 操作或校验失败，2 用法。`doctor`：仅当每个已执行检查通过为 0，任一已执行检查失败为 1，用法错误为 2。`status`：产生任何报告（含 `unknown`）为 0，用法错误为 2。`tun`：0 干净停止，1 操作失败或恢复仍 pending，2 用法。`upgrade`/`rollback`/`rollout bootstrap`/`rollout recover`：0 成功或已 active，1 失败/已回滚/回滚失败/bootstrap 不健康/取消，2 用法；`rollout status`：0 成功，1 状态/IO 失败，2 用法。
 - **密码：** `--password PW` 覆盖环境变量默认值；省略时 `client`/`server`/`relay` 与无 profile 的 `socks5` 使用 `TSUBASA_PASSWORD`。`socks5 --profile` 或 `tun --profile` 默认使用 profile 指定的环境变量，`--password` 优先。优先用环境变量；命令行秘密可能出现在历史/进程列表。
 - **混淆：** `--obfs` 启用带 17 字节头的 PSK 外层 AES-256-CTR（不是完整 TLS）。`--obfs-prefix none|random|tls` 需要 `--obfs`，除非 `socks5 --profile`/`tun --profile` 已由 profile 启用。
-- **能力：** `client`/`server` 通告 `0`；`relay`/`socks5` 使用临时流能力 `0x8`。没有 PQ 或已验收的产品载体切换。
+- **能力：** `client`/`server` 通告 `0`；`relay`/`socks5` 握手协商 `0x108`（临时流能力 `0x8` + 认证 UDP 数据报扩展 `0x100`）。UDP 扩展只用于 TUN/relay 数据面；本地 `socks5` 监听器仍只接受 TCP。没有 PQ 或已验收的产品载体切换。
 - **输出流/日志：** 就绪与日志写 **stderr**；`socks5 --control` NDJSON 是 stdout 例外。`version --json`、诊断、setup/share、serve 日志与 rollout 可能在 stdout 输出文档中规定的结构化数据。没有 `--control` 时 `socks5` 不使用 stdout。
 - **示例：** `198.51.100.x`、`example.com` 与 `doc-test-password` 是保留/测试值，不是可部署端点或凭据。
 
@@ -50,7 +50,7 @@ server --listen HOST:PORT --upstream HOST:PORT [--password PW] [--fec[=N] | --fe
 relay --listen HOST:PORT --password PW [--obfs [--obfs-prefix STYLE]]
 ```
 
-绑定 UDP `--listen`，终结能力为 `0x8` 的 v2 会话，解码内部临时 TSMS/1 `STREAM` 多路复用，解析请求域名并建立目标 TCP 连接。它没有外层 FEC/reorder/PQ，也不兼容 upstream-streams 线协议。
+绑定 UDP `--listen`，终结 v2 会话（协商能力 `0x108`：流 `0x8` + 认证 UDP 扩展 `0x100`），解码内部临时 TSMS/1 流多路复用，解析请求域名并建立目标 TCP 连接；容量允许时也服务认证 UDP 数据报 flow，每个 flow 固定校验目标、best effort、不重传/不保序、有界队列丢弃计数、单 relay 不自动重连。relay 的域名拨号采用 IPv4 优先、250 ms 交错的 Happy Eyeballs。它没有外层 FEC/reorder/PQ，也不兼容 upstream-streams 线协议。
 
 ### socks5（SOCKS5 + HTTP 混合监听）
 
@@ -64,7 +64,7 @@ socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] 
 - **SOCKS5：** 仅 CONNECT，支持 IPv4、IPv6 或域目标；拒绝 BIND 与 UDP ASSOCIATE。
 - **HTTP：** `CONNECT host:port` 隧道，以及单条 absolute-form 纯 HTTP/1.x 请求（`GET`、`HEAD`、`POST`、`PUT`、`DELETE`、`OPTIONS`、`PATCH`）。它改写为 origin-form，按目标 authority 设置 `Host`，移除逐跳代理头，加 `Connection: close`，转发 body 并转发响应。
 - **HTTP 限制：** 每条纯 HTTP 连接只处理一条请求；不支持持久 keep-alive、响应重分帧或协议升级。请求头最多 32 KiB；畸形/超限头返回 400，不支持的方法 405，头超时 408，连接器失败 502/504。TLS 请用 `CONNECT`。
-- **共享/认证：** 两种协议共用一个 relay UDP 会话、连接器、解析器与计数器。目标域名由 relay 解析。任何能访问该端口的本地进程都可使用；只绑定回环地址。没有完整浏览器验收。
+- **共享/认证：** 两种协议共用一个 relay UDP 会话、连接器、解析器与计数器；与 relay 握手协商 `0x108`，但本地监听器自身仍不接受 UDP ASSOCIATE，UDP 仅用于 TUN 到 relay 的认证 flow。目标域名由 relay 解析。任何能访问该端口的本地进程都可使用；只绑定回环地址。没有完整浏览器验收。
 - **Profile：** 严格 v1 profile 提供服务器、端口、密码环境变量名与混淆前缀；显式选项覆盖。流模式中 profile 的 FEC/HARQ/reorder 被忽略，并在 stderr 警告。
 
 ### tun（提权 IPv4 TUN 前端）
@@ -72,13 +72,18 @@ socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] 
 ```text
 tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]
     [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]
+    [--linux-dns-backend resolvectl|resolvconf] [--system-dns IP[,IP]] [--run-seconds N]
 ```
 
-通过 `TunnelHost` + `Tun.Runtime` 启动一个提权、前台 IPv4 TUN 会话。默认规则为 `GROUP g type=manual nodes=relay selected=relay` 加 `RULE MATCH,PROXY(g)`。`--rules PATH` 最多读取 1 MiB，只接受 `GROUP` 行、带 PROXY/REJECT 动作的 `DOMAIN`/`DOMAIN-SUFFIX` 规则，以及末尾的 `MATCH,PROXY(group)` 或 `MATCH,REJECT`。**每条 DIRECT 规则都以 `E_TUN_RULES_UNSUPPORTED` 拒绝**，避免直连旁路回环进 TUN。只转发 TCP；代理 UDP 未实现。其他规则类型或无效/不可表示策略在启动前拒绝。`--dns` 接受 1–4 个以逗号/空格分隔的 IPv4 地址（默认直连规则 DNS `1.1.1.1,9.9.9.9`）；代理域名使用 fake-IP（`198.18.0.0/16`）与 relay 侧解析。
+通过 `TunnelHost` + `Tun.Runtime` 启动提权、前台 IPv4 TUN 会话。默认规则为 `GROUP g type=manual nodes=relay selected=relay` 加 `RULE MATCH,PROXY(g)`。`--rules PATH` 最多读 1 MiB，只接受 `GROUP`、带 PROXY/REJECT 的 `DOMAIN`/`DOMAIN-SUFFIX` 和末尾 `MATCH,PROXY(group)`、`MATCH,REJECT` 或 `MATCH,DIRECT`；其他规则类型在启动前拒绝。**每条非 MATCH 的 DIRECT 规则都被拒绝**（`E_TUN_RULES_UNSUPPORTED`），域相关 DIRECT 尚未接通。末尾 `MATCH,DIRECT` 只在平台能构造被捕获上游的直连 socket 保护时接受（Linux `SO_BINDTODEVICE`；Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF` + 绑定上游），否则启动前拒绝；使用它时未匹配名字默认走直连真实 IP DNS（无 fake-IP）。被代理域名用 fake-IP（`198.18.0.0/16`）与 relay 侧解析。
 
-`--relay-ip` 是同时用于 relay 连接及其绕过路由的 IPv4 地址；省略时在改路由前从 profile 服务器解析一次 IPv4。`--interface` 默认 `tsubasa0`；`--mtu` 默认 `1400`（`576..65535`）；`--journal` 覆盖 `LocalApplicationData/TsubasaSharp/tunnel-host.journal.json`。`--password` 永不打印，但值会出现在进程参数/进程列表中；优先用 profile 的环境变量。`--create-adapter` 创建 Wintun 适配器，否则 Windows 需要已有适配器。`wintun.dll` 必须位于应用目录或由 `--wintun-dll PATH` 指定，不随仓库分发。
+TCP 与经认证 relay 的代理 UDP 可用：relay/socks5 握手能力 `0x108`（流 `0x8` + UDP 扩展 `0x100`），每个 flow 目标由 relay 固定校验，best effort、不重传/不保序、有界队列丢弃计数、单 relay 不自动重连；不协商或拒绝时 flow 失败关闭，绝不回退直连。ICMP、IPv6、完整非域名规则与 DoH/DoT TUN 接线未完成；`DnsTls`/`DnsTransportFactory` 和 `data/rule-data` 仍仅为库级。
 
-退出码：0 干净停止，1 失败/恢复 pending，2 用法。help 列出错误码：`E_TUN_RULES_UNREADABLE`、`E_TUN_RULES_INVALID`、`E_TUN_RULES_UNSUPPORTED`、`E_TUN_RELAY_ADDRESS`、`E_TUN_RUN_FAILED`、`E_TUN_STOP_FAILED`、`E_TUN_RESTORE_PENDING`（无效的组合选项可能为 `E_TUN_OPTIONS_INVALID`）。需要管理员/root、Linux iproute2 + resolvectl/systemd-resolved 与 `/dev/net/tun`，或 Windows PowerShell 网络模块加 Wintun。**尚未执行真实特权 TUN 运行**；只有 help/校验/组合/错误测试与假平台主机测试。它未接入桌面 UI。细节与恢复：[TUN、DNS 与规则](tun-dns-rules.md)。
+`--dns` 接受 1–4 个 IPv4 上游（默认 `1.1.1.1,9.9.9.9`）；OS DNS 汇点默认隧道对端 `TunnelAddress + 1`，让应用 DNS 进入 TUN 处理 fake-IP/域名规则。`--system-dns IP[,IP]` 可覆盖 OS 汇点，但必须为可用隧道子网主机且不同于隧道地址、上游和 relay 绕过地址。`--linux-dns-backend` 默认 `resolvectl`（每链路）；`resolvconf` 仅 Linux，原子写入 `/etc/resolv.conf` 并 journal 旧目标/内容，退出精确恢复。`--run-seconds N`（`1..86400`）把超时取消接到干净停止，便于自动化验证；省略则运行到 Ctrl+C。
+
+`--relay-ip` 用于 relay 连接和绕过路由；省略时在改路由前从 profile 服务器解析一次 IPv4。`--interface` 默认 `tsubasa0`；`--mtu` 默认 `1400`（`576..65535`）；`--journal` 覆盖 `LocalApplicationData/TsubasaSharp/tunnel-host.journal.json`。`--password` 不打印，但值会出现在 argv/进程列表；优先用 profile 的环境变量。`--create-adapter` 创建 Wintun 适配器，否则 Windows 需已有适配器；`wintun.dll` 位于应用目录或由 `--wintun-dll` 指定，仓库不分发。Linux 需要 root/`CAP_NET_ADMIN`、`/dev/net/tun`、iproute2 与对应 DNS 后端工具；`SO_BINDTODEVICE` 直连保护还需 `CAP_NET_RAW`。
+
+退出码：0 干净停止，1 失败/恢复 pending，2 用法。help 错误码：`E_TUN_RULES_UNREADABLE`、`E_TUN_RULES_INVALID`、`E_TUN_RULES_UNSUPPORTED`、`E_TUN_RELAY_ADDRESS`、`E_TUN_RUN_FAILED`、`E_TUN_STOP_FAILED`、`E_TUN_RESTORE_PENDING`（组合选项无效可能为 `E_TUN_OPTIONS_INVALID`）。Linux 在隔离 netns 已有一次 75 秒正常生命周期实跑，证明路由/DNS 接管、fake-IP+relay TCP、域名 REJECT、代理 UDP echo 和退出恢复，详见 [TUN、DNS 与规则](tun-dns-rules.md)；它不是完整 G12/G13，且 Windows Wintun/macOS/Android 未实跑。TUN 未接入桌面 UI。
 
 ### version
 
@@ -178,7 +183,7 @@ rollout status [--root DIR] [--json]
 | `--health-state-file PATH` | 必须显示新鲜 running 且 PID 匹配的状态文件；Linux 包为 `/run/tsubasa-sharp/status.json`；`none` 仅用 systemd is-active |
 | `--health-timeout SECONDS` | 启动后等待状态文件健康的时间，1..120；默认 15 |
 
-`upgrade` 在**解压前**验证 manifest 签名与 artifact 摘要。受信任公钥与签名 manifest 都由运维提供；仓库既不生成也不下载 artifact。签名升级前必须预置受信任公钥；`rollout bootstrap` 有意不需要公钥，因为管理员已放置本地 payload。`rollout status` 不加载公钥。默认值因平台而异；请运行 `upgrade --help` 查看当前主机，并以 `packaging/linux/INSTALL.txt` 为打包布局依据。
+`upgrade` 在**解压前**验证 manifest 签名与 artifact 摘要。对 CLI `upgrade`，受信任公钥与签名 manifest 由运维作为本地文件提供，命令自身不下载 artifact。Release 工作流在 `ae7c4c0` 已成功运行并随 Actions 工件产出签名 manifest/update feed，但未把 feed 下载接入 `upgrade`；`TsubasaSharp.Update` 的签名校验/HTTPS 暂存同样未接入 CLI/UI/Android。签名升级前必须预置受信任公钥；`rollout bootstrap` 有意不需要公钥，因为管理员已放置本地 payload。`rollout status` 不加载公钥。默认值因平台而异；请运行 `upgrade --help` 查看当前主机，并以 `packaging/linux/INSTALL.txt` 为打包布局依据。
 
 `upgrade` 接受更新的严格 SemVer 版本；相同版本与 artifact 摘要会报告已 active，非更新 manifest 被拒绝。它备份 active payload 与 ledger，写事务日志，停止单元，切换 ledger/current 链接，启动并检查健康；失败时尝试自动恢复。`--version SEMVER` 要求已验证 manifest 在变更前匹配预期版本。`rollback` 使用唯一保留的 previous release，仍加载受信任公钥，成功后消耗 previous 目标；刚 bootstrap 的安装没有 previous。`rollout recover` 从事务日志重试，可安全重复。`rollout bootstrap` 把已安装的本地 payload 复制进 rollout 根并写完整 ledger；若 ledger 已存在，它启动/验证已记录的 active release，而不是接纳新种子。它运行 systemctl start 与健康检查，但不 enable 单元。
 
@@ -186,7 +191,7 @@ rollout status [--root DIR] [--json]
 
 稳定的 CLI 层错误码包括 `E_ROLLOUT_CANCELLED`、`E_ROLLOUT_STATE_CORRUPT`、`E_ROLLOUT_BOOTSTRAP_UNHEALTHY`、`E_ROLLOUT_BOOTSTRAP_CANCELLED`、`E_ROLLOUT_BOOTSTRAP_START_FAILED`、`E_ROLLOUT_OPTIONS_INVALID`、`E_ROLLOUT_KEY_UNREADABLE`、`E_ROLLOUT_KEY_INVALID`、`E_ROLLOUT_VERSION_INVALID`、`E_ROLLOUT_MANIFEST_UNREADABLE`、`E_ROLLOUT_MANIFEST_REJECTED`、`E_ROLLOUT_VERSION_MISMATCH`。退出 **1** 且 `status=rolledBack` 表示旧版本已恢复且健康；`rollbackFailed` 表示未确认恢复。检查 JSON 与 `rollout status`；不要手删 `state.json`、`transaction.json` 或备份。
 
-`rollout bootstrap` 启动或健康检查失败退出 1，并让 release 仍记录为 active，以便运维修复服务后重跑 `rollout bootstrap`。`--json` 中启动/检查异常（除显式不健康外）结构化为 `E_ROLLOUT_BOOTSTRAP_START_FAILED`。**不要**为此建议 `rollout recover`：bootstrap 之后没有事务日志，recover 是 no-op。配置了健康状态文件时检查新鲜 running/PID；`none` 仅用 systemd is-active。本检出**未执行**真实 Linux/systemd 变更、NativeAOT 归档、实际升级/回滚与失败恢复。见[安装](installation.md)与[验证状态](verification.md)。
+`rollout bootstrap` 启动或健康检查失败退出 1，并让 release 仍记录为 active，以便运维修复服务后重跑 `rollout bootstrap`。`--json` 中启动/检查异常（除显式不健康外）结构化为 `E_ROLLOUT_BOOTSTRAP_START_FAILED`。**不要**为此建议 `rollout recover`：bootstrap 之后没有事务日志，recover 是 no-op。配置了健康状态文件时检查新鲜 running/PID；`none` 仅用 systemd is-active。本检出**未执行**真实 Linux/systemd 变更、实际升级/回滚与失败恢复；Release 工作流在 `ae7c4c0` 已成功产出 NativeAOT/桌面包和签名 feed 的 GitHub Actions 工件，但这不等于真实 systemd 验收。见[安装](installation.md)与[验证状态](verification.md)。
 
 ## 选项速览
 
@@ -248,11 +253,11 @@ dotnet run --project src/TsubasaSharp.Cli -c Release -- status --state-file ./se
 dotnet run --project src/TsubasaSharp.Cli -c Release -- rollout status --root ./rollout-demo --json
 ```
 
-提权 TUN 与签名升级**不**包含在此快速示例中。请阅读上面详细段落、`--help` 与 [TUN 页面](tun-dns-rules.md)；只在授权且可丢弃、接口干净的主机上测试。这些文档不提供已批准的 TUN 命令实跑或签名 rollout 归档。
+提权 TUN 与签名升级**不**包含在此快速示例中。请阅读上面详细段落、`--help` 与 [TUN 页面](tun-dns-rules.md)；只在授权且可丢弃、接口干净的主机上测试。这些文档不提供生产可用的 TUN 或签名 rollout 归档；Linux TUN 的一次隔离实跑证据见 [TUN 实跑证据](../dev/evidence/live-tun-relay-2026-12-25-zh.md)。
 
 ## 尚未提供或未验收
 
-没有顶层安装器/setup 流程、`bench`、look-site 探测、自动防火墙修改、自动更新或下载 feed。`doctor` 是离线预检；`status` 读取一个文件；`version` 不检查更新。没有密钥生成/轮换/吊销或 manifest 生成器；upgrade/rollback 只读本地文件。Linux 安装器/systemd/rollout 脚本与提权 `tun` 命令在这里只有静态、辅助函数或注入/假平台测试——没有真实 Linux/systemd 或真实 OS TUN 验收。Android 没有生产引擎工厂；桌面 UI 没有 TUN 捕获。Share/QR 没有加密、扫码或云同步。见[已知限制](limitations-roadmap.md)。
+CLI 没有顶层安装器/setup 安装流程、`bench`、look-site 探测、自动防火墙修改、自动更新或 feed 下载入口。`doctor` 是离线预检；`status` 只读一个文件；`version` 不检查更新。没有 CLI 密钥生成/轮换/吊销器；`upgrade`/`rollback` 只读本地文件。Release 工作流定义签名 manifest/update feed，`TsubasaSharp.Update` 可校验签名 feed 并 HTTPS 下载到暂存区，但均未接上述 CLI 流程；Release 工作流已在 `ae7c4c0` 成功产出 GitHub Actions 工件，但没有 GitHub Release 或公开下载。Linux 安装器/systemd/rollout 脚本只有静态、辅助函数或注入测试，没有真实 Linux/systemd 验收；提权 `tun` 在隔离 Linux netns 有一次正常生命周期实跑证据，其他平台和完整 G12/G13 未验收。Android 没有生产引擎工厂；桌面 UI 没有 TUN 捕获。Share/QR 没有加密、扫码或云同步。见[已知限制](limitations-roadmap.md)。
 
 ---
 

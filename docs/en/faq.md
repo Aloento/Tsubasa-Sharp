@@ -1,6 +1,6 @@
 # Frequently asked questions
 
-> Last updated: 2026-12-25 · Status: source-preview FAQ; answers are limited to current code and evidence
+> Last updated: 2026-12-25 · Status: source-preview FAQ; answers are limited to current code and evidence (baseline `ae7c4c0`)
 
 [简体中文](../zh-CN/faq.md) · **English**
 
@@ -8,7 +8,9 @@
 
 ### Is there a formal installer, app-store package, or one-click script?
 
-No public installer or signed release archive exists; the verified route to try the current preview is still to [build from source](installation.md). The Linux server packaging slice (`packaging/linux`: build, checksum-checking `install.sh`, hardened systemd unit, `uninstall.sh`) has static/helper checks only, was not executed on a live OS here, and does not bundle a client installer. The CLI exposes `setup server` and `serve`: `setup server` writes an owner-only strict server config plus a share URI/QR (or `--uri-file`/`--qr-png`), and `serve` runs a foreground relay from that config and writes a service-state file. Neither installs, enables, or starts a service, changes the firewall, or checks public reachability. The same Linux packaged server layout has signed `upgrade`, `rollback`, and `rollout status|recover|bootstrap` commands (local manifests/trusted keys are operator-supplied; no live systemd verification here). There is no top-level install command, desktop updater, or auto-download/release signing service (see [CLI](cli.md) and [Installation](installation.md)).
+There is no publicly released formal installer, store package, or signed public download. The established way to try this preview remains to [build from source](installation.md) or use the GitHub Actions artifacts produced by the Release workflow. The Linux server packaging slice (`packaging/linux`: build, checksum-checking `install.sh`, hardened systemd unit, `uninstall.sh`) has static/helper checks only, has not been executed on a live OS here, and includes no client installer. The Release workflow (three-platform CLI/desktop builds, a self-signed demo Android APK, Windows/macOS packaging scripts, and a Linux manifest/update feed) succeeded at `ae7c4c0` in run `51813733907`, producing the GitHub Actions artifact `tsubasa-sharp-release-0.1.0-preview.1` (388227234 bytes); this Android build used an ephemeral self-signed demo key, not production trust. It is not a GitHub Release, public release, or download channel, and install scripts were not run live (see [Installation](installation.md)).
+
+The CLI exposes `setup server` and `serve`: `setup server` writes an owner-only strict server config plus a share URI/QR (or `--uri-file`/`--qr-png`), and `serve` runs a foreground relay from that config and writes a service-state file. Neither installs, enables, or starts a service, changes the firewall, or checks public reachability. The same Linux packaged server layout has signed `upgrade`, `rollback`, and `rollout status|recover|bootstrap` commands (local manifests/trusted keys are operator-supplied; no live systemd verification here). There is no top-level install command, desktop updater, or auto-download/release signing service; the `TsubasaSharp.Update` library and update-feed steps are not a wired desktop/CLI/Android update entry (see [CLI](cli.md) and [Installation](installation.md)).
 
 ### Can I import a Clash/Mihomo/sing-box configuration or subscription directly?
 
@@ -20,7 +22,7 @@ A Tsubasa share URI contains the connection settings and a plaintext password. U
 
 ### Can I turn on TUN or take over system DNS now?
 
-Not in the desktop UI or on a phone. There **is** a committed foreground, elevated CLI `tun --profile PATH` (see [TUN/DNS/rules](tun-dns-rules.md)); it composes the TUN device adapters, TunnelHost OS route/DNS ownership and recovery journal, VpnHood TCP terminator adapter, Routing and DNS policy bridge. It supports IPv4 only, forwards only TCP through relay, rejects **every DIRECT rule** (`E_TUN_RULES_UNSUPPORTED`), has no proxy UDP, and accepts only narrow PROXY/REJECT rule types. **No real privileged TUN run has been executed here**—only help/validation/composition/error and fake-platform tests—so real OS routing, DNS takeover and crash recovery are unaccepted. Android has a VpnService host with no registered engine: by source it reports Blocked/EngineUnavailable and never Running; no UI integration or working phone VPN. iOS is unimplemented.
+Not in the desktop UI or on a phone. There is a foreground, elevated CLI `tun --profile PATH`, and there is now **one real privileged TUN normal-lifecycle run in an isolated Linux network namespace** (see [TUN/DNS/rules](tun-dns-rules.md)): it composes the TUN device adapters, TunnelHost OS route/DNS ownership and recovery journal, TCP terminator adapter, Routing, and DNS policy bridge, and it is wired to per-flow proxied UDP and conditional DIRECT. It remains IPv4-scoped with narrow rule semantics; `MATCH,DIRECT` is accepted only when the platform socket protector is available and otherwise refused before start. The temporary DNS bridge still starts with fake-IP and fixed upstreams; DoH/DoT, full DNS policy, and the `data/rule-data` rule bundles remain library-level and are **not wired into `tun` or the UI**. That evidence covers only normal start/forwarding/cleanup in an isolated netns, not leak capture, crash recovery, long soak, performance, Windows Wintun, macOS, or Android acceptance; no gate has passed. Android has a VpnService host with no registered engine: by source it reports Blocked/EngineUnavailable and never Running. The signed Android demo APK artifact produced by the Release workflow is not a usable phone VPN. iOS is unimplemented.
 
 ### Does the system-proxy settings page work?
 
@@ -52,11 +54,11 @@ The profile stores only an environment-variable **name**. A password entered in 
 
 ### Can Android or iOS be used as a phone VPN now?
 
-No. Android has build/emulator-smoke slices, and `5fa8d0a` commits a VpnService host with consent, notification, and TUN lifecycle plus an engine seam. No engine is registered: by source design it reports Blocked/EngineUnavailable and never Running. There is no accepted phone VPN or device acceptance, and no installable APK; mobile fake-TCP is out of scope. iOS is not implemented. Windows desktop has partial smoke plus the opt-in WinINet loopback checks above; macOS/Linux desktop has not been run and is not accepted.
+No. Android has build/emulator-smoke slices, and `5fa8d0a` commits a VpnService host with consent, notification, and TUN lifecycle plus an engine seam. No engine is registered: by source design it reports Blocked/EngineUnavailable and never Running. At `ae7c4c0` the Release workflow produced a signed Android release APK GitHub Actions artifact (ephemeral self-signed demo key because no persistent Android signing secrets were configured, not production trust), but there is still no usable engine, device acceptance, or public download; mobile fake-TCP is also out of scope. iOS is not implemented. Windows desktop has partial smoke plus the opt-in WinINet loopback checks above; macOS/Linux desktop has not been run and is not accepted.
 
 ### Can `version`, `doctor`, or `status` replace a pre-install check or system-service status?
 
-No. `version` only reports the program's own version and checks no updates. `doctor` is offline preflight limited to the executed runtime/executable/crypto self-checks plus explicitly requested profile or listen-address checks; it does not read the password environment variable by default. `status` now reads the `tsubasa-sharp.service-state` v1 file that `serve` writes; a missing file yields `stopped` with `state_file_missing`. A fresh heartbeat and a matching live PID/start time are needed for `running`; `health` stays `unknown`, and it does not probe the listening service, system service manager, or user traffic. `setup server` creates files only and never starts `serve`. None proves system proxy, TUN, network reachability, or installation completeness; see the [CLI command reference](cli.md).
+No. `version` only reports the program's own version and checks no updates. `doctor` is offline preflight limited to the executed runtime/executable/crypto self-checks plus explicitly requested profile or listen-address checks; it does not read the password environment variable by default. `status` reads the `tsubasa-sharp.service-state` v1 file that `serve` writes; a missing file yields `stopped` with `state_file_missing`. A fresh heartbeat and a matching live PID/start time are needed for `running`; `health` stays `unknown`, and it does not probe the listening service, system service manager, or user traffic. `setup server` creates files only and never starts `serve`. None proves system proxy, TUN, network reachability, or installation completeness; see the [CLI command reference](cli.md).
 
 ### Why can't the UI show per-connection rows or real tunnel latency?
 
@@ -78,4 +80,4 @@ No. `scripts/ci/check-docs.py` checks only the zh/en mirror, headings, relative 
 
 ---
 
-[简体中文](../zh-CN/faq.md) · [English](faq.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/faq.md) · [English](faq.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md) · [Latest progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md)

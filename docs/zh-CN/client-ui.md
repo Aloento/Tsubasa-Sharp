@@ -1,12 +1,12 @@
 # 客户端界面与当前可用操作
 
-> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：共享 UI 预览；仅部分 Windows 冒烟与选择性 Windows live 代理检查；没有浏览器/HTTPS E2E、Linux/macOS 实机检查或设备验收
+> 最后更新：2026-12-25 · 基线 `ae7c4c0` · 状态：共享 UI 预览；仅部分 Windows 冒烟与选择性 Windows live 代理检查；没有浏览器/HTTPS E2E、Linux/macOS 实机检查或设备验收
 
 **简体中文** · [English](../en/client-ui.md)
 
 ## 范围
 
-Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`）与 Light 主题，可选英文（`en-US`）、Dark、System。五个页面：**Dashboard、节点与档案、连接、日志、设置**。在 `b9db154` 基线，UI 不扫码、不渲染 QR，没有 TUN/DNS/规则 UI，也不启动 CLI `tun`。本页描述已提交控件与边界，不把 [PLAN](../PLAN.md) 的完整客户端当作已交付行为。
+Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`）与 Light 主题，可选英文（`en-US`）、Dark、System。五个页面：**Dashboard、节点与档案、连接、日志、设置**。在当前 `ae7c4c0` 快照，UI 不扫码、不渲染 QR，没有 TUN/DNS/规则 UI，也不启动 CLI `tun`；更新库与 Release 工作流没有增加 UI 更新入口。本页描述已提交控件与边界，不把 [PLAN](../PLAN.md) 的完整客户端当作已交付行为。
 
 构建与启动见[安装](installation.md)。启动会话需要 UI 能找到本地构建的 CLI（见[配置：界面如何找到 CLI](configuration.md#界面如何找到-cli)）。UI 启动 `socks5 --profile … --control`，其监听器在同一端口提供 SOCKS5 与 HTTP。它没有 TUN 开关或路由接管。share URI 导入与分享链接复制（`07c7488`）现在是已提交的 UI 功能，见下文。
 
@@ -59,7 +59,7 @@ Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`�
 
 - UI 通过选定本地 CLI 以混合模式启动 `socks5`，读取 stdout 的 `ready`/`stats`/`stopped` NDJSON；日志和错误来自 stderr。字段见 [CLI control 事件](cli.md#control-事件)。
 - 会话启动有 10 秒就绪超时；失败或提前退出会显示错误。正常停止尝试结束子进程并释放本地端口。协调器在停止/失败/退出时尝试恢复已应用的系统代理设置，并有本地单元测试与上面的 Windows 回环检查。若 app 被杀、后端失败或真实 OS 行为与测试替身不同，仍按[恢复指南](uninstall-recovery.md)手工检查；这不是崩溃恢复或一般真实 OS 验收。
-- 没有托盘图标、启动项、自动更新、规则/DNS 页、节点组、已交付的自动 carrier 切换、QR 扫描或 TUN 捕获。Android 已提交 VpnService 宿主，但没有注册引擎（按源码报告 `Blocked`/`EngineUnavailable`，永不 `Running`），没有 UI 集成或真机验收，不是可工作的手机 VPN。见[已知限制](limitations-roadmap.md)。
+- 没有托盘图标、启动项、自动更新、规则/DNS 页、节点组、已交付的自动 carrier 切换、QR 扫描或 TUN 捕获。Android 已提交 VpnService 宿主，但没有注册引擎（按源码报告 `Blocked`/`EngineUnavailable`，永不 `Running`），没有 UI 集成或真机验收；Release 工作流已产出演示/自签 APK 工件，但没有可用生产引擎，不是可工作的手机 VPN。见[已知限制](limitations-roadmap.md)。
 
 ## 尚未验收
 

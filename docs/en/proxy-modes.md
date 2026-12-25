@@ -1,56 +1,46 @@
 # Proxy modes and limits
 
-> Last updated: 2026-12-25 · Baseline `b9db154` · Status: experimental local mixed proxy; explicit system-proxy capture has limited opt-in Windows verification; foreground `tun` CLI exists but no real privileged TUN has been run
+> Last updated: 2026-12-25 · Baseline `ae7c4c0` · Status: experimental local mixed proxy and privileged TUN CLI; explicit system-proxy capture has limited Windows verification; Linux TUN has one isolated live run, still not a general VPN
 
 [简体中文](../zh-CN/proxy-modes.md) · **English**
 
-## Modes that exist today
+## Modes at a glance
 
-| Mode | Status at `b9db154` | Traffic scope | Key limits |
+| Mode | Current status | Traffic scope | Key limits |
 |---|---|---|---|
-| Local mixed proxy (`socks5`) | Serves SOCKS5 + limited HTTP on one loopback TCP port; the desktop UI starts a session through it | Only TCP apps explicitly configured to use that endpoint | No-auth SOCKS5 CONNECT; HTTP CONNECT or one absolute-form plain HTTP/1.x request; no BIND/UDP ASSOCIATE, keep-alive, or upgrade; in-house TSMS/1, not upstream streams |
-| UDP datagram forwarding (`client` + `server`) | M1/M2 slice commands remain | Datagrams from a local UDP peer to one fixed server-side UDP `--upstream` | Not HTTP/TCP proxy or system capture; no DNS proxy, rules, or automatic carrier |
-| System proxy (desktop Settings) | Reversible manager, restore ledger and OS backend code; coordinator ties capture to engine readiness; opt-in Windows loopback HTTP tests passed | Only apps honoring OS proxy settings | Windows backend sets HTTP/HTTPS only; macOS/GNOME untested live. No browser/HTTPS E2E, no leak-free claim; explicit capture only |
-| TUN (`tun --profile`) | Committed foreground privileged desktop CLI (`2f41ed0`) using TunnelHost/Tun.Runtime/TcpStack/Routing/Dns | IPv4 TUN traffic governed by narrow accepted rule set; only TCP forwarded via relay; no DIRECT rules/UDP forwarding | **No real privileged TUN run here**, no UI/DNS/rule editor, no proxy UDP, no DoH/DoT product path, no IPv6. See [TUN, DNS, and rules](tun-dns-rules.md) |
-| Rule / Global / Direct modes | Full Rules library plus a narrow bridge used by `tun --rules` | Only the accepted `tun` rule subset is wired | No general mode switch, full rule types, remote datasets, hit diagnostics, or rule UI; not wired into the local proxy command |
+| Local mixed proxy `socks5` | Preview: one loopback TCP port serving no-auth SOCKS5 CONNECT and limited HTTP proxy | TCP apps that support SOCKS5/HTTP proxy (TLS through CONNECT) | The local listener accepts no UDP; no SOCKS5 UDP ASSOCIATE, BIND or full HTTP proxy; bind loopback only, with no client authentication |
+| `relay`/`socks5` to exit | Authenticated v2 session negotiates capability `0x108`: streams `0x8` + UDP datagram extension `0x100` | Proxied streams to target TCP; with TUN, UDP datagrams through the authenticated relay | TSMS/1 is a provisional in-house protocol, not upstream-streams wire compatible; one relay; UDP has no retransmission/reordering |
+| Privileged TUN (`tun --profile`) | Foreground CLI; one normal lifecycle run in an isolated Linux netns; not in UI | Narrow-rule IPv4 TUN; TCP and proxy UDP; final `MATCH,DIRECT` only with a platform socket protector | No IPv6, ICMP, full non-domain rules or TUN DoH/DoT; no live Windows Wintun/macOS/Android run; no leak/crash-recovery acceptance |
+| `client`/`server` v2 UDP | Datagram forwarders and FEC/HARQ/reorder/obfs options exist | One app UDP peer to one `--upstream` over a v2 UDP session | Not a TCP proxy or local SOCKS/HTTP; does not capture OS traffic; capabilities `0`, no PQ |
+| Desktop system-proxy capture | Explicit switch; Windows WinINet programs HTTP and HTTPS roles; opt-in Windows loopback HTTP checks pass | Applications that honor the OS system proxy | No live Linux/macOS validation, browser/HTTPS E2E or kill switch; apps ignoring the proxy and DNS are not covered |
 
-No mode is an accepted system-wide, leak-free VPN. Apps not configured to use the local proxy can still connect directly. TUN requires administrator/root and explicit desktop CLI use; the desktop UI has no TUN capture. OS proxy behavior and TUN host behavior remain OS-dependent and only partially tested.
+## Local SOCKS5 + HTTP mixed proxy
 
-## Local mixed-proxy preview (SOCKS5 and HTTP)
+`socks5` binds one no-auth local TCP port and distinguishes SOCKS5 (`0x05`) by first byte from an ASCII HTTP method. It establishes streams over an authenticated relay session carried in UDP, not by contacting targets directly.
 
-`socks5` accepts two proxy protocols on one local TCP port: a leading byte `0x05` selects SOCKS5; otherwise the connection is parsed as an ASCII HTTP method token. With `--profile`, the default listener is `127.0.0.1:1080`; `--listen` sets it explicitly and may use port 0. The listener is unauthenticated: bind loopback only.
+- SOCKS5 supports CONNECT only (IPv4, IPv6 or domain) and refuses BIND and UDP ASSOCIATE. HTTP supports `CONNECT host:port` and one absolute-form plain HTTP/1.x request, rewritten to origin-form, with `Host` set, hop-by-hop proxy headers stripped and `Connection: close` added.
+- Plain HTTP handles one request per connection, with no keep-alive, response reframing or protocol upgrade. Request heads cap at 32 KiB; malformed/oversized 400, unsupported method 405, head timeout 408, connector failure 502/504. Use `CONNECT` for TLS.
+- Target names are resolved on the relay side. Domain dialing on the relay/client path uses Happy Eyeballs (IPv4 first, 250 ms stagger, first successful connection), avoiding a long stall on unreachable IPv6.
+- The local port has no client authentication and must bind loopback only. With `--profile` it reads the strict v1 profile's host, port, password environment-variable name and obfs prefix; profile FEC/HARQ/reorder are ignored with a warning.
 
-- **SOCKS5:** CONNECT only for IPv4, IPv6, or domain targets; BIND and UDP ASSOCIATE are refused.
-- **HTTP:** supports `CONNECT host:port` tunnels (answering `200 Connection Established`) and absolute-form ordinary HTTP/1.x requests (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS`, `PATCH`). The proxy rewrites the request line to origin-form, replaces `Host` with the request-target authority, strips hop-by-hop proxy headers, adds `Connection: close`, then relays the request body and response.
-- **HTTP limits:** one plain HTTP request per client connection; no persistent keep-alive, response reframing, or protocol upgrades such as WebSocket. Request heads are capped at 32 KiB; malformed/oversized heads return 400, unsupported methods 405, head-read timeout 408, connector failures 502/504. Use `CONNECT` for TLS.
-- **Shared path:** both protocols share one authenticated relay UDP session, connector, and counters. The client uses an **in-house provisional TSMS/1 stream multiplexer** (`STREAM` frames, capability `0x8`) over v2 UDP; `relay` opens the target TCP connection and resolves names. This is not upstream-streams wire compatible.
-- **Profile tuning:** `socks5 --profile` reads server host/port, password environment-variable name, and obfuscation prefix; it ignores the profile FEC/HARQ/reorder fields with a warning. Do not treat UDP FEC tuning as stream acceleration.
-- **Verification boundary:** mixed listening has library and CLI unit/local integration tests; no full-browser, HTTPS-system-proxy, or third-party app acceptance. The relay HTTP bridge parses/rewrites headers and forwards bodies; it does not decrypt TLS inside CONNECT or retain traffic.
+Proxy UDP boundary: relay/socks5 wire capability is `0x108`; UDP is an authenticated additional datagram extension, not support for UDP ASSOCIATE on the local mixed listener. UDP is used only by the TUN data plane to relay-associated flows: each flow's target is fixed and validated by relay, service is best effort with no retransmission/ordering, a bounded queue records drop counts, and a single relay has no automatic reconnect. If relay does not negotiate the extension or rejects the target, that flow fails closed and never falls back to direct. Idle NAT eviction does not close self-created TCP relay flows.
 
-Whether a name is resolved locally depends on the app: if it hands the domain to the proxy, `relay` resolves it; if it resolves first, that DNS belongs to the app. There is no DNS capture in this mode. See [CLI reference](cli.md) for all options and control events.
+## Privileged TUN CLI
 
-## TUN CLI (foreground, unverified privileged path)
+`tun --profile PATH` is the foreground privileged IPv4 TUN entry using `TunnelHost`/`Tun.Runtime` to create the interface, half-default routes, DNS takeover and recovery journal. Defaults are `GROUP g type=manual nodes=relay selected=relay` plus `RULE MATCH,PROXY(g)`. See [TUN, DNS, and rules](tun-dns-rules.md) for rule and DNS details.
 
-`tun --profile PATH` uses the committed TunnelHost data plane rather than a helper daemon. It requires a clean IPv4 interface, administrator/root, platform networking tools, and on Windows an externally supplied `wintun.dll`. It captures the original interface state, writes a recovery journal, applies OS routes/DNS, and restores on clean stop. Current rules accept only `GROUP`, `DOMAIN`/`DOMAIN-SUFFIX` with PROXY or REJECT actions, and a final `MATCH,PROXY`/`MATCH,REJECT`; every DIRECT rule is rejected, only TCP is forwarded, and proxy UDP is not implemented. The final catch-all keeps unknown fake-IP domains fail-closed. There is no real TUN run, real crash-residue test, full leak test, or UI integration yet.
+- Accepts `GROUP`, `DOMAIN`/`DOMAIN-SUFFIX` PROXY/REJECT and final MATCH. Final `MATCH,DIRECT` is accepted only when the platform can construct direct-socket protection (Linux `SO_BINDTODEVICE`; Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF` + bound upstream); otherwise it is refused before start. Non-MATCH domain-dependent DIRECT remains refused.
+- TCP and proxy UDP through the authenticated relay extension are wired; ICMP is not forwarded and IPv6 is not managed. DoH/DoT and the broader rule bridge are library-level, not wired into CLI/UI TUN upstream or rule selection.
+- The isolated Linux netns run observed: direct target timeout before TUN; half-default routes and `/etc/resolv.conf -> 10.111.222.2` after start; literal IPv4 HTTP marker, `example.org`/`example.net` HTTP 200 via fake-IP+relay, `example.com` `DOMAIN-SUFFIX REJECT` DNS failure (curl exit 6), and proxy UDP echo succeeded; after 75 s it exited 0, removed interface/journal and restored DNS. It proves one normal Linux lifecycle only, not full G12/G13; no packet-capture leak test, crash recovery, soak, Windows Wintun/macOS/Android or performance result exists.
+- Do not use it as a general VPN; test only on a disposable, authorized host with clean interfaces. TUN is not wired into the desktop UI.
 
-Do not confuse this with a mature VPN kill switch: only traffic routed by the OS into the TUN is covered, only TCP is forwarded (no UDP/ICMP), IPv6 is not managed, and other DNS/route changes or apps can bypass it. Details, OS prerequisites, journal role, and errors are on the [TUN page](tun-dns-rules.md).
+## System proxy, `client`/`server`, and boundaries
 
-## System proxy: status and risk
-
-System proxy is an **explicit capture choice** in desktop Settings, not automatic and not implied by local engine readiness. The coordinator applies it only after the local engine is ready (or arms the next session when stopped), and tries to restore on stop, failure, and dispose. After a restore failure it does not silently re-arm on the next start; inspect the real OS state. The manager captures original OS settings into a restore ledger before applying, skips restoration if another program/user changed them, and preserves a corrupt ledger instead of overwriting it.
-
-- Backends report only roles they program: Windows WinINet supports HTTP/HTTPS (no SOCKS claim); macOS and GNOME paths report all roles; invalid/unsupported backends report none. Protection requires HTTP and HTTPS coverage. The listener serves the matching roles.
-- `Running` requires capture `Active`, the required roles covered, and fresh engine health evidence (relay-liveness `health` when reported, otherwise a fresh `stats` fallback after ready). This is control-plane state, not proof of Internet reachability or absence of leaks.
-- Opt-in Windows tests on 2026-12-25 passed: two real WinINet settings/restore cases and one HTTP GET through real CLI `relay` + mixed engine listener driven via the WinINet system proxy, with registry and ledger restored afterward. These tests are **skipped by default** (`TSUBASA_SYSTEM_PROXY_LIVE=1` enables them) and use loopback HTTP. There is no browser/HTTPS end-to-end, no Linux/macOS live validation, no full coverage of proxy-aware/ignoring apps, and no production acceptance.
-- Do not delete `system-proxy-ledger.json` by hand. See [Uninstall and recovery](uninstall-recovery.md) for the safe recovery order.
-
-## What is not guaranteed on failure
-
-- Local proxy mode covers only explicitly configured apps. TUN CLI covers only OS-routed IPv4 traffic accepted by its rules; proxy UDP is absent and there is no system-wide kill switch. Apps using another network path can still connect directly.
-- No true slow TCP/TLS carrier or automatic slow fallback exists; a network blocking the relay UDP path may have no usable route.
-- FakeTcp production connections use the reliable endpoint library and Carrier has a coordinator with fake tests, but neither is wired into the CLI/UI data plane or accepted as a real carrier switch. No G2/G8 (or G0–G14) gate passed; no PQ, full QUIC/TLS look, or undetectability claim.
-- Performance, IPv6, full DNS leak behavior, real privileged TUN recovery, and Linux/macOS system-proxy mutation are not accepted. See [Verification status](verification.md) and [Known limitations](limitations-roadmap.md).
+- Desktop system proxy is an explicit capture mode, never enabled automatically on `EngineReady`. Windows WinINet programs only HTTP/HTTPS on the same endpoint and neither reports nor supports a SOCKS5 role; macOS/GNOME backends report only programmable roles. See [Uninstall and recovery](uninstall-recovery.md) for the restore ledger and manual recovery.
+- `client`/`server` are v2 UDP datagram forwarders: each app peer gets a session to one `--upstream`. They provide no local proxy protocol or OS route capture.
+- There is no system-wide kill switch, automatic firewall change, IPv6 takeover or complete DNS leak protection. Proxy modes cover only explicitly configured apps; TUN covers only IPv4 traffic routed to its interface by the OS; apps on other network paths may still connect directly.
+- No automatic carrier switching is delivered; FakeTcp/Carrier are not wired into the real product data plane. Read [Known limitations](limitations-roadmap.md) before choosing TUN, system proxy or local proxy.
 
 ---
 
-[简体中文](../zh-CN/proxy-modes.md) · [English](proxy-modes.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [2026-12-25 progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md)
+[简体中文](../zh-CN/proxy-modes.md) · [English](proxy-modes.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md) · [live TUN run evidence (Chinese)](../dev/evidence/live-tun-relay-2026-12-25-zh.md)

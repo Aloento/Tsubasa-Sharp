@@ -1,6 +1,6 @@
 # 常见问题
 
-> 最后更新：2026-12-25 · 状态：源码预览 FAQ，回答以当前代码与证据为限
+> 最后更新：2026-12-25 · 状态：源码预览 FAQ，回答以当前代码与证据为限（基线 `ae7c4c0`）
 
 **简体中文** · [English](../en/faq.md)
 
@@ -8,7 +8,9 @@
 
 ### 有正式安装器、应用商店包或一键脚本吗？
 
-没有公开安装器或签名发布归档；验证当前预览的路径仍是[从源码构建](installation.md)。Linux 服务器打包切片（`packaging/linux`：构建脚本、校验 SHA256SUMS 的 `install.sh`、加固 systemd 单元、`uninstall.sh`）只有静态/辅助检查，未在真实 OS 上执行，也不包含客户端安装器。CLI 提供 `setup server` 与 `serve`：`setup server` 写入仅所有者可读的严格服务器配置并输出分享 URI/QR（或 `--uri-file`/`--qr-png`），`serve` 按该配置在前台运行转发并写服务状态文件。它们都不安装、启用或启动系统服务，不改防火墙，也不检查公网可达性。同一 Linux 打包服务端布局还有签名 `upgrade`、`rollback` 与 `rollout status|recover|bootstrap` 命令（本地 manifest/受信任公钥由运维提供；本环境未做实机 systemd 验证）。没有顶层安装命令、桌面更新器或自动下载/发布签名服务（见 [CLI](cli.md) 与[安装](installation.md)）。
+没有公开发布的正式安装器、商店包或已签名的公开下载。验证当前预览的常规路径仍是[从源码构建](installation.md)，或使用 Release 工作流构建出的 GitHub Actions 产物。Linux 服务器打包切片（`packaging/linux`：构建脚本、校验 SHA256SUMS 的 `install.sh`、加固 systemd 单元、`uninstall.sh`）只有静态/辅助检查，未在真实 OS 上执行，也不包含客户端安装器。仓库的 Release 工作流（三平台 CLI/桌面构建、Android 自签演示 APK、Windows/macOS 打包脚本、Linux manifest/更新 feed）在 `ae7c4c0` 的 run `51813733907` 中成功完成，产出名为 `tsubasa-sharp-release-0.1.0-preview.1`（388227234 字节）的 GitHub Actions 工件；本次 Android 使用临时自签演示密钥，不是生产信任。这不构成 GitHub Release、公开发布或下载渠道，安装脚本也仍未实跑（见[安装](installation.md)）。
+
+CLI 提供 `setup server` 与 `serve`：`setup server` 写入仅所有者可读的严格服务器配置并输出分享 URI/QR（或 `--uri-file`/`--qr-png`），`serve` 按该配置在前台运行转发并写服务状态文件。它们都不安装、启用或启动系统服务，不改防火墙，也不检查公网可达性。同一 Linux 打包服务端布局还有签名 `upgrade`、`rollback` 与 `rollout status|recover|bootstrap` 命令（本地 manifest/受信任公钥由运维提供；本环境未做实机 systemd 验证）。没有顶层安装命令、桌面更新器或自动下载/发布签名服务；`TsubasaSharp.Update` 库与更新 feed 步骤不等于已接线的桌面/CLI/Android 更新入口（见 [CLI](cli.md) 与[安装](installation.md)）。
 
 ### 我能直接导入 Clash/Mihomo/sing-box 配置或订阅吗？
 
@@ -20,7 +22,7 @@ Tsubasa 的分享 URI 含连接设置和明文密码。UI 的分享对话框可�
 
 ### 现在能开启 TUN 或接管系统 DNS 吗？
 
-桌面 UI 或手机上不能。但已提交前台提权 CLI `tun --profile PATH`（见 [TUN/DNS/规则页](tun-dns-rules.md)）：它组合 TUN 设备适配器、TunnelHost 的 OS 路由/DNS 所有权与恢复日志、VpnHood TCP terminator 适配器、Routing 与 DNS 策略桥。只支持 IPv4，只经 relay 转发 TCP，**所有 DIRECT 规则都被拒绝**（`E_TUN_RULES_UNSUPPORTED`），没有代理 UDP，只接受窄 PROXY/REJECT 规则类型。**本环境尚未执行真实特权 TUN**——只有 help/校验/组合/错误与假平台测试——所以真实 OS 路由、DNS 接管与崩溃恢复未验收。Android 有 VpnService 宿主但没有注册引擎：按源码报告 Blocked/EngineUnavailable 且永不 Running；没有 UI 集成或可用手机 VPN。iOS 未实现。
+桌面 UI 或手机上不能。但已提交前台提权 CLI `tun --profile PATH`，并有了一次**隔离 Linux 网络命名空间中的真实特权 TUN 正常运行生命周期证据**（见 [TUN/DNS/规则页](tun-dns-rules.md)）：它组合 TUN 设备适配器、TunnelHost 的 OS 路由/DNS 所有权与恢复日志、TCP terminator 适配器、Routing 与 DNS 策略桥，且已接入按流代理 UDP 与条件性 DIRECT。当前仍是 IPv4 范围、窄规则语义；`MATCH,DIRECT` 只在平台 socket protector 可用时接受，否则启动前拒绝。临时 DNS 桥接仍以 fake-IP 与固定上游为先，DoH/DoT、完整 DNS 策略与 `data/rule-data` 规则库目前只在库层，**没有接到 `tun` 或 UI**。那次证据只覆盖隔离 netns 中的正常启动/转发/清理，不是泄漏抓包、崩溃恢复、长时间浸泡、性能、Windows Wintun、macOS 或 Android 验收；所有门禁仍未通过。Android 有 VpnService 宿主但没有注册引擎：按源码报告 Blocked/EngineUnavailable 且永不 Running；Release 工作流虽已产出带签名的 Android 演示 APK 工件，但不能作为可用手机 VPN。iOS 未实现。
 
 ### 系统代理设置页能用吗？
 
@@ -52,7 +54,7 @@ SOCKS5 CONNECT 的命令行解析接受 IPv4、IPv6 字面量与域名；这不�
 
 ### Android 或 iOS 现在能作为手机 VPN 使用吗？
 
-不能。Android 有构建/模拟器冒烟切片，`5fa8d0a` 已提交带同意、通知、TUN 生命周期与引擎接缝的 VpnService 宿主。没有注册引擎：按源码设计报告 Blocked/EngineUnavailable 且永不 Running。没有已验收手机 VPN、真机验收或可安装 APK；移动端 fake-TCP 不在目标内。iOS 没有实现。Windows 桌面有部分冒烟及上面的选择性 WinINet 回环检查；macOS/Linux 桌面尚未运行、未验收。
+不能。Android 有构建/模拟器冒烟切片，`5fa8d0a` 已提交带同意、通知、TUN 生命周期与引擎接缝的 VpnService 宿主。没有注册引擎：按源码设计报告 Blocked/EngineUnavailable 且永不 Running。Release 工作流在 `ae7c4c0` 成功产出 Android release 签名 APK 的 GitHub Actions 工件（本次未配置持久 Android 签名密钥，使用临时自签演示密钥，不是生产信任），但仍无可用引擎、真机验收或公开下载；移动端 fake-TCP 也不在目标内。iOS 没有实现。Windows 桌面有部分冒烟及上面的选择性 WinINet 回环检查；macOS/Linux 桌面尚未运行、未验收。
 
 ### `version`、`doctor`、`status` 能替代安装前检查或系统服务状态吗？
 
@@ -78,4 +80,4 @@ SOCKS5 CONNECT 的命令行解析接受 IPv4、IPv6 字面量与域名；这不�
 
 ---
 
-[简体中文](faq.md) · [English](../en/faq.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](faq.md) · [English](../en/faq.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md) · [最新进度证据](../dev/evidence/plan-progress-2026-12-25-zh.md)

@@ -2,8 +2,32 @@
 
 - 记录日期：2026-12-25。
 - 基线：`315c431`/`37d2ff1` 的差距清单见 [全计划差距审计](plan-gap-audit-zh.md)。
-- 本轮收尾代码 HEAD：`b9db154`（在 `98a089a` 的 Linux 打包/rollout 布局上，修复审计发现的 DIRECT TUN 风险与 bootstrap 错误边界、Unix UDP 瞬态错误，并为 Windows 目录符号链接切换加入非原子回退与失败恢复）；最终本地验证在该 HEAD 之后运行。
+- 第一版收尾代码 HEAD：`b9db154`（在 `98a089a` 的 Linux 打包/rollout 布局上，修复审计发现的 DIRECT TUN 风险与 bootstrap 错误边界、Unix UDP 瞬态错误，并为 Windows 目录符号链接切换加入非原子回退与失败恢复）。
+- 当前代码 HEAD：`ae7c4c0`（在 `b9db154` 之后新增代理 UDP、更广 DNS/规则桥、Update、多平台 Release、TUN 平台 socket 保护、Linux 特权实跑与 Happy Eyeballs 修复，并完成签名 Release 工作流实跑；Android 签名收集兼容 build-tools 37 与二进制 DER 导出）。**第 0 节是当前状态；第 1–6 节保留 `b9db154` 时点的记录，部分限制已被后续提交消除。**
 - 性质：仍有大量缺口的切片与产品前端，不是 v1.0 发布声明。**G0–G14 仍无完整通过项，M0–M5 的旧指标不因本轮工作变成通过。** 英文用户文档见 [docs/en](../../en/verification.md)，中文用户文档见 [docs/zh-CN](../../zh-CN/verification.md)。
+
+## 0. 晚于 `b9db154` 的更新（当前状态，HEAD `ae7c4c0`）
+
+- **本地验证（在 `5f1f659`，仅后续测试/gitattributes 修复前）**：25→**26 个测试项目**，Release 构建 0 警告 / 0 错误，**3124 passed / 4 skipped / 0 failed**。新增通过数来自 Update（78，新项目）以及 Socks5（+3）、Tun.Runtime（+30）、TunnelHost（+26）、Client.Relay（+16）、Protocol（+5）、Routing（+3）、Rules（+3）、Dns（+9）；其余项目不变。日志 `/tmp/tsubasa-final-test4.log`（临时）。隐私扫描 1174 个已跟踪文本文件 0 发现；package 静态检查 PASS；docs 检查 30 页通过。随后 `07f1c52` 只改了 UDP 握手测试在 Windows 上的 ICMP reset 重试与 `data/rule-data/** text eol=lf`，聚焦测试通过，最终全量与 CI 结果见 §0.2。
+- **真实特权 Linux TUN 实跑（M7 关键进展，仍非完整 G12）**：`34ae414` 构建的 Linux CLI 在 Ubuntu 24.04.5、kernel 7.0.0-1013-oracle、root + veth 网络命名空间 + 隔离 `/etc` 中运行 `tun`。TUN 前到目标 TCP 超时（curl exit 28），TUN 启动后路由 `0.0.0.0/1`、`128.0.0.0/1` 与 `10.111.222.0/30` 生效、`/etc/resolv.conf` 指向 `10.111.222.2`；经 TUN 访问字面 IPv4 HTTP marker 成功，`example.org`/`example.net` 经 fake-IP 与 relay 返回 HTTP 200，`DOMAIN-SUFFIX,example.com,REJECT` 返回 DNS 失败（curl exit 6），经真实 TUN 的代理 UDP echo 返回正确载荷；75 秒正常退出 0，网卡/journal 清除、解析器恢复。详见 [特权 Linux TUN 实机证据](live-tun-relay-2026-12-25-zh.md)。**只证明了单次 Linux 正常生命周期与部分数据路径；没有抓包泄漏验收、崩溃/断网反复恢复、Windows/macOS/Android 实跑或性能，不宣称 G12/G13/G14 通过。**
+- **代理 UDP 上线（`7276bdb`）**：新增认证的 UDP relay 数据报协议（`RelayDatagramProtocol`、`RelayDatagramServerSession`、`RelayDatagramClient`、`RelayUdpFlow`、`RelayProxyUdpTransport`），CLI relay/socks5 握手能力为 `0x108`，`TunDataPlane.ProxyUdpTransport` 经 `UdpNat` → 关联 flow 转发；每个 flow 固定由 relay 校验的目标，best effort、不重传/保序，有界队列丢弃计数，单 relay 无自动重连，NAT 空闲淘汰不关闭 flow。库级与 Linux TUN 单次实测通过；未在公网/Windows/macOS/Android 验证。
+- **DNS/Rules 产品件（`06390fb`）**：新增 DoT/DoH 传输与工厂（`DnsTls`、`DnsTransportFactory` 等库级实现，未接 TUN/UI 的上游选择）、随仓库的数据包 `data/rule-data`（GeoIP/GeoSite 子集、RuleSet、来源与许可证、SHA-256 manifest；来自主流开源规则数据）与 `RuleDataLoader`。DNS 策略桥扩展到 DOMAIN 关键字/正则、GeoSite、RuleSet 的域名条目；IP/CIDR/端口/GeoIP/process 等非域名条件仍在第一处停止并显式报告 gap，不会把未翻译规则当支持。CLI TUN 仍只接受 DOMAIN/DOMAIN-SUFFIX 的 PROXY/REJECT + 末尾 MATCH 规则；完整规则产品化与 DoH/DoT 在线 TUN 验证未完成。
+- **更新基础件（`73fb771`）**：`TsubasaSharp.Update`（78 测试）实现签名的 `tsubasa.update-feed` v1 校验（ECDSA P-256/SHA-256、与 Python 签名器字节一致的 canonical JSON）、语义版本比较、HTTPS 下载到私有 staging 目录、流式 SHA-256 验证与安全描述符。**没有执行/解包/提权/替换，也没有接入 CLI、Avalonia UI 或 Android 的更新入口**；演示 trust store 指向公开演示密钥。
+- **多平台打包与签名发布工作流（`f8b3358`）**：`.github/workflows/release.yml` 手动/标签触发，构建 Windows x64/Linux x64/macOS arm64 NativeAOT CLI 与桌面包、Android APK（有密钥时用持久密钥，否则自签演示密钥并在证据中注明）、Windows/macOS 安装/卸载脚本、Linux rollout manifest 与 update feed（ECDSA P-256 签名）、SHA256SUMS 和验证工具。不会上传 Release/推送/部署。**工作流在编写时未实跑；本轮已配置仓库 secret（`RELEASE_SIGNING_KEY_ID` 与密钥 PEM，值不入库），运行结果见 §0.2。** 安装脚本/签名的真实验收、macOS Developer ID 公证、持久 Android key 与客户端 UI 更新流程仍是开放项。
+- **TUN 平台保护与 Linux DNS（`52b3211`）**：Linux `SO_BINDTODEVICE`（`LinuxInterfaceSocketProtector`）与 Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF` + 捕获本地地址（`WindowsUpstreamSocketProtector`）保护直连 TCP/UDP；TunnelHost 根据平台注入；Windows Wintun 未实跑；Unix DNS resolv.conf 后端在隔离 `/etc` 实测，`resolvectl` 后端/Windows/macOS 未实跑。CLI `tun` 现可接受末尾 `MATCH,DIRECT`（需要平台保护器），非 MATCH 域相关 DIRECT 仍拒绝。
+- **Happy Eyeballs（`34ae414`）**：域名连接改为解析后 IPv4 优先、250 ms 交错启动、首连成功，避免不可达 IPv6 长时间阻塞公共域名；补 3 个测试，Socks5 105 通过。`5f1f659` 更新 NativeAOT 冒烟脚本的 relay ready 标记；下载的 Windows NativeAOT CLI 实跑更新后脚本 8/8 检查通过。
+- **CI 状态**：`52b3211`/`5f1f659` 的首轮 Windows CI 失败已定位并修复：Windows 上 relay 尚未绑定端口时 connected UDP 的 ICMP port-unreachable 被 .NET 报为 `WSAECONNRESET`，测试重试窗口未捕获；以及 Windows checkout 将 `data/rule-data` 文本转换为 CRLF 使 manifest SHA-256 失效。`07f1c52` 在握手窗口捕获 `ConnectionReset`/`ConnectionRefused` 并有界重试，新增 `.gitattributes` 固定 `data/rule-data/** text eol=lf`。实际重跑结果见 §0.2。
+- **G 门仍全部未通过**：G12 仅得到一次 Linux 正向/恢复证据，缺泄漏抓包、崩溃恢复、三平台/Android 与完整规则/DNS 验证；G13 无 TUN vs SOCKS 性能数据；G14 无真机/无障碍/全生命周期验收；G0–G11 旧缺口仍在。M6 的桌面 UI 仍没有 TUN 捕获模式接线，Android 仍无生产引擎工厂；M8 的真实 Linux/systemd 安装升级回滚、实际多平台发布工件与安装验收待实跑；M9 未完成。
+
+## 0.2 CI、真机 opt-in 与签名 Release 运行结果
+
+- **CI**：`07f1c52` 的 CI run `51812456734`（Windows/Ubuntu）为 **success**；`5f1f659` 的 M1 CLI NativeAOT 冒烟 run `51811542589` 为 **success**。最终代码 `ae7c4c0` 的 CI run `51813734612` 为 **success**（Windows/Ubuntu）。
+- **显式启用的真机测试（`07f1c52`，本地 Windows x64）**：`TSUBASA_SYSTEM_PROXY_LIVE=1` 的 `WindowsLive*` **3/3 passed**；`TSUBASA_CLI_E2E=1` 的 `ClientSessionControllerE2ETests` **1/1 passed**。它们验证真实 WinINet 注册表写入/恢复、CLI 混合代理/relay 回环 HTTP 与真实 CLI 进程生命周期，不是浏览器/HTTPS 或 Android/macOS 验收。
+- **签名 Release 工作流（`.github/workflows/release.yml`，`0.1.0-preview.1` beta）**：
+  - 首次在 `07f1c52` 的 run `51812607696`：元数据、6 个 CLI/Desktop 构建成功，Android APK 也由 .NET 成功签名，但负责收集的 `scripts/release/android_sign.py` 使用旧 `Signer #N certificate SHA-256 digest:` 正则，无法读取 build-tools 37 的 `V2/V3.x Signer:` 标签，Android job 失败，assemble 跳过；`634ed13` 改为接受两种标签并按证书去重（`scripts/release/selftest.py` 12/12）。
+  - 第二次 run `51813302140`（`634ed13`）：又暴露 `keytool -exportcert` 的二进制 DER 在 Ubuntu UTF-8 下按文本解码失败；`ae7c4c0` 让 `_run(binary=True)` 原样捕获 DER 并补测试（selftest 13/13）。
+  - 第三次 run `51813733907`（`ae7c4c0`）：全部 job **success**（元数据、CLI NativeAOT linux-x64/win-x64/osx-arm64、Desktop linux-x64/win-x64/osx-arm64、Android release-signed APK、Assemble signed release bundle）。产出工作流 artifact `tsubasa-sharp-release-0.1.0-preview.1`（388,227,234 bytes，30 天保留）；工作流内独立验证 update feed、rollout manifest 与 `SHA256SUMS`。另有各平台独立 artifact（如 `release-android` 29,950,095 bytes）。这是**工作流 artifact**，未创建 GitHub Release、未部署/安装、未上传商店。
+  - 签名口径：Release 签名 secret `RELEASE_SIGNING_KEY_ID`/`RELEASE_SIGNING_KEY_PEM` 配置为项目自建演示 ECDSA P-256 密钥（非官方签名）；Android 因未配置持久 `ANDROID_KEYSTORE_*` secrets，使用每次运行临时自签演示 keystore，并在元数据中标注 `ephemeral-demo`。包未在真实 Linux/systemd、macOS Gatekeeper、Windows 安装器或 Android 真机安装验收；桌面/Android 自动更新 UI 与安装器仍未实跑。G0–G14 通过情况不变。
 
 ## 1. 本地验证口径
 

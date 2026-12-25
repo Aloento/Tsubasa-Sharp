@@ -1,12 +1,12 @@
 # Client UI and current actions
 
-> Last updated: 2026-12-25 · Baseline `b9db154` · Status: shared UI preview; partial Windows smoke and opt-in Windows live proxy checks only; no browser/HTTPS E2E, Linux/macOS live check, or device acceptance
+> Last updated: 2026-12-25 · Baseline `ae7c4c0` · Status: shared UI preview; partial Windows smoke and opt-in Windows live proxy checks only; no browser/HTTPS E2E, Linux/macOS live check, or device acceptance
 
 [简体中文](../zh-CN/client-ui.md) · **English**
 
 ## Scope
 
-The Avalonia 12 shell is the shared desktop client preview. It defaults to Simplified Chinese (`zh-Hans`) and Light, with English (`en-US`), Dark, and System options. It has five pages: **Dashboard, Nodes & profiles, Connections, Logs, and Settings**. At the `b9db154` baseline it does not scan or render QR codes, has no TUN/DNS/rules UI, and does not start the CLI `tun` command. This page describes the committed controls and their boundaries, not the complete client in [PLAN](../PLAN.md) as delivered behavior.
+The Avalonia 12 shell is the shared desktop client preview. It defaults to Simplified Chinese (`zh-Hans`) and Light, with English (`en-US`), Dark, and System options. It has five pages: **Dashboard, Nodes & profiles, Connections, Logs, and Settings**. At this `ae7c4c0` snapshot it does not scan or render QR codes, has no TUN/DNS/rules UI, and does not start the CLI `tun` command; the update library and Release workflow add no UI update entry. This page describes the committed controls and their boundaries, not the complete client in [PLAN](../PLAN.md) as delivered behavior.
 
 Build and launch instructions are in [Installation](installation.md). To start a session the UI needs a locally built CLI it can discover (see [Configuration: how the UI finds the CLI](configuration.md#how-the-ui-finds-the-cli)). The UI starts `socks5 --profile … --control`, whose listener serves SOCKS5 and HTTP on one port. It has no TUN switch or route takeover. Share URI import and share-link copy (`07c7488`) are now committed UI features; see below.
 
@@ -63,7 +63,7 @@ Settings exposes system-proxy status, enable/disable, refresh, applied endpoint,
 
 ## Not yet accepted
 
-Only partial Windows desktop launch/page smoke testing and the opt-in Windows proxy loopback checks exist; not every interaction has been rechecked after the final password-input change. macOS/Linux desktop has not been run. The Android host has no engine factory, UI wiring, real-device TUN validation, or installable APK. Accessibility, scaling, contrast, focus, and performance remain unaccepted. The latest progress evidence records 190 Presentation tests; these are unit/ViewModel tests, not live UI acceptance. See [Verification status](verification.md).
+Only partial Windows desktop launch/page smoke testing and the opt-in Windows proxy loopback checks exist; not every interaction has been rechecked after the final password-input change. macOS/Linux desktop has not been run. The Android host has no engine factory, UI wiring, or real-device TUN validation; the demo/self-signed APK artifact produced by the Release workflow has no working production engine. Accessibility, scaling, contrast, focus, and performance remain unaccepted. The latest progress evidence records 190 Presentation tests; these are unit/ViewModel tests, not live UI acceptance. See [Verification status](verification.md).
 
 ---
 

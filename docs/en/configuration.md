@@ -1,6 +1,6 @@
 # Configuration and local data
 
-> Last updated: 2026-12-25 · Baseline `b9db154` · Status: client preview profile v1 plus a separate server config v1; not the complete client configuration model
+> Last updated: 2026-12-25 · Baseline `ae7c4c0` · Status: client preview profile v1 plus a separate server config v1; not the complete client configuration model
 
 [简体中文](../zh-CN/configuration.md) · **English**
 
@@ -50,7 +50,7 @@ Unknown fields, duplicate fields, missing required fields, wrong types, invalid 
 
 ## Local storage and the profile folder
 
-The UI data root is `TsubasaSharp` under the OS `LocalApplicationData`: normally `%LOCALAPPDATA%\TsubasaSharp` on Windows and `${XDG_DATA_HOME:-~/.local/share}/TsubasaSharp` on Linux; other platforms follow the .NET local application-data directory. Without an installer, these folders are only created when the UI writes.
+The UI data root is `TsubasaSharp` under the OS `LocalApplicationData`: normally `%LOCALAPPDATA%\TsubasaSharp` on Windows and `${XDG_DATA_HOME:-~/.local/share}/TsubasaSharp` on Linux; other platforms follow the .NET local application-data directory. In a source run, these folders are only created when the UI writes. Install scripts and the release workflow do not change the profile format described here.
 
 | Path (inside the data root) | Contents |
 |---|---|
@@ -112,7 +112,7 @@ Server config is **not** the client profile and is not consumed by the UI. `setu
 
 ## Configuration features not implemented
 
-There is no graphical rule/DNS editor, UI TUN control, node groups, latency groups, process rules, rule-set download, QR scanning, Clash/subscription import, encrypted backup, cloud sync, or multi-config generation. UI QR rendering and share-file save do not exist. Target behavior in PLAN cannot be enabled by hand-editing the current v1 profile. See [Security and privacy](security-privacy.md).
+There is no graphical rule/DNS editor, UI TUN control, node groups, latency groups, process rules, rule-set download, QR scanning, Clash/subscription import, encrypted backup, cloud sync, or multi-config generation. UI QR rendering, share-file save and an update entry do not exist. DoH/DoT transports, bundled `data/rule-data` and signed-update verification/HTTPS staging are independent libraries, not profile fields, and are not wired into TUN/UI/CLI update flows. Target behavior in PLAN cannot be enabled by hand-editing the current v1 profile. See [Security and privacy](security-privacy.md).
 
 ---
 

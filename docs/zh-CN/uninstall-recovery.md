@@ -1,21 +1,23 @@
 # 卸载、清理与恢复
 
-> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：Linux 服务端打包带卸载脚本与签名 rollout 命令（本环境未执行 OS 验证）；没有 Windows/macOS 卸载器或已发布安装器，源码预览仍需手工清理
+> 最后更新：2026-12-25 · 基线 `ae7c4c0` · 状态：Linux 服务端打包带卸载脚本与签名 rollout 命令（本环境未执行 OS 验证）；没有 Windows/macOS 卸载器或已发布安装器，源码预览仍需手工清理
 
 **简体中文** · [English](../en/uninstall-recovery.md)
 
 ## 有什么、没有什么
 
-尚未发布正式桌面或移动安装器。`packaging/linux/` 切片包含服务端 `install.sh`、`uninstall.sh`、加固 systemd unit，以及签名 rollout 命令 `upgrade`/`rollback`/`rollout status|recover|bootstrap`；本环境未在 Linux 上执行它们。没有对应的 Windows 卸载程序、macOS 帮助工具、Android 应用卸载流程或已发布签名发行。自动更新、实时 look-site 检查、发布密钥生成与一般产品恢复仍不可用。`version`、离线 `doctor` 与状态文件 `status` 只是诊断，不检测系统代理残留也不回滚。对纯源码预览，按以下顺序停止进程、检查系统代理并手工清理本地数据。
+尚未发布正式桌面或移动安装器或已签名公开下载。`packaging/linux/` 切片包含服务端 `install.sh`、`uninstall.sh`、加固 systemd unit，以及签名 rollout 命令 `upgrade`/`rollback`/`rollout status|recover|bootstrap`；本环境未在 Linux 上真实执行它们。Release 工作流在 `ae7c4c0` 的 run `51813733907` 成功运行，产出三平台构建、Android 演示 APK（本次临时自签演示密钥）等 GitHub Actions 工件；Windows/macOS 打包脚本与 Linux manifest/更新 feed 已定义但脚本未实跑，不存在 GitHub Release、公开下载或可安装发行。没有 Windows 卸载程序、macOS 帮助工具、Android 生产应用卸载流程或已发布生产签名发行。
+
+`TsubasaSharp.Update` 的签名 feed 验证/HTTPS 暂存与已接线的自动更新不同：没有桌面/CLI/Android 更新入口、生产信任钉扎、校验后执行/解包/替换，也没有通用回滚。`version`、离线 `doctor` 与状态文件 `status` 只是诊断，不检测系统代理残留也不回滚。对纯源码预览，按以下顺序停止进程、检查系统代理与 TUN 日志并手工清理本地数据。
 
 ## 1. 先停止会话和进程
 
 1. 在桌面预览的仪表盘点击**停止**，等待状态回到未连接。
 2. 正常关闭应用窗口，让应用尝试停止它启动的子进程并停用由它启用的系统代理。协调器会在停止、失败和释放时尝试恢复；测试包含假后端/ViewModel 以及下面的选择性 Windows WinINet 检查。请随后自行核对子进程与真实系统代理是否已停止/恢复。
-3. 对终端中直接启动的 `relay`、`socks5`、`client` 或 `server`，在该终端按 **Ctrl+C** 等待正常退出。
+3. 对终端中直接启动的 `relay`、`socks5`、`client`、`server` 或 `tun`，在该终端按 **Ctrl+C** 或按其 `--run-seconds` 正常结束，等待退出并核对恢复信息。
 4. 确认没有残留的、由你启动的 `TsubasaSharp.Cli` 或 `tsuba-sharp` 进程，且本地端口不再监听。不要用“结束所有 dotnet 进程”的方式清理，它会误伤其他项目。
 
-若界面或终端异常退出，先在重新启动应用时触发它的一次性系统代理恢复（见下一节），再决定是否删除数据。
+若界面或终端异常退出，先在重新启动应用时触发它的一次性系统代理恢复（见下一节）；若 `tun` 异常退出后留下 pending 日志，按第 6 节处理，不要急删数据。
 
 ## 2. 系统代理恢复
 
@@ -38,7 +40,8 @@
 | `profiles/active-profile` | 清除活动档案选择；下次需重新选择 |
 | `shell-theme.txt`、`shell-language.txt` | 分别恢复默认浅色主题、简体中文界面 |
 | `system-proxy-ledger.json` | 仅在确认系统代理已恢复/不再需要恢复后处理；不要在代理仍指向本应用时删除 |
-| 整个 `TsubasaSharp` 数据根 | 删除上述所有本地预览数据；先备份需要保留的档案，并再次确认系统代理与进程已清理 |
+| `tunnel-host.journal.json` | 只在没有 pending 恢复时处理；有 pending 时保留原文件供恢复，见第 6 节 |
+| 整个 `TsubasaSharp` 数据根 | 删除上述所有本地预览数据；先备份需要保留的档案，并再次确认系统代理、TUN 恢复与进程已清理 |
 
 Windows 数据根通常为 `%LOCALAPPDATA%\TsubasaSharp`；Linux 通常为 `${XDG_DATA_HOME:-~/.local/share}/TsubasaSharp`；其他平台由 .NET 本地应用数据目录决定。路径见[配置与本地数据](configuration.md)。手工删除不可撤销，没有内置清理向导。
 
@@ -71,17 +74,17 @@ dotnet clean TsubasaSharp.slnx -c Release
 
 ## 6. 回退与故障恢复边界
 
-- 签名 `rollback` 只适用于 Linux 打包服务端 rollout 布局：验证并健康检查后恢复唯一保留的 previous release，不恢复桌面应用、源码构建、配置或系统代理。若必须回退源码，可在独立目录中构建已知可用的源码版本；这是开发者的手工操作，不保证兼容或数据迁移。事务恢复用 `rollout recover`；`rollout bootstrap` 失败后没有事务日志，应重跑 `rollout bootstrap`。用 `rollout status` 查看 ledger。
-- TUN 残留：干净停止 `tun` 会恢复路由/DNS。若报告 pending restore 或进程崩溃，修复原因后用相同日志/接口重跑 `tun --profile PATH`，让 `TunnelHost` 在启动前恢复过期日志；没有独立 `tun recover` 命令。不要删除 pending 日志或手改 OS 路由/DNS，除非你知道如何恢复。`tun` 仅 CLI；这里没有真实特权 TUN 实跑或崩溃恢复验收。
+- 签名 `rollback` 只适用于 Linux 打包服务端 rollout 布局：验证并健康检查后恢复唯一保留的 previous release，不恢复桌面应用、源码构建、配置或系统代理。若必须回退源码，可在独立目录中构建已知可用的源码版本；这是开发者的手工操作，不保证兼容或数据迁移。事务恢复用 `rollout recover`；`rollout bootstrap` 失败后没有事务日志，应重跑 `rollout bootstrap`。用 `rollout status` 查看 ledger。这些命令未在真实 systemd 主机验收。
+- **TUN 残留：** 一次隔离 Linux netns 实跑中，75 秒正常退出 0 后网卡与 journal 已清理、`/etc/resolv.conf` 恢复。这证明正常清理路径，不是崩溃恢复验收。若命令报告 pending restore（`E_TUN_RESTORE_PENDING` / `E_TUN_STOP_FAILED`）或异常退出，先不要删除 `--journal PATH` 指定的日志（默认 `LocalApplicationData/TsubasaSharp/tunnel-host.journal.json`）或手改 OS 路由/DNS。修复原因后用**相同 journal 与接口**重跑 `tun --profile PATH`，让 `TunnelHost` 在启动前恢复过期日志；有 `--run-seconds` 时注意它不会替你保留无限会话。没有独立 `tun recover` 命令。若此前用 `--linux-dns-backend resolvconf`，恢复日志记录旧 `/etc/resolv.conf` 目标与内容并尝试精确写回；如日志损坏、被锁或恢复仍失败，需人工按受控主机原先的 DNS 配置检查修复，不要盲目套用通用配置文件。
+- **系统代理**残留：先按第 2 节尝试从设置页停用或重启触发恢复；如果仍不确定，按操作系统方式手工检查并恢复代理。`doctor` 是离线预检，不检查或修复系统代理残留。
 - 档案仅支持 v1；没有 v0/v2 迁移。损坏或字段无效的档案由 UI 报错/跳过，不会静默覆盖。恢复前先保留原文件，修正或从副本还原；没有内置档案历史版本。
 - 会话启动失败或残留子进程：先尝试 UI 停止、正常退出，再结束你启动的具体 CLI 进程；不要急删本地数据，否则会丢失排障线索与档案。
-- 系统代理残留：先按上一节尝试从设置页停用或重启触发恢复；如果仍不确定，按操作系统方式手工检查并恢复代理。`doctor` 是离线预检，不检查或修复系统代理残留。
-- Android/iOS：当前没有可安装的用户发布，因此没有 Android 卸载或 iOS 扩展移除步骤。`5fa8d0a` 已提交 VpnService 宿主但没有注册引擎；后续提交只保留宿主接缝与 OS 版本保护（`b0dcf22`），没有 UI 集成、引擎工厂或可安装包。按源码会报告 Blocked/EngineUnavailable 且永不 Running。CI 模拟器冒烟不是用户安装包或真机验收。
+- Android/iOS：当前没有可安装的生产用户发布，因此没有 Android 卸载或 iOS 扩展移除步骤。`5fa8d0a` 已提交 VpnService 宿主但没有注册引擎；后续提交只保留宿主接缝与 OS 版本保护（`b0dcf22`），没有 UI 集成、引擎工厂或生产应用。按源码会报告 Blocked/EngineUnavailable 且永不 Running。Release 工作流已产出本次临时自签名演示 APK 的 GitHub Actions 工件，仅供构建产物检查，不是可工作的 VPN 或正式发布；CI 模拟器冒烟不是用户安装包或真机验收。
 
 ## 7. 想保留哪些东西
 
-若要继续参与预览或排查，保留 `profiles/` 备份、不要公开真实服务器/口令和未审查日志。文档本身和 [PLAN](../PLAN.md) 不包含任何真实用户地址或秘密；示例只用保留文档值。更多安全边界见[安全与隐私](security-privacy.md)。
+若要继续参与预览或排查，保留 `profiles/` 备份、不要公开真实服务器/口令和未审查日志。文档本身和 [PLAN](../PLAN.md) 不包含任何真实用户地址或秘密；示例只用保留文档值。更多安全边界见[安全与隐私](security-privacy.md)，TUN 启动前置与参数见[TUN、DNS 与规则](tun-dns-rules.md)。
 
 ---
 
-[简体中文](uninstall-recovery.md) · [English](../en/uninstall-recovery.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](uninstall-recovery.md) · [English](../en/uninstall-recovery.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md) · [最新进度证据](../dev/evidence/plan-progress-2026-12-25-zh.md)

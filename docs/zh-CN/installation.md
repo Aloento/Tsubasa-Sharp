@@ -1,18 +1,27 @@
 # 安装（源码运行、Linux 安装包与边界）
 
-> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：没有公开发布安装器或签名归档；可源码运行，另有尚未在 Linux/systemd 实机验证的 Linux 服务端打包/rollout 切片
+> 最后更新：2026-12-25 · 基线 `ae7c4c0` · 状态：没有公开发布安装器或签名归档；可源码运行；Release 工作流已成功产出 GitHub Actions 工件，但安装脚本与 Linux/systemd rollout 仍未实机验收
 
 **简体中文** · [English](../en/installation.md)
 
 ## 当前状态
 
-目前**没有公开发布** Windows/macOS 安装器、`.deb`、`.dmg`、`.pkg`、签名 APK、发行 zip 或受支持的下载渠道。CI/本地构建日志是证据，不是下载包。[PLAN](../PLAN.md) 中的目标体验不等于已经可用。
+目前**没有公开发布** Windows/macOS 安装器、`.deb`、`.dmg`、`.pkg`、正式签名 APK、发行 zip 或受支持的下载渠道。CI/本地构建日志与 Actions artifact 是验证证据，不是面向用户的下载入口。[PLAN](../PLAN.md) 中的目标体验不等于已经可用。
 
-`b9db154` 已提交的内容：
+`ae7c4c0` 已提交、已定义并已有成功工作流运行的内容：
 
-- 源码构建，以及下文所述的 CLI/桌面预览。
-- `packaging/linux/` 的 Linux **服务端**打包切片：NativeAOT 归档构建脚本、`install.sh`、加固 `tsubasa-sharp.service`、`uninstall.sh` 与 `INSTALL.txt`。`scripts/ci/check-package.py` 做静态与辅助函数级检查。这些脚本**未在本检出的真实 Linux/systemd 主机执行过**，本机也没有产出 NativeAOT 归档。校验和只能发现字节变化，不是签名。
-- CLI `setup server`、`serve`、`share inspect|export|qr`、`version`、离线 `doctor`、基于文件的 `status`，以及签名 rollout 命令 `upgrade`、`rollback`、`rollout bootstrap|recover|status`。这些不等于已发布安装器，也不探测可达性或修改防火墙。
+- 源码构建，以及下文所述的 CLI/桌面预览；这是当前不依赖公开下载即可验证的路径。
+- `packaging/linux/` 的 Linux **服务端**打包切片：NativeAOT 归档构建脚本、`install.sh`、加固 `tsubasa-sharp.service`、`uninstall.sh` 与 `INSTALL.txt`。`scripts/ci/check-package.py` 做静态与辅助函数级检查。这些脚本**未在真实 Linux/systemd 主机完成安装/升级验收**，签名 rollout 命令仍未有真实 systemd 实跑证据。校验和只能发现字节变化，不是签名。
+- `.github/workflows/release.yml` 的 Release 工作流定义与 Windows/macOS 安装/卸载脚本（`packaging/windows`、`packaging/macos`）：手动/标签触发的三平台 CLI/桌面构建、Android APK、Linux rollout manifest/update feed 和校验工具。实际成功运行与工件边界见下节。
+- CLI `setup server`、`serve`、`share inspect|export|qr`、`version`、离线 `doctor`、基于文件的 `status`，以及签名 rollout 命令 `upgrade`、`rollback`、`rollout bootstrap|recover|status`。`setup` 只生成文件，不安装系统服务、不探测可达性或修改防火墙。
+- `TsubasaSharp.Update` 签名 feed 校验与 HTTPS 下载暂存库（未接 CLI/UI/Android，也不执行/解包/替换），以及 `data/rule-data` 内置规则数据和 DoH/DoT 传输库；这些都不是安装器。
+
+## Release 工作流与平台脚本（当前边界）
+
+- **GitHub Actions 运行状态：** 据记录的 Actions 运行，最终基线 `ae7c4c0` 的 CI run `51813734612` 与 Release run `51813733907` 均成功；Release 的所有作业通过，包括带签名的 Android release APK 与 `assemble` 签名发布包。工件 `tsubasa-sharp-release-0.1.0-preview.1`（388227234 字节）已作为 GitHub Actions workflow artifact 上传。assemble 日志记录 `signing=provided-key`（使用已配置的仓库演示签名密钥，公钥 ID 在公开日志中打码）与 `android=ephemeral-demo`。Android 本次使用每轮临时自签演示密钥（未配置持久 Android 签名密钥），不是生产信任；工作流未创建 GitHub Release、未推送或部署，**不构成公开下载或正式安装器**。Linux/systemd 安装、Windows/macOS 脚本与 Windows/macOS TUN 仍未实机验收。
+- **工作流产出与边界：** Windows x64、Linux x64、macOS arm64 的 NativeAOT CLI 与自包含桌面包；Android APK（有配置密钥时用持久密钥，否则每次生成临时自签演示密钥）；Windows/macOS 安装/卸载脚本；Linux rollout manifest、ECDSA P-256 签名的 update feed、公钥、`SHA256SUMS` 与验证工具。工件上传为 GitHub Actions artifact（已在 `ae7c4c0` 的 run `51813733907` 产出），工作流不创建 GitHub Release、不推送、不部署。
+- **签名与信任：** 未配置 `RELEASE_SIGNING_KEY_PEM` 时每轮生成临时演示签名密钥，没有固定的生产发布信任根；`UpdateTrustStore.Default` 只信任公开演示密钥，不能直接验证所有 CI 产物。Windows 没有 Authenticode，macOS 只有 ad-hoc 签名（可能被 Gatekeeper 拦截）、没有 Developer ID/公证，Android 为自签/演示密钥；没有正式商店发布。`SHA256SUMS` 与未签名摘要不是发布者身份签名。
+- **脚本未实跑：** Windows/macOS 的安装/卸载脚本本轮未在这两个系统上运行验收，不应视为受支持安装器；Linux 安装/服务脚本也没有真实 systemd 实跑。没有生产安装/更新交接：Update 库不执行、解包或替换文件，CLI/UI/Android 没有更新入口。
 
 ## 源码前置条件
 
@@ -20,7 +29,7 @@
 - **源码**：本仓库；从根目录执行命令。
 - **PowerShell 7 或 bash**；**Python 3** 用于文档/打包检查器。
 - Go、Node.js、Android SDK、clang 与 zlib 开发头文件只在特定实验、Android 目标或 Linux NativeAOT 打包时需要。
-- **平台验证**：已记录的 25 项目本地 Release 运行在 Windows 上（2951 通过、4 个显式跳过）；见[验证状态](verification.md)与[进度证据](../dev/evidence/plan-progress-2026-12-25-zh.md)。它不验收特权 TUN、真实 Linux/systemd 安装升级、macOS、浏览器/HTTPS 系统代理或 Android 设备。
+- **平台验证**：当前记录（`5f1f659` 测试快照，本地 Windows Release）为 26 个项目、3124 通过、4 个显式跳过、0 失败；见[验证状态](verification.md)与[进度证据](../dev/evidence/plan-progress-2026-12-25-zh.md)。Linux 隔离 netns 另有单次真实 TUN 正常生命周期证据。这些不验收完整 G12/G13、真实 Linux/systemd 安装升级、macOS、浏览器/HTTPS 系统代理或 Android 设备。
 
 ## 从源码构建和运行
 
@@ -37,7 +46,7 @@ dotnet src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll --help
 |---|---|---|
 | CLI | `src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll` | `dotnet <dll>`；旁边有 Windows `.exe` |
 | 桌面预览 | `src/TsubasaSharp.App.Avalonia/bin/Release/net11.0/TsubasaSharp.App.Avalonia.dll` | 用 `dotnet <dll>` 启动 Avalonia UI |
-| Android | Android 工具链构建 | 有 VpnService 主机；无生产引擎工厂、UI 集成或可用的签名手机 VPN |
+| Android | Android 工具链 / Release 工作流（演示/自签工件） | 已有 VpnService 主机与工作流 APK 工件；无生产引擎工厂、UI 集成、真机验收或可用的手机 VPN |
 
 Help 与文档把工具称为 `tsubasa-sharp`，但源码构建名为 `TsubasaSharp.Cli`，**不在 PATH 中**。用 `dotnet run --project src/TsubasaSharp.Cli -c Release -- ...` 或已构建 DLL 调用。运行网络、特权或 rollout 命令前先读 [CLI 参考](cli.md)。
 
@@ -51,9 +60,9 @@ dotnet run --project src/TsubasaSharp.Cli -c Release -- doctor
 
 桌面预览默认简体中文/Light，五个页面，可导入分享 URI/文件，并启动本地混合 SOCKS5/HTTP 的 `socks5 --profile ... --control` 子进程。它需要能找到 CLI（必要时把 `TSUBASA_CLI_PATH` 指向已构建 CLI 文件并重启）。系统代理捕获是显式选择，不会自动开启；见[客户端 UI](client-ui.md)。本地 setup/serve 示例见[快速开始](quick-start.md)。
 
-### 特权 TUN CLI（未实机验证）
+### 特权 TUN CLI（单次 Linux 实跑，非通用安装体验）
 
-`tun --profile PATH` 现在是真正的已提交 CLI 入口，不再只是库。它通过 `TunnelHost` 创建 IPv4 TUN 接口并接管 OS 路由/DNS；需要管理员/root 与平台前置条件（Linux 的 iproute2 + resolvectl/systemd-resolved 和 `/dev/net/tun`；Windows 的提权 PowerShell 网络模块、外部 `wintun.dll` 以及已有适配器或 `--create-adapter`）。它**没有接入桌面 UI**，本检出也从未对真实 TUN 实跑。不要把它当成开箱即用的 VPN。考虑前请读 [TUN、DNS 与规则](tun-dns-rules.md)及 [CLI 的 TUN 段](cli.md)，只在可丢弃的授权主机上测试。
+`tun --profile PATH` 是已提交的前台提权 CLI：通过 `TunnelHost` 创建 IPv4 TUN 接口并接管 OS 路由/DNS，需要管理员/root 与平台前置条件（Linux 的 iproute2 + resolvectl/resolv.conf 后端、`CAP_NET_ADMIN`、`/dev/net/tun`；Windows 的提权网络配置、外部 `wintun.dll` 以及已有适配器或 `--create-adapter`）。Linux 在隔离 netns 中已有一次 75 秒正常生命周期实跑，验证了路由/DNS 接管、fake-IP+relay TCP、域名 REJECT、代理 UDP echo 与退出恢复；仅此一次，不等于完整 G12/G13。**Windows Wintun、macOS、Android 未实跑，TUN 未接入桌面 UI**。不要把它当成开箱即用的 VPN；考虑前读 [TUN、DNS 与规则](tun-dns-rules.md)及 [CLI 的 TUN 段](cli.md)，只在可丢弃的授权主机上测试。
 
 ## Linux 服务端打包与 rollout 切片
 
@@ -103,13 +112,13 @@ Linux 布局为签名 manifest 的 rollout 操作设计。密钥与 manifest 均
 
 ## macOS、Android 与 iOS
 
-- **macOS 桌面**：这里只有源码构建的 Avalonia 外壳；没有签名 app bundle、Mac 验收或公开发布。
-- **Android**：源码有带同意/通知/TUN 生命周期与引擎接缝的 VpnService 主机，但未注册生产引擎工厂。按源码只会报告 `Blocked`/`EngineUnavailable`，绝不 `Running`；没有 UI 集成、真机验收、新 APK 或签名发布。不要把它当手机 VPN。
+- **macOS 桌面/安装脚本**：有源码构建的 Avalonia 外壳；Release 工作流包含 `.app` 打包步骤且三平台桌面作业已成功，并定义了 `packaging/macos/install.zsh`/`uninstall.zsh`；但采用 ad-hoc 签名、无 Developer ID/公证，相关脚本本轮未实跑、没有正式发布或 Mac 实机验收。
+- **Android**：源码有带同意/通知/TUN 生命周期与引擎接缝的 VpnService 主机，但未注册生产引擎工厂。按源码只会报告 `Blocked`/`EngineUnavailable`，绝不 `Running`；没有 UI 集成或真机验收。Release 工作流在 `ae7c4c0` 已产出 Android release 签名 APK 的 GitHub Actions 工件（本次未配置持久密钥，使用临时自签演示密钥，不是生产信任），但不含可用生产引擎；没有正式商店发布。不要把它当手机 VPN。
 - **iOS**：v1.1 条件范围；尚未实现或可安装。
 
 ## 更新源码预览与构建失败
 
-源码检出要更新请取得新源码后重建；签名 rollout 命令不会更新源码树。只有 Linux 打包布局提供脚本化升级/回滚与卸载。
+源码检出要更新请取得新源码后重建；签名 rollout 命令不会更新源码树，`TsubasaSharp.Update` 也不安装更新。只有 Linux 打包布局提供脚本化升级/回滚与卸载；各平台安装脚本与更新入口仍未实跑/未接线。
 
 构建失败时先对照 [global.json](../../global.json) 的 SDK，读第一条完整错误，并使用精确项目路径。Linux NativeAOT 归档构建不能在 Windows 主机运行，也不能缺 clang/zlib。若并行工作占用 `bin`/`obj` 锁，重试或换独立输出目录；不要杀其他进程。见[故障排查](troubleshooting.md)。
 

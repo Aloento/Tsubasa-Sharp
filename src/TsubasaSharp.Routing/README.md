@@ -59,8 +59,8 @@ The default is always `DnsPolicyAction.Proxy`, even if the routing catch-all is 
 ## Runtime integration and remaining limits
 
 - `TsubasaSharp.Tun.Runtime` now composes `RuleFlowRouter`, `ResolverDnsInterceptor` and `FakeIpDomainLookup` into `TunDataPlane` (registered in `TsubasaSharp.slnx`). Routing tests also run as part of the full solution.
-- That data plane is still a library: no CLI/UI entry point, real OS route/DNS ownership, helper or production carrier wiring exists, so this is not a G12/G13 acceptance claim.
-- The policy bridge is opt-in: callers pass `bridge.Rules` and `bridge.DefaultAction` to `DnsResolverOptions`. Reloads and new runtime snapshots are not observed; publish a new snapshot or rebuild the resolver/policy explicitly.
+- `TsubasaSharp.TunnelHost` composes that data plane with OS interface/route/DNS ownership and the CLI `tun` command exposes it. A privileged Linux network-namespace run is recorded in [live TUN evidence](../../docs/dev/evidence/live-tun-relay-2026-12-25-zh.md); Windows/macOS/Android product wiring is incomplete and this is not a G12/G13 acceptance claim.
+- The policy bridge is opt-in: callers pass `bridge.Rules` and `bridge.DefaultAction` to `DnsResolverOptions`. It now translates domain rules, GeoSite and RuleSet domain entries; IP/CIDR/port/GeoIP/process rules remain IP-flow decisions and stop the DNS translation at the first unsupported rule, which is reported as a visible gap rather than silently skipped. Reloads and new runtime snapshots are not observed; publish a new snapshot or rebuild the resolver/policy explicitly.
 - Real-IP direct resolutions are not mapped back to domains. Domain-aware routing after direct DNS requires a caller-supplied domain; only fake-IP mappings have an automatic reverse lookup.
 - The runtime supplies no upstream health probes. `NodeState` values must be supplied; latency/fallback groups treat missing nodes as unhealthy and the adapter returns Proxy on an unavailable outcome.
 - `PROCESS-NAME` routing rules cannot match through this adapter because `FlowKey` carries no process fact. The DNS bridge ignores process rules as documented.
