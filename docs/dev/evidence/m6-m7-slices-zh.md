@@ -47,7 +47,7 @@
 | Protocol | 158 | 0 |
 | **合计** | **1906** | **1** |
 
-`python scripts/ci/check-privacy.py` 在最终工作区报告 **0 个发现**。本轮没有 push、没有触发远端 Actions，因此这里没有任何 CI 结果；以上仅为本地 Release 结果。
+`python scripts/ci/check-privacy.py` 在最终工作区报告 **0 个发现**。以上为本地 Release 结果；远端 CI 首次推送后的失败与对应修复见第 6 节。
 
 ## 3. 普通用户可见的行为
 
@@ -76,3 +76,16 @@
 ## 5. 结论口径
 
 本轮把 M6/M7 从设计/首个 Client.Core 切片推进到**可独立构建和单元测试的控制面、共享 UI、系统代理宿主、TUN 管线库、DNS 库和规则引擎库**：Release 全量 1906 通过、1 跳过、0 失败。**M6 与 M7 仍为部分完成，不是可发布的隧道产品**；下一步必须补齐真实 TUN/平台宿主、把 DNS/规则/代理接入真实会话并做真机/假路由/泄漏测试，然后再谈 G12/G13/G14。
+
+## 6. 首次推送后的 CI 失败与修复
+
+第一次推送 `bb01d36` 触发了四个 Actions 工作流，结果：
+
+| 工作流 | 运行 ID | 结果 | 原因与修复 |
+|---|---|---|---|
+| CI | [51713065445](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713065445) | success | — |
+| M0 Desktop Shell | [51713065457](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713065457) | success | — |
+| M0 Android Shell | [51713065545](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713065545) | failure | `AppComposition.cs` 在 Android 目标下 `Application` 与 `Android.App.Application` 二义（CS0104）。修复 `6134b6c`：改用 `global::Avalonia.Application`。模拟器作业因构建失败被跳过。 |
+| M1 CLI NativeAOT smoke | [51713065449](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713065449) | failure | `Socks5ControlOutput.cs` 的 ready 事件仍调用带 `RequiresUnreferencedCode`/`RequiresDynamicCode` 的泛型 `JsonSerializer.Serialize`（IL2026/IL3050）。修复 `72b2468`：改用 AOT 安全的 `JsonEncodedText.Encode`，输出 JSON 形状不变。 |
+
+这两项是本地桌面/测试构建不会暴露的目标相关问题：Android 工作流使用 `net11.0-android37.0`，NativeAOT 分析只在 `PublishAot=true` 发布时启用。修复后本地 Release 构建仍为 0 警告/0 错误，全量 1906 通过、1 跳过。本地 `win-x64` NativeAOT 发布已通过 IL 分析并到达原生链接阶段，但因本机未装 Visual Studio C++ 工具链而无法本地完成最终链接；目标平台的最终结果以推送后的 Actions 为准。
