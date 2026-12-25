@@ -514,6 +514,25 @@ public sealed class CliSocks5ControlTests
             Assert.Equal((long)payload.Length, finalStats.GetProperty("bytesUp").GetInt64());
             Assert.Equal((long)payload.Length, finalStats.GetProperty("bytesDown").GetInt64());
             Assert.Equal(2, events.Count(root => EventName(root) == "stats" && root.GetProperty("bytesUp").GetInt64() == payload.Length));
+            int lastConnectionIndex = events.FindLastIndex(root => EventName(root) == "connection");
+            Assert.True(lastConnectionIndex >= 0 && lastConnectionIndex < events.Count - 2,
+                "expected a flushed connection event before the final stats and stopped events");
+            JsonElement finalConnection = events[lastConnectionIndex];
+            AssertJsonPropertyNames(finalConnection, "v", "event", "id", "protocol", "targetHost", "targetPort",
+                "connectedAtMs", "closedAtMs", "bytesUp", "bytesDown", "state", "error");
+            Assert.Equal(1, finalConnection.GetProperty("v").GetInt32());
+            Assert.True(finalConnection.GetProperty("id").GetInt64() > 0);
+            Assert.Equal("socks5", finalConnection.GetProperty("protocol").GetString());
+            Assert.Equal("127.0.0.1", finalConnection.GetProperty("targetHost").GetString());
+            Assert.Equal(echo.Port, finalConnection.GetProperty("targetPort").GetInt32());
+            Assert.Equal("closed", finalConnection.GetProperty("state").GetString());
+            Assert.Equal((long)payload.Length, finalConnection.GetProperty("bytesUp").GetInt64());
+            Assert.Equal((long)payload.Length, finalConnection.GetProperty("bytesDown").GetInt64());
+            Assert.Equal(JsonValueKind.Null, finalConnection.GetProperty("error").ValueKind);
+            Assert.True(finalConnection.GetProperty("closedAtMs").GetInt64() >=
+                finalConnection.GetProperty("connectedAtMs").GetInt64());
+            Assert.Contains(events, root => EventName(root) == "connection" && root.GetProperty("state").GetString() == "open");
+            Assert.Contains(events, root => EventName(root) == "connection" && root.GetProperty("state").GetString() == "closed");
             Assert.Single(events, root => EventName(root) == "ready");
             Assert.Single(events, root => EventName(root) == "stopped");
             Assert.Equal(1, events[^1].GetProperty("v").GetInt32());
@@ -567,6 +586,126 @@ public sealed class CliSocks5ControlTests
         }
         finally
         {
+            proxyCts.Cancel();
+            await WaitQuietlyAsync(proxyTask);
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    [Fact]
+    public async Task InjectedControl_ConnectionEventWriteFailureDoesNotBreakProxy()
+    {
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk("m6-control-failure-test-value");
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        await using var echo = new EchoServer();
+        using var proxyCts = new CancellationTokenSource();
+        var capture = new FaultingControlStream { BlockConnectionWrites = false };
+        Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
+            new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+            proxyCts.Token, obfs: null, control: true, controlStream: capture));
+        try
+        {
+            await WaitUntilAsync(
+                () => ParseControlEvents(capture.Text).Any(root => EventName(root) == "ready"),
+                EventTimeout, () => $"no ready event before the injected control failure: {capture.Text}");
+            List<JsonElement> initial = ParseControlEvents(capture.Text);
+            IPEndPoint listenEndPoint = IPEndPoint.Parse(initial[0].GetProperty("listen").GetString()!);
+
+            byte[] payload = new byte[128];
+            for (int i = 0; i < payload.Length; i++) payload[i] = (byte)((i * 11) + 5);
+            using (TcpClient first = await ConnectSocks5Async(listenEndPoint.Port, echo.Port))
+            {
+                NetworkStream stream = first.GetStream();
+                await stream.WriteAsync(payload, CancellationToken.None);
+                byte[] echoed = new byte[payload.Length];
+                await stream.ReadExactlyAsync(echoed, CancellationToken.None);
+                Assert.Equal(payload, echoed);
+                await capture.ConnectionWriteObserved.WaitAsync(TimeSpan.FromSeconds(15));
+
+                // The first flow is still open and the stats writer has failed. Proxying must continue.
+                byte[] secondPayload = new byte[256];
+                for (int i = 0; i < secondPayload.Length; i++) secondPayload[i] = (byte)((i * 23) + 9);
+                using (TcpClient second = await ConnectSocks5Async(listenEndPoint.Port, echo.Port))
+                {
+                    NetworkStream secondStream = second.GetStream();
+                    await secondStream.WriteAsync(secondPayload, CancellationToken.None);
+                    byte[] secondEchoed = new byte[secondPayload.Length];
+                    await secondStream.ReadExactlyAsync(secondEchoed, CancellationToken.None);
+                    Assert.Equal(secondPayload, secondEchoed);
+                }
+            }
+
+            proxyCts.Cancel();
+            Assert.Equal(0, await proxyTask.WaitAsync(TimeSpan.FromSeconds(20)));
+            Assert.True(capture.ConnectionWriteObserved.IsCompletedSuccessfully);
+        }
+        finally
+        {
+            capture.Release();
+            proxyCts.Cancel();
+            await WaitQuietlyAsync(proxyTask);
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    [Fact]
+    public async Task InjectedControl_BlockedConnectionEventWriteDoesNotBlockProxy()
+    {
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk("m6-control-slow-test-value");
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        await using var echo = new EchoServer();
+        using var proxyCts = new CancellationTokenSource();
+        var capture = new FaultingControlStream { BlockConnectionWrites = true };
+        Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
+            new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+            proxyCts.Token, obfs: null, control: true, controlStream: capture));
+        try
+        {
+            await WaitUntilAsync(
+                () => ParseControlEvents(capture.Text).Any(root => EventName(root) == "ready"),
+                EventTimeout, () => $"no ready event on the gated control stream: {capture.Text}");
+            List<JsonElement> initial = ParseControlEvents(capture.Text);
+            IPEndPoint listenEndPoint = IPEndPoint.Parse(initial[0].GetProperty("listen").GetString()!);
+
+            byte[] payload = new byte[128];
+            for (int i = 0; i < payload.Length; i++) payload[i] = (byte)((i * 13) + 1);
+            using (TcpClient first = await ConnectSocks5Async(listenEndPoint.Port, echo.Port))
+            {
+                NetworkStream stream = first.GetStream();
+                await stream.WriteAsync(payload, CancellationToken.None);
+                byte[] echoed = new byte[payload.Length];
+                await stream.ReadExactlyAsync(echoed, CancellationToken.None);
+                Assert.Equal(payload, echoed);
+                await capture.ConnectionWriteObserved.WaitAsync(TimeSpan.FromSeconds(15));
+
+                // The stats loop is blocked inside a control write. A new flow must still be served.
+                byte[] secondPayload = new byte[256];
+                for (int i = 0; i < secondPayload.Length; i++) secondPayload[i] = (byte)((i * 31) + 7);
+                using (TcpClient second = await ConnectSocks5Async(listenEndPoint.Port, echo.Port))
+                {
+                    NetworkStream secondStream = second.GetStream();
+                    await secondStream.WriteAsync(secondPayload, CancellationToken.None);
+                    byte[] secondEchoed = new byte[secondPayload.Length];
+                    await secondStream.ReadExactlyAsync(secondEchoed, CancellationToken.None);
+                    Assert.Equal(secondPayload, secondEchoed);
+                }
+            }
+
+            capture.Release();
+            proxyCts.Cancel();
+            Assert.Equal(0, await proxyTask.WaitAsync(TimeSpan.FromSeconds(20)));
+        }
+        finally
+        {
+            capture.Release();
             proxyCts.Cancel();
             await WaitQuietlyAsync(proxyTask);
             relayCts.Cancel();
@@ -868,6 +1007,81 @@ public sealed class CliSocks5ControlTests
         }
     }
 
+    private sealed class FaultingControlStream : Stream
+    {
+        private const string ConnectionEventMarker = "\"event\":\"connection\"";
+        private readonly object _sync = new();
+        private readonly MemoryStream _buffer = new();
+        private readonly ManualResetEventSlim _blockGate = new(false);
+        private readonly TaskCompletionSource _connectionWriteObserved = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _interrupted;
+
+        public bool BlockConnectionWrites { get; init; }
+
+        public Task ConnectionWriteObserved => _connectionWriteObserved.Task;
+
+        public string Text
+        {
+            get
+            {
+                lock (_sync) return Encoding.UTF8.GetString(_buffer.GetBuffer(), 0, checked((int)_buffer.Length));
+            }
+        }
+
+        public void Release() => _blockGate.Set();
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            Handle(buffer.AsSpan(offset, count));
+        }
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            Handle(buffer);
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Handle(buffer.Span);
+            return ValueTask.CompletedTask;
+        }
+
+        private void Handle(ReadOnlySpan<byte> buffer)
+        {
+            bool interrupt = false;
+            lock (_sync)
+            {
+                _buffer.Write(buffer);
+                if (!_interrupted && Text.Contains(ConnectionEventMarker, StringComparison.Ordinal))
+                {
+                    _interrupted = true;
+                    interrupt = true;
+                }
+            }
+
+            if (!interrupt) return;
+            _connectionWriteObserved.TrySetResult();
+            if (BlockConnectionWrites)
+            {
+                if (!_blockGate.Wait(TimeSpan.FromSeconds(30)))
+                    throw new IOException("injected control stream block timed out");
+                return;
+            }
+
+            throw new IOException("injected control stream failure");
+        }
+    }
+
     private sealed class ChildCli : IAsyncDisposable
     {
         private readonly Process _process;
@@ -1063,6 +1277,11 @@ public sealed class CliSocks5ControlTests
                     case "health":
                         AssertJsonPropertyNames(root, "v", "event", "peerReachable");
                         Assert.True(root.GetProperty("peerReachable").ValueKind is JsonValueKind.True or JsonValueKind.False);
+                        break;
+                    case "connection":
+                        AssertJsonPropertyNames(root, "v", "event", "id", "protocol", "targetHost", "targetPort",
+                            "connectedAtMs", "closedAtMs", "bytesUp", "bytesDown", "state", "error");
+                        Assert.True(root.GetProperty("id").GetInt64() > 0);
                         break;
                     case "stopped":
                         AssertJsonPropertyNames(root, "v", "event");

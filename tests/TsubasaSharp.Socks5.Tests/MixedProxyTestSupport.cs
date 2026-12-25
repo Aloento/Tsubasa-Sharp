@@ -24,9 +24,10 @@ internal sealed class MixedTestServer : IAsyncDisposable
         TimeSpan? handshakeTimeout = null,
         Action<string>? log = null,
         Socks5Counters? counters = null,
-        int? maxHeaderBytes = null)
+        int? maxHeaderBytes = null,
+        IProxyConnectionObserver? connectionObserver = null)
     {
-        var server = new MixedProxyServer(new IPEndPoint(IPAddress.Loopback, 0), connector, log, counters)
+        var server = new MixedProxyServer(new IPEndPoint(IPAddress.Loopback, 0), connector, log, counters, connectionObserver)
         {
             HandshakeTimeout = handshakeTimeout ?? TimeSpan.FromSeconds(30),
             MaxHeaderBytes = maxHeaderBytes ?? 32 * 1024,

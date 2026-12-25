@@ -6,6 +6,9 @@ public sealed class ClientSessionOptions
     /// <summary>Default maximum number of log entries retained by the controller.</summary>
     public const int DefaultLogCapacity = 500;
 
+    /// <summary>Default maximum number of per-connection telemetry rows retained by the controller.</summary>
+    public const int DefaultConnectionCapacity = 500;
+
     /// <summary>Default maximum length of a single redacted log message.</summary>
     public const int DefaultMaxLogMessageLength = 1024;
 
@@ -36,6 +39,12 @@ public sealed class ClientSessionOptions
 
     /// <summary>Maximum number of retained log entries. Must be positive. Defaults to 500.</summary>
     public int LogCapacity { get; init; } = DefaultLogCapacity;
+
+    /// <summary>
+    /// Maximum number of per-connection telemetry rows retained in <see cref="ClientSessionSnapshot.ConnectionRows"/>.
+    /// Must be positive. Defaults to 500. Older rows are evicted; aggregate totals are unaffected.
+    /// </summary>
+    public int ConnectionCapacity { get; init; } = DefaultConnectionCapacity;
 
     /// <summary>Maximum length of one redacted log message. Must be positive. Defaults to 1024.</summary>
     public int MaxLogMessageLength { get; init; } = DefaultMaxLogMessageLength;

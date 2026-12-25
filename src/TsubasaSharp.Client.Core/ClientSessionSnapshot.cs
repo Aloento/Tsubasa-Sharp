@@ -59,6 +59,7 @@ public sealed record ClientSessionSnapshot(
     DateTimeOffset UpdatedAt)
 {
     private readonly ClientLifecycleState? _lifecycle;
+    private readonly IReadOnlyList<ClientConnectionRow>? _connectionRows;
 
     /// <summary>
     /// Honest lifecycle state. When not set explicitly it is derived from capture, role, and health
@@ -99,6 +100,20 @@ public sealed record ClientSessionSnapshot(
 
     /// <summary>Increments for every engine launch; asynchronous results from older launches are discarded.</summary>
     public long SessionGeneration { get; init; }
+
+    /// <summary>
+    /// Immutable bounded per-connection telemetry, newest flow id first (index 0). Rows are updated
+    /// from additive engine connection events and cleared when the session stops or fails; aggregate
+    /// connection and byte totals remain authoritative and are unaffected by this cap. The collection
+    /// is defensively copied, so callers cannot mutate a published snapshot.
+    /// </summary>
+    public IReadOnlyList<ClientConnectionRow> ConnectionRows
+    {
+        get => _connectionRows ?? Array.Empty<ClientConnectionRow>();
+        init => _connectionRows = value is null || value.Count == 0
+            ? Array.Empty<ClientConnectionRow>()
+            : Array.AsReadOnly(value.ToArray());
+    }
 
     /// <summary>True while the controller is starting or has a ready engine (legacy transport meaning).</summary>
     public bool IsActive => State is ClientConnectionState.Connecting or ClientConnectionState.Connected;

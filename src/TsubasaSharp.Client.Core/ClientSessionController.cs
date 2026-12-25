@@ -482,6 +482,7 @@ public sealed class ClientSessionController : IAsyncDisposable
             Health = ClientSessionHealth.Unknown,
             HealthEvidenceAt = null,
             SessionGeneration = generation,
+            ConnectionRows = Array.Empty<ClientConnectionRow>(),
         };
         AppendLogLocked(ClientSessionLogLevel.Info, $"Starting engine for profile '{profile.Name}'.");
         _engine = session;
@@ -842,6 +843,9 @@ public sealed class ClientSessionController : IAsyncDisposable
                 case "health":
                     HandleHealthEvent(session, root);
                     break;
+                case "connection":
+                    HandleConnectionEvent(session, root);
+                    break;
                 default:
                     break;
             }
@@ -990,6 +994,53 @@ public sealed class ClientSessionController : IAsyncDisposable
         }
     }
 
+    private void HandleConnectionEvent(EngineSession session, JsonElement root)
+    {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_engine, session) || _snapshot.State != ClientConnectionState.Connected)
+            {
+                return;
+            }
+        }
+
+        if (!ClientConnectionRowCodec.TryParse(
+                root,
+                session.Profile.PasswordEnvironmentVariable,
+                session.PasswordValue,
+                out ClientConnectionRow row))
+        {
+            AddSessionLog(session, ClientSessionLogLevel.Warning, "Ignored malformed connection event.");
+            return;
+        }
+
+        bool changed = false;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(_engine, session) || _snapshot.State != ClientConnectionState.Connected)
+            {
+                return;
+            }
+
+            var now = _time.GetUtcNow();
+            _snapshot = _snapshot with
+            {
+                Revision = checked(_snapshot.Revision + 1),
+                ConnectionRows = ClientConnectionRowCodec.Apply(
+                    _snapshot.ConnectionRows,
+                    row,
+                    _options.ConnectionCapacity),
+                UpdatedAt = now,
+            };
+            changed = true;
+        }
+
+        if (changed)
+        {
+            RaiseChanged();
+        }
+    }
+
     private void FailSession(EngineSession session, string message, string? connectedMessage = null, bool connectingOnly = false)
     {
         bool changed = false;
@@ -1040,6 +1091,7 @@ public sealed class ClientSessionController : IAsyncDisposable
                 Lifecycle = ClientLifecycleState.Error,
                 Health = ClientSessionHealth.Unknown,
                 HealthEvidenceAt = null,
+                ConnectionRows = Array.Empty<ClientConnectionRow>(),
             };
             AppendLogLocked(ClientSessionLogLevel.Error, errorText);
             _engine = null;
@@ -1112,6 +1164,7 @@ public sealed class ClientSessionController : IAsyncDisposable
                 CaptureError = safeCapture,
                 Health = ClientSessionHealth.Unknown,
                 HealthEvidenceAt = null,
+                ConnectionRows = Array.Empty<ClientConnectionRow>(),
             };
             AppendLogLocked(ClientSessionLogLevel.Error, errorText);
             _engine = null;
@@ -1164,6 +1217,7 @@ public sealed class ClientSessionController : IAsyncDisposable
             CaptureError = null,
             Health = ClientSessionHealth.Unknown,
             HealthEvidenceAt = null,
+            ConnectionRows = Array.Empty<ClientConnectionRow>(),
         };
         AppendLogLocked(ClientSessionLogLevel.Info, "Stopping engine.");
         _engine = null;
@@ -1200,6 +1254,7 @@ public sealed class ClientSessionController : IAsyncDisposable
             CaptureError = null,
             Health = ClientSessionHealth.Unknown,
             HealthEvidenceAt = null,
+            ConnectionRows = Array.Empty<ClientConnectionRow>(),
         };
     }
 
@@ -1444,6 +1499,11 @@ public sealed class ClientSessionController : IAsyncDisposable
         if (options.MaxLogMessageLength <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(options), options.MaxLogMessageLength, "MaxLogMessageLength must be positive.");
+        }
+
+        if (options.ConnectionCapacity <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.ConnectionCapacity, "ConnectionCapacity must be positive.");
         }
 
         if (options.EngineHost is null)

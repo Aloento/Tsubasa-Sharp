@@ -12,20 +12,24 @@ internal static class Socks5Session
         CancellationTokenSource setupCts,
         CancellationToken lifetimeToken,
         Action<string> log,
-        Socks5Counters? counters)
+        Socks5Counters? counters,
+        ProxyConnectionTracker? telemetry = null)
     {
         CancellationToken setupToken = setupCts.Token;
         ISocks5Connection? remote = null;
         try
         {
+            telemetry?.SetProtocol(ProxyConnectionProtocol.Socks5);
             GreetingResult greeting = await Socks5Protocol.ReadGreetingAsync(client, setupToken).ConfigureAwait(false);
             if (greeting == GreetingResult.Malformed)
             {
+                telemetry?.Reject("SOCKS5 greeting was malformed");
                 return;
             }
 
             if (greeting == GreetingResult.NoAcceptableMethods)
             {
+                telemetry?.Reject("No acceptable SOCKS5 authentication method");
                 await Socks5Relay.RejectAsync(client, Socks5Protocol.GreetingNoAcceptableMethods, lifetimeToken).ConfigureAwait(false);
                 return;
             }
@@ -36,11 +40,14 @@ internal static class Socks5Session
             switch (request.Result)
             {
                 case RequestReadResult.Malformed:
+                    telemetry?.Reject("SOCKS5 request was malformed");
                     return;
                 case RequestReadResult.InvalidAddressType:
+                    telemetry?.Reject("SOCKS5 address type is not supported");
                     await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyAddressTypeNotSupported), lifetimeToken).ConfigureAwait(false);
                     return;
                 case RequestReadResult.InvalidTarget:
+                    telemetry?.Reject("SOCKS5 target was invalid");
                     await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyGeneralFailure), lifetimeToken).ConfigureAwait(false);
                     return;
                 case RequestReadResult.Parsed:
@@ -49,15 +56,19 @@ internal static class Socks5Session
                     return;
             }
 
+            Socks5Target target = request.Target!;
+            if (target.Port != 0)
+                telemetry?.SetTarget(target);
             if (request.Command != Socks5Protocol.CommandConnect)
             {
+                telemetry?.Reject("SOCKS5 command is not supported");
                 await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyCommandNotSupported), lifetimeToken).ConfigureAwait(false);
                 return;
             }
 
-            Socks5Target target = request.Target!;
             if (target.Port == 0)
             {
+                telemetry?.Reject("SOCKS5 target port was invalid");
                 await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyGeneralFailure), lifetimeToken).ConfigureAwait(false);
                 return;
             }
@@ -68,11 +79,14 @@ internal static class Socks5Session
             }
             catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested || setupToken.IsCancellationRequested)
             {
+                if (!lifetimeToken.IsCancellationRequested)
+                    telemetry?.Fail("SOCKS5 connector timed out");
                 return;
             }
             catch (Exception ex)
             {
                 byte replyCode = Socks5Protocol.MapConnectorException(ex);
+                telemetry?.Fail($"SOCKS5 connector failed ({Socks5Log.DescribeException(ex)})");
                 log($"SOCKS5 connector failed ({Socks5Log.DescribeException(ex)}); replying 0x{replyCode:X2}.");
                 await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(replyCode), lifetimeToken).ConfigureAwait(false);
                 return;
@@ -80,6 +94,7 @@ internal static class Socks5Session
 
             if (remote is null)
             {
+                telemetry?.Fail("SOCKS5 connector returned null");
                 log("SOCKS5 connector returned null; replying general failure.");
                 await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyGeneralFailure), lifetimeToken).ConfigureAwait(false);
                 return;
@@ -89,13 +104,14 @@ internal static class Socks5Session
 
             // Setup, including connector setup, is complete: do not let the short setup deadline expire later relays.
             setupCts.CancelAfter(Timeout.InfiniteTimeSpan);
-            await Socks5Relay.RelayAsync(client, remote, lifetimeToken, counters).ConfigureAwait(false);
+            await Socks5Relay.RelayAsync(client, remote, lifetimeToken, counters, telemetry).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested)
         {
         }
         catch (OperationCanceledException) when (setupCts.IsCancellationRequested)
         {
+            telemetry?.Fail("SOCKS5 setup timed out");
             log("SOCKS5 setup timed out.");
         }
         catch (EndOfStreamException)
@@ -105,6 +121,7 @@ internal static class Socks5Session
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"SOCKS5 I/O error ({Socks5Log.DescribeException(ex)})");
                 log($"SOCKS5 I/O error ({Socks5Log.DescribeException(ex)}).");
             }
         }
@@ -112,6 +129,7 @@ internal static class Socks5Session
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"SOCKS5 socket error ({ex.SocketErrorCode})");
                 log($"SOCKS5 socket error ({ex.SocketErrorCode}).");
             }
         }
@@ -119,6 +137,7 @@ internal static class Socks5Session
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"SOCKS5 connection object was disposed ({Socks5Log.DescribeException(ex)})");
                 log($"SOCKS5 connection object was disposed ({Socks5Log.DescribeException(ex)}).");
             }
         }
@@ -126,11 +145,14 @@ internal static class Socks5Session
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"SOCKS5 connection failed ({Socks5Log.DescribeException(ex)})");
                 log($"SOCKS5 connection failed ({Socks5Log.DescribeException(ex)}).");
             }
         }
         finally
         {
+            // Normal EOF and lifetime cancellation close the row without claiming a failure.
+            telemetry?.Close();
             if (remote is not null)
             {
                 try
@@ -157,7 +179,8 @@ internal static class Socks5Relay
         ISocks5Connection client,
         ISocks5Connection remote,
         CancellationToken lifetimeToken,
-        Socks5Counters? counters)
+        Socks5Counters? counters,
+        ProxyConnectionTracker? telemetry = null)
     {
         using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         CancellationToken ct = abortCts.Token;
@@ -167,8 +190,8 @@ internal static class Socks5Relay
         {
             // bytesUp counts what was read from the local client after the proxy handshake;
             // bytesDown counts what was successfully written back to that client socket.
-            Task clientToRemote = PumpAsync(client, remote, clientBuffer, abortCts, ct, counters, isClientSource: true, isClientDestination: false);
-            Task remoteToClient = PumpAsync(remote, client, remoteBuffer, abortCts, ct, counters, isClientSource: false, isClientDestination: true);
+            Task clientToRemote = PumpAsync(client, remote, clientBuffer, abortCts, ct, counters, telemetry, isClientSource: true, isClientDestination: false);
+            Task remoteToClient = PumpAsync(remote, client, remoteBuffer, abortCts, ct, counters, telemetry, isClientSource: false, isClientDestination: true);
             await Task.WhenAll(clientToRemote, remoteToClient).ConfigureAwait(false);
         }
         finally
@@ -183,13 +206,14 @@ internal static class Socks5Relay
         ISocks5Connection remote,
         ISocks5Connection client,
         CancellationToken lifetimeToken,
-        Socks5Counters? counters)
+        Socks5Counters? counters,
+        ProxyConnectionTracker? telemetry = null)
     {
         using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         byte[] remoteBuffer = ArrayPool<byte>.Shared.Rent(PumpBufferSize);
         try
         {
-            await PumpAsync(remote, client, remoteBuffer, abortCts, abortCts.Token, counters, isClientSource: false, isClientDestination: true).ConfigureAwait(false);
+            await PumpAsync(remote, client, remoteBuffer, abortCts, abortCts.Token, counters, telemetry, isClientSource: false, isClientDestination: true).ConfigureAwait(false);
         }
         finally
         {
@@ -207,7 +231,8 @@ internal static class Socks5Relay
         ISocks5Connection remote,
         ReadOnlyMemory<byte> initialClientBytes,
         CancellationToken lifetimeToken,
-        Socks5Counters? counters)
+        Socks5Counters? counters,
+        ProxyConnectionTracker? telemetry = null)
     {
         using var abortCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         CancellationToken ct = abortCts.Token;
@@ -219,10 +244,11 @@ internal static class Socks5Relay
             {
                 await remote.WriteAsync(initialClientBytes, ct).ConfigureAwait(false);
                 counters?.AddBytesUp(initialClientBytes.Length);
+                telemetry?.AddBytesUp(initialClientBytes.Length);
             }
 
-            Task clientToRemote = PumpAsync(client, remote, clientBuffer, abortCts, ct, counters, isClientSource: true, isClientDestination: false);
-            Task remoteToClient = PumpAsync(remote, client, remoteBuffer, abortCts, ct, counters, isClientSource: false, isClientDestination: true);
+            Task clientToRemote = PumpAsync(client, remote, clientBuffer, abortCts, ct, counters, telemetry, isClientSource: true, isClientDestination: false);
+            Task remoteToClient = PumpAsync(remote, client, remoteBuffer, abortCts, ct, counters, telemetry, isClientSource: false, isClientDestination: true);
             Task first = await Task.WhenAny(clientToRemote, remoteToClient).ConfigureAwait(false);
             if (first == remoteToClient)
             {
@@ -283,6 +309,7 @@ internal static class Socks5Relay
         CancellationTokenSource abortCts,
         CancellationToken ct,
         Socks5Counters? counters,
+        ProxyConnectionTracker? telemetry,
         bool isClientSource,
         bool isClientDestination)
     {
@@ -306,6 +333,7 @@ internal static class Socks5Relay
                 if (isClientSource)
                 {
                     counters?.AddBytesUp(read);
+                    telemetry?.AddBytesUp(read);
                 }
 
                 await destination.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
@@ -313,6 +341,7 @@ internal static class Socks5Relay
                 if (isClientDestination)
                 {
                     counters?.AddBytesDown(read);
+                    telemetry?.AddBytesDown(read);
                 }
             }
         }

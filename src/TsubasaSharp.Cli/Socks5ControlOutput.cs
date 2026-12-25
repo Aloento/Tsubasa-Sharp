@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Globalization;
 using TsubasaSharp.Socks5;
 
 namespace TsubasaSharp.Cli;
@@ -13,6 +14,12 @@ namespace TsubasaSharp.Cli;
 ///   stats:  v=1, event=stats, timestampMs, activeConnections, totalConnections, bytesUp, bytesDown
 ///   health: v=1, event=health, peerReachable (true|false) — a control peer answered a reserved probe stream;
 ///           stats alone do not prove that the relay is still responding
+///   connection: v=1, event=connection, id (positive monotonic per process), protocol (socks5|http-connect|
+///           http-plain|unknown), targetHost (or null), targetPort (or null), connectedAtMs, closedAtMs (or null),
+///           bytesUp, bytesDown, state (open|closed|failed|rejected), error (sanitized reason or null).
+///           Emitted additively at the stats cadence for rows changed since the last flush (coalesced),
+///           plus once for final rows before the last stats on shutdown. Targets are present only once parsed,
+///           and no request lines, paths, headers, payloads, or credentials are included.
 ///   stopped: v=1, event=stopped (sent once after the best-effort final stats when shutdown follows ready)
 /// Every object is written as one line and flushed immediately. The wire format is unchanged by the
 /// mixed SOCKS5/HTTP listener: connection and byte counters cover both protocols.
@@ -64,6 +71,55 @@ internal sealed class Socks5ControlOutput : IAsyncDisposable
             : "{\"v\":1,\"event\":\"health\",\"peerReachable\":false}");
     }
 
+    public void WriteConnection(ProxyConnectionInfo connection)
+    {
+        string protocol = connection.Protocol switch
+        {
+            ProxyConnectionProtocol.Socks5 => "socks5",
+            ProxyConnectionProtocol.HttpConnect => "http-connect",
+            ProxyConnectionProtocol.HttpPlain => "http-plain",
+            _ => "unknown",
+        };
+        string state = connection.State switch
+        {
+            ProxyConnectionState.Closed => "closed",
+            ProxyConnectionState.Failed => "failed",
+            ProxyConnectionState.Rejected => "rejected",
+            _ => "open",
+        };
+        string host = connection.TargetHost is null
+            ? "null"
+            : "\"" + JsonEncodedText.Encode(connection.TargetHost).ToString() + "\"";
+        string port = connection.TargetPort.HasValue
+            ? connection.TargetPort.Value.ToString(CultureInfo.InvariantCulture)
+            : "null";
+        string closed = connection.ClosedAtMs.HasValue
+            ? connection.ClosedAtMs.Value.ToString(CultureInfo.InvariantCulture)
+            : "null";
+        string error = connection.Error is null
+            ? "null"
+            : "\"" + JsonEncodedText.Encode(connection.Error).ToString() + "\"";
+        WriteLine(string.Concat(
+            FormattableString.Invariant(
+                $"{{\"v\":1,\"event\":\"connection\",\"id\":{connection.Id},\"protocol\":\"{protocol}\",\"targetHost\":"),
+            host,
+            ",\"targetPort\":",
+            port,
+            ",\"connectedAtMs\":",
+            connection.ConnectedAtMs.ToString(CultureInfo.InvariantCulture),
+            ",\"closedAtMs\":",
+            closed,
+            ",\"bytesUp\":",
+            connection.BytesUp.ToString(CultureInfo.InvariantCulture),
+            ",\"bytesDown\":",
+            connection.BytesDown.ToString(CultureInfo.InvariantCulture),
+            ",\"state\":\"",
+            state,
+            "\",\"error\":",
+            error,
+            "}"));
+    }
+
     public void WriteStopped() => WriteLine("{\"v\":1,\"event\":\"stopped\"}");
 
     private void WriteLine(string line)
@@ -101,6 +157,73 @@ internal sealed class Socks5ControlOutput : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException)
         {
+        }
+    }
+}
+
+/// <summary>
+/// Coalesces per-flow observer callbacks into the latest row per id with a hard capacity. Callbacks only
+/// take a short in-memory lock; a slow control stream delays only the stats loop and never the proxy data path.
+/// </summary>
+internal sealed class ConnectionTelemetryBuffer : IProxyConnectionObserver
+{
+    internal const int DefaultCapacity = 500;
+    private readonly object _gate = new();
+    private readonly Dictionary<long, ProxyConnectionInfo> _latest = new();
+    private readonly HashSet<long> _dirty = [];
+    private readonly int _capacity;
+
+    internal ConnectionTelemetryBuffer(int capacity = DefaultCapacity)
+    {
+        if (capacity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(capacity));
+        _capacity = capacity;
+    }
+
+        public void OnConnectionChanged(ProxyConnectionInfo connection)
+        {
+            lock (_gate)
+            {
+                if (!_latest.ContainsKey(connection.Id) && _latest.Count >= _capacity)
+            {
+                long oldest = long.MaxValue;
+                foreach (long existing in _latest.Keys)
+                {
+                    if (existing < oldest) oldest = existing;
+                }
+
+                _latest.Remove(oldest);
+                _dirty.Remove(oldest);
+            }
+
+            _latest[connection.Id] = connection;
+                _dirty.Add(connection.Id);
+            }
+        }
+
+        internal int Count
+        {
+            get
+            {
+                lock (_gate) return _latest.Count;
+            }
+        }
+
+        internal ProxyConnectionInfo[] Drain()
+    {
+        lock (_gate)
+        {
+            if (_dirty.Count == 0) return [];
+            long[] ids = [.. _dirty];
+            Array.Sort(ids);
+            var result = new ProxyConnectionInfo[ids.Length];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                result[i] = _latest[ids[i]];
+            }
+
+            _dirty.Clear();
+            return result;
         }
     }
 }

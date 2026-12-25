@@ -22,14 +22,16 @@ internal static class ClientSessionTestKit
         TimeSpan? readyTimeout = null,
         int logCapacity = ClientSessionOptions.DefaultLogCapacity,
         int maxLogLength = ClientSessionOptions.DefaultMaxLogMessageLength,
-        Func<ClientProfile, string?>? passwordProvider = null) => CreateOptions(
+        Func<ClientProfile, string?>? passwordProvider = null,
+        int connectionCapacity = ClientSessionOptions.DefaultConnectionCapacity) => CreateOptions(
             host,
             temp,
             cliPath,
             readyTimeout,
             logCapacity,
             maxLogLength,
-            passwordProvider ?? (static _ => DefaultProviderPassword));
+            passwordProvider ?? (static _ => DefaultProviderPassword),
+            connectionCapacity);
 
     internal static ClientSessionOptions MakeOptionsWithEnvironmentPassword(
         FakeEngineHost host,
@@ -42,7 +44,8 @@ internal static class ClientSessionTestKit
             readyTimeout,
             ClientSessionOptions.DefaultLogCapacity,
             ClientSessionOptions.DefaultMaxLogMessageLength,
-            null);
+            null,
+            ClientSessionOptions.DefaultConnectionCapacity);
 
     private static ClientSessionOptions CreateOptions(
         FakeEngineHost host,
@@ -51,7 +54,8 @@ internal static class ClientSessionTestKit
         TimeSpan? readyTimeout,
         int logCapacity,
         int maxLogLength,
-        Func<ClientProfile, string?>? passwordProvider) => new()
+        Func<ClientProfile, string?>? passwordProvider,
+        int connectionCapacity) => new()
         {
             EngineHost = host,
             CliPath = cliPath,
@@ -61,6 +65,7 @@ internal static class ClientSessionTestKit
             LogCapacity = logCapacity,
             MaxLogMessageLength = maxLogLength,
             PasswordProvider = passwordProvider,
+            ConnectionCapacity = connectionCapacity,
         };
 
     internal static string SessionsRoot(TempTestDirectory temp) => Path.Combine(temp.Root, "session temp folder");

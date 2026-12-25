@@ -38,6 +38,7 @@ internal static class StreamRelayRuntime
         MixedProxyServer? listener = null;
         Task? receive = null;
         var counters = new Socks5Counters();
+        ConnectionTelemetryBuffer? connectionTelemetry = control ? new ConnectionTelemetryBuffer() : null;
         Socks5ControlOutput? controlOutput = null;
         Task? statsLoop = null;
         Task? probeLoop = null;
@@ -58,14 +59,15 @@ internal static class StreamRelayRuntime
                 listen,
                 (target, token) => ConnectMuxAsync(activeMux, target, token),
                 message => CliLog.Info("socks5", message),
-                counters);
+                counters,
+                connectionTelemetry);
             await listener.StartAsync(link.Token).ConfigureAwait(false);
             if (control)
             {
                 controlOutput = controlStream is null ? Socks5ControlOutput.OpenStandardOutput() : new Socks5ControlOutput(controlStream);
                 controlOutput.WriteReady(listener.BoundEndPoint, server);
                 controlOutput.WriteStats(counters.Snapshot());
-                statsLoop = RunStatsLoopAsync(counters, controlOutput, link.Token);
+                statsLoop = RunStatsLoopAsync(counters, controlOutput, connectionTelemetry!, link.Token);
                 Socks5ControlOutput healthOutput = controlOutput;
                 probeLoop = Task.Run(
                     () => RunHealthProbeLoopAsync(activeMux, healthOutput.WriteHealth, link.Token),
@@ -116,6 +118,8 @@ internal static class StreamRelayRuntime
             {
                 // Best-effort final snapshot: the listener has been disposed and tracked clients completed,
                 // so activeConnections is zero and the totals are final.
+                if (connectionTelemetry != null)
+                    FlushConnections(connectionTelemetry, controlOutput);
                 controlOutput.WriteStats(counters.Snapshot());
                 controlOutput.WriteStopped();
                 await controlOutput.DisposeAsync().ConfigureAwait(false);
@@ -124,17 +128,32 @@ internal static class StreamRelayRuntime
         }
     }
 
-    private static async Task RunStatsLoopAsync(Socks5Counters counters, Socks5ControlOutput output, CancellationToken ct)
+    private static async Task RunStatsLoopAsync(
+        Socks5Counters counters,
+        Socks5ControlOutput output,
+        ConnectionTelemetryBuffer connections,
+        CancellationToken ct)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         try
         {
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
                 output.WriteStats(counters.Snapshot());
+                // One coalesced latest row per changed flow: bounded by the buffer capacity, and all
+                // writes happen here or on the final cleanup path, never on a proxy connection thread.
+                FlushConnections(connections, output);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
         }
+    }
+
+    private static void FlushConnections(ConnectionTelemetryBuffer connections, Socks5ControlOutput output)
+    {
+        foreach (ProxyConnectionInfo connection in connections.Drain())
+            output.WriteConnection(connection);
     }
 
     /// <summary>

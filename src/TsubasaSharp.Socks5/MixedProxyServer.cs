@@ -32,6 +32,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
     private readonly Socks5Connector _connector;
     private readonly Action<string>? _log;
     private readonly Socks5Counters? _counters;
+    private readonly IProxyConnectionObserver? _connectionObserver;
     private readonly IPEndPoint _boundEndPoint;
     private readonly object _gate = new();
     private readonly HashSet<Task> _connections = [];
@@ -39,6 +40,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
     private CancellationTokenSource? _lifetimeCts;
     private TaskCompletionSource<bool>? _disposeCompletion;
     private Task? _acceptLoop;
+    private long _nextConnectionId;
     private bool _started;
     private bool _disposed;
 
@@ -47,13 +49,15 @@ public sealed class MixedProxyServer : IAsyncDisposable
     /// <see cref="BoundEndPoint"/> is therefore already resolved for an ephemeral port.
     /// </summary>
     /// <param name="counters">Optional connection and payload counters. When null, counting is skipped.</param>
-    public MixedProxyServer(IPEndPoint listen, Socks5Connector connector, Action<string>? log = null, Socks5Counters? counters = null)
+    /// <param name="connectionObserver">Optional best-effort per-flow telemetry observer; never invoked on a control-stream I/O path.</param>
+    public MixedProxyServer(IPEndPoint listen, Socks5Connector connector, Action<string>? log = null, Socks5Counters? counters = null, IProxyConnectionObserver? connectionObserver = null)
     {
         ArgumentNullException.ThrowIfNull(listen);
         ArgumentNullException.ThrowIfNull(connector);
         _connector = connector;
         _log = log;
         _counters = counters;
+        _connectionObserver = connectionObserver;
 
         _listener = new Socket(listen.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         try
@@ -333,17 +337,24 @@ public sealed class MixedProxyServer : IAsyncDisposable
     private async Task HandleClientAsync(Socket acceptedSocket, CancellationToken lifetimeToken)
     {
         _counters?.ConnectionAccepted();
+        ProxyConnectionTracker? telemetry = null;
+        if (_connectionObserver is not null)
+        {
+            long id = Interlocked.Increment(ref _nextConnectionId);
+            telemetry = new ProxyConnectionTracker(_connectionObserver, id, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        }
         try
         {
-            await HandleClientCoreAsync(acceptedSocket, lifetimeToken).ConfigureAwait(false);
+            await HandleClientCoreAsync(acceptedSocket, lifetimeToken, telemetry).ConfigureAwait(false);
         }
         finally
         {
+            telemetry?.Close();
             _counters?.ConnectionClosed();
         }
     }
 
-    private async Task HandleClientCoreAsync(Socket acceptedSocket, CancellationToken lifetimeToken)
+    private async Task HandleClientCoreAsync(Socket acceptedSocket, CancellationToken lifetimeToken, ProxyConnectionTracker? telemetry)
     {
         await using var client = new TcpSocks5Connection(acceptedSocket);
         using var setupCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
@@ -365,11 +376,11 @@ public sealed class MixedProxyServer : IAsyncDisposable
             var stream = new PrefixedSocks5Connection(client, firstByte[0]);
             if (firstByte[0] == Socks5Protocol.Version)
             {
-                await Socks5Session.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters).ConfigureAwait(false);
+                await Socks5Session.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, telemetry).ConfigureAwait(false);
             }
             else
             {
-                await HttpProxySession.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, MaxHeaderBytes).ConfigureAwait(false);
+                await HttpProxySession.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, MaxHeaderBytes, telemetry).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested)
@@ -377,6 +388,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
         }
         catch (OperationCanceledException) when (setupCts.IsCancellationRequested)
         {
+            telemetry?.Fail("Mixed proxy setup timed out before a protocol was chosen");
             Log("Mixed proxy setup timed out before a protocol was chosen.");
         }
         catch (EndOfStreamException)
@@ -386,6 +398,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"Mixed proxy I/O error ({Socks5Log.DescribeException(ex)})");
                 Log($"Mixed proxy I/O error ({Socks5Log.DescribeException(ex)}).");
             }
         }
@@ -393,6 +406,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"Mixed proxy socket error ({ex.SocketErrorCode})");
                 Log($"Mixed proxy socket error ({ex.SocketErrorCode}).");
             }
         }
@@ -400,6 +414,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"Mixed proxy connection object was disposed ({Socks5Log.DescribeException(ex)})");
                 Log($"Mixed proxy connection object was disposed ({Socks5Log.DescribeException(ex)}).");
             }
         }
@@ -407,6 +422,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
         {
             if (!lifetimeToken.IsCancellationRequested)
             {
+                telemetry?.Fail($"Mixed proxy connection failed ({Socks5Log.DescribeException(ex)})");
                 Log($"Mixed proxy connection failed ({Socks5Log.DescribeException(ex)}).");
             }
         }

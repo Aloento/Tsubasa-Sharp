@@ -113,6 +113,45 @@ public sealed class CliSocks5MixedProxyTests
             Assert.True(finalStats.GetProperty("bytesUp").GetInt64() >= tunnelPayload.Length, finalStats.ToString());
             Assert.True(finalStats.GetProperty("bytesDown").GetInt64() >= tunnelPayload.Length + 5, finalStats.ToString());
             AssertJsonPropertyNames(finalStats, "v", "event", "timestampMs", "activeConnections", "totalConnections", "bytesUp", "bytesDown");
+
+            List<JsonElement> connectionEvents = events.Where(root => EventName(root) == "connection").ToList();
+            Assert.NotEmpty(connectionEvents);
+            foreach (JsonElement connection in connectionEvents)
+            {
+                Assert.Equal(1, connection.GetProperty("v").GetInt32());
+                Assert.True(connection.GetProperty("id").GetInt64() > 0);
+                AssertJsonPropertyNames(connection, "v", "event", "id", "protocol", "targetHost", "targetPort",
+                    "connectedAtMs", "closedAtMs", "bytesUp", "bytesDown", "state", "error");
+            }
+            int lastConnectionIndex = events.FindLastIndex(root => EventName(root) == "connection");
+            Assert.True(lastConnectionIndex >= 0 && lastConnectionIndex < events.Count - 2);
+            List<JsonElement> latestRows = connectionEvents
+                .GroupBy(root => root.GetProperty("id").GetInt64())
+                .Select(group => group.Last())
+                .ToList();
+            Assert.Equal(2, latestRows.Count);
+            Assert.All(latestRows, row =>
+            {
+                Assert.Equal("closed", row.GetProperty("state").GetString());
+                Assert.Equal(JsonValueKind.Null, row.GetProperty("error").ValueKind);
+                Assert.True(row.GetProperty("closedAtMs").GetInt64() >= row.GetProperty("connectedAtMs").GetInt64());
+            });
+            JsonElement plainRow = Assert.Single(latestRows, row => row.GetProperty("protocol").GetString() == "http-plain");
+            Assert.Equal("127.0.0.1", plainRow.GetProperty("targetHost").GetString());
+            Assert.Equal(httpTarget.Port, plainRow.GetProperty("targetPort").GetInt32());
+            Assert.True(plainRow.GetProperty("bytesDown").GetInt64() >= 5);
+            JsonElement connectRow = Assert.Single(latestRows, row => row.GetProperty("protocol").GetString() == "http-connect");
+            Assert.Equal("127.0.0.1", connectRow.GetProperty("targetHost").GetString());
+            Assert.Equal(echoTarget.Port, connectRow.GetProperty("targetPort").GetInt32());
+            Assert.True(connectRow.GetProperty("bytesUp").GetInt64() >= tunnelPayload.Length);
+            Assert.True(connectRow.GetProperty("bytesDown").GetInt64() >= tunnelPayload.Length);
+            Assert.Equal(finalStats.GetProperty("bytesUp").GetInt64(), latestRows.Sum(row => row.GetProperty("bytesUp").GetInt64()));
+            Assert.Equal(finalStats.GetProperty("bytesDown").GetInt64(), latestRows.Sum(row => row.GetProperty("bytesDown").GetInt64()));
+            string connectionWire = string.Join("\n", connectionEvents.Select(row => row.GetRawText()));
+            Assert.DoesNotContain("Proxy-Authorization", connectionWire, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("c2VjcmV0", connectionWire, StringComparison.Ordinal);
+            Assert.DoesNotContain("/hello", connectionWire, StringComparison.Ordinal);
+            Assert.DoesNotContain("keep-me", connectionWire, StringComparison.Ordinal);
         }
         finally
         {
