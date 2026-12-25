@@ -46,6 +46,9 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp share inspect (--uri TEXT | --file PATH) [--json]");
         writer.WriteLine("  tsubasa-sharp share export  (--uri TEXT | --file PATH) [--json]");
         writer.WriteLine("  tsubasa-sharp share qr      (--uri TEXT | --file PATH) [--png PATH] [--terminal] [--json] [--force]   (SECRET OUTPUT)");
+        writer.WriteLine("  tsubasa-sharp upgrade --manifest PATH --artifact-dir DIR [--version SEMVER] [--root DIR] [--public-key FILE] [--key-id ID] [--json]");
+        writer.WriteLine("  tsubasa-sharp rollback [--root DIR] [--public-key FILE] [--key-id ID] [--json]");
+        writer.WriteLine("  tsubasa-sharp rollout (status | recover | bootstrap --version SEMVER --release-dir DIR) [options] [--json]");
         writer.WriteLine("");
         writer.WriteLine("Operational baseline: version prints build/runtime metadata (--version --json is the PLAN form);");
         writer.WriteLine("doctor runs offline preflight checks and lists runtime-only/unavailable checks in notRun;");
@@ -58,6 +61,7 @@ internal static class CommandLine
         writer.WriteLine("serve runs the real UDP relay from that config and maintains a service state file consumed by status;");
         writer.WriteLine("share inspect/export validates a share URI or file and prints only a secret-free description; share qr emits secret QR/PNG intentionally (never in JSON).");
         writer.WriteLine("setup/serve/share exit codes: 0 success, 1 operational/validation failure, 2 usage error. See each --help.");
+        writer.WriteLine("upgrade/rollback/rollout verify signed release manifests, retain a previous release, health-check and auto-rollback; run 'tsubasa-sharp upgrade --help' for systemd unit and stable-link requirements.");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 are the M3 first-slice local proxy experiment: relay terminates a");
         writer.WriteLine("v2 UDP session with capabilities=0x8 and accepts the provisional TSMS/1 stream");

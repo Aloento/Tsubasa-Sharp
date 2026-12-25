@@ -144,7 +144,7 @@ internal static class StatusCommand
         return new StatusOptions(json, stateFile ?? Path.GetFullPath(DefaultStateFilePath()));
     }
 
-    private static StatusReport BuildReport(StatusOptions options, DateTimeOffset now)
+    internal static StatusReport BuildReport(StatusOptions options, DateTimeOffset now)
     {
         StateFileRead read = ReadStateFile(options.StateFile, now);
         var evidence = new List<StatusEvidence>

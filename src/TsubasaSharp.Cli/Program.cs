@@ -170,6 +170,30 @@ internal static class Program
                     return WriteOperationalUsageError("share", ex);
                 }
             }
+            if (args[0] is "upgrade" or "rollback" or "rollout")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    RolloutCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                string[] rolloutArgs = args[0] == "rollout" ? args[1..] : args;
+                using var rolloutCts = new CancellationTokenSource();
+                ConsoleCancelEventHandler rolloutHandler = (_, e) =>
+                {
+                    e.Cancel = true;
+                    rolloutCts.Cancel();
+                };
+                Console.CancelKeyPress += rolloutHandler;
+                try
+                {
+                    return await RolloutCommand.RunAsync(rolloutArgs, Console.Out, Console.Error, cancellationToken: rolloutCts.Token);
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= rolloutHandler;
+                }
+            }
             if (args[0] == "client")
             {
                 if (CommandLine.HasHelpFlag(args.AsSpan(1)))
