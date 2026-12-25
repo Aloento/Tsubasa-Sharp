@@ -121,11 +121,22 @@ public sealed class ResolverDnsInterceptorTests
         Assert.Equal((ushort)0xA66A, response.Id);
         Assert.True(response.IsResponse);
         Assert.Equal(DnsRCode.NoError, response.RCode);
-        Assert.Empty(response.Answers);
         Assert.Equal(query.Questions[0].Name, Assert.Single(response.Questions).Name);
         Assert.Equal(DnsType.AAAA, response.Questions[0].Type);
-        Assert.Equal(0, direct.CallCount);
-        Assert.Equal(0, proxy.CallCount);
+        if (ipv6Enabled)
+        {
+            // Fake-IP synthesizes IPv4 only; AAAA under proxy policy still uses the configured proxy transport.
+            DnsResourceRecord answer = Assert.IsType<DnsResourceRecord>(response.FirstAnswer(DnsType.AAAA));
+            Assert.Equal(DnsIpAddress.Parse("2001:db8::51"), answer.Address);
+            Assert.Equal(0, direct.CallCount);
+            Assert.Equal(1, proxy.CallCount);
+        }
+        else
+        {
+            Assert.Empty(response.Answers);
+            Assert.Equal(0, direct.CallCount);
+            Assert.Equal(0, proxy.CallCount);
+        }
         Assert.Equal(0, resolver.Allocator.Count);
     }
 
