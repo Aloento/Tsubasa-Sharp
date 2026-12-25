@@ -80,7 +80,7 @@ internal static class CommandLine
         writer.WriteLine("  --upstream HOST:PORT   Target UDP address for decrypted datagrams (server only).");
         writer.WriteLine("  --password PW          Password; if omitted, TSUBASA_PASSWORD is used.");
         writer.WriteLine("  --profile PATH         (socks5 only) Load a version-1 client profile; supplies server, obfs prefix and password environment variable.");
-        writer.WriteLine("  --control              (socks5 only) Emit newline-delimited JSON ready/stats/stopped events on stdout; logs stay on stderr.");
+        writer.WriteLine("  --control              (socks5 only) Emit newline-delimited JSON ready/stats/health/stopped events on stdout; logs stay on stderr.");
         writer.WriteLine("  --basic                Disable the adaptive loss-probe default; use fixed plain DATA/FRAG (no FEC).");
         writer.WriteLine("  --fec[=N]              Explicit fixed outer FEC with N repairs per generation (default N=1).");
         writer.WriteLine("  --fec-repairs N        Repairs per generation, 0..256; 0 disables FEC and adaptive probing.");

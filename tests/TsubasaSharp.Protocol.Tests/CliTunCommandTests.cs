@@ -131,12 +131,30 @@ public sealed partial class CliServerProductTests
     }
 
     [Fact]
-    public async Task Tun_Prepare_TranslatesDomainDirectRulesAndResolvesRelayOnce()
+    public async Task Tun_RejectsDirectRulesBeforeResolvingOrOpeningDevice()
     {
         using var dir = new TempDir();
         string profilePath = SaveTunSampleProfile(dir, serverHost: "relay.tun.example");
         string rulesPath = Path.Combine(dir.Path, "direct-rules.txt");
-        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE DOMAIN-SUFFIX,direct.example,DIRECT\nRULE DOMAIN,proxied.example,PROXY(g)\nRULE MATCH,REJECT\n");
+        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE DOMAIN-SUFFIX,direct.example,DIRECT\nRULE MATCH,PROXY(g)\n");
+        TunCliOptions parsed = TunCommand.Parse(new[] { "--profile", profilePath, "--rules", rulesPath });
+        int resolveCalls = 0;
+        CliOperationException error = await Assert.ThrowsAsync<CliOperationException>(() => TunCommand.PrepareAsync(
+            parsed, CancellationToken.None,
+            resolveHost: _ => { resolveCalls++; return new[] { System.Net.IPAddress.Parse("192.0.2.44") }; },
+            environment: _ => "tun-sample-credential-55f1"));
+        Assert.Equal("E_TUN_RULES_UNSUPPORTED", error.Code);
+        Assert.Contains("no socket protector", error.Message);
+        Assert.Equal(0, resolveCalls);
+    }
+
+    [Fact]
+    public async Task Tun_Prepare_TranslatesProxyAndRejectRulesAndResolvesRelayOnce()
+    {
+        using var dir = new TempDir();
+        string profilePath = SaveTunSampleProfile(dir, serverHost: "relay.tun.example");
+        string rulesPath = Path.Combine(dir.Path, "proxied-rules.txt");
+        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE DOMAIN,proxied.example,PROXY(g)\nRULE DOMAIN,blocked.example,REJECT\nRULE MATCH,REJECT\n");
         TunCliOptions parsed = TunCommand.Parse(new[] { "--profile", profilePath, "--rules", rulesPath });
         int resolveCalls = 0;
         using TunPreparedHost prepared = await TunCommand.PrepareAsync(
@@ -149,9 +167,9 @@ public sealed partial class CliServerProductTests
         Assert.Equal(3, options.RuleEngine!.Rules.Count);
         Assert.NotNull(options.DnsPolicyRules);
         Assert.Equal(2, options.DnsPolicyRules!.Count);
-        Assert.Equal(DnsPolicyAction.Direct, options.DnsPolicyRules[0].Action);
-        Assert.Equal(DnsPolicyAction.Proxy, options.DnsPolicyRules[1].Action);
-        Assert.Equal("direct.example", options.DnsPolicyRules[0].Pattern);
-        Assert.Equal("proxied.example", options.DnsPolicyRules[1].Pattern);
+        Assert.Equal(DnsPolicyAction.Proxy, options.DnsPolicyRules[0].Action);
+        Assert.Equal(DnsPolicyAction.Block, options.DnsPolicyRules[1].Action);
+        Assert.Equal("proxied.example", options.DnsPolicyRules[0].Pattern);
+        Assert.Equal("blocked.example", options.DnsPolicyRules[1].Pattern);
     }
 }

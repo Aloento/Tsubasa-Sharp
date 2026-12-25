@@ -61,19 +61,21 @@ internal static class TunCommand
         writer.WriteLine("Starts an elevated, foreground IPv4 TUN session from a version-1 client profile.");
         writer.WriteLine("The default rules are GROUP g type=manual nodes=relay selected=relay + RULE MATCH,PROXY(g).");
         writer.WriteLine("--rules reads a rule file (max 1 MiB); the current command accepts GROUP lines, DOMAIN and");
-        writer.WriteLine("DOMAIN-SUFFIX rules plus a final MATCH,PROXY(group) or MATCH,REJECT only, so every");
-        writer.WriteLine("DNS answer stays fail-closed through fake-IP / proxy policy. Other rule types are rejected.");
-        writer.WriteLine("Only TCP and explicitly allowed DIRECT UDP flows are possible; the relay proxy UDP transport is not");
-        writer.WriteLine("implemented yet. DNS defaults to 1.1.1.1,9.9.9.9 for direct rules; proxy DNS uses fake-IP and is");
+        writer.WriteLine("DOMAIN-SUFFIX rules with PROXY or REJECT actions plus a final MATCH,PROXY(group) or");
+        writer.WriteLine("MATCH,REJECT. DIRECT rules and other rule types are rejected: no socket protector or");
+        writer.WriteLine("interface-bound direct bypass is implemented, so direct sockets could loop back into the TUN.");
+        writer.WriteLine("Only TCP is forwarded; the relay proxy UDP transport is not implemented yet.");
+        writer.WriteLine("DNS defaults to 1.1.1.1,9.9.9.9 for the protected resolver; proxy DNS uses fake-IP and is");
         writer.WriteLine("resolved at the relay. --relay-ip must be an IPv4 address used both for the relay connection and");
         writer.WriteLine("its bypass route; when omitted it is resolved once from the profile server before routes change.");
         writer.WriteLine("--interface defaults to tsubasa0 and --mtu to 1400. --journal overrides the recovery journal path.");
-        writer.WriteLine("`--password` overrides the profile's password environment variable (never printed).");
+        writer.WriteLine("`--password` overrides the profile's password environment variable. Its value is visible in the");
+        writer.WriteLine("process command line; prefer the environment variable. This command never prints the value.");
         writer.WriteLine("Windows requires an existing Wintun adapter unless --create-adapter is passed, and wintun.dll must be");
         writer.WriteLine("available in the application directory or via --wintun-dll PATH. Linux needs CAP_NET_ADMIN/root and");
         writer.WriteLine("iproute2 + resolvectl. Cancel with Ctrl+C; Stop restores routes, DNS and the proxy journal state.");
         writer.WriteLine("Errors: E_TUN_RULES_UNREADABLE, E_TUN_RULES_INVALID, E_TUN_RULES_UNSUPPORTED, E_TUN_RELAY_ADDRESS,");
-        writer.WriteLine("E_TUN_RUN_FAILED, E_TUN_STOP_FAILED, E_TUN_RESTORE_PENDING.");
+        writer.WriteLine("E_TUN_OPTIONS_INVALID, E_TUN_RUN_FAILED, E_TUN_STOP_FAILED, E_TUN_RESTORE_PENDING.");
         writer.WriteLine("Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error. TUN is not wired into the desktop UI yet.");
     }
 
@@ -194,18 +196,25 @@ internal static class TunCommand
         RuleEngine engine = compiled.Engine;
         foreach (CompiledRule rule in engine.Rules)
         {
+            if (rule.Action.Kind == RuleActionKind.Direct)
+            {
+                throw new CliOperationException(
+                    "E_TUN_RULES_UNSUPPORTED",
+                    $"rule {rule.Index} ({rule.Type},DIRECT) is refused: tun has no socket protector or interface-bound direct bypass, so DIRECT traffic could loop back into the TUN. Use PROXY or REJECT rules. No tunnel was started.");
+            }
             bool supported = rule.Type is RuleType.Domain or RuleType.DomainSuffix ||
                 (rule.Type == RuleType.Match && rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject);
             if (!supported)
             {
                 throw new CliOperationException(
                     "E_TUN_RULES_UNSUPPORTED",
-                    $"rule {rule.Index} ({rule.Type},{rule.Action.Kind}) is not representable by the current DNS-policy bridge; tun accepts DOMAIN and DOMAIN-SUFFIX rules plus a final MATCH,PROXY or MATCH,REJECT. No tunnel was started.");
+                    $"rule {rule.Index} ({rule.Type},{rule.Action.Kind}) is not representable by the current DNS-policy bridge; tun accepts DOMAIN and DOMAIN-SUFFIX rules with PROXY or REJECT plus a final MATCH,PROXY or MATCH,REJECT. No tunnel was started.");
             }
         }
         DnsPolicyBridgeResult bridge = DnsPolicyRoutingBridge.Build(engine);
         // MATCH is never translated by the bridge (the DNS default stays Proxy), which is safe for
         // the only catch-all actions accepted above: fake-IP answers are then proxied or rejected.
+        // DIRECT is rejected above because it would bypass the TUN without a socket protector.
         if (bridge.StopGap is { } gap &&
             !(gap.RuleType == RuleType.Match && engine.Rules[gap.RuleIndex].Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject))
         {

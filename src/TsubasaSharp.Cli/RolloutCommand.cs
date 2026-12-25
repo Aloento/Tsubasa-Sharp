@@ -151,7 +151,7 @@ internal static class RolloutCommand
             RolloutHealthDecision decision = await platform.HealthCheckAsync(health, cancellationToken).ConfigureAwait(false);
             if (!decision.IsHealthy)
             {
-                throw new CliOperationException("E_ROLLOUT_BOOTSTRAP_UNHEALTHY", $"The bootstrapped release {state.ActiveVersion} was started but its health check failed: {decision.Detail ?? "unhealthy"}. The ledger records it as active; fix the service and rerun 'rollout bootstrap' or use 'rollout recover'.");
+                throw new CliOperationException("E_ROLLOUT_BOOTSTRAP_UNHEALTHY", $"The bootstrapped release {state.ActiveVersion} was started but its health check failed: {decision.Detail ?? "unhealthy"}. The ledger records it as active; fix the service and rerun 'rollout bootstrap' to start and check it again.");
             }
         }
         catch (CliOperationException)
@@ -162,9 +162,12 @@ internal static class RolloutCommand
         {
             throw new CliOperationException("E_ROLLOUT_BOOTSTRAP_CANCELLED", $"The bootstrapped release {state.ActiveVersion} is recorded as active but starting or checking it was cancelled; rerun 'rollout bootstrap' or inspect the service.");
         }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException)
+        catch (Exception ex)
         {
-            throw new CliOperationException("E_ROLLOUT_BOOTSTRAP_START_FAILED", $"The bootstrapped release {state.ActiveVersion} is recorded as active but could not be started or checked: {ex.Message} Rerun 'rollout bootstrap' after fixing the service, or use 'rollout recover'.");
+            // Keep the CLI boundary structured for whatever the platform throws: a missing
+            // systemctl is a Win32Exception, permission failures are UnauthorizedAccessException,
+            // and injected or custom platforms may use other types. The bootstrap ledger stays active.
+            throw new CliOperationException("E_ROLLOUT_BOOTSTRAP_START_FAILED", $"The bootstrapped release {state.ActiveVersion} is recorded as active but could not be started or checked: {ex.Message} Rerun 'rollout bootstrap' after fixing the service.");
         }
     }
 

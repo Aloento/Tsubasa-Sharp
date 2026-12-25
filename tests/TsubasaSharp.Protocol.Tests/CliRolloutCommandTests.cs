@@ -19,6 +19,7 @@ public sealed partial class CliServerProductTests
         public int DrainCount { get; private set; }
         public int HealthCount { get; private set; }
         public bool FailNextStart { get; set; }
+        public Exception? NextStartException { get; set; }
         public bool UnhealthyNextHealth { get; set; }
 
         public Task<RolloutPreflightDecision> PreflightAsync(RolloutPreflightContext context, CancellationToken cancellationToken)
@@ -35,6 +36,11 @@ public sealed partial class CliServerProductTests
 
         public Task StartAsync(RolloutStartContext context, CancellationToken cancellationToken)
         {
+            if (NextStartException is { } startError)
+            {
+                NextStartException = null;
+                throw startError;
+            }
             if (FailNextStart)
             {
                 FailNextStart = false;
@@ -304,6 +310,35 @@ public sealed partial class CliServerProductTests
         Assert.Equal(0, status.ExitCode);
         Assert.True(ParseJson(status.Stdout).GetProperty("initialized").GetBoolean());
         Assert.Equal("1.0.0", ParseJson(status.Stdout).GetProperty("activeVersion").GetString());
+    }
+
+    [Fact]
+    public async Task Rollout_BootstrapStartExceptions_AreStructuredAndKeepActiveLedger()
+    {
+        Exception[] failures =
+        [
+            new System.ComponentModel.Win32Exception(2, "injected missing systemctl"),
+            new UnauthorizedAccessException("injected access denied"),
+        ];
+        foreach (Exception thrown in failures)
+        {
+            using RolloutFixture fixture = new();
+            FakeCliRolloutPlatform platform = new() { NextStartException = thrown };
+            string[] args = [.. fixture.Options("bootstrap"), "--version", "1.0.0", "--release-dir", fixture.InstalledV1];
+            CliResult result = await RunRolloutAsync(args, platform);
+            Assert.Equal(1, result.ExitCode);
+            JsonElement error = ParseJson(result.Stdout);
+            Assert.Equal("tsubasa-sharp.rollout.error", error.GetProperty("schema").GetString());
+            Assert.Equal("E_ROLLOUT_BOOTSTRAP_START_FAILED", error.GetProperty("code").GetString());
+            Assert.Contains("recorded as active", error.GetProperty("message").GetString());
+            Assert.Contains("rollout bootstrap", error.GetProperty("message").GetString());
+            Assert.DoesNotContain("rollout recover", error.GetProperty("message").GetString());
+            Assert.Equal(string.Empty, result.Stderr);
+            Assert.Empty(platform.Started);
+            CliResult status = await RunRolloutAsync(new[] { "status", "--root", fixture.Root, "--json" });
+            Assert.Equal(0, status.ExitCode);
+            Assert.Equal("1.0.0", ParseJson(status.Stdout).GetProperty("activeVersion").GetString());
+        }
     }
 
     [Fact]
