@@ -271,6 +271,18 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     ios = job(jobs, "ios")
     assemble = job(jobs, "assemble")
 
+    concurrency = wf.get("concurrency")
+    report.check(isinstance(concurrency, dict) and concurrency.get("group") == "release" and concurrency.get("cancel-in-progress") is False,
+                 "release workflow serializes all release runs in one non-cancelling group", "got %r" % (concurrency,))
+    meta_runs = run_text(meta)
+    meta_full = job_text(meta)
+    report.check("refs/tags/${tag}^{commit}" in meta_runs and "tag_commit" in meta_runs,
+                 "release metadata resolves and validates the pushed tag commit before any signing")
+    report.check("manual release $version requires an existing pushed tag" in meta_runs and "existing release $tag targets" in meta_runs,
+                 "manual versioned runs and existing GitHub Releases must match the checked-out commit")
+    report.check("fetch-depth\": 0" in meta_full and "fetch-tags\": true" in meta_full,
+                 "release metadata fetches the tag refs needed for identity verification")
+
     check_matrix(report, "cli", cli)
     check_matrix(report, "desktop", desktop)
 
@@ -341,6 +353,9 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check({"meta", "cli", "desktop", "android", "ios"} <= needed, "assemble waits for meta, cli, desktop, android and ios jobs", "needs=%r" % (needs,))
     report.check("gh release view" in assemble_runs and "release create" in assemble_runs and "gh release upload" in assemble_runs and "--clobber" in assemble_runs, "assemble job creates or reuses the GitHub Release and uploads assets with --clobber")
     report.check("--notes-file" in assemble_runs and "RELEASE-NOTES.md" in assemble_runs, "GitHub Release uses the generated release notes")
+    report.check("needs.meta.outputs.channel" in assemble_full and "--prerelease" in assemble_runs
+                 and "edit_args+=(--prerelease)" in assemble_runs and "isPrerelease" in assemble_runs,
+                 "non-stable releases are created and edited as GitHub prereleases")
     report.check(bool(re.search(r"GH_TOKEN.*github\.token", assemble_full)), "GitHub Release step authenticates with the workflow token")
     report.check("if ! gh release view" in assemble_runs, "GitHub Release creation is idempotent on re-run")
 

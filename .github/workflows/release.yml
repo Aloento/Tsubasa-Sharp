@@ -4,6 +4,8 @@ name: Release
 # assembles the signed release bundle and publishes one GitHub Release with all
 # assets attached (idempotent on re-run: existing release is reused and assets
 # are uploaded with --clobber). A manual run without --version uses a dev version.
+# Stable/versioned runs must match an existing pushed tag at the checked-out commit;
+# dev builds and prereleases are published as GitHub prereleases, never "latest".
 
 "on":
   push:
@@ -25,7 +27,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  # One release at a time even across a tag push and a manual dispatch of that tag.
+  group: release
   cancel-in-progress: false
 
 env:
@@ -45,6 +48,13 @@ jobs:
       commit: ${{ steps.resolve.outputs.commit }}
       published_at: ${{ steps.resolve.outputs.published_at }}
     steps:
+      - name: Checkout tag metadata
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
       - name: Resolve version, channel and commit
         id: resolve
         shell: bash
@@ -55,6 +65,7 @@ jobs:
           INPUT_VERSION: ${{ github.event.inputs.version }}
           RUN_NUMBER: ${{ github.run_number }}
           COMMIT: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="${INPUT_VERSION:-}"
@@ -92,6 +103,34 @@ jobs:
           if ! printf '%s' "$COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "unexpected commit id: $COMMIT" >&2
             exit 1
+          fi
+          tag="v${version}"
+          tag_commit="$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" 2>/dev/null || true)"
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [ "$REF_NAME" != "$tag" ] || [ -z "$tag_commit" ] || [ "$tag_commit" != "$COMMIT" ]; then
+              echo "release tag $REF_NAME must match version $version and resolve to the workflow commit" >&2
+              exit 1
+            fi
+          elif [[ "$version" != 0.0.0-dev.* ]]; then
+            # A manual versioned build may only reproduce an existing pushed tag commit.
+            if [ -z "$tag_commit" ]; then
+              echo "manual release $version requires an existing pushed tag $tag; push the tag or use a 0.0.0-dev.N version" >&2
+              exit 1
+            fi
+            if [ "$tag_commit" != "$COMMIT" ]; then
+              echo "tag $tag resolves to $tag_commit, not the checked-out commit $COMMIT" >&2
+              exit 1
+            fi
+          elif [ -n "$tag_commit" ] && [ "$tag_commit" != "$COMMIT" ]; then
+            echo "dev tag $tag already points at a different commit $tag_commit" >&2
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            target="$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)"
+            if [ "$target" != "$COMMIT" ]; then
+              echo "existing release $tag targets $target, not the checked-out commit $COMMIT" >&2
+              exit 1
+            fi
           fi
           {
             echo "version=$version"
@@ -595,6 +634,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.meta.outputs.version }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
           DRAFT: ${{ github.event.inputs.draft }}
         run: |
           set -euo pipefail
@@ -605,10 +645,17 @@ jobs:
             if [ "${DRAFT:-}" = "true" ]; then
               args+=(--draft)
             fi
+            if [ "$CHANNEL" != "stable" ]; then
+              args+=(--prerelease)
+            fi
             gh "${args[@]}"
           else
             echo "GitHub Release ${tag} already exists; updating its notes and assets"
-            gh release edit "$tag" --notes-file "${out}/RELEASE-NOTES.md"
+            edit_args=(release edit "$tag" --notes-file "${out}/RELEASE-NOTES.md")
+            if [ "$CHANNEL" != "stable" ]; then
+              edit_args+=(--prerelease)
+            fi
+            gh "${edit_args[@]}"
           fi
           (cd "$out" && gh release upload "$tag" ./* --clobber)
-          gh release view "$tag" --json url,isDraft,assets --jq ' "Release: \(.url) draft=\(.isDraft) assets=\(.assets | length)"' >> "$GITHUB_STEP_SUMMARY"
+          gh release view "$tag" --json url,isDraft,isPrerelease,assets --jq ' "Release: \(.url) draft=\(.isDraft) prerelease=\(.isPrerelease) assets=\(.assets | length)"' >> "$GITHUB_STEP_SUMMARY"
