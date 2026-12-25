@@ -19,6 +19,7 @@ public enum TunnelHostErrorCode
     RecoveryFailed,
     DataPlaneExited,
     SocketProtectionUnavailable,
+    DnsTransportInitFailed,
 }
 
 /// <summary>A TUN host lifecycle or configuration failure with a stable error code.</summary>

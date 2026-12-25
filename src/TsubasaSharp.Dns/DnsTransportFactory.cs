@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.ExceptionServices;
 
 namespace TsubasaSharp.Dns;
 
@@ -103,15 +104,29 @@ public sealed class DnsTransportStack : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        foreach (IDnsTransport transport in _direct)
+        List<Exception>? failures = null;
+        DisposePool(_direct, ref failures);
+        DisposePool(_proxy, ref failures);
+        if (failures is { Count: 1 })
+            ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures is { Count: > 1 })
+            throw new AggregateException("One or more DNS transports failed to dispose.", failures);
+    }
+
+    private static void DisposePool(IDnsTransport[] transports, ref List<Exception>? failures)
+    {
+        foreach (IDnsTransport transport in transports)
         {
-            if (transport is IDisposable disposable)
+            if (transport is not IDisposable disposable)
+                continue;
+            try
+            {
                 disposable.Dispose();
-        }
-        foreach (IDnsTransport transport in _proxy)
-        {
-            if (transport is IDisposable disposable)
-                disposable.Dispose();
+            }
+            catch (Exception ex)
+            {
+                (failures ??= new List<Exception>()).Add(ex);
+            }
         }
     }
 }
@@ -125,8 +140,11 @@ public sealed class DnsTransportStack : IDisposable
 /// </summary>
 public static class DnsTransportFactory
 {
-    /// <summary>Builds one transport for <paramref name="tier"/>, validating all configuration up front.</summary>
-    public static IDnsTransport Create(DnsNameserverConfig config, DnsTransportTier tier)
+    /// <summary>
+    /// Validates one nameserver declaration without constructing a transport or opening any connection.
+    /// Throws the same configuration exceptions as <see cref="Create"/>.
+    /// </summary>
+    public static void Validate(DnsNameserverConfig config, DnsTransportTier tier)
     {
         ArgumentNullException.ThrowIfNull(config);
         if (!Enum.IsDefined(tier))
@@ -140,32 +158,10 @@ public static class DnsTransportFactory
         switch (config.Protocol)
         {
             case DnsTransportProtocol.Udp:
-            {
-                RejectTlsFields(config);
-                IPEndPoint server = RequireServer(config);
-                return new UdpDnsTransport(new UdpDnsTransportOptions
-                {
-                    Server = server,
-                    Timeout = config.Timeout,
-                    MaxAttempts = config.MaxAttempts,
-                    Tier = tier,
-                    Name = config.Name ?? DefaultName(config.Protocol),
-                });
-            }
-
             case DnsTransportProtocol.Tcp:
-            {
                 RejectTlsFields(config);
-                IPEndPoint server = RequireServer(config);
-                return new TcpDnsTransport(new TcpDnsTransportOptions
-                {
-                    Server = server,
-                    Timeout = config.Timeout,
-                    MaxAttempts = config.MaxAttempts,
-                    Tier = tier,
-                    Name = config.Name ?? DefaultName(config.Protocol),
-                });
-            }
+                RequireServer(config);
+                break;
 
             case DnsTransportProtocol.DnsOverHttp:
             {
@@ -179,6 +175,62 @@ public static class DnsTransportFactory
                     throw new ArgumentException("The DoH endpoint must not contain user info or a fragment.", nameof(config));
                 if (config.ServerName is not null && !DnsTlsNames.IsValidDnsHostName(config.ServerName))
                     throw new ArgumentException("ServerName must be a DNS host name (without a trailing dot or port).", nameof(config));
+                DnsTlsTrust.Create(config.Tls, nameof(config));
+                break;
+            }
+
+            case DnsTransportProtocol.DnsOverTls:
+            {
+                RejectDotFields(config);
+                if (string.IsNullOrEmpty(config.Host) || !DnsTlsNames.IsValidHostOrAddress(config.Host))
+                    throw new ArgumentException("DnsOverTls requires a Host that is a DNS host name or an IP literal without brackets or a port.", nameof(config));
+                int port = config.Port ?? 853;
+                if (port is < 1 or > 65535)
+                    throw new ArgumentOutOfRangeException(nameof(config), "Port must be between 1 and 65535.");
+                if (config.ServerName is not null && !DnsTlsNames.IsValidDnsHostName(config.ServerName))
+                    throw new ArgumentException("ServerName must be a DNS host name (without a trailing dot or port).", nameof(config));
+                DnsTlsTrust.Create(config.Tls, nameof(config));
+                break;
+            }
+        }
+    }
+
+    /// <summary>Builds one transport for <paramref name="tier"/>, validating all configuration up front.</summary>
+    public static IDnsTransport Create(DnsNameserverConfig config, DnsTransportTier tier)
+    {
+        Validate(config, tier);
+
+        switch (config.Protocol)
+        {
+            case DnsTransportProtocol.Udp:
+            {
+                IPEndPoint server = RequireServer(config);
+                return new UdpDnsTransport(new UdpDnsTransportOptions
+                {
+                    Server = server,
+                    Timeout = config.Timeout,
+                    MaxAttempts = config.MaxAttempts,
+                    Tier = tier,
+                    Name = config.Name ?? DefaultName(config.Protocol),
+                });
+            }
+
+            case DnsTransportProtocol.Tcp:
+            {
+                IPEndPoint server = RequireServer(config);
+                return new TcpDnsTransport(new TcpDnsTransportOptions
+                {
+                    Server = server,
+                    Timeout = config.Timeout,
+                    MaxAttempts = config.MaxAttempts,
+                    Tier = tier,
+                    Name = config.Name ?? DefaultName(config.Protocol),
+                });
+            }
+
+            case DnsTransportProtocol.DnsOverHttp:
+            {
+                Uri endpoint = config.Endpoint!;
                 IPAddress? pinned = config.BootstrapAddress;
                 if (pinned is null && config.ServerName is not null
                     && IPAddress.TryParse(endpoint.DnsSafeHost, out IPAddress? endpointAddress))
@@ -198,17 +250,10 @@ public static class DnsTransportFactory
 
             case DnsTransportProtocol.DnsOverTls:
             {
-                RejectDotFields(config);
-                if (string.IsNullOrEmpty(config.Host) || !DnsTlsNames.IsValidHostOrAddress(config.Host))
-                    throw new ArgumentException("DnsOverTls requires a Host that is a DNS host name or an IP literal without brackets or a port.", nameof(config));
                 int port = config.Port ?? 853;
-                if (port is < 1 or > 65535)
-                    throw new ArgumentOutOfRangeException(nameof(config), "Port must be between 1 and 65535.");
-                if (config.ServerName is not null && !DnsTlsNames.IsValidDnsHostName(config.ServerName))
-                    throw new ArgumentException("ServerName must be a DNS host name (without a trailing dot or port).", nameof(config));
                 return new DotDnsTransport(new DotDnsTransportOptions
                 {
-                    Host = config.Host,
+                    Host = config.Host!,
                     Port = port,
                     PinnedAddress = config.BootstrapAddress,
                     ServerName = config.ServerName,

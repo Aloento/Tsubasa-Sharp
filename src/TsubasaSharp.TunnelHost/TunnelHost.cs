@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TsubasaSharp.Client.Net;
+using TsubasaSharp.Dns;
 using TsubasaSharp.Rules;
 using TsubasaSharp.Tun;
 using TsubasaSharp.Tun.Runtime;
@@ -45,6 +46,7 @@ public sealed class TunnelHost : IAsyncDisposable
     private TunnelPlatformRequest? _sessionRequest;
     private ITunDevice? _sessionDevice;
     private TunDataPlane? _sessionPlane;
+    private TunnelHostDnsSession? _sessionDns;
     private CancellationTokenSource? _sessionRunCts;
     private TaskCompletionSource<bool> _sessionEnded = CompletedSession();
 
@@ -518,6 +520,7 @@ public sealed class TunnelHost : IAsyncDisposable
             _sessionRequest = null;
             _sessionDevice = null;
             _sessionPlane = null;
+            _sessionDns = null;
             _sessionRunCts = null;
             _sessionEnded = NewSessionEnded();
         }
@@ -526,6 +529,7 @@ public sealed class TunnelHost : IAsyncDisposable
         ITunDevice? device = null;
         TunnelPlatformSnapshot? snapshot = null;
         TunDataPlane? plane = null;
+        TunnelHostDnsSession? dnsSession = null;
         CancellationTokenSource? runCts = null;
         bool journalWritten = false;
         TunnelHostErrorCode stage = TunnelHostErrorCode.DeviceOpenFailed;
@@ -584,6 +588,16 @@ public sealed class TunnelHost : IAsyncDisposable
                     ? "Direct sockets will be pinned to the captured upstream path."
                     : "No socket protector is active; built-in DIRECT paths are disabled and DIRECT flows fail closed.");
 
+            stage = TunnelHostErrorCode.DnsTransportInitFailed;
+            if (_options.DnsTransportConfig is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                dnsSession = CreateDnsSession();
+                lock (_sync)
+                    _sessionDns = dnsSession;
+                AddLog(TunnelHostLogLevel.Debug, "DnsTransportResolved", "The host-owned DNS transport stack and resolver are active.");
+            }
+
             stage = TunnelHostErrorCode.JournalWriteFailed;
             cancellationToken.ThrowIfCancellationRequested();
             _journal.Write(new TunnelJournal
@@ -604,7 +618,7 @@ public sealed class TunnelHost : IAsyncDisposable
 
             stage = TunnelHostErrorCode.DataPlaneStartFailed;
             cancellationToken.ThrowIfCancellationRequested();
-            TunDataPlaneOptions dataPlaneOptions = TunnelDataPlaneComposer.CreateOptions(_options, device, protector);
+            TunDataPlaneOptions dataPlaneOptions = TunnelDataPlaneComposer.CreateOptions(_options, device, protector, dnsSession?.Resolver);
             plane = new TunDataPlane(dataPlaneOptions);
             runCts = new CancellationTokenSource();
             lock (_sync)
@@ -705,10 +719,43 @@ public sealed class TunnelHost : IAsyncDisposable
         }
     }
 
+    private TunnelHostDnsSession CreateDnsSession()
+    {
+        DnsTransportStackConfig config = _options.DnsTransportConfig!;
+        Func<DnsTransportStackConfig, DnsTransportStack> factory = _options.DnsTransportStackFactory ?? DnsTransportFactory.CreateStack;
+        DnsTransportStack? stack = null;
+        try
+        {
+            stack = factory(config) ?? throw new InvalidOperationException("The DNS transport stack factory returned null.");
+            DnsResolver resolver = TunnelDataPlaneComposer.CreateResolver(_options, stack.Direct, stack.Proxy);
+            return new TunnelHostDnsSession(stack, resolver);
+        }
+        catch
+        {
+            stack?.Dispose();
+            throw;
+        }
+    }
+
+    private void DisposeDnsSessionBestEffort(TunnelHostDnsSession dnsSession)
+    {
+        try
+        {
+            dnsSession.Dispose();
+        }
+        catch (Exception)
+        {
+            AddLog(TunnelHostLogLevel.Warning, "DnsDisposeFailed", "The DNS transport stack reported a dispose failure.");
+        }
+    }
+
     private async Task ClearPreJournalFailureLockedAsync(ITunDevice? device)
     {
+        TunnelHostDnsSession? dnsSession;
         lock (_sync)
         {
+            dnsSession = _sessionDns;
+            _sessionDns = null;
             _sessionDevice = null;
             _sessionSnapshot = null;
             _sessionRequest = null;
@@ -727,6 +774,8 @@ public sealed class TunnelHost : IAsyncDisposable
                 _sessionRunCts = null;
             }
         }
+        if (dnsSession is not null)
+            DisposeDnsSessionBestEffort(dnsSession);
         if (device is not null)
         {
             try
@@ -747,6 +796,7 @@ public sealed class TunnelHost : IAsyncDisposable
         TunnelPlatformRequest? request;
         ITunDevice? device;
         TunDataPlane? plane;
+        TunnelHostDnsSession? dnsSession;
         CancellationTokenSource? runCts;
         lock (_sync)
         {
@@ -755,8 +805,10 @@ public sealed class TunnelHost : IAsyncDisposable
             request = _sessionRequest;
             device = _sessionDevice;
             plane = _sessionPlane;
+            dnsSession = _sessionDns;
+            _sessionDns = null;
             runCts = _sessionRunCts;
-            if (platform is null && snapshot is null && device is null && plane is null)
+            if (platform is null && snapshot is null && device is null && plane is null && dnsSession is null)
                 return !_pendingRestore;
             _state = TunnelHostState.Stopping;
             _transitionedAtUtc = Now();
@@ -811,6 +863,8 @@ public sealed class TunnelHost : IAsyncDisposable
             lock (_sync)
                 _sessionRunCts = null;
         }
+        if (dnsSession is not null)
+            DisposeDnsSessionBestEffort(dnsSession);
 
         Exception? restoreFailure = null;
         if (snapshot is not null)
@@ -1008,14 +1062,17 @@ public sealed class TunnelHost : IAsyncDisposable
     {
         TunDataPlane? plane;
         ITunDevice? device;
+        TunnelHostDnsSession? dnsSession;
         CancellationTokenSource? runCts;
         lock (_sync)
         {
             plane = _sessionPlane;
             device = _sessionDevice;
+            dnsSession = _sessionDns;
             runCts = _sessionRunCts;
             _sessionPlane = null;
             _sessionDevice = null;
+            _sessionDns = null;
             _sessionRunCts = null;
             _sessionSnapshot = null;
             _sessionRequest = null;
@@ -1052,6 +1109,8 @@ public sealed class TunnelHost : IAsyncDisposable
             {
             }
         }
+        if (dnsSession is not null)
+            DisposeDnsSessionBestEffort(dnsSession);
         if (runCts is not null)
         {
             try
@@ -1122,7 +1181,7 @@ public sealed class TunnelHost : IAsyncDisposable
     private bool HasSessionResourcesLocked()
     {
         lock (_sync)
-            return _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null;
+            return _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null || _sessionDns is not null;
     }
 
     private bool ShouldHoldJournalLockLocked()
@@ -1131,7 +1190,7 @@ public sealed class TunnelHost : IAsyncDisposable
         {
             if (_state is TunnelHostState.Starting or TunnelHostState.Running or TunnelHostState.Stopping)
                 return true;
-            if (_pendingRestore || _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null)
+            if (_pendingRestore || _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null || _sessionDns is not null)
                 return true;
         }
         return SafeJournalExists();
@@ -1237,6 +1296,7 @@ public sealed class TunnelHost : IAsyncDisposable
         TunnelHostErrorCode.RecoveryFailed => "OS state could not be restored from the recovery journal.",
         TunnelHostErrorCode.DataPlaneExited => "The TUN data plane exited unexpectedly.",
         TunnelHostErrorCode.SocketProtectionUnavailable => "DIRECT traffic needs an active socket protector, but the platform could not construct one from the captured upstream state.",
+        TunnelHostErrorCode.DnsTransportInitFailed => "The host-owned DNS transport stack or resolver could not be initialized.",
         _ => "The tunnel host operation failed.",
     };
 }

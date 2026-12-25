@@ -29,7 +29,14 @@ internal sealed record TunCliOptions(
     string? WintunDllPath,
     LinuxDnsBackend LinuxDnsBackend = LinuxDnsBackend.Resolvectl,
     IReadOnlyList<IPAddress>? SystemDnsServers = null,
-    int? RunSeconds = null);
+    int? RunSeconds = null,
+    DnsTransportProtocol DnsProtocol = DnsTransportProtocol.Udp,
+    Uri? DohUrl = null,
+    string? DotHost = null,
+    int? DotPort = null,
+    IReadOnlyList<IPAddress>? DnsBootstrapAddresses = null,
+    string? DnsServerName = null,
+    bool DnsSpecified = false);
 
 internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs) : IDisposable
 {
@@ -62,6 +69,8 @@ internal static class TunCommand
         writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]]");
         writer.WriteLine("      [--relay-ip IP] [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("      [--linux-dns-backend resolvectl|resolvconf] [--system-dns IP[,IP]] [--run-seconds N]");
+        writer.WriteLine("      [--dns-protocol udp|tcp|doh|dot] [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]");
+        writer.WriteLine("      [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]");
         writer.WriteLine("");
         writer.WriteLine("Starts an elevated, foreground IPv4 TUN session from a version-1 client profile.");
         writer.WriteLine("The default rules are GROUP g type=manual nodes=relay selected=relay + RULE MATCH,PROXY(g).");
@@ -77,7 +86,16 @@ internal static class TunCommand
         writer.WriteLine("TCP and UDP are forwarded. PROXY UDP uses the authenticated, capability-negotiated relay");
         writer.WriteLine("datagram extension and fails that flow closed if the relay does not negotiate or rejects it;");
         writer.WriteLine("proxy flows never fall back to direct. DIRECT TCP and UDP both require an active socket protector.");
-        writer.WriteLine("--dns defaults to 1.1.1.1,9.9.9.9 for the protected upstream resolver and stays in the OS bypass;");
+        writer.WriteLine("--dns defaults to 1.1.1.1,9.9.9.9 for the upstream resolver and stays in the OS bypass. It is plain UDP");
+        writer.WriteLine("by default; --dns-protocol tcp uses TCP port 53. Encrypted DNS: --dns-protocol doh --doh-url URL or");
+        writer.WriteLine("--dns-protocol dot --dot-host HOST [--dot-port PORT] (default 853); --doh-url or --dot-host also implies");
+        writer.WriteLine("the protocol when --dns-protocol is omitted. TLS certificate and host-name validation are always enabled");
+        writer.WriteLine("and there is no plaintext fallback. --dns-bootstrap IP[,IP] pins IPv4 dial addresses and");
+        writer.WriteLine("--dns-server-name HOST sets the TLS/HTTP server name. Without --dns-bootstrap a hostname is resolved once");
+        writer.WriteLine("before routes change; all dial addresses join the OS bypass and are never resolved through the TUN.");
+        writer.WriteLine("--dns cannot be combined with DoH or DoT; use --dns-bootstrap instead. --dns-protocol udp keeps the");
+        writer.WriteLine("legacy resolver path. Examples: --doh-url https://cloudflare-dns.com/dns-query; --dot-host dns.google;");
+        writer.WriteLine("or --dot-host dns.quad9.net.");
         writer.WriteLine("proxy DNS uses fake-IP and is resolved at the relay. By default the OS DNS sink is the tunnel peer");
         writer.WriteLine("address (TunnelAddress + 1), so normal application queries enter the TUN, earn fake-IP answers and");
         writer.WriteLine("follow domain rules. --system-dns overrides that sink; it must be a usable host in the tunnel subnet");
@@ -281,6 +299,7 @@ internal static class TunCommand
         }
 
         IPAddress relayAddress = parsed.RelayAddress ?? await ResolveRelayAddressAsync(profile, cancellationToken, resolveHost).ConfigureAwait(false);
+        DnsCliPlan dnsPlan = await PrepareDnsAsync(parsed, cancellationToken, resolveHost).ConfigureAwait(false);
         ObfsPrefixStyle? obfsStyle = profile.ObfsPrefix switch
         {
             ObfsPrefix.Tls => ObfsPrefixStyle.TlsRecord,
@@ -302,7 +321,7 @@ internal static class TunCommand
                 // off (legacy OS DNS) rather than silently colliding with the relay or upstream resolver.
                 var defaults = new TunnelHostOptions();
                 IPAddress? peer = TunnelHostOptions.GetTunnelPeerAddress(defaults.TunnelAddress, defaults.PrefixLength);
-                if (peer is not null && !peer.Equals(relayAddress) && !parsed.DnsServers.Contains(peer))
+                if (peer is not null && !peer.Equals(relayAddress) && !dnsPlan.Servers.Contains(peer))
                     systemDnsServers = [peer];
             }
             ValueTask<RelayStreamClient> RelayClientFactory(CancellationToken ct) =>
@@ -311,7 +330,8 @@ internal static class TunCommand
             {
                 InterfaceName = parsed.InterfaceName,
                 Mtu = parsed.Mtu,
-                DnsServers = parsed.DnsServers,
+                DnsServers = dnsPlan.Servers,
+                DnsTransportConfig = dnsPlan.TransportConfig,
                 SystemDnsServers = systemDnsServers,
                 RelayBypassAddresses = [relayAddress],
                 RuleEngine = engine,
@@ -346,6 +366,128 @@ internal static class TunCommand
             CryptographicOperations.ZeroMemory(psk);
             throw;
         }
+    }
+
+    private sealed record DnsCliPlan(IReadOnlyList<IPAddress> Servers, DnsTransportStackConfig? TransportConfig);
+
+    private static async Task<DnsCliPlan> PrepareDnsAsync(
+        TunCliOptions parsed,
+        CancellationToken cancellationToken,
+        Func<string, IPAddress[]>? resolveHost)
+    {
+        if (!Enum.IsDefined(parsed.DnsProtocol))
+            throw new CommandLineException("--dns-protocol: unknown value. Expected udp, tcp, doh or dot.");
+        if (parsed.DnsProtocol is DnsTransportProtocol.Udp or DnsTransportProtocol.Tcp)
+        {
+            if (parsed.DohUrl is not null || parsed.DotHost is not null || parsed.DotPort is not null
+                || parsed.DnsBootstrapAddresses is not null || parsed.DnsServerName is not null)
+            {
+                throw new CommandLineException("--doh-url, --dot-host, --dot-port, --dns-bootstrap and --dns-server-name require --dns-protocol doh or dot. No tunnel was started.");
+            }
+            if (parsed.DnsProtocol == DnsTransportProtocol.Udp)
+                return new DnsCliPlan(parsed.DnsServers, null);
+            DnsNameserverConfig[] tcpDirect = parsed.DnsServers.Select(static server => new DnsNameserverConfig
+            {
+                Protocol = DnsTransportProtocol.Tcp,
+                Server = new IPEndPoint(server, 53),
+                Name = "tcp:" + server,
+            }).ToArray();
+            return new DnsCliPlan(parsed.DnsServers, new DnsTransportStackConfig { Direct = tcpDirect });
+        }
+
+        if (parsed.DnsSpecified)
+        {
+            throw new CommandLineException("--dns is for plain UDP/TCP DNS and cannot be combined with --dns-protocol doh/dot; use --dns-bootstrap IP[,IP] to pin the encrypted resolver dial address or omit --dns-bootstrap to resolve its hostname before routes change. No tunnel was started.");
+        }
+
+        string targetHost;
+        if (parsed.DnsProtocol == DnsTransportProtocol.DnsOverHttp)
+        {
+            if (parsed.DotHost is not null || parsed.DotPort is not null)
+                throw new CommandLineException("--dot-host and --dot-port require --dns-protocol dot and cannot be combined with DoH. No tunnel was started.");
+            if (parsed.DohUrl is not { } url || !url.IsAbsoluteUri
+                || !string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrEmpty(url.Host) || !string.IsNullOrEmpty(url.UserInfo) || !string.IsNullOrEmpty(url.Fragment))
+            {
+                throw new CommandLineException("--dns-protocol doh requires --doh-url with an absolute https URL without user info or a fragment. No tunnel was started.");
+            }
+            targetHost = url.DnsSafeHost;
+        }
+        else
+        {
+            if (parsed.DohUrl is not null)
+                throw new CommandLineException("--doh-url requires --dns-protocol doh and cannot be combined with DoT. No tunnel was started.");
+            if (string.IsNullOrWhiteSpace(parsed.DotHost))
+                throw new CommandLineException("--dns-protocol dot requires --dot-host HOST (for example one.one.one.one). No tunnel was started.");
+            if (parsed.DotPort is < 1 or > 65535)
+                throw new CommandLineException("--dot-port: expected an integer in 1..65535. No tunnel was started.");
+            targetHost = parsed.DotHost;
+        }
+        if (parsed.DnsServerName is not null && string.IsNullOrWhiteSpace(parsed.DnsServerName))
+            throw new CommandLineException("--dns-server-name: expected a DNS host name without a port. No tunnel was started.");
+
+        IPAddress? literal = null;
+        if (IPAddress.TryParse(targetHost, out IPAddress? parsedLiteral))
+        {
+            if (parsedLiteral.AddressFamily != AddressFamily.InterNetwork)
+                throw new CommandLineException($"DNS server '{targetHost}' is not IPv4; the desktop TUN manages IPv4 dial addresses only. Pass --dns-bootstrap IP[,IP] or use an IPv4 host. No tunnel was started.");
+            literal = parsedLiteral;
+        }
+
+        IReadOnlyList<IPAddress> bootstraps;
+        if (parsed.DnsBootstrapAddresses is { } pinned)
+        {
+            if (pinned.Count is 0 or > 8)
+                throw new CommandLineException("--dns-bootstrap: expected 1..8 comma-separated IPv4 addresses. No tunnel was started.");
+            foreach (IPAddress? address in pinned)
+            {
+                if (address is null || address.AddressFamily != AddressFamily.InterNetwork)
+                    throw new CommandLineException("--dns-bootstrap: expected IPv4 addresses only. No tunnel was started.");
+            }
+            bootstraps = pinned.Distinct().ToArray();
+        }
+        else if (literal is not null)
+        {
+            bootstraps = [literal];
+        }
+        else
+        {
+            IPAddress[] resolved;
+            try
+            {
+                resolved = resolveHost is not null
+                    ? resolveHost(targetHost)
+                    : await System.Net.Dns.GetHostAddressesAsync(targetHost, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is SocketException or ArgumentException)
+            {
+                throw new CommandLineException($"DNS server host '{targetHost}' could not be resolved to IPv4 before tunnel start: {ex.Message} Pass --dns-bootstrap IP[,IP] to skip this lookup. No tunnel was started.");
+            }
+            bootstraps = resolved
+                .Where(static address => address is not null && address.AddressFamily == AddressFamily.InterNetwork)
+                .Distinct()
+                .Take(8)
+                .ToArray();
+            if (bootstraps.Count == 0)
+                throw new CommandLineException($"DNS server host '{targetHost}' has no IPv4 address; pass --dns-bootstrap IP[,IP] or use an IPv4 endpoint. No tunnel was started.");
+        }
+
+        string protocolName = parsed.DnsProtocol == DnsTransportProtocol.DnsOverHttp ? "doh" : "dot";
+        DnsNameserverConfig[] direct = bootstraps.Select(bootstrap => new DnsNameserverConfig
+        {
+            Protocol = parsed.DnsProtocol,
+            Endpoint = parsed.DnsProtocol == DnsTransportProtocol.DnsOverHttp ? parsed.DohUrl : null,
+            Host = parsed.DnsProtocol == DnsTransportProtocol.DnsOverTls ? parsed.DotHost : null,
+            Port = parsed.DnsProtocol == DnsTransportProtocol.DnsOverTls ? parsed.DotPort : null,
+            BootstrapAddress = bootstrap,
+            ServerName = parsed.DnsServerName,
+            Name = protocolName + ":" + targetHost + "@" + bootstrap,
+        }).ToArray();
+        return new DnsCliPlan(bootstraps, new DnsTransportStackConfig { Direct = direct });
     }
 
     private static async Task<IPAddress> ResolveRelayAddressAsync(
@@ -383,6 +525,13 @@ internal static class TunCommand
         string? password = null;
         string? rulesPath = null;
         string dnsText = DefaultDnsText;
+        bool dnsSpecified = false;
+        string? dnsProtocolText = null;
+        string? dohUrlText = null;
+        string? dotHostText = null;
+        int? dotPortValue = null;
+        string? dnsBootstrapText = null;
+        string? dnsServerName = null;
         string? relayIpText = null;
         string interfaceName = "tsubasa0";
         int mtu = DefaultMtu;
@@ -417,6 +566,28 @@ internal static class TunCommand
                     break;
                 case "--dns":
                     dnsText = TakeValue();
+                    dnsSpecified = true;
+                    break;
+                case "--dns-protocol":
+                    dnsProtocolText = TakeValue();
+                    break;
+                case "--doh-url":
+                    dohUrlText = TakeValue();
+                    break;
+                case "--dot-host":
+                    dotHostText = TakeValue();
+                    break;
+                case "--dot-port":
+                    string dotPortText = TakeValue();
+                    if (!int.TryParse(dotPortText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedDotPort) || parsedDotPort is < 1 or > 65535)
+                        throw new CommandLineException($"--dot-port: expected an integer in 1..65535, got '{dotPortText}'");
+                    dotPortValue = parsedDotPort;
+                    break;
+                case "--dns-bootstrap":
+                    dnsBootstrapText = TakeValue();
+                    break;
+                case "--dns-server-name":
+                    dnsServerName = TakeValue();
                     break;
                 case "--relay-ip":
                     relayIpText = TakeValue();
@@ -460,7 +631,80 @@ internal static class TunCommand
         if (journalPath is not null && journalPath.Length == 0) throw new CommandLineException("--journal requires a non-empty path");
         if (wintunDll is not null && wintunDll.Length == 0) throw new CommandLineException("--wintun-dll requires a non-empty path");
         if (password is not null && password.Length == 0) throw new CommandLineException("--password: value must not be empty");
+
+        DnsTransportProtocol dnsProtocol;
+        if (dnsProtocolText is not null)
+        {
+            dnsProtocol = dnsProtocolText.ToLowerInvariant() switch
+            {
+                "udp" => DnsTransportProtocol.Udp,
+                "tcp" => DnsTransportProtocol.Tcp,
+                "doh" => DnsTransportProtocol.DnsOverHttp,
+                "dot" => DnsTransportProtocol.DnsOverTls,
+                _ => throw new CommandLineException($"--dns-protocol: expected udp, tcp, doh or dot, got '{dnsProtocolText}'"),
+            };
+        }
+        else if (dohUrlText is not null && dotHostText is not null)
+        {
+            throw new CommandLineException("--doh-url and --dot-host select different DNS protocols; pass --doh-url for DoH or --dot-host for DoT, not both. No tunnel was started.");
+        }
+        else if (dohUrlText is not null)
+        {
+            dnsProtocol = DnsTransportProtocol.DnsOverHttp;
+        }
+        else if (dotHostText is not null)
+        {
+            dnsProtocol = DnsTransportProtocol.DnsOverTls;
+        }
+        else
+        {
+            dnsProtocol = DnsTransportProtocol.Udp;
+        }
+
+        Uri? dohUrl = null;
+        string? dotHost = null;
+        int? dotPort = null;
+        if (dnsProtocol == DnsTransportProtocol.DnsOverHttp)
+        {
+            if (dohUrlText is null)
+                throw new CommandLineException("--dns-protocol doh requires --doh-url https://HOST/PATH (for example https://cloudflare-dns.com/dns-query). No tunnel was started.");
+            if (!Uri.TryCreate(dohUrlText, UriKind.Absolute, out Uri? parsedDohUrl)
+                || !string.Equals(parsedDohUrl.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrEmpty(parsedDohUrl.Host) || !string.IsNullOrEmpty(parsedDohUrl.UserInfo) || !string.IsNullOrEmpty(parsedDohUrl.Fragment))
+            {
+                throw new CommandLineException($"--doh-url: expected an absolute https URL without user info or a fragment, got '{dohUrlText}'. No tunnel was started.");
+            }
+            if (dotHostText is not null || dotPortValue is not null)
+                throw new CommandLineException("--dot-host and --dot-port require --dns-protocol dot and cannot be combined with DoH. No tunnel was started.");
+            dohUrl = parsedDohUrl;
+        }
+        else if (dnsProtocol == DnsTransportProtocol.DnsOverTls)
+        {
+            if (dohUrlText is not null)
+                throw new CommandLineException("--doh-url requires --dns-protocol doh and cannot be combined with DoT. No tunnel was started.");
+            if (string.IsNullOrWhiteSpace(dotHostText))
+                throw new CommandLineException("--dns-protocol dot requires --dot-host HOST (for example one.one.one.one). No tunnel was started.");
+            dotHost = dotHostText;
+            dotPort = dotPortValue;
+        }
+        else if (dohUrlText is not null || dotHostText is not null || dotPortValue is not null)
+        {
+            throw new CommandLineException("--doh-url, --dot-host and --dot-port require --dns-protocol doh or dot. No tunnel was started.");
+        }
+        if ((dnsProtocol is DnsTransportProtocol.DnsOverHttp or DnsTransportProtocol.DnsOverTls) && dnsSpecified)
+            throw new CommandLineException("--dns is for plain UDP/TCP DNS and cannot be combined with --dns-protocol doh/dot; use --dns-bootstrap IP[,IP] instead. No tunnel was started.");
+        if (dnsProtocol is DnsTransportProtocol.Udp or DnsTransportProtocol.Tcp)
+        {
+            if (dnsBootstrapText is not null)
+                throw new CommandLineException("--dns-bootstrap requires --dns-protocol doh or dot. No tunnel was started.");
+            if (dnsServerName is not null)
+                throw new CommandLineException("--dns-server-name requires --dns-protocol doh or dot. No tunnel was started.");
+        }
+        if (dnsServerName is not null && string.IsNullOrWhiteSpace(dnsServerName))
+            throw new CommandLineException("--dns-server-name: expected a DNS host name without a port. No tunnel was started.");
+
         IReadOnlyList<IPAddress> dnsServers = ParseIPv4List(dnsText, "--dns");
+        IReadOnlyList<IPAddress>? dnsBootstrapAddresses = dnsBootstrapText is null ? null : ParseIPv4List(dnsBootstrapText, "--dns-bootstrap", maxCount: 8);
         if (linuxDnsBackendText.Length == 0 || linuxDnsBackendText.All(char.IsDigit) ||
             !Enum.TryParse<LinuxDnsBackend>(linuxDnsBackendText, ignoreCase: true, out LinuxDnsBackend linuxDnsBackend) ||
             !Enum.IsDefined(linuxDnsBackend))
@@ -475,13 +719,17 @@ internal static class TunCommand
                 throw new CommandLineException($"--relay-ip: expected an IPv4 address, got '{relayIpText}'");
             relayAddress = parsedRelay;
         }
-        return new TunCliOptions(profilePath, password, rulesPath, dnsServers, relayAddress, interfaceName, mtu, journalPath, createAdapter, wintunDll, linuxDnsBackend, systemDnsServers, runSeconds);
+        return new TunCliOptions(
+            profilePath, password, rulesPath, dnsServers, relayAddress, interfaceName, mtu, journalPath, createAdapter, wintunDll,
+            linuxDnsBackend, systemDnsServers, runSeconds,
+            DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
+            DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified);
     }
 
-    private static IReadOnlyList<IPAddress> ParseIPv4List(string text, string optionName)
+    private static IReadOnlyList<IPAddress> ParseIPv4List(string text, string optionName, int maxCount = 4)
     {
         string[] parts = text.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (parts.Length is 0 or > 4) throw new CommandLineException($"{optionName}: expected 1..4 comma-separated IPv4 addresses");
+        if (parts.Length == 0 || parts.Length > maxCount) throw new CommandLineException($"{optionName}: expected 1..{maxCount} comma-separated IPv4 addresses");
         var result = new List<IPAddress>(parts.Length);
         foreach (string part in parts)
         {

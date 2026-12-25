@@ -29,16 +29,24 @@ internal sealed class NonOwningTunDevice(ITunDevice inner) : ITunDevice
 internal static class TunnelDataPlaneComposer
 {
     public static TunDataPlaneOptions CreateOptions(TunnelHostOptions options, ITunDevice device) =>
-        CreateOptionsCore(options, device, options.SocketProtector, gateDirectOnProtector: false);
+        CreateOptionsCore(options, device, options.SocketProtector, gateDirectOnProtector: false, resolvedResolver: null);
 
     public static TunDataPlaneOptions CreateOptions(TunnelHostOptions options, ITunDevice device, ISocketProtector? resolvedProtector) =>
-        CreateOptionsCore(options, device, resolvedProtector, gateDirectOnProtector: true);
+        CreateOptionsCore(options, device, resolvedProtector, gateDirectOnProtector: true, resolvedResolver: null);
+
+    public static TunDataPlaneOptions CreateOptions(
+        TunnelHostOptions options,
+        ITunDevice device,
+        ISocketProtector? resolvedProtector,
+        DnsResolver? resolvedResolver) =>
+        CreateOptionsCore(options, device, resolvedProtector, gateDirectOnProtector: true, resolvedResolver);
 
     private static TunDataPlaneOptions CreateOptionsCore(
         TunnelHostOptions options,
         ITunDevice device,
         ISocketProtector? resolvedProtector,
-        bool gateDirectOnProtector)
+        bool gateDirectOnProtector,
+        DnsResolver? resolvedResolver)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(device);
@@ -49,7 +57,9 @@ internal static class TunnelDataPlaneComposer
         if (router is null && ruleEngine is null && options.RuleText is not null)
             ruleEngine = TunnelHostValidation.CompileRules(options.RuleText);
 
-        DnsResolver? resolver = options.DnsResolver;
+        if (resolvedResolver is null && options.DnsTransportConfig is not null)
+            throw new InvalidOperationException("DnsTransportConfig requires the host-managed resolver and transport stack; the host must create them before composing the data plane.");
+        DnsResolver? resolver = resolvedResolver ?? options.DnsResolver;
         IDnsInterceptor? interceptor = options.DnsInterceptor;
         if (resolver is null && interceptor is null)
         {
@@ -61,15 +71,7 @@ internal static class TunnelDataPlaneComposer
                     Name = "udp:" + server,
                 }))
                 .ToArray();
-            resolver = new DnsResolver(new DnsResolverOptions
-            {
-                FakeIpEnabled = options.EnableFakeIp,
-                Ipv6Enabled = options.EnableIpv6,
-                PolicyRules = options.DnsPolicyRules ?? Array.Empty<DnsPolicyRule>(),
-                DefaultPolicyAction = options.DnsPolicyDefaultAction,
-                DirectTransports = directTransports,
-                ProxyTransports = Array.Empty<IDnsTransport>(),
-            });
+            resolver = CreateResolver(options, directTransports, Array.Empty<IDnsTransport>());
         }
 
         return new TunDataPlaneOptions
@@ -98,5 +100,24 @@ internal static class TunnelDataPlaneComposer
                 && (!gateDirectOnProtector || resolvedProtector is not null || options.DirectUdpTransport is not null),
             Clock = options.Clock,
         };
+    }
+
+    internal static DnsResolver CreateResolver(
+        TunnelHostOptions options,
+        IReadOnlyList<IDnsTransport> directTransports,
+        IReadOnlyList<IDnsTransport> proxyTransports)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(directTransports);
+        ArgumentNullException.ThrowIfNull(proxyTransports);
+        return new DnsResolver(new DnsResolverOptions
+        {
+            FakeIpEnabled = options.EnableFakeIp,
+            Ipv6Enabled = options.EnableIpv6,
+            PolicyRules = options.DnsPolicyRules ?? Array.Empty<DnsPolicyRule>(),
+            DefaultPolicyAction = options.DnsPolicyDefaultAction,
+            DirectTransports = directTransports,
+            ProxyTransports = proxyTransports,
+        });
     }
 }

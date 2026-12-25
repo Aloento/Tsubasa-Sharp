@@ -73,8 +73,21 @@ public sealed class TunnelHostOptions
     public RuleRuntimeState? RuntimeState { get; init; }
     public Func<FlowRoutingSnapshot>? RoutingStateProvider { get; init; }
 
-    /// <summary>Explicit resolver. When null and <see cref="DnsInterceptor"/> is null, one is built from <see cref="DnsServers"/>.</summary>
+    /// <summary>Explicit resolver. When null, <see cref="DnsInterceptor"/> is null and <see cref="DnsTransportConfig"/> is null, one is built from <see cref="DnsServers"/> as plain UDP.</summary>
     public DnsResolver? DnsResolver { get; init; }
+
+    /// <summary>
+    /// Optional transport declarations for a host-owned resolver, for example DoH, DoT or TCP. The host
+    /// builds and owns the resulting <see cref="DnsTransportStack"/> and resolver from this configuration
+    /// until session teardown, so it is mutually exclusive with <see cref="DnsResolver"/> and
+    /// <see cref="DnsInterceptor"/>. Every direct/proxy transport must have a known IPv4 dial address;
+    /// specify <see cref="DnsNameserverConfig.BootstrapAddress"/> for hostnames so the host can bypass the
+    /// dial address before any query is sent. Null preserves the legacy resolver built from DnsServers.
+    /// </summary>
+    public DnsTransportStackConfig? DnsTransportConfig { get; init; }
+
+    /// <summary>Test seam for the host-owned DNS transport stack; defaults to <see cref="DnsTransportFactory.CreateStack"/>.</summary>
+    internal Func<DnsTransportStackConfig, DnsTransportStack>? DnsTransportStackFactory { get; init; }
 
     public IDnsInterceptor? DnsInterceptor { get; init; }
     public IFakeIpDomainLookup? FakeIpLookup { get; init; }
@@ -165,6 +178,7 @@ public sealed class TunnelHostOptions
             throw new ArgumentOutOfRangeException(nameof(Mtu), Mtu, $"Mtu must be in {MinimumMtu}..{MaximumMtu}.");
 
         TunnelHostValidation.ValidateDnsServers(DnsServers, nameof(DnsServers));
+        TunnelHostValidation.ValidateDnsTransportConfig(this);
         TunnelHostValidation.ValidateBypassAddresses(RelayBypassAddresses, nameof(RelayBypassAddresses));
         TunnelHostValidation.ValidateSystemDnsServers(this);
         if (!Enum.IsDefined(DnsPolicyDefaultAction))

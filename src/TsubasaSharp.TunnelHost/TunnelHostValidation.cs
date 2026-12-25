@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using TsubasaSharp.Dns;
 using TsubasaSharp.Rules;
 using TsubasaSharp.Tun;
 
@@ -72,7 +73,9 @@ internal static class TunnelHostValidation
     {
         var seen = new HashSet<IPAddress>();
         var result = new List<IPAddress>();
-        foreach (IPAddress address in options.DnsServers.Concat(options.RelayBypassAddresses))
+        foreach (IPAddress address in options.DnsServers
+            .Concat(options.RelayBypassAddresses)
+            .Concat(DnsTransportDialAddresses(options)))
         {
             if (!IsUsableUnicast(address) || IsLinkLocal(address))
                 continue;
@@ -81,6 +84,129 @@ internal static class TunnelHostValidation
         }
         result.Sort(static (a, b) => a.GetAddressBytes().AsSpan().SequenceCompareTo(b.GetAddressBytes()));
         return result;
+    }
+
+    /// <summary>
+    /// Validates optional custom DNS transports and requires every dial address to be known before routes
+    /// change, so an encrypted-DNS bootstrap lookup can never be sent through the TUN it is protecting.
+    /// </summary>
+    public static void ValidateDnsTransportConfig(TunnelHostOptions options)
+    {
+        DnsTransportStackConfig? config = options.DnsTransportConfig;
+        if (config is null)
+            return;
+        const string paramName = nameof(TunnelHostOptions.DnsTransportConfig);
+        if (options.DnsResolver is not null || options.DnsInterceptor is not null)
+            throw new ArgumentException("DnsTransportConfig is mutually exclusive with DnsResolver and DnsInterceptor.", paramName);
+        if (config.Direct is null || config.Proxy is null)
+            throw new ArgumentException("DnsTransportConfig transport lists must not be null.", paramName);
+        if (config.Direct.Count == 0)
+            throw new ArgumentException("DnsTransportConfig.Direct must contain at least one nameserver.", paramName);
+        if (config.Direct.Count > 16 || config.Proxy.Count > 16)
+            throw new ArgumentException("DnsTransportConfig supports at most 16 nameservers per tier.", paramName);
+
+        ValidateDnsTransportTier(config.Direct, DnsTransportTier.Direct, "Direct", paramName);
+        ValidateDnsTransportTier(config.Proxy, DnsTransportTier.Proxy, "Proxy", paramName);
+        foreach (IPAddress dial in DnsTransportDialAddresses(options))
+        {
+            if (dial.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException("Every DNS transport dial address must be IPv4; the desktop TUN manages IPv4 bypass addresses only.", paramName);
+            if (dial.Equals(options.TunnelAddress))
+                throw new ArgumentException("A DNS transport dial address must not equal the tunnel address.", paramName);
+            // Loopback is a permitted local test dial address and is deliberately never installed as a bypass.
+            // Every other dial address must be usable unicast so it can actually be placed on the OS bypass.
+            if (IPAddress.IsLoopback(dial))
+                continue;
+            byte first = dial.GetAddressBytes()[0];
+            if (dial.Equals(IPAddress.Any) || dial.Equals(IPAddress.Broadcast) || IsMulticast(dial)
+                || IsLinkLocal(dial) || first == 0 || !IsUsableUnicast(dial))
+                throw new ArgumentException("Every DNS transport dial address must be usable IPv4 unicast (or loopback for local test servers).", paramName);
+        }
+    }
+
+    // Loopback is deliberately permitted for a declared transport dial address: it never traverses the TUN
+    // and is not installed as a bypass route. Invalid non-loopback ranges still fail closed above.
+    private static void ValidateDnsTransportTier(
+        IReadOnlyList<DnsNameserverConfig> entries,
+        DnsTransportTier tier,
+        string tierName,
+        string paramName)
+    {
+        for (int i = 0; i < entries.Count; i++)
+        {
+            DnsNameserverConfig? entry = entries[i];
+            if (entry is null)
+                throw new ArgumentException($"DnsTransportConfig.{tierName}[{i}] must not be null.", paramName);
+            try
+            {
+                DnsTransportFactory.Validate(entry, tier);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new ArgumentException($"DnsTransportConfig.{tierName}[{i}] is invalid: {ex.Message}", paramName, ex);
+            }
+            catch (NotSupportedException ex)
+            {
+                throw new ArgumentException($"DnsTransportConfig.{tierName}[{i}] is invalid: {ex.Message}", paramName, ex);
+            }
+            if (TryGetDnsDialAddress(entry) is null)
+            {
+                throw new ArgumentException(
+                    $"DnsTransportConfig.{tierName}[{i}] ({entry.Protocol}) has a hostname but no known IPv4 dial address; set BootstrapAddress (or an IP literal endpoint/host) so the dial address can be excluded from the TUN before any bootstrap lookup.",
+                    paramName);
+            }
+        }
+    }
+
+    internal static IReadOnlyList<IPAddress> DnsTransportDialAddresses(TunnelHostOptions options)
+    {
+        DnsTransportStackConfig? config = options.DnsTransportConfig;
+        if (config is null)
+            return Array.Empty<IPAddress>();
+        var result = new List<IPAddress>();
+        AddDnsDialAddresses(config.Direct, result);
+        AddDnsDialAddresses(config.Proxy, result);
+        return result;
+    }
+
+    private static void AddDnsDialAddresses(IReadOnlyList<DnsNameserverConfig>? entries, List<IPAddress> result)
+    {
+        if (entries is null)
+            return;
+        foreach (DnsNameserverConfig? entry in entries)
+        {
+            if (entry is null)
+                continue;
+            IPAddress? dial = TryGetDnsDialAddress(entry);
+            if (dial is not null && !result.Contains(dial))
+                result.Add(dial);
+        }
+    }
+
+    // Mirrors DnsTransportFactory's dial selection: an explicit bootstrap wins; otherwise an IP literal
+    // endpoint/Host is dialled directly; a hostname without a bootstrap has no known safe dial address.
+    private static IPAddress? TryGetDnsDialAddress(DnsNameserverConfig entry)
+    {
+        switch (entry.Protocol)
+        {
+            case DnsTransportProtocol.Udp:
+            case DnsTransportProtocol.Tcp:
+                return entry.Server?.Address;
+            case DnsTransportProtocol.DnsOverHttp:
+                if (entry.BootstrapAddress is not null)
+                    return entry.BootstrapAddress;
+                return entry.Endpoint is not null && IPAddress.TryParse(entry.Endpoint.DnsSafeHost, out IPAddress? endpointAddress)
+                    ? endpointAddress
+                    : null;
+            case DnsTransportProtocol.DnsOverTls:
+                if (entry.BootstrapAddress is not null)
+                    return entry.BootstrapAddress;
+                return entry.Host is not null && IPAddress.TryParse(entry.Host, out IPAddress? hostAddress)
+                    ? hostAddress
+                    : null;
+            default:
+                return null;
+        }
     }
 
     /// <summary>
@@ -140,6 +266,7 @@ internal static class TunnelHostValidation
         if (options.Mtu is < TunnelHostOptions.MinimumMtu or > TunnelHostOptions.MaximumMtu)
             throw new ArgumentOutOfRangeException(nameof(options.Mtu), "Mtu is out of range.");
         ValidateDnsServers(options.DnsServers, nameof(options.DnsServers));
+        ValidateDnsTransportConfig(options);
         ValidateBypassAddresses(options.RelayBypassAddresses, nameof(options.RelayBypassAddresses));
         ValidateSystemDnsServers(options);
         return new TunnelPlatformRequest
