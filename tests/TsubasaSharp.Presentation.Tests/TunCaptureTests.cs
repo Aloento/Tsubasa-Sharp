@@ -358,7 +358,7 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task IdleSnapshotAfterModeSwitch_AdvancesPastBackendRevisions()
+    public async Task IdleSnapshotAfterModeSwitch_AdvancesServiceOwnedRevision()
     {
         var (service, _, tun, _, _, _) = Create();
         tun.OnStart = (_, _) =>
@@ -369,10 +369,12 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         };
         await service.StartAsync(ClientProfile.Basic);
         tun.SetSnapshot(FakeSession.MakeSnapshot(50, ClientConnectionState.Disconnected));
+        long beforeSwitch = service.Snapshot.Revision;
         ClientCaptureControlResult result = await service.SetCaptureModeAsync(ClientCaptureMode.SystemProxy);
         Assert.True(result.Succeeded);
         Assert.Equal(ClientCaptureMode.SystemProxy, service.Snapshot.CaptureMode);
-        Assert.True(service.Snapshot.Revision > 50);
+        // Revisions belong to this service, not to either backend's independent stream.
+        Assert.True(service.Snapshot.Revision > beforeSwitch);
         await service.DisposeAsync();
     }
 }
