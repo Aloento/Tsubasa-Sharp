@@ -13,6 +13,9 @@ name: CI
       - tests/**
       - native/**
       - scripts/ci/check-privacy.py
+      - scripts/ci/check-docs.py
+      - scripts/ci/check-package.py
+      - packaging/linux/**
   pull_request:
     paths:
       - .github/workflows/ci.yml
@@ -24,6 +27,9 @@ name: CI
       - tests/**
       - native/**
       - scripts/ci/check-privacy.py
+      - scripts/ci/check-docs.py
+      - scripts/ci/check-package.py
+      - packaging/linux/**
 
 permissions:
   contents: read
@@ -53,6 +59,14 @@ jobs:
       - name: Privacy regression scan
         if: runner.os == 'Linux'
         run: python3 scripts/ci/check-privacy.py
+
+      - name: Bilingual documentation link and mirror check
+        if: runner.os == 'Linux'
+        run: python3 scripts/ci/check-docs.py
+
+      - name: Linux packaging static check
+        if: runner.os == 'Linux'
+        run: python3 scripts/ci/check-package.py
 
       - name: Setup .NET (global.json)
         uses: actions/setup-dotnet@v4
