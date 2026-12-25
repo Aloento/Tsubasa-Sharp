@@ -122,6 +122,8 @@ DNS 选项见 [CLI 参考](cli.md)，用于选择明文 UDP 或 TCP 解析器，
 | `TSUBASA_PASSWORD` | 客户端命令、默认配置档案变量 | 当省略 `--password` 时提供隧道密码 |
 | `TSUBASA_UPDATE_FEED` | `update` | 已签名更新源的 URL；等同于 `--feed`。没有默认值 |
 | `TSUBASA_UPDATE_CHANNEL` | `update` | 省略 `--channel` 时的默认通道（`stable`） |
+| `TSUBASA_UPDATE_PUBLIC_KEY` | `update` | 与 `TSUBASA_UPDATE_KEY_ID` 配对使用的有界 PEM 公钥路径；等同于 `--public-key`。两项必须同时提供；只有两者都未提供时才使用演示密钥 |
+| `TSUBASA_UPDATE_KEY_ID` | `update` | 与 `TSUBASA_UPDATE_PUBLIC_KEY` 配对的本地密钥 ID；等同于 `--key-id`。绝不从更新源读取 |
 | `TSUBASA_CLI_PATH` | 桌面/Android GUI | 当应用找不到 CLI 时，显式指定 CLI 可执行文件或 DLL 路径 |
 | `TSUBASA_AEAD_BACKEND` | 加密 | 设为 `bcl` 或 `builtin`，强制使用托管 AES-GCM 后端而非原生库 |
 | `DOTNET_ROOT`, `DOTNET_HOST_PATH` | GUI 的 CLI 发现 | 当以 DLL 方式运行 CLI 时定位 .NET 宿主 |
@@ -130,7 +132,7 @@ DNS 选项见 [CLI 参考](cli.md)，用于选择明文 UDP 或 TCP 解析器，
 
 ## 更新源与发布清单
 
-更新源是对规范化 JSON 文档的 ECDSA P-256 签名。客户端在信任版本、通道或资源字段之前先校验签名，要求 HTTPS，并检查下载文件的大小与 SHA-256。没有内置的更新源 URL，也没有安装步骤；`update` 只暂存已校验的文件并记录其状态。当前发布的 CLI 只使用仓库内置的演示信任锚（`UpdateTrustStore.Default`）校验更新源，并未提供配置其他信任密钥的选项。在接入真实信任锚之前，请不要把暂存的资源当作生产可信发布版本。参见 [CLI 参考](cli.md)。
+更新源是对规范化 JSON 文档的 ECDSA P-256 签名。客户端在信任版本、通道或资源字段之前先校验签名，要求 HTTPS，只遵循按策略检查的重定向（HTTPS 响应可以跨源跳转；降级到 HTTP 会被拒绝），并检查下载文件的大小与 SHA-256。没有内置的更新源 URL，也没有安装步骤；`update` 只暂存已校验的文件并记录其状态。未提供信任选项时，CLI 使用仓库内置的演示信任锚（`UpdateTrustStore.Default`）；这不是生产信任策略。对于由其他密钥签名的更新源，请使用通过独立可信渠道获得的公钥，同时传入 `--public-key FILE` 与 `--key-id ID`，或同时设置 `TSUBASA_UPDATE_PUBLIC_KEY` 与 `TSUBASA_UPDATE_KEY_ID`。文件上限为 16 KiB，必须包含一个 ECDSA P-256 SubjectPublicKeyInfo 公钥 PEM；密钥 ID 只来自本地配置。选项优先于环境变量；只提供其中一项是用法错误；密钥材料或文件内容不会被打印。已暂存的资源仍需要单独明确地安装。参见 [CLI 参考](cli.md)。
 
 Linux rollout 清单使用 `tsubasa.release-manifest` v1 架构：`version`、`runtimeIdentifier`、制品名称与 SHA-256、`publishedAt`、`signature`，以及可选的 `minVersion` 与 `releaseNotes`。`upgrade` 会用你放在 `/etc/tsubasa-sharp/release-public.pem` 或通过 `--public-key` 传入的公钥校验它。清单不会被自动获取，CLI 也不携带发布签名密钥。生成与轮换签名密钥由运维人员负责。
 

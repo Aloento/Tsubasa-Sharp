@@ -292,7 +292,7 @@ def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_s
         "",
         "Signed (verify with the public key above):",
         f"  {ROLLOUT_FILE} — Rollout release manifest for the linux-x64 CLI tarball",
-        f"  {FEED_FILE} — signed auto-update feed (tsubasa.update-feed v1; app wiring not included)",
+        f"  {FEED_FILE} — signed auto-update feed (tsubasa.update-feed v1; CLI verify/stage only, no automatic install)",
         "",
         "Not signed by the release key:",
         f"  {BUNDLE_FILE} — unsigned summary (version, commit, artifacts, hashes); integrity only via SHA256SUMS",
@@ -411,7 +411,8 @@ def _readme_text(*, version: str, commit: str, channel: str, published_at: str, 
         "  iOS:            the IPA is ad-hoc signed for sideloading/re-signing only; not App Store.",
         "",
         "Read SIGNING.txt before trusting this release. The update feed follows the",
-        "packaging/UPDATE-CONTRACT.md contract; no app-side automatic updater is shipped.",
+        "packaging/UPDATE-CONTRACT.md contract. The CLI can verify and stage a download with an",
+        "explicitly pinned --public-key/--key-id; no automatic installer or update UI is shipped.",
         "",
     ]
     return "\n".join(lines)

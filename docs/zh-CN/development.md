@@ -92,7 +92,7 @@ Linux 在按 `global.json` 安装 .NET 之前，执行仓库静态卫生扫描�
 - 签名的 Android 通用 APK，以及在 macOS 运行器上构建的 ad-hoc/自签名 iOS IPA。iOS 应用是手动旁加载/重签的仅界面构建，没有隧道引擎；Android APK 包含 VpnService 数据面客户端。
 - 校验和、供 Linux Rollout 使用的带签名发布清单，以及由发布工具组装的安装程序。
 
-对于标签推送，工作流会发布带有产物与校验和的 GitHub Release。产品没有内置更新源或自动安装程序衔接，因此产物由运维人员校验并安装。切勿把签名密钥存入仓库；更新源签名与制品签名使用运维人员持有的私钥，而公钥或信任锚必须由用户提供。更新与 Rollout 的运维侧内容见[运维与故障排查](operations.md)。
+对于标签推送，工作流会发布带有产物与校验和的 GitHub Release。产品没有内置更新源或自动安装程序衔接，因此产物由运维人员校验并安装。CLI 的 `update check`/`update download` 只做校验与暂存；运维人员可以显式固定发布公钥与密钥 ID，默认则使用内置演示密钥。切勿把签名密钥存入仓库；更新源签名与制品签名使用运维人员持有的私钥，而公钥或信任锚必须由用户提供。更新与 Rollout 的运维侧内容见[运维与故障排查](operations.md)。
 
 发布工具是 `scripts/release/` 下的 Python 加上 `packaging/` 下的 PowerShell/shell 打包脚本。`scripts/release/selftest.py` 在没有私钥的情况下演练归档布局、签名/校验辅助逻辑、更新源与清单逻辑。修改打包时，请更新这些测试并运行 `scripts/ci/check-package.py` 与 `scripts/ci/check-release.py`。`data/rule-data/` 下的规则数据集是生成的产物，带有记录在 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md) 中的清单、校验和与归属说明；用 `scripts/data/fetch_rule_data.py` 重新生成，并在再分发前审查许可条款。运行时不会下载规则数据。
 

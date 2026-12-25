@@ -25,7 +25,7 @@ Tsubasa-Sharp 把操作系统服务管理、防火墙规则、DNS 与发布签�
 | TUN 崩溃后路由或 DNS 错误 | 不要先删除待恢复日志或手动编辑路由。用相同的日志/接口重新运行 TUN 命令，使 `TunnelHost` 能完成已记录的恢复，然后检查路由与解析器配置。保留带外访问方式。待恢复日志是恢复材料，不是普通日志 |
 | 系统代理指向失效的本地端口 | 重新启动 GUI 并打开设置，以便系统代理恢复得以运行；如果应用已应用的设置被其他程序覆盖，它会保持不动。如果恢复无法运行，请在操作系统网络设置中还原原始代理设置。损坏或来源不明的账本会被保留，而不是被覆盖 |
 | `missing password` | 客户端只读取配置档案指定的环境变量或显式 `--password`；不会回退到默认变量。请在进程所在的同一终端/配置档案环境中导出它。GUI 只在该会话的内存中保留密码 |
-| `update check` 失败 | 没有内置更新源 URL；请传入 `--feed` 或设置 `TSUBASA_UPDATE_FEED`。更新源必须使用 HTTPS 与受信任的 ECDSA P-256 密钥。`update download` 只暂存已校验的文件；有意不提供安装/执行衔接 |
+| `update check` 失败 | 没有内置更新源 URL；请传入 `--feed` 或设置 `TSUBASA_UPDATE_FEED`。更新源必须使用 HTTPS。未提供信任选项时，CLI 只使用内置演示密钥；请通过带外渠道核对发布公钥，并用 `--public-key FILE --key-id ID`（或配对的环境变量）同时固定公钥与签名更新源的密钥 ID。`update download` 只暂存已校验的文件；有意不提供安装/执行衔接 |
 | Linux `upgrade` 被拒绝 | 在 `/etc/tsubasa-sharp/release-public.pem` 或 `--public-key` 提供受信任公钥以及匹配的密钥 ID。清单必须是更新的 SemVer，且其制品/哈希必须匹配。如果操作被中断，请在删除任何内容之前查看 `rollout status` 并运行 `rollout recover` |
 
 ## 日志、状态与隐私
