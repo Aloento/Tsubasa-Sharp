@@ -266,6 +266,11 @@ public sealed class ClientSessionController : IAsyncDisposable
             StartCleanup(cleanupSession);
         }
 
+        // Disconnect and cleanup have already been initiated above. WaitAsync returns an
+        // already-completed task even when the token is canceled, so observe the token explicitly
+        // here to keep cancellation of only this caller's wait deterministic when cleanup is fast.
+        ct.ThrowIfCancellationRequested();
+
         if (cleanupTask is not null)
         {
             await cleanupTask.WaitAsync(ct).ConfigureAwait(false);
