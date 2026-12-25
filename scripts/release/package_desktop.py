@@ -201,12 +201,17 @@ def _stage_client(
         if not (stage / relative).is_file():
             raise PackagingError(f"client bundle staging is missing {relative}")
     if rid.startswith("linux-") or rid.startswith("osx-"):
-        # Unix tar archives derive execute bits from the staged file modes. The GUI helper and the
-        # bundled CLI helper may arrive from artifact storage without them; restore them here.
-        helpers = ["cli/gvisor-helper", "gvisor-helper"] if rid.startswith("linux-") else [
-            "cli/gvisor-helper", "TsubasaSharp.app/Contents/MacOS/gvisor-helper",
-        ]
-        for relative in helpers:
+        # Unix tar archives derive execute bits from the staged file modes. The GUI executable,
+        # the CLI and the helpers may arrive from artifact storage without them; restore all four.
+        if rid.startswith("linux-"):
+            executables = [APP_BINARY, "cli/tsubasa-sharp", "gvisor-helper", "cli/gvisor-helper"]
+        else:
+            macos_app = "Contents/MacOS"
+            executables = [
+                f"{BUNDLE_NAME}/{macos_app}/{APP_BINARY}", "cli/tsubasa-sharp",
+                f"{BUNDLE_NAME}/{macos_app}/gvisor-helper", "cli/gvisor-helper",
+            ]
+        for relative in executables:
             (stage / relative).chmod(0o755)
     cli_version = stage / "cli" / "VERSION"
     if cli_version.is_file() and cli_version.read_text(encoding="utf-8").strip() != version:

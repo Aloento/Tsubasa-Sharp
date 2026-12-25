@@ -18,7 +18,7 @@ This page is for contributors, packagers, and release maintainers. Tsubasa-Sharp
 | Tests and policy | `tests/` mirrors the source projects with xUnit suites; `scripts/ci/` holds repository checks; `scripts/release/` holds packaging/rollout tooling; `scripts/native/build-gvisor-helper.sh` builds the helper |
 | Data and UI assets | `data/rule-data/` (manifest, hashes, licenses, provenance), `assets/` (screenshots, diagram, branding), `docs/en/` and `docs/zh-CN/` |
 
-`TsubasaSharp.Core.slnf` is the core solution filter used by CI; `TsubasaSharp.slnx` includes the wider project set. Fake-TCP is now a shipping relay carrier on Linux and `Carrier` is wired into carrier selection; `Look` and `UpstreamStreams` remain unwired research/test libraries. See [Protocol](protocol.md).
+`TsubasaSharp.Core.slnf` is the core solution filter used by CI; `TsubasaSharp.slnx` includes the wider project set. Fake-TCP is a shipping relay carrier on Linux and `Carrier` is wired into carrier selection; `Look` and `UpstreamStreams` remain unwired research/test libraries. See [Protocol](protocol.md).
 
 ## Prerequisites
 

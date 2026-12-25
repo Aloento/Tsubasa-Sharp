@@ -135,7 +135,7 @@ macOS arm64 只有仅 CLI 归档，没有服务安装脚本或 launchd 单元。
 ## 调优
 
 - **服务端**：`serve` 只接受基线配置：`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`。中继本身不做外层 FEC、HARQ 或重排；其它组合返回 `E_SERVE_PROFILE_UNSUPPORTED`。可以调整的是监听/公布地址、端口、名称、载体与混淆前缀。
-- **直接隧道**（`client`/`server` 命令）支持外层的 `--fec`、`--fec-repairs`、`--fec-gen`、`--harq`、`--reorder` 与混淆选项。未显式指定 FEC 且未加 `--basic` 时启用自适应探测：若探测应答率低于 80%，改用 `fecGeneration=16`、`fecRepairs=8` 与 HARQ。
+- **直接隧道**（`client`/`server` 命令）支持外层的 `--fec`、`--fec-repairs`、`--fec-gen`、`--harq`、`--reorder` 与混淆选项。未显式指定 FEC 且未加 `--basic` 时启用自适应探测：若某一方向连续两轮结论明确的探测中，应答送达率均不超过 50%，该方向的发送端会改用 `fecGeneration=16`、`fecRepairs=8` 并启用 HARQ；零应答或旧版对端不提供到达反馈的轮次不参与判定。
 - **SOCKS/relay/TUN**：TSMS/1 流不应用外层 FEC、HARQ 或重排。`socks5 --profile` 会忽略配置档案中的这些字段并在标准错误输出警告一次；中继流量默认不启用混淆，`--obfs` 与配置档案中的 `obfsPrefix` 可以开启 PSK 混淆。
 
 ## 分享 URI 与机密处理

@@ -633,6 +633,9 @@ jobs:
           set -euo pipefail
           dotnet restore src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
             -p:TargetFramework=net11.0-ios -r ios-arm64 --nologo
+          # The app-level restore applies the iOS TFM globally. Restore the shared runtime graph
+          # with its own net11.0 targets so the extension's transitive Carrier reference has assets.
+          dotnet restore src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj --nologo
 
       - name: Publish, ad-hoc sign and package iOS IPA
         shell: bash

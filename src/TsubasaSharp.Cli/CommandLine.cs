@@ -105,8 +105,9 @@ internal static class CommandLine
         writer.WriteLine("");
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
         writer.WriteLine("By default capabilities are 0 and client/server use adaptive loss protection:");
-        writer.WriteLine("small encrypted PROBEREQ/PROBE probes run periodically; if fewer than 80% of a");
-        writer.WriteLine("round's replies return, that sender enables outer FEC (gen=16, repairs=8) + HARQ.");
+        writer.WriteLine("small encrypted PROBEREQ/PROBE rounds measure directional delivery. Two consecutive");
+        writer.WriteLine("conclusive rounds with at most 50% reply delivery enable outer FEC (gen=16, repairs=8)");
+        writer.WriteLine("and HARQ for that direction's sender; zero-reply and legacy rounds are inconclusive.");
         writer.WriteLine("Lossless paths stay on basic DATA/FRAG. --basic disables probing for a fixed basic");
         writer.WriteLine("tunnel. --fec keeps capabilities at 0 and wraps DATA/FRAG in upstream-compatible outer");
         writer.WriteLine("FECDATA/FECREPAIR frames, flushing a partial generation every 20 ms. --harq adds");

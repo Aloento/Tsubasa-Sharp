@@ -140,7 +140,7 @@ tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT [--password PW] [�
 | `--reorder-depth N`、`--reorder-hold MS`、`--reorder-late MS` | 重排深度（1..1048576）、缺口保持时间（1..60000，默认 40）与迟到数据接受时间（0..600000，默认 1000）。 |
 | `--obfs`、`--obfs-prefix none\|random\|tls` | PSK 混淆；`none` 与 `random` 都使用 5 字节随机前缀，`tls` 使用 TLS 记录风格前缀。 |
 
-未显式指定 FEC 且未加 `--basic` 时启用自适应探测：若探测应答率低于 80%，改用 `fecGeneration=16`、`fecRepairs=8` 与 HARQ。外层的加密与 FEC 只作用于这些直接 UDP 隧道；中继与 TSMS/1 不使用这些设置。
+未显式指定 FEC 且未加 `--basic` 时启用自适应探测：若某一方向连续两轮结论明确的探测中，应答送达率均不超过 50%，该方向的接收端会通知该方向的发送端，由后者改用 `fecGeneration=16`、`fecRepairs=8` 并启用 HARQ。零应答或对端不提供到达反馈的轮次不参与判定。外层的加密与 FEC 只作用于这些直接 UDP 隧道；中继与 TSMS/1 不使用这些设置。
 
 ## `relay`
 

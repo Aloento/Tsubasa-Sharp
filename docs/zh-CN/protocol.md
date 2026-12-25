@@ -30,7 +30,7 @@
 - **外层 FEC**：按代生成修复块，代大小（`fecGeneration`，1–256，默认 16）与修复数（`fecRepairs`，0–256）可配置；不完整的代会在 20 毫秒后刷新发送。`fecRepairs=0` 关闭 FEC 与自适应。
 - **HARQ**：NACK 驱动的选择性修复，要求 `fecRepairs > 0`。
 - **接收端重排**：可选的缺口等待；默认深度 256、保持 40 毫秒、接受迟到数据 1000 毫秒。
-- **自适应探测**：直连 `client`/`server` 在未显式指定 FEC 且未加 `--basic` 时默认启用。探测应答率低于 80% 时，会改用 generation 16、repairs 8，并启用 HARQ。该选择基于实测应答率，不测量审查环境，也不是延迟或吞吐的最优调参。
+- **自适应探测**：直连 `client`/`server` 在未显式指定 FEC 且未加 `--basic` 时默认启用。若某一方向连续两轮结论明确的探测中，应答送达率均不超过 50%，该方向的接收端会通知该方向的发送端，由后者改用 generation 16、repairs 8，并为其出站流量启用 HARQ。零应答或旧版对端不提供到达反馈的轮次不参与判定。该选择基于实测送达率，不测量审查环境，也不是延迟或吞吐的最优调参。
 - **服务端基线**：`serve` 只接受 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，其它值以 `E_SERVE_PROFILE_UNSUPPORTED` 拒绝。上游默认开启 HARQ 与重排，本项目默认关闭；上游的 `Rest`/`Wide` 自适应 FEC 声明在此未实现。
 - 这些是会话的**外层**机制，只作用于直接 UDP 客户端/服务端的 UDP 数据报。`relay`/`socks5` 的 TSMS/1 流与 `tun` 不应用外层 FEC、HARQ 或重排；`socks5 --profile` 会忽略配置档案中的这些字段并打印警告。
 
