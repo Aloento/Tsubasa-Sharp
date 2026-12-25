@@ -1,4 +1,5 @@
 using System.Globalization;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Share;
 
@@ -13,7 +14,8 @@ internal sealed record SetupServerOptions(
     string? UriFile,
     string? QrPng,
     bool Force,
-    bool Json);
+    bool Json,
+    CarrierSelectionMode Transport = CarrierSelectionMode.Auto);
 
 internal static class SetupCommand
 {
@@ -50,12 +52,13 @@ internal static class SetupCommand
             Reorder = false,
             ObfsPrefix = ObfsPrefix.Off,
             Password = password,
+            Carrier = options.Transport,
         };
 
         ServerConfigFile config;
         try
         {
-            config = ServerConfigFile.Create(profile, listen);
+            config = ServerConfigFile.Create(profile, listen, options.Transport);
         }
         catch (CliOperationException ex) when (ex.Code == "E_SERVER_CONFIG_INVALID")
         {
@@ -120,7 +123,13 @@ internal static class SetupCommand
         string qrPngWarning = qrPng is not null
             ? $" WARNING: The QR PNG '{qrPng}' contains the share URI and password; keep it owner-only and delete it after import."
             : string.Empty;
-        string warning = secretWarning + endpointWarning + qrPngWarning + " No firewall rules were changed.";
+        string transportWarning = options.Transport switch
+        {
+            CarrierSelectionMode.FakeTcp => " transport fake-tcp requires Linux x64 or arm64 with root or CAP_NET_RAW/CAP_NET_ADMIN and iptables/nftables; setup does not check whether the server supports it.",
+            CarrierSelectionMode.Auto => " transport auto uses UDP and also listens on fake-TCP when the server has Linux x64/arm64 raw-socket and RST-suppression support.",
+            _ => string.Empty,
+        };
+        string warning = secretWarning + endpointWarning + qrPngWarning + transportWarning + " No firewall rules were changed.";
 
         var steps = new List<string>
         {
@@ -130,7 +139,13 @@ internal static class SetupCommand
             steps.Add("For remote clients, re-run setup with --host <reachable-IPv4-or-DNS-name> (use --force when replacing existing files); the current share URI is loopback-only.");
         if (listenLoopback)
             steps.Add($"For remote clients, use --listen 0.0.0.0:{options.Port.ToString(CultureInfo.InvariantCulture)} or omit --listen; the current listener is loopback-only.");
-        steps.Add($"If remote clients should connect, allow UDP port {options.Port.ToString(CultureInfo.InvariantCulture)} in the host firewall and any NAT/router. No firewall rules were changed.");
+        string portText = options.Port.ToString(CultureInfo.InvariantCulture);
+        steps.Add(options.Transport switch
+        {
+            CarrierSelectionMode.FakeTcp => $"If remote clients should connect, allow TCP port {portText} (fake-TCP uses raw IPv4/TCP packets) in the host firewall and any NAT/router. The server needs Linux x64/arm64 raw-socket and RST-suppression privileges. No firewall rules were changed.",
+            CarrierSelectionMode.Auto => $"If remote clients should connect, allow UDP port {portText}; transport auto also listens on fake-TCP (TCP port {portText}) when the server has Linux x64/arm64 raw-socket and RST-suppression privileges. No firewall rules were changed.",
+            _ => $"If remote clients should connect, allow UDP port {portText} in the host firewall and any NAT/router. No firewall rules were changed.",
+        });
         if (options.Json)
             steps.Add("JSON output never includes the share URI, password, or QR code. Use --uri-file PATH to write the URI privately for automation, or omit --json to print the URI and terminal QR.");
         else if (containsSecret)
@@ -210,6 +225,7 @@ internal static class SetupCommand
                 writer.WriteString("name", profile.Name);
                 writer.WriteString("advertise", config.AdvertiseText);
                 writer.WriteString("listen", config.ListenText);
+                writer.WriteString("transport", ServerConfigFile.TransportToText(config.Transport));
                 writer.WriteNumber("fecGeneration", profile.FecGeneration);
                 writer.WriteNumber("fecRepairs", profile.FecRepairs);
                 writer.WriteBoolean("harq", profile.Harq);
@@ -244,6 +260,7 @@ internal static class SetupCommand
             stdout.WriteLine("name: " + profile.Name);
             stdout.WriteLine("advertise: " + config.AdvertiseText);
             stdout.WriteLine("listen: " + config.ListenText);
+            stdout.WriteLine("transport: " + ServerConfigFile.TransportToText(config.Transport));
             stdout.WriteLine("fecGeneration: " + profile.FecGeneration.ToString(CultureInfo.InvariantCulture));
             stdout.WriteLine("fecRepairs: " + profile.FecRepairs.ToString(CultureInfo.InvariantCulture));
             stdout.WriteLine("harq: false");
@@ -277,6 +294,7 @@ internal static class SetupCommand
         string? qrPng = null;
         bool force = false;
         bool json = false;
+        CarrierSelectionMode transport = CarrierSelectionMode.Auto;
         for (int i = 1; i < args.Length; i++)
         {
             string raw = args[i];
@@ -337,6 +355,18 @@ internal static class SetupCommand
                     if (inline is not null) throw new CommandLineException("--json takes no value");
                     json = true;
                     break;
+                case "--transport":
+                case "--carrier":
+                    string transportValue = TakeValue();
+                    try
+                    {
+                        transport = ServerConfigFile.ParseTransport(transportValue);
+                    }
+                    catch (CliOperationException)
+                    {
+                        throw new CommandLineException($"--transport: expected udp, fake-tcp or auto, got '{transportValue}'");
+                    }
+                    break;
                 default:
                     throw new CommandLineException(option.StartsWith('-', StringComparison.Ordinal)
                         ? "unknown option for setup server"
@@ -345,20 +375,22 @@ internal static class SetupCommand
         }
 
         if (port is null) throw new CommandLineException("missing required option --port PORT");
-        return new SetupServerOptions(port.Value, host, listen, name, configPath, uriFile, qrPng, force, json);
+        return new SetupServerOptions(port.Value, host, listen, name, configPath, uriFile, qrPng, force, json, transport);
     }
 
     public static void WriteHelp(TextWriter writer)
     {
         writer.WriteLine("Usage: tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]");
-        writer.WriteLine("                                    [--config PATH] [--uri-file PATH] [--qr-png PATH] [--force] [--json]");
+        writer.WriteLine("                                    [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto] [--force] [--json]");
         writer.WriteLine("");
         writer.WriteLine("Generates a 32-byte random share password and a strict v1 server configuration (schema tsubasa-sharp.server.config).");
         writer.WriteLine("Defaults: --listen 0.0.0.0:PORT (all IPv4 interfaces), --host = first usable advertised IPv4 address from an up,");
         writer.WriteLine("non-loopback, non-tunnel network interface (excluding loopback and 169.254.0.0/16), falling back to 127.0.0.1.");
         writer.WriteLine("Explicit --host and --listen values are preserved. When the advertised host is loopback, text and JSON output");
         writer.WriteLine("include a warning that the share URI is local-only and suggest --host <reachable-IPv4-or-DNS-name>.");
-        writer.WriteLine("Other defaults: --name basic-v1, FEC generation=16 repairs=0, harq=false, reorder=false, obfsPrefix=off,");
+        writer.WriteLine("Other defaults: --name basic-v1, --transport auto, FEC generation=16 repairs=0, harq=false, reorder=false, obfsPrefix=off,");
+        writer.WriteLine("transport udp listens on UDP only; transport fake-tcp requires a Linux x64/arm64 server with raw-socket and RST-suppression privileges;");
+        writer.WriteLine("transport auto (default) listens on UDP and adds fake-TCP on the same port when the server supports it, staying on UDP otherwise.");
         writer.WriteLine("--config = platform default (Linux: /etc/tsubasa-sharp/server.json; Windows and macOS use a per-user directory).");
         writer.WriteLine("--host must be a valid share host; --listen accepts an IP literal, '*' or 'localhost' with a port. No firewall rules are changed.");
         writer.WriteLine("Existing config or URI files are refused unless --force is given. Files are written atomically with owner-only permissions (0600 on Unix).");
@@ -375,7 +407,7 @@ internal static class SetupCommand
         writer.WriteLine("In JSON, shareUri is always null, containsSecret is always false, terminalQr is false, and configContainsSecret is true.");
         writer.WriteLine("qrPngContainsSecret is true when --qr-png was requested. Automation must use --uri-file to obtain the secret URI.");
         writer.WriteLine("JSON success schema: tsubasa-sharp.setup.server, v=1, fields: ok, started, serviceManaged, lookSiteChecked, containsSecret,");
-        writer.WriteLine("configContainsSecret, configPath, shareUri, uriFile, name, advertise, listen, fecGeneration, fecRepairs, harq, reorder,");
+        writer.WriteLine("configContainsSecret, configPath, shareUri, uriFile, name, advertise, listen, transport, fecGeneration, fecRepairs, harq, reorder,");
         writer.WriteLine("obfsPrefix, terminalQr, qrPng, qrPngContainsSecret, warning, nextSteps.");
         writer.WriteLine("JSON errors use schema tsubasa-sharp.setup.server.error, v=1, ok=false, started=false, code, message (secret-free).");
         writer.WriteLine("Text output reports the same contract fields plus shareUri and terminalQr unless --uri-file suppresses them.");

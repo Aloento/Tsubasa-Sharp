@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using TsubasaSharp.Client.Core;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 
@@ -12,7 +13,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto);
 
 internal static class CommandLine
 {
@@ -31,9 +32,9 @@ internal static class CommandLine
         writer.WriteLine("Usage:");
         writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
-        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW");
-        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--control]");
-        writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--control]");
+        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto]");
+        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--control]");
+        writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--control]");
         writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
         writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("  tsubasa-sharp version [--json]");
@@ -41,7 +42,7 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]");
         writer.WriteLine("  tsubasa-sharp status [--json] [--state-file PATH]");
         writer.WriteLine("  tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]");
-        writer.WriteLine("      [--config PATH] [--uri-file PATH] [--qr-png PATH] [--force] [--json]");
+        writer.WriteLine("      [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto] [--force] [--json]");
         writer.WriteLine("  tsubasa-sharp serve --config PATH [--state-file PATH]");
         writer.WriteLine("  tsubasa-sharp share inspect (--uri TEXT | --file PATH) [--json]");
         writer.WriteLine("  tsubasa-sharp share export  (--uri TEXT | --file PATH) [--json]");
@@ -60,15 +61,15 @@ internal static class CommandLine
         writer.WriteLine("setup server generates a strict v1 server config; defaults are --listen 0.0.0.0:PORT and the first usable non-loopback IPv4 host (fallback 127.0.0.1);");
         writer.WriteLine("text mode prints the secret share URI and terminal QR; --uri-file/--qr-png write secret files; JSON is always secret-free (shareUri=null, containsSecret=false);");
         writer.WriteLine("setup server performs no service install/start and no look-site probe;");
-        writer.WriteLine("serve runs the real UDP relay from that config and maintains a service state file consumed by status;");
+        writer.WriteLine("serve runs the real relay from that config (UDP and/or fake-TCP, see transport) and maintains a service state file consumed by status;");
         writer.WriteLine("share inspect/export validates a share URI or file and prints only a secret-free description; share qr emits secret QR/PNG intentionally (never in JSON).");
         writer.WriteLine("setup/serve/share exit codes: 0 success, 1 operational/validation failure, 2 usage error. See each --help.");
         writer.WriteLine("upgrade/rollback/rollout verify signed release manifests, retain a previous release, health-check and auto-rollback; run 'tsubasa-sharp upgrade --help' for systemd unit and stable-link requirements.");
         writer.WriteLine("update check/download verify the ECDSA P-256 signed update feed (tsubasa.update-feed v1), never trust unverified fields, and only stage a hash-verified asset without installing or executing it.");
         writer.WriteLine("update feed URL comes from --feed or TSUBASA_UPDATE_FEED (none is built in or contacted at startup); run 'tsubasa-sharp update --help' for channels, JSON schemas and exit codes.");
         writer.WriteLine("");
-        writer.WriteLine("Relay/socks5 provide local proxy servers: relay terminates a");
-        writer.WriteLine("v2 UDP session with capabilities=0x8 and accepts the TSMS/1 stream");
+        writer.WriteLine("Relay/socks5 provide local proxy servers: relay terminates a v2 UDP or fake-TCP");
+        writer.WriteLine("session with capabilities=0x8 and the authenticated UDP datagram extension (0x100), and accepts the TSMS/1 stream");
         writer.WriteLine("multiplexer carried in STREAM (0x0f) frames; socks5 binds one mixed no-auth port for");
         writer.WriteLine("SOCKS5 CONNECT and HTTP proxy clients (absolute-form HTTP requests and CONNECT),");
         writer.WriteLine("relaying through that session. Target host names are resolved by the relay, never");
@@ -96,6 +97,8 @@ internal static class CommandLine
         writer.WriteLine("  --reorder-late MS      Enable reorder and set the late-accept window in milliseconds, 0..600000 (default 1000; 0 drops late data).");
         writer.WriteLine("  --obfs                 Enable upstream-compatible PSK outer obfuscation on every wire datagram (all commands).");
         writer.WriteLine("  --obfs-prefix STYLE    With --obfs: none/random (default, random 5-byte prefix) or tls (17 03 03 + length).");
+        writer.WriteLine("  --carrier MODE         relay and socks5 only: udp, fake-tcp or auto (default). auto starts on UDP and tries fake-TCP when");
+        writer.WriteLine("                         the relay is silent and the current platform has raw-socket/RST-suppression support.");
         writer.WriteLine("  -h, --help             Show help; also works after client/server.");
         writer.WriteLine("");
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
@@ -145,28 +148,35 @@ internal static class CommandLine
 
     public static void WriteRelay(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW]");
+        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto]");
         writer.WriteLine("");
-        writer.WriteLine("Binds --listen UDP. Terminates v2 sessions (password PSK, capabilities=0x8 stream only),");
-        writer.WriteLine("decodes TSMS/1 STREAM frames, and opens each accepted stream as a TCP connection");
-        writer.WriteLine("to its target. Domain names are resolved on this relay. No outer FEC, reorder, or PQ.");
+        writer.WriteLine("Binds --listen for v2 relay sessions (password PSK, capabilities=0x8 stream plus optional");
+        writer.WriteLine("authenticated UDP datagram extension 0x100). Decodes TSMS/1 STREAM frames, opens each accepted");
+        writer.WriteLine("stream as a TCP connection to its target, and forwards relay datagrams to their destination.");
+        writer.WriteLine("Domain names are resolved on this relay. No outer FEC, reorder, or PQ.");
         writer.WriteLine("With --obfs, the relay speaks only to obfuscated clients.");
+        writer.WriteLine("");
+        writer.WriteLine("Carrier selection:");
+        writer.WriteLine("  udp       Listen on UDP only.");
+        writer.WriteLine("  fake-tcp  Listen on raw-TCP fake-TCP only; Linux x64/arm64 with raw-socket and RST-suppression privileges is required.");
+        writer.WriteLine("  auto      Default. Listen on UDP and, when runtime probing succeeds, on fake-TCP on the same port.");
+        writer.WriteLine("            On platforms or processes where fake-TCP is unavailable, auto serves UDP only and reports why.");
     }
 
     public static void WriteSocks5(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--obfs [--obfs-prefix STYLE]] [--control]");
-        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--obfs] [--obfs-prefix STYLE] [--control]");
+        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--control]");
+        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--control]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port: the first byte 0x05");
         writer.WriteLine("selects SOCKS5 CONNECT; HTTP proxy clients can send absolute-form http:// requests or");
         writer.WriteLine("CONNECT host:port tunnels. Streams are multiplexed with TSMS/1 over a v2");
-        writer.WriteLine("UDP session (capabilities=0x8) to a relay command, and target host names are resolved");
+        writer.WriteLine("UDP or fake-TCP session (capabilities=0x8) to a relay command, and target host names are resolved");
         writer.WriteLine("only by that relay. SOCKS5 supports IPv4, IPv6 and domain CONNECT targets; BIND and");
         writer.WriteLine("UDP ASSOCIATE are refused. HTTP requests rewrite the request line to origin-form,");
         writer.WriteLine("set Host from the request-target authority, strip hop-by-hop proxy headers, and");
         writer.WriteLine("relay the request body and response (one request per client connection).");
-        writer.WriteLine("With --obfs, the UDP link to the relay is wrapped in the PSK obfuscation layer.");
+        writer.WriteLine("With --obfs, the link to the relay is wrapped in the PSK obfuscation layer.");
         writer.WriteLine("");
         writer.WriteLine("Options:");
         writer.WriteLine("  --profile PATH         Strictly load an existing version-1 client profile (Client.Core ProfileStore).");
@@ -178,6 +188,9 @@ internal static class CommandLine
         writer.WriteLine("                         Human-readable logs and the profile warning stay on stderr.");
         writer.WriteLine("  --obfs                 Enable PSK obfuscation; a profile with obfsPrefix tls/random enables it implicitly.");
         writer.WriteLine("  --obfs-prefix STYLE    none/random (default) or tls; overrides the profile's obfsPrefix style.");
+        writer.WriteLine("  --carrier MODE         udp, fake-tcp or auto; overrides the profile's carrier (default auto). auto starts on UDP and, when");
+        writer.WriteLine("                         the relay is silent and raw-socket/RST-suppression support is present, tries fake-TCP before retrying UDP.");
+        writer.WriteLine("                         An explicit fake-tcp fails clearly when the platform/process cannot use raw fake-TCP.");
         writer.WriteLine("");
         writer.WriteLine("Precedence: explicit CLI flags override values derived from --profile. --server overrides the");
         writer.WriteLine("profile endpoint, --listen overrides the default bind address, --password PW overrides the profile's");
@@ -187,6 +200,7 @@ internal static class CommandLine
         writer.WriteLine("");
         writer.WriteLine("Profile notes: the password is read only from the environment variable named by the profile");
         writer.WriteLine("(when --password is absent); a missing or empty variable is an error naming that variable.");
+        writer.WriteLine("The profile's carrier field selects udp, fake-tcp or auto for the link to the relay; --carrier overrides it.");
         writer.WriteLine("The profile is still validated in full, but its FEC, HARQ and reorder fields do not apply in socks5 stream mode;");
         writer.WriteLine("one warning on stderr names the ignored fields (fecGeneration, fecRepairs, harq, reorder).");
         writer.WriteLine("");
@@ -235,6 +249,7 @@ internal static class CommandLine
         ObfsPrefixStyle obfsPrefix = ObfsPrefixStyle.Random;
         string? profilePath = null;
         bool control = false;
+        CarrierSelectionMode? carrier = null;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -279,6 +294,11 @@ internal static class CommandLine
                 case "--profile" when command == "socks5":
                     profilePath = TakeValue();
                     break;
+                case "--carrier" when command is "relay" or "socks5":
+                    carrier = ParseCarrier(TakeValue(), "--carrier");
+                    break;
+                case "--carrier":
+                    throw new CommandLineException("--carrier is only supported by relay and socks5 (and by a client profile); the direct client/server UDP tunnel is UDP-only");
                 case "--control" when command == "socks5":
                     if (inline != null) throw new CommandLineException("--control takes no value");
                     control = true;
@@ -407,6 +427,7 @@ internal static class CommandLine
         ReorderConfig? reorder = reorderEnabled
             ? new ReorderConfig(reorderDepth, TimeSpan.FromMilliseconds(reorderHoldMs), TimeSpan.FromMilliseconds(reorderLateMs))
             : null;
+        CarrierSelectionMode effectiveCarrier = carrier ?? profile?.Carrier ?? CarrierSelectionMode.Auto;
 
         string? profileWarning = profile == null
             ? null
@@ -424,8 +445,17 @@ internal static class CommandLine
             reorder,
             isTunnel && !basic && !fecSpecified,
             control,
-            profileWarning);
+            profileWarning,
+            effectiveCarrier);
     }
+
+    private static CarrierSelectionMode ParseCarrier(string text, string option) => text.ToLowerInvariant() switch
+    {
+        "udp" => CarrierSelectionMode.Udp,
+        "fake-tcp" => CarrierSelectionMode.FakeTcp,
+        "auto" => CarrierSelectionMode.Auto,
+        _ => throw new CommandLineException($"{option}: expected udp, fake-tcp or auto, got '{text}'"),
+    };
 
     public static IPEndPoint ParseEndpoint(string value, string optionName, bool allowPortZero = false)
     {

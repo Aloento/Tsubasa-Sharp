@@ -9,7 +9,8 @@ namespace TsubasaSharp.Cli;
 internal sealed record ServeOptions(string ConfigPath, string StateFile);
 
 /// <summary>
-/// Runs the real UDP relay from a strict server config. The running state file is written only after
+/// Runs the real relay (UDP and/or fake-TCP according to the config transport) from a strict server config.
+/// The running state file is written only after
 /// the relay has bound its listener, is refreshed every five seconds, and is replaced by stopped on
 /// cancellation/fault. No GUI or service-manager integration is involved.
 /// </summary>
@@ -45,7 +46,7 @@ internal static class ServeCommand
             Task<int> relay;
             try
             {
-                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs);
+                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs, config.Transport);
             }
             catch (Exception ex)
             {
@@ -177,11 +178,17 @@ internal static class ServeCommand
         writer.WriteLine("Usage: tsubasa-sharp serve --config PATH [--state-file PATH]");
         writer.WriteLine("");
         writer.WriteLine("Loads a strict v1 server configuration (schema tsubasa-sharp.server.config), derives the PSK with Argon2id,");
-        writer.WriteLine("configures optional OBFS, and runs the UDP relay until Ctrl+C. It does not require a GUI or administrator privileges.");
-        writer.WriteLine("Deterministic config mode is 'relay'. The fields are schema, version, mode, listen{host,port}, advertise{host,port},");
-        writer.WriteLine("name, password, fecGeneration, fecRepairs, harq, reorder, and obfsPrefix (off|tls|random); unknown, duplicate,");
-        writer.WriteLine("missing, or out-of-range fields are rejected without echoing config contents.");
-        writer.WriteLine("Relay mode is a plain stream relay: fecGeneration=16/fecRepairs=0/harq=false/reorder=false is required; other values are rejected (E_SERVE_PROFILE_UNSUPPORTED).");
+        writer.WriteLine("configures optional OBFS, and runs the relay until Ctrl+C. It does not require a GUI or administrator privileges.");
+        writer.WriteLine("Deterministic config mode is 'relay'. The fields are schema, version, mode, transport (optional; absent means auto),");
+        writer.WriteLine("listen{host,port}, advertise{host,port}, name, password, fecGeneration, fecRepairs, harq, reorder, and");
+        writer.WriteLine("obfsPrefix (off|tls|random); unknown, duplicate, missing, or out-of-range fields are rejected without echoing config contents.");
+        writer.WriteLine("transport udp listens on UDP only. transport fake-tcp listens on raw-TCP fake-TCP only and requires Linux x64/arm64 raw");
+        writer.WriteLine("sockets plus RST-suppression privileges (root or CAP_NET_RAW/CAP_NET_ADMIN); unsupported platforms fail clearly (E_TRANSPORT_UNSUPPORTED).");
+        writer.WriteLine("transport auto (default) listens on UDP and also on fake-TCP on the same port when runtime probing succeeds; otherwise it");
+        writer.WriteLine("stays on UDP and logs why fake-TCP is unavailable. Both carriers share the same authenticated sessions, TSMS/1 streams and");
+        writer.WriteLine("authenticated UDP datagram extension, optional OBFS, and service state file.");
+        writer.WriteLine("Relay mode serves TSMS/1 streams and the authenticated UDP datagram extension; it does not apply outer FEC, HARQ or reorder,");
+        writer.WriteLine("so fecGeneration=16/fecRepairs=0/harq=false/reorder=false is required and other values are rejected (E_SERVE_PROFILE_UNSUPPORTED).");
         writer.WriteLine("");
         writer.WriteLine("Service state uses schema tsubasa-sharp.service-state v1 and the same fields read by 'tsubasa-sharp status'.");
         writer.WriteLine("Running state is written only after the listener is bound, refreshed every 5 seconds, and replaced by stopped on Ctrl+C.");
@@ -215,7 +222,8 @@ internal static class ServeCommand
     }
 
     private static CliOperationException ListenFailure(ServerConfigFile config, Exception exception) =>
-        new("E_SERVE_LISTEN_FAILED", $"could not bind relay listener {config.ListenText}: {exception.GetType().Name}.");
+        exception is CliOperationException operation ? operation :
+        new("E_SERVE_LISTEN_FAILED", $"could not bind relay listener {config.ListenText} ({config.Transport}): {exception.GetType().Name}: {exception.Message}");
 
     private static string FullPath(string value, string option)
     {

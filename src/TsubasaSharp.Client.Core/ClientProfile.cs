@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using TsubasaSharp.Carrier;
 
 namespace TsubasaSharp.Client.Core;
 
@@ -77,6 +78,10 @@ public sealed record ClientProfile
     public required bool Reorder { get; init; }
     public required ObfsPrefix ObfsPrefix { get; init; }
 
+    /// <summary>Carrier policy for the client; omitted JSON values default to <see cref="CarrierSelectionMode.Auto"/>.</summary>
+    [JsonConverter(typeof(CarrierSelectionModeJsonConverter))]
+    public CarrierSelectionMode Carrier { get; init; } = CarrierSelectionMode.Auto;
+
     // Candidate profile tuned for lossy links. It is not automatically selected
     // and is neither a global optimum nor a lossless preset.
     public static ClientProfile DefaultLossy { get; } = new()
@@ -145,6 +150,11 @@ public sealed record ClientProfile
         if (!Enum.IsDefined(ObfsPrefix))
         {
             throw new ClientProfileValidationException(nameof(ObfsPrefix), "ObfsPrefix must be a defined value (Off, Tls, or Random).");
+        }
+
+        if (!Enum.IsDefined(Carrier))
+        {
+            throw new ClientProfileValidationException(nameof(Carrier), "Carrier must be a defined value (Auto, Udp, or FakeTcp).");
         }
     }
 

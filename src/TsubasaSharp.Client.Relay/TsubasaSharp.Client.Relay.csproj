@@ -11,5 +11,7 @@
     <ProjectReference Include="../TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj" />
     <ProjectReference Include="../TsubasaSharp.Streams/TsubasaSharp.Streams.csproj" />
     <ProjectReference Include="../TsubasaSharp.Obfs/TsubasaSharp.Obfs.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Carrier/TsubasaSharp.Carrier.csproj" />
+    <ProjectReference Include="../TsubasaSharp.FakeTcp/TsubasaSharp.FakeTcp.csproj" />
   </ItemGroup>
 </Project>

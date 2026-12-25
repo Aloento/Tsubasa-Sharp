@@ -4,8 +4,10 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.FakeTcp;
 
 namespace TsubasaSharp.Cli;
 
@@ -189,8 +191,21 @@ internal static class DoctorCommand
             return Skipped("profile", "No --profile was supplied; profile validation was not requested.");
         try
         {
-            new ProfileStore(path).Load();
-            return Pass("profile", "Version-1 client profile is readable and valid.", Data(("path", path)));
+            ClientProfile profile = new ProfileStore(path).Load();
+            FakeTcpCapability capability = FakeTcpCapabilities.Probe();
+            string carrier = profile.Carrier switch
+            {
+                CarrierSelectionMode.Udp => "udp",
+                CarrierSelectionMode.FakeTcp => "fake-tcp",
+                _ => "auto",
+            };
+            var data = Data(("path", path), ("carrier", carrier),
+                ("fakeTcp", capability.Supported ? "available" : "unavailable"),
+                ("fakeTcpDetail", capability.Detail));
+            if (profile.Carrier == CarrierSelectionMode.FakeTcp && !capability.Supported)
+                return Fail("profile", "E_DOCTOR_PROFILE_TRANSPORT_UNAVAILABLE",
+                    "Profile requires the fake-tcp carrier, which is unavailable in this process: " + capability.Detail, data);
+            return Pass("profile", "Version-1 client profile is readable and valid.", data);
         }
         catch (ProfileStoreException ex)
         {

@@ -73,7 +73,7 @@ public sealed class FakeTcpConnection : IDisposable, IAsyncDisposable
         FakeTcpConnection? connection = null;
         try
         {
-            socket = RawTcpSocket.Open(localPort);
+            socket = RawTcpSocket.Open(localPort, localAddress);
             RawTcpSocket openedSocket = socket;
             ReliableTcpChannel channel = new(
                 localAddress, localPort, server.Address, server.Port,

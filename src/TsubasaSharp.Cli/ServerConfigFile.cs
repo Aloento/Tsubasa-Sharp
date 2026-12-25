@@ -3,13 +3,14 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Share;
 
 namespace TsubasaSharp.Cli;
 
 /// <summary>Strict v1 server configuration shared by setup and serve. Instances contain a password: never log them.</summary>
-internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAddress, int ListenPort)
+internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAddress, int ListenPort, CarrierSelectionMode Transport = CarrierSelectionMode.Auto)
 {
     public const string Schema = "tsubasa-sharp.server.config";
     public const int Version = 1;
@@ -17,9 +18,10 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
 
     private static readonly string[] RootProperties =
     [
-        "schema", "version", "mode", "listen", "advertise", "name", "password",
+        "schema", "version", "mode", "transport", "listen", "advertise", "name", "password",
         "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix",
     ];
+    private static readonly string[] OptionalRootProperties = ["transport"];
 
     private static readonly string[] EndpointProperties = ["host", "port"];
 
@@ -29,12 +31,30 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
 
     public string AdvertiseText => Profile.FormatServerEndpoint();
 
-    public static ServerConfigFile Create(ShareProfile profile, IPEndPoint listen)
+    public static ServerConfigFile Create(ShareProfile profile, IPEndPoint listen, CarrierSelectionMode transport = CarrierSelectionMode.Auto)
     {
         ValidateProfile(profile);
         if (listen.Port is < 1 or > 65535)
             throw new CliOperationException("E_SERVER_CONFIG_INVALID", "server config listen port must be 1..65535.");
-        return new ServerConfigFile(profile, listen.Address, listen.Port);
+        if (!Enum.IsDefined(transport))
+            throw new CliOperationException("E_SERVER_CONFIG_INVALID", "transport must be udp, fake-tcp or auto.");
+        ShareProfile effective = profile.Carrier == transport
+            ? profile
+            : new ShareProfile
+            {
+                Name = profile.Name,
+                ServerHost = profile.ServerHost,
+                ServerPort = profile.ServerPort,
+                FecGeneration = profile.FecGeneration,
+                FecRepairs = profile.FecRepairs,
+                Harq = profile.Harq,
+                Reorder = profile.Reorder,
+                ObfsPrefix = profile.ObfsPrefix,
+                Carrier = transport,
+                PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
+                Password = profile.Password,
+            };
+        return new ServerConfigFile(effective, listen.Address, listen.Port, transport);
     }
 
     public static ServerConfigFile Load(string path)
@@ -95,6 +115,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             writer.WriteString("schema", Schema);
             writer.WriteNumber("version", Version);
             writer.WriteString("mode", "relay");
+            writer.WriteString("transport", TransportToText(Transport));
             writer.WritePropertyName("listen");
             writer.WriteStartObject();
             writer.WriteString("host", ListenAddress.ToString());
@@ -164,13 +185,16 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
 
     private static ServerConfigFile Parse(JsonElement root)
     {
-        Dictionary<string, JsonElement> values = ReadObject(root, RootProperties, "server config");
+        Dictionary<string, JsonElement> values = ReadObject(root, RootProperties, "server config", OptionalRootProperties);
         if (RequireString(values, "schema", "schema") != Schema)
             throw Invalid("server config schema must be '" + Schema + "'.");
         if (RequireInt(values, "version", "version") != Version)
             throw Invalid("server config version must be 1.");
         if (RequireString(values, "mode", "mode") != "relay")
             throw Invalid("server config mode must be 'relay'.");
+        CarrierSelectionMode transport = values.TryGetValue("transport", out _)
+            ? ParseTransport(RequireString(values, "transport", "transport"))
+            : CarrierSelectionMode.Auto;
 
         Dictionary<string, JsonElement> listenValues = ReadObject(values["listen"], EndpointProperties, "listen");
         string listenHost = RequireString(listenValues, "host", "listen.host");
@@ -201,8 +225,9 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             Reorder = reorder,
             ObfsPrefix = obfs,
             Password = password,
+            Carrier = transport,
         };
-        return Create(profile, new IPEndPoint(listenAddress, listenPort));
+        return Create(profile, new IPEndPoint(listenAddress, listenPort), transport);
     }
 
     private static IPAddress ParseListenHostOnly(string host)
@@ -225,7 +250,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         }
     }
 
-    private static Dictionary<string, JsonElement> ReadObject(JsonElement element, string[] properties, string scope)
+    private static Dictionary<string, JsonElement> ReadObject(JsonElement element, string[] properties, string scope, string[]? optional = null)
     {
         if (element.ValueKind != JsonValueKind.Object) throw Invalid($"{scope} must be a JSON object.");
         var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
@@ -238,7 +263,8 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         }
 
         foreach (string expected in properties)
-            if (!values.ContainsKey(expected)) throw Invalid($"{scope} is missing required property '{expected}'.");
+            if (!values.ContainsKey(expected) && (optional is null || !optional.Contains(expected, StringComparer.Ordinal)))
+                throw Invalid($"{scope} is missing required property '{expected}'.");
         return values;
     }
 
@@ -279,6 +305,22 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         ObfsPrefix.Tls => "tls",
         ObfsPrefix.Random => "random",
         _ => "off",
+    };
+
+    public static string TransportToText(CarrierSelectionMode value) => value switch
+    {
+        CarrierSelectionMode.Udp => "udp",
+        CarrierSelectionMode.FakeTcp => "fake-tcp",
+        CarrierSelectionMode.Auto => "auto",
+        _ => throw Invalid("transport must be udp, fake-tcp or auto."),
+    };
+
+    public static CarrierSelectionMode ParseTransport(string value) => value switch
+    {
+        "udp" => CarrierSelectionMode.Udp,
+        "fake-tcp" => CarrierSelectionMode.FakeTcp,
+        "auto" => CarrierSelectionMode.Auto,
+        _ => throw Invalid("transport must be udp, fake-tcp or auto."),
     };
 
     private static CliOperationException Invalid(string message) => new("E_SERVER_CONFIG_INVALID", message);

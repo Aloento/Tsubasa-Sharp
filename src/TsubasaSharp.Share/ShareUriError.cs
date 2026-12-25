@@ -55,6 +55,8 @@ public enum ShareUriError
     InvalidReorder,
     /// <summary>The obfsPrefix value is not one of off, tls, or random.</summary>
     InvalidObfsPrefix,
+    /// <summary>The carrier value is not one of auto, udp, or fake-tcp.</summary>
+    InvalidCarrier,
     /// <summary>The password is null or is not valid UTF-16 text.</summary>
     InvalidPassword,
     /// <summary>The password has fewer than 32 UTF-8 bytes.</summary>
@@ -120,6 +122,7 @@ public sealed class ShareUriException : FormatException
             ShareUriError.InvalidHarq => "Share field 'harq' must be true or false.",
             ShareUriError.InvalidReorder => "Share field 'reorder' must be true or false.",
             ShareUriError.InvalidObfsPrefix => "Share field 'obfsPrefix' must be off, tls, or random.",
+            ShareUriError.InvalidCarrier => "Share field 'carrier' must be auto, udp, or fake-tcp.",
             ShareUriError.InvalidPassword => "Share field 'secret' is not a valid password string.",
             ShareUriError.PasswordTooShort => "Share field 'secret' must be at least 32 UTF-8 bytes.",
             ShareUriError.PasswordTooLong => "Share field 'secret' must be at most 1024 UTF-8 bytes.",

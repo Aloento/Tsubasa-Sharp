@@ -1,3 +1,4 @@
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Streams;
 
 namespace TsubasaSharp.Client.Relay;
@@ -28,4 +29,25 @@ public sealed class RelayStreamClientOptions
 
     /// <summary>Limits and timings for relay UDP datagram flows. Null uses the <see cref="RelayUdpOptions"/> defaults.</summary>
     public RelayUdpOptions? UdpOptions { get; init; }
+
+    /// <summary>
+    /// Carrier policy. <see cref="CarrierSelectionMode.Auto"/> (the default) tries UDP first, then fake-TCP when the
+    /// process has the Linux raw-socket privilege and capability probe succeeds, and falls back to UDP until the overall
+    /// handshake deadline. <see cref="CarrierSelectionMode.Udp"/> uses only UDP. <see cref="CarrierSelectionMode.FakeTcp"/>
+    /// uses only fake-TCP and fails when the platform, privilege, or IPv4 endpoint requirement is not met.
+    /// </summary>
+    public CarrierSelectionMode Carrier { get; init; } = CarrierSelectionMode.Auto;
+
+    /// <summary>
+    /// In <see cref="CarrierSelectionMode.Auto"/>, how long the initial UDP handshake may run before fake-TCP is tried.
+    /// Defaults to 2 seconds. When fake-TCP is unavailable or not usable (for example, on Windows or with an IPv6
+    /// relay endpoint), auto stays on UDP for the full <see cref="HandshakeTimeout"/> and this delay does not apply.
+    /// </summary>
+    public TimeSpan UdpFallbackDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Upper bound for one fake-TCP dial and its v2 handshake attempt, in explicit fake-TCP and auto modes. Defaults to
+    /// 5 seconds. After an auto-mode fake-TCP failure the client returns to UDP for the remaining overall deadline.
+    /// </summary>
+    public TimeSpan FakeTcpConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
 }

@@ -36,10 +36,11 @@ public sealed partial class CliServerProductTests
         JsonElement root = ParseJson(result.Stdout);
         AssertJsonPropertyNames(root,
             "schema", "v", "ok", "started", "serviceManaged", "lookSiteChecked", "containsSecret",
-            "configContainsSecret", "configPath", "shareUri", "uriFile", "name", "advertise", "listen",
+            "configContainsSecret", "configPath", "shareUri", "uriFile", "name", "advertise", "listen", "transport",
             "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "terminalQr", "qrPng",
             "qrPngContainsSecret", "warning", "nextSteps");
         Assert.Equal("tsubasa-sharp.setup.server", root.GetProperty("schema").GetString());
+        Assert.Equal("auto", root.GetProperty("transport").GetString());
         Assert.Equal(1, root.GetProperty("v").GetInt32());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.False(root.GetProperty("started").GetBoolean());
@@ -90,11 +91,12 @@ public sealed partial class CliServerProductTests
         using (JsonDocument config = JsonDocument.Parse(configText))
         {
             JsonElement configRoot = config.RootElement;
-            AssertJsonPropertyNames(configRoot, "schema", "version", "mode", "listen", "advertise", "name", "password",
+            AssertJsonPropertyNames(configRoot, "schema", "version", "mode", "transport", "listen", "advertise", "name", "password",
                 "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix");
             Assert.Equal("tsubasa-sharp.server.config", configRoot.GetProperty("schema").GetString());
             Assert.Equal(1, configRoot.GetProperty("version").GetInt32());
             Assert.Equal("relay", configRoot.GetProperty("mode").GetString());
+            Assert.Equal("auto", configRoot.GetProperty("transport").GetString());
             Assert.Equal(profile.Password, configRoot.GetProperty("password").GetString());
             Assert.Equal("127.0.0.1", configRoot.GetProperty("listen").GetProperty("host").GetString());
             Assert.Equal(port, configRoot.GetProperty("listen").GetProperty("port").GetInt32());

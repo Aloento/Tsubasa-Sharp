@@ -207,6 +207,17 @@ public sealed class ShareProfileTests
     }
 
     [Fact]
+    public void Validate_UndefinedCarrier_Throws()
+    {
+        ShareProfile profile = TestData.Clone(TestData.Basic(), carrier: (CarrierSelectionMode)99);
+
+        ShareUriException ex = Assert.Throws<ShareUriException>(profile.Validate);
+
+        Assert.Equal(ShareUriError.InvalidCarrier, ex.Error);
+        Assert.Equal("carrier", ex.Parameter);
+    }
+
+    [Fact]
     public void Validate_NullPassword_ThrowsInvalidPassword()
     {
         var profile = new ShareProfile

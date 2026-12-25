@@ -119,7 +119,8 @@ public sealed class ClientProfileCatalogTests : IDisposable
             Assert.Equal(1, root.GetProperty("version").GetInt32());
             Assert.Equal(3, root.EnumerateObject().Count());
             JsonElement embedded = root.GetProperty("profile");
-            Assert.Equal(9, embedded.EnumerateObject().Count());
+            Assert.Equal(10, embedded.EnumerateObject().Count());
+            Assert.Equal("auto", embedded.GetProperty("carrier").GetString());
             Assert.Equal("tls", embedded.GetProperty("obfsPrefix").GetString());
             Assert.Equal("CUSTOM_PASSWORD_2", embedded.GetProperty("passwordEnvironmentVariable").GetString());
             Assert.False(embedded.TryGetProperty("password", out _));

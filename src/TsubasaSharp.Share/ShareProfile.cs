@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Share;
@@ -69,6 +70,9 @@ public sealed class ShareProfile : IEquatable<ShareProfile>
     /// <summary>Obfuscation prefix mode.</summary>
     public required ObfsPrefix ObfsPrefix { get; init; }
 
+    /// <summary>Carrier policy (auto, udp, or fake-tcp). Absent JSON and URI values mean <see cref="CarrierSelectionMode.Auto"/>.</summary>
+    public CarrierSelectionMode Carrier { get; init; } = CarrierSelectionMode.Auto;
+
     /// <summary>Name of the environment variable that holds the password for a mapped client profile.</summary>
     public string PasswordEnvironmentVariable { get; init; } = DefaultPasswordEnvironmentVariable;
 
@@ -103,6 +107,7 @@ public sealed class ShareProfile : IEquatable<ShareProfile>
             Harq = Harq,
             Reorder = Reorder,
             ObfsPrefix = ObfsPrefix,
+            Carrier = Carrier,
             PasswordEnvironmentVariable = PasswordEnvironmentVariable,
             Password = Password,
         };
@@ -129,6 +134,7 @@ public sealed class ShareProfile : IEquatable<ShareProfile>
             Harq = Harq,
             Reorder = Reorder,
             ObfsPrefix = ObfsPrefix,
+            Carrier = Carrier,
         };
         profile.Validate();
         return profile;
@@ -156,6 +162,7 @@ public sealed class ShareProfile : IEquatable<ShareProfile>
             && Harq == other.Harq
             && Reorder == other.Reorder
             && ObfsPrefix == other.ObfsPrefix
+            && Carrier == other.Carrier
             && string.Equals(PasswordEnvironmentVariable, other.PasswordEnvironmentVariable, StringComparison.Ordinal)
             && string.Equals(Password, other.Password, StringComparison.Ordinal);
     }
@@ -175,6 +182,7 @@ public sealed class ShareProfile : IEquatable<ShareProfile>
         hash.Add(Harq);
         hash.Add(Reorder);
         hash.Add((int)ObfsPrefix);
+        hash.Add((int)Carrier);
         hash.Add(PasswordEnvironmentVariable, StringComparer.Ordinal);
         hash.Add(Password, StringComparer.Ordinal);
         return hash.ToHashCode();
@@ -223,6 +231,11 @@ public sealed class ShareProfile : IEquatable<ShareProfile>
         if (!Enum.IsDefined(ObfsPrefix))
         {
             throw new ShareUriException(ShareUriError.InvalidObfsPrefix, "obfsPrefix");
+        }
+
+        if (!Enum.IsDefined(Carrier))
+        {
+            throw new ShareUriException(ShareUriError.InvalidCarrier, "carrier");
         }
 
         ShareUriError passwordError = ShareRules.ValidatePassword(Password);
