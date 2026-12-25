@@ -439,44 +439,4 @@ public sealed class CliAdaptiveFecTests
         monitor.Tick(t + TimeSpan.FromSeconds(2));
         Assert.Equal(12, wires.Count(w => w.Length == AdaptivePathMonitor.ProbeWireSize));
     }
-    [Fact]
-    public void TwoCleanRoundsPauseOwnProbes_ButPeerSignalCanStillEnableOurSender()
-    {
-        var (client, server) = NewSessions();
-        using var _c = client; using var _s = server;
-        var wires = new List<byte[]>();
-        var sender = new TunnelDatagramSender(client, w => wires.Add(w), sendWireFast: w => wires.Add(w.ToArray()), adaptive: true);
-        var clientReceiver = new TunnelDatagramReceiver();
-        var serverReceiver = new TunnelDatagramReceiver();
-        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(1));
-        monitor.Tick(TimeSpan.FromSeconds(1));
-        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 9);
-        monitor.Tick(TimeSpan.FromSeconds(2.0));
-        Assert.False(monitor.HealthProbesPaused);
-        monitor.Tick(TimeSpan.FromSeconds(2.2));
-        FeedReplies(client, server, clientReceiver, TakeNextRequest(server, serverReceiver, wires), 9);
-        monitor.Tick(TimeSpan.FromSeconds(3.2));
-        Assert.True(monitor.HealthProbesPaused);
-        Assert.False(monitor.FecTriggered);
-        Assert.Equal(0, monitor.Triggers);
-        Assert.Equal(2, monitor.CompletedRounds);
-        Assert.Equal(18, monitor.ProbeReplies);
-        Assert.False(sender.FecEnabled);
-        wires.Clear();
-        // Long healthy/busy intervals no longer create probe bursts on the wire.
-        foreach (int ms in new[] { 3300, 3800, 4500, 6000, 9000 }) monitor.Tick(TimeSpan.FromMilliseconds(ms));
-        Assert.Empty(wires);
-        Assert.Equal(2, monitor.CompletedRounds);
-        // Pausing probes is not a loss latch: a peer that measured loss from us
-        // can still request FEC for our egress.
-        byte[] signal = server.Send(new[] { (byte)TunnelFrameType.AdaptiveFecSignal });
-        clientReceiver.Accept(client, signal);
-        Assert.True(clientReceiver.PeerRequestedFec);
-        monitor.Tick(TimeSpan.FromSeconds(9.1));
-        Assert.True(sender.FecEnabled);
-        Assert.True(sender.HarqEnabled);
-        Assert.Equal(1, monitor.Triggers);
-        Assert.False(monitor.HealthProbesPaused);
-        Assert.Empty(wires);
-    }
 }

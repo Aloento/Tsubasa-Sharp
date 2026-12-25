@@ -14,9 +14,6 @@ namespace TsubasaSharp.Cli;
 /// and there is no timing-based switching back. Two consecutive conclusive rounds
 /// with at most TriggerDeliveryPercent replies are required; zero replies and
 /// legacy peers (no arrival feedback) are inconclusive. Probe replies are paced.
-/// Two consecutive clean rounds pause probing so a lossless bulk flow does not
-/// pay a permanent probe burst; peer requests are still answered and a peer
-/// signal can still enable our sender while quiet.
 /// </summary>
 internal sealed class AdaptivePathMonitor
 {
@@ -27,8 +24,6 @@ internal sealed class AdaptivePathMonitor
     public const int ProbeCount = 16;
     public const int TriggerDeliveryPercent = 50;
     public const int TriggerConsecutiveRounds = 2;
-    /// <summary>Consecutive clean rounds proving a healthy path; probing then pauses so bulk traffic pays no steady probe overhead.</summary>
-    public const int HealthyConsecutiveRounds = 2;
     public const int MaxResponseProbes = 64;
     public const int ResponseBurstSize = 1;
     public const int DefaultResponseSpacingMs = 40;
@@ -68,8 +63,6 @@ internal sealed class AdaptivePathMonitor
     private TimeSpan _nextSignalAt;
     private bool _loggedClean;
     private int _severeStreak;
-    private int _healthyStreak;
-    private bool _healthyQuiet;
 
     public AdaptivePathMonitor(
         TunnelDatagramSender sender,
@@ -100,8 +93,6 @@ internal sealed class AdaptivePathMonitor
     public bool FecTriggered => _probeStopped;
     public uint CurrentGeneration => _generation;
     public bool SignalPending => _signalPending;
-    /// <summary>True after two consecutive clean rounds paused further own probes. This is not a loss latch; a peer signal can still enable our sender.</summary>
-    public bool HealthProbesPaused => _healthyQuiet;
 
     /// <summary>Drains probe traffic and advances one deterministic state-machine step.</summary>
     public void Tick(TimeSpan now)
@@ -139,7 +130,6 @@ internal sealed class AdaptivePathMonitor
         {
             _senderEnabled = _sender.EnableAdaptiveFec();
             _probeStopped = true;
-            _healthyQuiet = false;
             _haveRound = false;
             if (_senderEnabled)
             {
@@ -163,7 +153,7 @@ internal sealed class AdaptivePathMonitor
             }
         }
 
-        if (_probeStopped || _healthyQuiet) return;
+        if (_probeStopped) return;
         if (_haveRound && now >= _deadline)
         {
             _haveRound = false;
@@ -173,7 +163,6 @@ internal sealed class AdaptivePathMonitor
                 // Lost requests and legacy replies (no arrival count) cannot be
                 // attributed to the peer-to-us direction. Treat as inconclusive.
                 _severeStreak = 0;
-                _healthyStreak = 0;
                 _nextRoundAt = now + SevereRetryDelay;
                 return;
             }
@@ -182,23 +171,15 @@ internal sealed class AdaptivePathMonitor
             if (!severe)
             {
                 _severeStreak = 0;
-                _healthyStreak++;
                 if (!_loggedClean)
                 {
                     _loggedClean = true;
                     CliLog.Info(_role, $"adaptive probe clean replies={_replies}/{expected} peerReceived={_peerRequestsReceived} keeping basic");
                 }
-                if (_healthyStreak >= HealthyConsecutiveRounds)
-                {
-                    _healthyQuiet = true;
-                    CliLog.Info(_role, $"adaptive probe quiet after {_healthyStreak} consecutive clean rounds; keeping basic");
-                    return;
-                }
                 _nextRoundAt = now + _probeInterval;
             }
             else
             {
-                _healthyStreak = 0;
                 _severeStreak++;
                 if (_severeStreak < TriggerConsecutiveRounds)
                 {
@@ -218,7 +199,7 @@ internal sealed class AdaptivePathMonitor
                 }
             }
         }
-        if (!_haveRound && now >= _nextRoundAt && !_sender.FecEnabled && !_healthyQuiet)
+        if (!_haveRound && now >= _nextRoundAt && !_sender.FecEnabled)
         {
             _generation++;
             _replies = 0;
