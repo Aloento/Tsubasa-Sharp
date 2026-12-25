@@ -199,7 +199,18 @@ internal static class RolloutCommand
         if (options.Command == "status")
             return await ExecuteStatusAsync(options, stdout, cancellationToken).ConfigureAwait(false);
 
-        ReleaseTrustStore trust = LoadTrust(options);
+        // Bootstrap is a local trust-root operation on a payload already installed by the local admin;
+        // it verifies no manifest and therefore must not demand that the release public key exist yet.
+        ReleaseTrustStore trust;
+        if (options.Command == "bootstrap")
+        {
+            using ECDsa ephemeral = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            trust = new ReleaseTrustStore(ReleaseVerificationKey.FromKey(options.KeyId, ephemeral));
+        }
+        else
+        {
+            trust = LoadTrust(options);
+        }
         RolloutLayout layout = new(options.Root);
         RolloutOptions rolloutOptions;
         try

@@ -269,6 +269,25 @@ public sealed partial class CliServerProductTests
     }
 
     [Fact]
+    public async Task Rollout_Bootstrap_DoesNotRequireAReleasePublicKeyYet()
+    {
+        using RolloutFixture fixture = new();
+        FakeCliRolloutPlatform platform = new();
+        string missingKey = Path.Combine(fixture.Root, "not-installed-yet.pem");
+        string[] args =
+        [
+            "bootstrap", "--version", "1.0.0", "--release-dir", fixture.InstalledV1,
+            "--root", fixture.Root, "--public-key", missingKey, "--key-id", RolloutTestKeyId,
+            "--runtime-id", RolloutTestRuntime, "--unit", "fake-tsubasa.service", "--current-link", "none", "--json",
+        ];
+        CliResult result = await RunRolloutAsync(args, platform);
+        Assert.True(result.ExitCode == 0, result.Stdout + result.Stderr);
+        Assert.Equal("succeeded", ParseJson(result.Stdout).GetProperty("status").GetString());
+        Assert.Single(platform.Started);
+        Assert.Equal(1, platform.HealthCount);
+    }
+
+    [Fact]
     public async Task Rollout_ExpectedVersionMismatchAndBadInputs_FailClosedWithStructuredErrors()
     {
         using RolloutFixture fixture = new();
