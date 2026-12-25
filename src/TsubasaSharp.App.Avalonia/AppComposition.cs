@@ -157,6 +157,11 @@ public sealed class AppComposition : IDisposable
             RuntimeInformation.FrameworkDescription,
             "Avalonia " + avaloniaVersion,
             RuntimeInformation.OSDescription);
+        IUpdateService? updateService = null;
+#if !ANDROID && !IOS
+        // Desktop only: mobile heads compile Presentation as source and do not reference the Update library.
+        updateService = AvaloniaUpdateService.CreateDefault(info.Version);
+#endif
         var shell = new ShellViewModel(
             loc,
             session,
@@ -166,7 +171,8 @@ public sealed class AppComposition : IDisposable
             preferences,
             info,
             TimeSpan.FromSeconds(3),
-            passwords);
+            passwords,
+            updateService);
 #if ANDROID
         // Share the exact in-memory store owned by the shell and password prompt with the VPN engine host.
         IDisposable passwordProviderRegistration = TsubasaVpnAndroidHost.RegisterPasswordProvider(passwords);

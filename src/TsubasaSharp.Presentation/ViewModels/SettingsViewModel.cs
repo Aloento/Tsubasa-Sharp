@@ -33,7 +33,20 @@ public sealed class ThemeOptionViewModel : ObservableObject
     public override string ToString() => Label;
 }
 
-/// <summary>Settings page: language, theme, system proxy control, and app information.</summary>
+/// <summary>UI state of the user-triggered update action on the settings page.</summary>
+public enum UpdateUiStatus
+{
+    Idle,
+    Checking,
+    UpToDate,
+    Available,
+    NoReleaseForPlatform,
+    Downloading,
+    Staged,
+    Error,
+}
+
+/// <summary>Settings page: language, theme, update staging, system proxy control, and app information.</summary>
 public sealed class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly LocalizationService _loc;
@@ -43,6 +56,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly ISystemProxySessionControl? _sessionControl;
     private readonly ICaptureModeSessionControl? _captureControl;
     private readonly AppInfo _appInfo;
+    private readonly IUpdateService? _updateService;
 
     private ThemePreference _theme;
     private LocaleOption _selectedLanguageOption;
@@ -53,6 +67,13 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _controlError;
     private string? _preferencesErrorKey;
     private string? _preferencesErrorDetail;
+    private UpdateUiStatus _updateStatus = UpdateUiStatus.Idle;
+    private UpdateServiceError _updateError = UpdateServiceError.None;
+    private string _updateCurrentVersion = string.Empty;
+    private string? _updateLatestVersion;
+    private int _updateDownloadPercent;
+    private bool _updateBusy;
+    private CancellationTokenSource? _updateCts;
     private bool _disposed;
 
     public SettingsViewModel(
@@ -61,7 +82,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         ISystemProxyService? proxy,
         IClientSessionService session,
         AppInfo appInfo,
-        ISystemProxySessionControl? sessionControl = null)
+        ISystemProxySessionControl? sessionControl = null,
+        IUpdateService? updateService = null)
     {
         ArgumentNullException.ThrowIfNull(loc);
         ArgumentNullException.ThrowIfNull(preferences);
@@ -74,6 +96,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _sessionControl = sessionControl ?? session as ISystemProxySessionControl;
         _captureControl = session as ICaptureModeSessionControl;
         _appInfo = appInfo;
+        _updateService = updateService;
+        _updateCurrentVersion = appInfo.Version;
 
         UiPreferences loaded;
         try
@@ -113,6 +137,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             _dnsServers = capture.DnsServers;
         }
 
+        CheckForUpdatesCommand = new AsyncRelayCommand(CheckForUpdatesAsync, () => CanCheckForUpdates);
+        DownloadUpdateCommand = new AsyncRelayCommand(DownloadUpdateAsync, () => CanDownloadUpdate);
+        CancelUpdateCommand = new RelayCommand(CancelUpdate, () => CanCancelUpdate);
+
         _session.Changed += OnSessionChanged;
         _loc.LanguageChanged += OnLanguageChanged;
     }
@@ -127,6 +155,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand SelectNoCaptureCommand { get; }
     public AsyncRelayCommand SaveCaptureOptionsCommand { get; }
     public AsyncRelayCommand ElevationCommand { get; }
+    public AsyncRelayCommand CheckForUpdatesCommand { get; }
+    public AsyncRelayCommand DownloadUpdateCommand { get; }
+    public RelayCommand CancelUpdateCommand { get; }
 
     public LocaleOption SelectedLanguageOption
     {
@@ -539,6 +570,307 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public string AppUiFramework => _appInfo.UiFramework;
     public string AppPlatform => _appInfo.Platform;
 
+    // ---- Updates (user initiated only; staging never installs) ----
+
+    public bool HasUpdateService => _updateService is not null;
+    public UpdateUiStatus UpdateStatus => _updateStatus;
+    public bool IsUpdateBusy => _updateBusy;
+    public bool IsUpdateChecking => _updateBusy && _updateStatus == UpdateUiStatus.Checking;
+    public bool IsUpdateDownloading => _updateBusy && _updateStatus == UpdateUiStatus.Downloading;
+    public int UpdateDownloadPercent => _updateDownloadPercent;
+
+    public string UpdateStatusTitle => _updateStatus switch
+    {
+        UpdateUiStatus.Idle => _loc[LocKeys.SettingsUpdateStatusIdle],
+        UpdateUiStatus.Checking => _loc[LocKeys.SettingsUpdateStatusChecking],
+        UpdateUiStatus.UpToDate => _loc[LocKeys.SettingsUpdateStatusUpToDate],
+        UpdateUiStatus.Available => _loc[LocKeys.SettingsUpdateStatusAvailable],
+        UpdateUiStatus.NoReleaseForPlatform => _loc[LocKeys.SettingsUpdateStatusNoRelease],
+        UpdateUiStatus.Downloading => _loc.Format(LocKeys.SettingsUpdateStatusDownloading, _updateDownloadPercent),
+        UpdateUiStatus.Staged => _loc[LocKeys.SettingsUpdateStatusStaged],
+        _ => _loc[LocKeys.SettingsUpdateStatusError],
+    };
+
+    public string UpdateStatusDetail => _updateStatus switch
+    {
+        UpdateUiStatus.Idle => _loc[LocKeys.SettingsUpdateDetailIdle],
+        UpdateUiStatus.UpToDate => _loc[LocKeys.SettingsUpdateDetailUpToDate],
+        UpdateUiStatus.Available => _loc[LocKeys.SettingsUpdateDetailAvailable],
+        UpdateUiStatus.NoReleaseForPlatform => _loc[LocKeys.SettingsUpdateDetailNoRelease],
+        UpdateUiStatus.Staged => _loc[LocKeys.SettingsUpdateDetailStaged],
+        _ => string.Empty,
+    };
+
+    public bool HasUpdateDetail => UpdateStatusDetail.Length > 0;
+    public bool HasUpdateError => _updateStatus == UpdateUiStatus.Error;
+    public string UpdateErrorText => HasUpdateError ? _loc[UpdateErrorKey(_updateError)] : string.Empty;
+    public string UpdateCurrentVersionText => _updateCurrentVersion;
+    public string UpdateLatestVersionText => _updateLatestVersion ?? string.Empty;
+    public bool HasUpdateLatestVersion => !string.IsNullOrEmpty(_updateLatestVersion);
+    public bool ShowDownloadUpdate => _updateService is not null &&
+        _updateStatus is UpdateUiStatus.Available or UpdateUiStatus.Downloading;
+    public bool CanCheckForUpdates => _updateService is not null && !_updateBusy && !_disposed;
+    public bool CanDownloadUpdate => _updateService is not null && !_updateBusy && !_disposed &&
+        _updateStatus == UpdateUiStatus.Available;
+    public bool CanCancelUpdate => !_disposed && _updateBusy;
+
+    /// <summary>Checks the signed feed only when invoked by the user. Never starts from initialization.</summary>
+    public async Task CheckForUpdatesAsync()
+    {
+        IUpdateService? service = _updateService;
+        if (service is null || _disposed || _updateBusy)
+            return;
+
+        CancellationTokenSource cts = BeginUpdateOperation(UpdateUiStatus.Checking, clearLatestVersion: true);
+        try
+        {
+            UpdateCheckInfo result = await service.CheckAsync(cts.Token).ConfigureAwait(true);
+            if (!IsCurrentUpdateOperation(cts))
+                return;
+            ApplyCheckResult(result);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            if (IsCurrentUpdateOperation(cts))
+                ApplyCheckCancelled();
+        }
+        catch (Exception)
+        {
+            if (IsCurrentUpdateOperation(cts))
+                ApplyUpdateError(UpdateServiceError.Unexpected);
+        }
+        finally
+        {
+            EndUpdateOperation(cts);
+        }
+    }
+
+    /// <summary>Downloads and verifies/stages an update, only while an Available result is shown.</summary>
+    public async Task DownloadUpdateAsync()
+    {
+        IUpdateService? service = _updateService;
+        if (service is null || _disposed || _updateBusy || _updateStatus != UpdateUiStatus.Available)
+            return;
+
+        CancellationTokenSource cts = BeginUpdateOperation(UpdateUiStatus.Downloading, clearLatestVersion: false);
+        try
+        {
+            var progress = new InlineUpdateProgress(value => OnUpdateProgress(cts, value));
+            UpdateStageInfo result = await service.StageAsync(progress, cts.Token).ConfigureAwait(true);
+            if (!IsCurrentUpdateOperation(cts))
+                return;
+            if (result.Status == UpdateUiStageStatus.Error && result.Error == UpdateServiceError.Cancelled)
+                ApplyDownloadCancelled();
+            else
+                ApplyStageResult(result);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            if (IsCurrentUpdateOperation(cts))
+                ApplyDownloadCancelled();
+        }
+        catch (Exception)
+        {
+            if (IsCurrentUpdateOperation(cts))
+                ApplyUpdateError(UpdateServiceError.Unexpected);
+        }
+        finally
+        {
+            EndUpdateOperation(cts);
+        }
+    }
+
+    /// <summary>Requests cancellation of the current check or staging operation; state settles when it returns.</summary>
+    public void CancelUpdate()
+    {
+        try
+        {
+            _updateCts?.Cancel();
+        }
+        catch (Exception)
+        {
+            // Cancellation is best-effort; the operation still owns its own completion state.
+        }
+    }
+
+    private CancellationTokenSource BeginUpdateOperation(UpdateUiStatus status, bool clearLatestVersion)
+    {
+        var cts = new CancellationTokenSource();
+        _updateCts = cts;
+        _updateStatus = status;
+        _updateBusy = true;
+        _updateError = UpdateServiceError.None;
+        _updateDownloadPercent = 0;
+        if (clearLatestVersion)
+            _updateLatestVersion = null;
+        RaiseUpdateStateChanged();
+        return cts;
+    }
+
+    private void EndUpdateOperation(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_updateCts, cts))
+        {
+            _updateCts = null;
+            _updateBusy = false;
+            if (!_disposed)
+            {
+                if (_updateStatus is UpdateUiStatus.Checking or UpdateUiStatus.Downloading)
+                    ApplyUpdateError(UpdateServiceError.Unexpected);
+                RaiseUpdateStateChanged();
+            }
+        }
+
+        cts.Dispose();
+    }
+
+    private bool IsCurrentUpdateOperation(CancellationTokenSource cts) =>
+        !_disposed && ReferenceEquals(_updateCts, cts);
+
+    private void OnUpdateProgress(CancellationTokenSource cts, UpdateDownloadProgressInfo progress)
+    {
+        if (!IsCurrentUpdateOperation(cts) || _updateStatus != UpdateUiStatus.Downloading)
+            return;
+        int percent = (int)Math.Clamp(Math.Floor(progress.Percent), 0, 100);
+        if (percent == _updateDownloadPercent)
+            return;
+        _updateDownloadPercent = percent;
+        RaisePropertyChanged(nameof(UpdateDownloadPercent));
+        RaisePropertyChanged(nameof(UpdateStatusTitle));
+    }
+
+    private void ApplyCheckResult(UpdateCheckInfo result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.CurrentVersion))
+            _updateCurrentVersion = result.CurrentVersion;
+        if (!Enum.IsDefined(result.Status))
+        {
+            ApplyUpdateError(UpdateServiceError.Unexpected);
+            return;
+        }
+
+        switch (result.Status)
+        {
+            case UpdateUiCheckStatus.UpToDate:
+                _updateStatus = UpdateUiStatus.UpToDate;
+                break;
+            case UpdateUiCheckStatus.Available:
+                _updateStatus = UpdateUiStatus.Available;
+                break;
+            case UpdateUiCheckStatus.NoReleaseForPlatform:
+                _updateStatus = UpdateUiStatus.NoReleaseForPlatform;
+                break;
+            default:
+                ApplyUpdateError(result.Error);
+                return;
+        }
+
+        _updateError = UpdateServiceError.None;
+        _updateLatestVersion = result.LatestVersion;
+        _updateDownloadPercent = 0;
+    }
+
+    private void ApplyStageResult(UpdateStageInfo result)
+    {
+        if (!string.IsNullOrWhiteSpace(result.CurrentVersion))
+            _updateCurrentVersion = result.CurrentVersion;
+        if (!Enum.IsDefined(result.Status))
+        {
+            ApplyUpdateError(UpdateServiceError.Unexpected);
+            return;
+        }
+
+        switch (result.Status)
+        {
+            case UpdateUiStageStatus.Staged:
+                _updateStatus = UpdateUiStatus.Staged;
+                _updateDownloadPercent = 100;
+                break;
+            case UpdateUiStageStatus.UpToDate:
+                _updateStatus = UpdateUiStatus.UpToDate;
+                _updateDownloadPercent = 0;
+                break;
+            case UpdateUiStageStatus.NoReleaseForPlatform:
+                _updateStatus = UpdateUiStatus.NoReleaseForPlatform;
+                _updateDownloadPercent = 0;
+                break;
+            default:
+                ApplyUpdateError(result.Error);
+                return;
+        }
+
+        _updateError = UpdateServiceError.None;
+        if (!string.IsNullOrEmpty(result.LatestVersion))
+            _updateLatestVersion = result.LatestVersion;
+    }
+
+    private void ApplyCheckCancelled()
+    {
+        _updateStatus = UpdateUiStatus.Idle;
+        _updateError = UpdateServiceError.None;
+        _updateLatestVersion = null;
+        _updateDownloadPercent = 0;
+    }
+
+    private void ApplyDownloadCancelled()
+    {
+        _updateStatus = UpdateUiStatus.Available;
+        _updateError = UpdateServiceError.None;
+        _updateDownloadPercent = 0;
+    }
+
+    private void ApplyUpdateError(UpdateServiceError error)
+    {
+        _updateStatus = UpdateUiStatus.Error;
+        _updateError = error == UpdateServiceError.None || !Enum.IsDefined(error)
+            ? UpdateServiceError.Unexpected
+            : error;
+        _updateLatestVersion = null;
+        _updateDownloadPercent = 0;
+    }
+
+    private static string UpdateErrorKey(UpdateServiceError error) => error switch
+    {
+        UpdateServiceError.NotConfigured => LocKeys.SettingsUpdateErrorNotConfigured,
+        UpdateServiceError.InvalidConfiguration => LocKeys.SettingsUpdateErrorInvalidConfiguration,
+        UpdateServiceError.ChannelMismatch => LocKeys.SettingsUpdateErrorChannelMismatch,
+        UpdateServiceError.InvalidFeed => LocKeys.SettingsUpdateErrorInvalidFeed,
+        UpdateServiceError.SignatureRejected => LocKeys.SettingsUpdateErrorSignatureRejected,
+        UpdateServiceError.InsecureTransport => LocKeys.SettingsUpdateErrorInsecureTransport,
+        UpdateServiceError.HttpError => LocKeys.SettingsUpdateErrorHttpError,
+        UpdateServiceError.Timeout => LocKeys.SettingsUpdateErrorTimeout,
+        UpdateServiceError.NetworkError => LocKeys.SettingsUpdateErrorNetworkError,
+        UpdateServiceError.MinimumVersionNotMet => LocKeys.SettingsUpdateErrorMinimumVersionNotMet,
+        UpdateServiceError.DownloadRejected => LocKeys.SettingsUpdateErrorDownloadRejected,
+        UpdateServiceError.DownloadFailed => LocKeys.SettingsUpdateErrorDownloadFailed,
+        UpdateServiceError.Cancelled => LocKeys.SettingsUpdateErrorCancelled,
+        _ => LocKeys.SettingsUpdateErrorUnexpected,
+    };
+
+    private void RaiseUpdateStateChanged()
+    {
+        RaisePropertyChanged(nameof(UpdateStatus));
+        RaisePropertyChanged(nameof(UpdateStatusTitle));
+        RaisePropertyChanged(nameof(UpdateStatusDetail));
+        RaisePropertyChanged(nameof(HasUpdateDetail));
+        RaisePropertyChanged(nameof(HasUpdateError));
+        RaisePropertyChanged(nameof(UpdateErrorText));
+        RaisePropertyChanged(nameof(UpdateCurrentVersionText));
+        RaisePropertyChanged(nameof(UpdateLatestVersionText));
+        RaisePropertyChanged(nameof(HasUpdateLatestVersion));
+        RaisePropertyChanged(nameof(UpdateDownloadPercent));
+        RaisePropertyChanged(nameof(IsUpdateBusy));
+        RaisePropertyChanged(nameof(IsUpdateChecking));
+        RaisePropertyChanged(nameof(IsUpdateDownloading));
+        RaisePropertyChanged(nameof(ShowDownloadUpdate));
+        RaisePropertyChanged(nameof(CanCheckForUpdates));
+        RaisePropertyChanged(nameof(CanDownloadUpdate));
+        RaisePropertyChanged(nameof(CanCancelUpdate));
+        CheckForUpdatesCommand.NotifyCanExecuteChanged();
+        DownloadUpdateCommand.NotifyCanExecuteChanged();
+        CancelUpdateCommand.NotifyCanExecuteChanged();
+    }
+
     public Task InitializeAsync() => RefreshProxyStatusAsync();
 
     /// <summary>Reads the system proxy status (the adapter performs startup recovery on first use).</summary>
@@ -747,7 +1079,29 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        try
+        {
+            // Do not dispose the token source here: the in-flight operation disposes it in its own finally.
+            _updateCts?.Cancel();
+        }
+        catch (Exception)
+        {
+            // The service is still disposed below even if cancellation observers fail.
+        }
         _session.Changed -= OnSessionChanged;
         _loc.LanguageChanged -= OnLanguageChanged;
+        try
+        {
+            _updateService?.Dispose();
+        }
+        catch (Exception)
+        {
+            // Teardown is best-effort and must not prevent the rest of the shell from closing.
+        }
+    }
+
+    private sealed class InlineUpdateProgress(Action<UpdateDownloadProgressInfo> report) : IProgress<UpdateDownloadProgressInfo>
+    {
+        public void Report(UpdateDownloadProgressInfo value) => report(value);
     }
 }
