@@ -116,7 +116,7 @@ public sealed class HandshakeInitiator
             return HandshakeInitiatorResult.Failure(HandshakeError.InvalidEphemeralKey, _minVersion, _maxVersion);
         }
         var session = Session.CreateFromKeys(
-            message.SessionId, initiator: true, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient);
+            message.SessionId, initiator: true, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient, keys.Chain);
         return HandshakeInitiatorResult.Success(session, _minVersion, _maxVersion);
     }
 }

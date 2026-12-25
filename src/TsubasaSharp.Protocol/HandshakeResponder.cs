@@ -119,7 +119,7 @@ public sealed class HandshakeResponder
             _psk, message.EphemeralClientPublic, serverPublic, responseNonce, responseTimestamp,
             sessionId, chosen, _capabilities, responseLength, extraFields);
         var session = Session.CreateFromKeys(
-            sessionId, initiator: false, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient);
+            sessionId, initiator: false, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient, keys.Chain);
         return HandshakeAcceptResult.Success(response, session, message.MinVersion, message.MaxVersion, _minVersion, _maxVersion);
     }
 

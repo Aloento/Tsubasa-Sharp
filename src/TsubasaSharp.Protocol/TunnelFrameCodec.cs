@@ -12,6 +12,8 @@ public static class TunnelFrameCodec
     public const int FragHeaderSize = 13;
     public const int FecDataHeaderSize = 7;
     public const int FecRepairHeaderSize = 13;
+    public const int KemHeaderSize = 9;
+    public const int MaxKemDataLength = byte.MaxValue;
     public const int NackHeaderSize = 2;
     public const int NackEntrySize = 7;
     public const int MaxNackEntries = byte.MaxValue;
@@ -128,6 +130,34 @@ public static class TunnelFrameCodec
         BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(7), e);
         BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(9), seed);
         coded.CopyTo(body.AsSpan(FecRepairHeaderSize));
+        return JoinFields(body, fields, wantReport);
+    }
+
+    /// <summary>
+    /// Builds a KEM frame: type, kind, n, idx, seed (u32 BE), data length and data,
+    /// zero-padded to at least padTo bytes. The data field holds at most 255 bytes.
+    /// </summary>
+    public static byte[] BuildKem(
+        byte kind,
+        byte n,
+        byte idx,
+        uint seed,
+        ReadOnlySpan<byte> data,
+        int padTo = 0,
+        ReadOnlySpan<byte> fields = default,
+        bool wantReport = false)
+    {
+        if (data.Length > MaxKemDataLength) throw new ArgumentException("KEM data exceeds 255 bytes", nameof(data));
+        int need = KemHeaderSize + data.Length;
+        int length = Math.Max(need, padTo);
+        var body = new byte[length];
+        body[0] = (byte)TunnelFrameType.Kem;
+        body[1] = kind;
+        body[2] = n;
+        body[3] = idx;
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(4), seed);
+        body[8] = (byte)data.Length;
+        data.CopyTo(body.AsSpan(KemHeaderSize));
         return JoinFields(body, fields, wantReport);
     }
 
@@ -332,6 +362,24 @@ public static class TunnelFrameCodec
                     FecE = (ushort)e,
                     FecSeed = BinaryPrimitives.ReadUInt32BigEndian(body[9..13]),
                     Data = body.Slice(FecRepairHeaderSize, e).ToArray(),
+                };
+                return FrameParseError.None;
+            }
+            case TunnelFrameType.Kem:
+            {
+                if (body.Length < KemHeaderSize) return FrameParseError.TooShort;
+                int n = body[8];
+                if (KemHeaderSize + n > body.Length) return FrameParseError.Bounds;
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    KemKind = body[1],
+                    KemN = body[2],
+                    KemIdx = body[3],
+                    KemSeed = BinaryPrimitives.ReadUInt32BigEndian(body[4..8]),
+                    Data = body.Slice(KemHeaderSize, n).ToArray(),
                 };
                 return FrameParseError.None;
             }

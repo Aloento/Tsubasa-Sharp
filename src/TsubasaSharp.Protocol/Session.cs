@@ -21,6 +21,7 @@ public sealed class Session : IDisposable
     private readonly DirectionKeys?[] _phaseKeys = new DirectionKeys?[2];
     private readonly ulong[,] _sendNumbers = new ulong[2, ProtocolConstants.MaxPaths];
     private readonly ReplayWindow?[,] _windows = new ReplayWindow?[2, ProtocolConstants.MaxPaths];
+    private byte[]? _postQuantumChainKey;
     private int _sendPhase;
     private bool _disposed;
 
@@ -49,7 +50,8 @@ public sealed class Session : IDisposable
         ulong localCapabilities,
         ulong peerCapabilities,
         ReadOnlySpan<byte> clientToServerKey,
-        ReadOnlySpan<byte> serverToClientKey)
+        ReadOnlySpan<byte> serverToClientKey,
+        ReadOnlySpan<byte> postQuantumChainKey)
     {
         _sessionId = sessionId;
         _initiator = initiator;
@@ -58,6 +60,11 @@ public sealed class Session : IDisposable
         _peerCapabilities = peerCapabilities;
         _negotiatedCapabilities = localCapabilities & peerCapabilities;
         _phaseKeys[0] = CreateDirectionKeys(initiator, clientToServerKey, serverToClientKey);
+        if (!postQuantumChainKey.IsEmpty)
+        {
+            ValidateKey(postQuantumChainKey, nameof(postQuantumChainKey));
+            _postQuantumChainKey = postQuantumChainKey.ToArray();
+        }
     }
 
     public uint SessionId => _sessionId;
@@ -74,7 +81,11 @@ public sealed class Session : IDisposable
         get { lock (_gate) return _sendPhase; }
     }
 
-    /// <summary>Creates a phase-0 session directly from raw traffic keys; used by tests and advanced callers.</summary>
+    /// <summary>
+    /// Creates a phase-0 session directly from raw traffic keys; used by tests and
+    /// advanced callers. A 32-byte post-quantum chain key is required to run
+    /// <see cref="Upgrade"/>; handshakes supply it whenever CapPq was negotiated.
+    /// </summary>
     public static Session CreateFromKeys(
         uint sessionId,
         bool initiator,
@@ -82,12 +93,19 @@ public sealed class Session : IDisposable
         ulong localCapabilities,
         ulong peerCapabilities,
         ReadOnlySpan<byte> clientToServerKey,
-        ReadOnlySpan<byte> serverToClientKey)
+        ReadOnlySpan<byte> serverToClientKey,
+        ReadOnlySpan<byte> postQuantumChainKey = default)
     {
         if (sessionId == 0) throw new ArgumentOutOfRangeException(nameof(sessionId), "data session id must be non-zero");
         ValidateKey(clientToServerKey, nameof(clientToServerKey));
         ValidateKey(serverToClientKey, nameof(serverToClientKey));
-        return new Session(sessionId, initiator, version, localCapabilities, peerCapabilities, clientToServerKey, serverToClientKey);
+        return new Session(sessionId, initiator, version, localCapabilities, peerCapabilities, clientToServerKey, serverToClientKey, postQuantumChainKey);
+    }
+
+    /// <summary>True when the session has a post-quantum chain key that <see cref="Upgrade"/> can consume.</summary>
+    public bool CanUpgradePostQuantum
+    {
+        get { lock (_gate) return _postQuantumChainKey != null; }
     }
 
     private static DirectionKeys CreateDirectionKeys(bool initiator, ReadOnlySpan<byte> c2s, ReadOnlySpan<byte> s2c)
@@ -115,8 +133,9 @@ public sealed class Session : IDisposable
 
     /// <summary>
     /// Installs phase-1 keys from clientToServer/serverToClient and switches new sends to
-    /// phase 1. Phase-0 keys remain available for receive. This is the low-level key hook;
-    /// deriving those keys from a PQ exchange is not implemented.
+    /// phase 1. Phase-0 keys remain available for receive. This is the low-level key hook:
+    /// <see cref="Upgrade"/> derives and installs those keys for a post-quantum session,
+    /// and <see cref="PostQuantumExchange"/> drives the exchange that reaches it.
     /// </summary>
     public void InstallPhaseOneKeys(ReadOnlySpan<byte> clientToServerKey, ReadOnlySpan<byte> serverToClientKey)
     {
@@ -133,6 +152,11 @@ public sealed class Session : IDisposable
             }
             _phaseKeys[1] = keys;
             _sendPhase = 1;
+            if (_postQuantumChainKey != null)
+            {
+                CryptographicOperations.ZeroMemory(_postQuantumChainKey);
+                _postQuantumChainKey = null;
+            }
         }
     }
 
@@ -142,7 +166,37 @@ public sealed class Session : IDisposable
         InstallPhaseOneKeys(keys.ClientToServer, keys.ServerToClient);
     }
 
-    /// <summary>Seals one packet under the current send phase and that (phase, path) next packet number.</summary>
+    /// <summary>
+    /// Runs the post-quantum upgrade (PROTOCOL.md §6): derives phase-1 keys from the
+    /// stored chain key, the ML-KEM shared secret and the public transcript (ek||ct
+    /// for the two-step exchange), installs them, switches new sends to phase 1 and
+    /// consumes the chain key. Throws when the session has no chain key or has
+    /// already upgraded.
+    /// </summary>
+    public void Upgrade(ReadOnlySpan<byte> sharedSecret, ReadOnlySpan<byte> transcript)
+    {
+        ValidateKey(sharedSecret, nameof(sharedSecret));
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if (_phaseKeys[1] != null)
+                throw new InvalidOperationException("phase-1 keys are already installed");
+            if (_postQuantumChainKey == null)
+                throw new InvalidOperationException("the session has no post-quantum chain key to upgrade");
+            UpgradedKeyMaterial material = SessionKeySchedule.DeriveUpgradedFromTranscript(_postQuantumChainKey, sharedSecret, transcript);
+            var keys = CreateDirectionKeys(_initiator, material.ClientToServer, material.ServerToClient);
+            _phaseKeys[1] = keys;
+            _sendPhase = 1;
+            CryptographicOperations.ZeroMemory(_postQuantumChainKey);
+            _postQuantumChainKey = null;
+        }
+    }
+
+    /// <summary>
+    /// Seals one packet under the current send phase and that (phase, path) next packet
+    /// number. On a session that negotiated CapPq this is phase 1 only: application
+    /// data cannot be sealed before the KEM exchange has upgraded the session.
+    /// </summary>
     public byte[] Send(ReadOnlySpan<byte> plaintext, byte path = 0)
     {
         byte[] wire = new byte[ProtocolConstants.DataOverhead + plaintext.Length];
@@ -154,37 +208,68 @@ public sealed class Session : IDisposable
     /// <summary>
     /// Seals one packet directly into a caller-owned wire buffer. The header, ciphertext
     /// and tag are written contiguously; no managed allocation is made. Returns the wire length.
+    /// Throws while a post-quantum session is still on phase-0 keys; exchange frames use
+    /// <see cref="SealInitialInto"/> instead.
     /// </summary>
     public int SealInto(ReadOnlySpan<byte> plaintext, Span<byte> wire, byte path = 0)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if ((_negotiatedCapabilities & ProtocolV2.CapPq) != 0 && _sendPhase == 0)
+                throw new InvalidOperationException("application data cannot be sealed under the handshake keys of a post-quantum session");
+            return SealLocked(_sendPhase, plaintext, wire, path);
+        }
+    }
+
+    /// <summary>
+    /// Seals one exchange frame under the phase-0 handshake keys whether or not the
+    /// session has upgraded since. Used by the KEM exchange, which a peer that has not
+    /// finished it must still be able to open.
+    /// </summary>
+    public byte[] SendInitial(ReadOnlySpan<byte> plaintext, byte path = 0)
+    {
+        byte[] wire = new byte[ProtocolConstants.DataOverhead + plaintext.Length];
+        int written = SealInitialInto(plaintext, wire, path);
+        if (written == wire.Length) return wire;
+        return wire.AsSpan(0, written).ToArray();
+    }
+
+    /// <summary>Buffer-writing counterpart of <see cref="SendInitial"/>.</summary>
+    public int SealInitialInto(ReadOnlySpan<byte> plaintext, Span<byte> wire, byte path = 0)
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            return SealLocked(0, plaintext, wire, path);
+        }
+    }
+
+    private int SealLocked(int phase, ReadOnlySpan<byte> plaintext, Span<byte> wire, byte path)
     {
         if (path >= ProtocolConstants.MaxPaths)
             throw new ArgumentOutOfRangeException(nameof(path), $"path must be below {ProtocolConstants.MaxPaths}");
         int needed = ProtocolConstants.DataOverhead + plaintext.Length;
         if (wire.Length < needed)
             throw new ArgumentException($"wire buffer must hold at least {needed} bytes", nameof(wire));
-        lock (_gate)
-        {
-            ThrowIfDisposed();
-            int phase = _sendPhase;
-            var keys = _phaseKeys[phase] ?? throw new InvalidOperationException("send phase has no keys");
-            ulong number = _sendNumbers[phase, path];
-            if (number > DataCounter.NumberMask)
-                throw new InvalidOperationException("packet numbers exhausted for this phase and path");
-            ulong counter = DataCounter.Pack((byte)phase, path, number);
-            Span<byte> header = wire[..ProtocolConstants.DataHeaderSize];
-            BinaryPrimitives.WriteUInt32BigEndian(header, _sessionId);
-            BinaryPrimitives.WriteUInt64BigEndian(header[4..], counter);
-            Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
-            BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
-            keys.Send.Seal(
-                nonce,
-                plaintext,
-                wire.Slice(ProtocolConstants.DataHeaderSize, plaintext.Length),
-                wire.Slice(ProtocolConstants.DataHeaderSize + plaintext.Length, ProtocolConstants.TagSize),
-                header);
-            _sendNumbers[phase, path] = number + 1;
-            return needed;
-        }
+        var keys = _phaseKeys[phase] ?? throw new InvalidOperationException("send phase has no keys");
+        ulong number = _sendNumbers[phase, path];
+        if (number > DataCounter.NumberMask)
+            throw new InvalidOperationException("packet numbers exhausted for this phase and path");
+        ulong counter = DataCounter.Pack((byte)phase, path, number);
+        Span<byte> header = wire[..ProtocolConstants.DataHeaderSize];
+        BinaryPrimitives.WriteUInt32BigEndian(header, _sessionId);
+        BinaryPrimitives.WriteUInt64BigEndian(header[4..], counter);
+        Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
+        BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
+        keys.Send.Seal(
+            nonce,
+            plaintext,
+            wire.Slice(ProtocolConstants.DataHeaderSize, plaintext.Length),
+            wire.Slice(ProtocolConstants.DataHeaderSize + plaintext.Length, ProtocolConstants.TagSize),
+            header);
+        _sendNumbers[phase, path] = number + 1;
+        return needed;
     }
 
     /// <summary>
@@ -232,6 +317,8 @@ public sealed class Session : IDisposable
             {
                 return SessionOpenStatus.AuthFailed;
             }
+            if (!PostQuantumPhaseAllowed(phase, plaintext[..ciphertextLength]))
+                return SessionOpenStatus.PostQuantumPhaseMismatch;
             var window = _windows[phase, header.Path];
             if (window == null)
             {
@@ -286,6 +373,8 @@ public sealed class Session : IDisposable
             {
                 return new SessionOpenResult(SessionOpenStatus.AuthFailed, null, header);
             }
+            if (!PostQuantumPhaseAllowed(phase, plaintext))
+                return new SessionOpenResult(SessionOpenStatus.PostQuantumPhaseMismatch, null, header);
 
             var window = _windows[phase, header.Path];
             if (window == null)
@@ -300,6 +389,18 @@ public sealed class Session : IDisposable
                 return new SessionOpenResult(SessionOpenStatus.ReplayTooOld, null, header);
             return new SessionOpenResult(SessionOpenStatus.Ok, plaintext, header);
         }
+    }
+
+    /// <summary>
+    /// On a session that negotiated CapPq, phase-0 keys carry only KEM frames and
+    /// phase-1 keys carry only non-KEM frames; the rule holds for the session's life.
+    /// </summary>
+    private bool PostQuantumPhaseAllowed(int phase, ReadOnlySpan<byte> plaintext)
+    {
+        if ((_negotiatedCapabilities & ProtocolV2.CapPq) == 0) return true;
+        if (plaintext.IsEmpty) return false;
+        bool isKem = (byte)(plaintext[0] & TunnelFrameCodec.TypeBits) == (byte)TunnelFrameType.Kem;
+        return isKem == (phase == 0);
     }
 
     /// <summary>Sum of admitted peer packets and the highest implied number over all windows.</summary>
@@ -337,6 +438,11 @@ public sealed class Session : IDisposable
             foreach (var keys in _phaseKeys) keys?.Dispose();
             _phaseKeys[0] = null;
             _phaseKeys[1] = null;
+            if (_postQuantumChainKey != null)
+            {
+                CryptographicOperations.ZeroMemory(_postQuantumChainKey);
+                _postQuantumChainKey = null;
+            }
         }
     }
 }
