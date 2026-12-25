@@ -299,7 +299,7 @@ public sealed class UpdateCheckerTests
     }
 
     [Fact]
-    public async Task HttpsRedirectUsesFinalUriAndRespectsRedirectLimit()
+    public async Task HttpsRedirectIsFollowedButKeepsLogicalAssetBaseAndRespectsRedirectLimit()
     {
         using var key = TestSupport.NewKey();
         string feedJson = TestSupport.CreateSignedFeed(key);
@@ -324,7 +324,8 @@ public sealed class UpdateCheckerTests
         {
             UpdateCheckResult result = await checker.CheckAsync();
             Assert.Equal(UpdateCheckStatus.Available, result.Status);
-            Assert.Equal("https://updates.example.test/channels/next/TsubasaSharp-1.4.0-win-x64.zip", result.Asset?.DownloadUri.AbsoluteUri);
+            Assert.Equal("https://updates.example.test/channels/stable/TsubasaSharp-1.4.0-win-x64.zip", result.Asset?.DownloadUri.AbsoluteUri);
+            Assert.Equal(TestSupport.DefaultFeedUri, result.Feed?.FeedUri);
             Assert.Equal(2, handler.RequestCount);
             Assert.Equal(finalUri, handler.Requests[1].Uri);
         }
@@ -385,7 +386,7 @@ public sealed class UpdateCheckerTests
     }
 
     [Fact]
-    public async Task HttpsFeedRedirectMayUseDifferentOriginAndRebasesAssetUri()
+    public async Task HttpsFeedRedirectMayUseDifferentOriginButKeepsLogicalAssetBase()
     {
         using var key = TestSupport.NewKey();
         string feedJson = TestSupport.CreateSignedFeed(key);
@@ -413,7 +414,8 @@ public sealed class UpdateCheckerTests
         Assert.Equal(UpdateCheckStatus.Available, result.Status);
         Assert.Equal(2, handler.RequestCount);
         Assert.Equal(finalUri, handler.Requests[1].Uri);
-        Assert.Equal("https://cdn.example.test/releases/TsubasaSharp-1.4.0-win-x64.zip", result.Asset?.DownloadUri.AbsoluteUri);
+        Assert.Equal("https://updates.example.test/channels/stable/TsubasaSharp-1.4.0-win-x64.zip", result.Asset?.DownloadUri.AbsoluteUri);
+        Assert.Equal(TestSupport.DefaultFeedUri, result.Feed?.FeedUri);
     }
 
     [Fact]

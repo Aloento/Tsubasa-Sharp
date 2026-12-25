@@ -77,6 +77,7 @@ public sealed class VerifiedUpdateFeed
     public string? ReleaseNotes { get; }
     public IReadOnlyList<VerifiedUpdateAsset> Assets { get; }
     public string KeyId { get; }
+    /// <summary>The configured logical feed URI used to verify the document and resolve relative asset files; unchanged by feed redirects.</summary>
     public Uri FeedUri { get; }
 
     /// <summary>The exact canonical UTF-8 bytes (without signature) that were verified.</summary>
