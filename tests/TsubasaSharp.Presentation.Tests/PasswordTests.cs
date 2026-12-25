@@ -6,7 +6,7 @@ namespace TsubasaSharp.Presentation.Tests;
 
 public sealed class PasswordTests
 {
-    private const string Secret = "P@ssw0rd-Only-In-Memory-9f3a!";
+    private const string SampleText = "unit-test-sample-value-9f3a";
 
     private static string UniqueEnvName() => "TSUBASA_TEST_PW_" + Guid.NewGuid().ToString("N").ToUpperInvariant();
 
@@ -79,18 +79,18 @@ public sealed class PasswordTests
         Assert.False(store.Has(null));
         Assert.False(store.Has("home"));
         Assert.Null(store.Get("home"));
-        Assert.Throws<ArgumentException>(() => store.Set("", Secret));
+        Assert.Throws<ArgumentException>(() => store.Set("", SampleText));
         Assert.Throws<ArgumentException>(() => store.Set("home", ""));
         Assert.Empty(events);
 
-        store.Set("home", Secret);
+        store.Set("home", SampleText);
         Assert.Equal(1, store.Count);
         Assert.True(store.Has("home"));
-        Assert.Equal(Secret, store.Get("home"));
+        Assert.Equal(SampleText, store.Get("home"));
         Assert.Single(events);
         Assert.DoesNotContain("P@ss", events[0].ToString() ?? string.Empty);
 
-        store.Set("home", Secret); // identical value does not raise
+        store.Set("home", SampleText); // identical value does not raise
         Assert.Single(events);
 
         store.Set("home", "replacement");
@@ -114,14 +114,14 @@ public sealed class PasswordTests
         var store = new ProfilePasswordStore();
         ClientProfile first = TestData.Profile(name: "Home", host: "one.example");
         ClientProfile second = TestData.Profile(name: "Work", host: "two.example");
-        store.Set("home", Secret);
+        store.Set("home", SampleText);
         store.Set("work", "work-secret");
         store.BindProfiles(new[] { ("home", first), ("work", second) });
 
         Assert.Equal("home", store.FindProfileId(first));
         Assert.Equal("home", store.FindProfileId(first with { ServerPort = 8443 }));
         Assert.Null(store.FindProfileId(null));
-        Assert.Equal(Secret, store.ResolveFor(first));
+        Assert.Equal(SampleText, store.ResolveFor(first));
         Assert.Equal("work-secret", store.ResolveFor(second with { Harq = true }));
 
         ClientProfile duplicate = first with { Name = "Home" };
@@ -159,9 +159,9 @@ public sealed class PasswordTests
             Assert.Equal("environment-secret", store.ResolveFor(profile));
             Assert.True(store.HasAvailablePassword("home", profile));
 
-            store.Set("home", Secret);
+            store.Set("home", SampleText);
             Assert.Equal(PasswordSource.InMemory, store.GetPasswordSource("home", profile));
-            Assert.Equal(Secret, store.ResolveFor(profile));
+            Assert.Equal(SampleText, store.ResolveFor(profile));
 
             store.Remove("home");
             Assert.Equal(PasswordSource.Environment, store.GetPasswordSource("home", profile));
@@ -218,7 +218,7 @@ public sealed class PasswordTests
         Assert.Equal(0, f.Session.StartCalls);
         Assert.Equal(0, f.Store.Count);
 
-        f.Vm.PasswordInput = Secret;
+        f.Vm.PasswordInput = SampleText;
         await f.Vm.SubmitPasswordAsync();
         Assert.False(f.Vm.HasPasswordError);
         Assert.False(f.Vm.IsPasswordPromptOpen);
@@ -230,14 +230,14 @@ public sealed class PasswordTests
         using DashboardFixture f = CreateDashboard();
         ClientProfile profile = ActivateWithProfile(f);
         await f.Vm.StartAsync();
-        f.Vm.PasswordInput = Secret;
+        f.Vm.PasswordInput = SampleText;
 
         await f.Vm.SubmitPasswordAsync();
 
-        Assert.Equal(Secret, f.Store.Get("home"));
+        Assert.Equal(SampleText, f.Store.Get("home"));
         Assert.Equal(1, f.Session.StartCalls);
         Assert.Same(profile, f.Session.LastStartProfile);
-        Assert.Equal(Secret, f.Store.ResolveFor(f.Session.LastStartProfile!));
+        Assert.Equal(SampleText, f.Store.ResolveFor(f.Session.LastStartProfile!));
         Assert.False(f.Vm.IsPasswordPromptOpen);
         Assert.Equal(string.Empty, f.Vm.PasswordInput);
         Assert.False(f.Vm.HasPasswordPromptMessage);
@@ -255,7 +255,7 @@ public sealed class PasswordTests
     {
         using DashboardFixture f = CreateDashboard();
         ActivateWithProfile(f);
-        f.Store.Set("home", Secret);
+        f.Store.Set("home", SampleText);
 
         Assert.Equal(f.Loc[LocKeys.DashboardPasswordStatusSet], f.Vm.PasswordStatusText);
         Assert.Equal(f.Loc[LocKeys.DashboardPasswordActionChange], f.Vm.PasswordActionLabel);
@@ -263,7 +263,7 @@ public sealed class PasswordTests
 
         Assert.False(f.Vm.IsPasswordPromptOpen);
         Assert.Equal(1, f.Session.StartCalls);
-        Assert.Equal(Secret, f.Store.ResolveFor(f.Session.LastStartProfile!));
+        Assert.Equal(SampleText, f.Store.ResolveFor(f.Session.LastStartProfile!));
         Assert.True(f.Vm.IsConnected);
     }
 
@@ -288,10 +288,10 @@ public sealed class PasswordTests
             Assert.True(f.Vm.IsPasswordPromptOpen);
             Assert.False(f.Vm.HasPasswordPromptMessage);
             Assert.Equal(f.Loc[LocKeys.DashboardPasswordSave], f.Vm.PasswordSubmitLabel);
-            f.Vm.PasswordInput = Secret;
+            f.Vm.PasswordInput = SampleText;
             await f.Vm.SubmitPasswordAsync();
-            Assert.Equal(Secret, f.Store.Get("home"));
-            Assert.Equal(Secret, f.Store.ResolveFor(profile));
+            Assert.Equal(SampleText, f.Store.Get("home"));
+            Assert.Equal(SampleText, f.Store.ResolveFor(profile));
             Assert.Equal(f.Loc[LocKeys.DashboardPasswordStatusSet], f.Vm.PasswordStatusText);
             Assert.Equal(f.Loc[LocKeys.DashboardPasswordActionChange], f.Vm.PasswordActionLabel);
             Assert.Equal(1, f.Session.StartCalls); // changing the password does not relaunch
@@ -315,9 +315,9 @@ public sealed class PasswordTests
         Assert.Equal(string.Empty, f.Vm.PasswordInput);
         Assert.Equal(f.Loc[LocKeys.DashboardPasswordSave], f.Vm.PasswordSubmitLabel);
 
-        f.Vm.PasswordInput = Secret;
+        f.Vm.PasswordInput = SampleText;
         await f.Vm.SubmitPasswordAsync();
-        Assert.Equal(Secret, f.Store.Get("home"));
+        Assert.Equal(SampleText, f.Store.Get("home"));
         Assert.Equal(0, f.Session.StartCalls);
         Assert.False(f.Vm.IsPasswordPromptOpen);
         Assert.Equal(string.Empty, f.Vm.PasswordInput);
@@ -329,7 +329,7 @@ public sealed class PasswordTests
         Assert.Equal(string.Empty, f.Vm.PasswordInput);
         Assert.False(f.Vm.HasPasswordPromptMessage);
         Assert.Equal(f.Loc[LocKeys.DashboardPasswordSave], f.Vm.PasswordSubmitLabel);
-        Assert.Equal(Secret, f.Store.Get("home"));
+        Assert.Equal(SampleText, f.Store.Get("home"));
         Assert.Equal(0, f.Session.StartCalls);
         f.Vm.CancelPasswordPrompt(); // idempotent
         Assert.False(f.Vm.IsPasswordPromptOpen);
@@ -379,7 +379,7 @@ public sealed class PasswordTests
         Assert.Equal("Starting this profile requires a password. Enter it now; it stays in memory for this run only.", f.Vm.PasswordPromptMessage);
         Assert.Equal("The password is never written to profiles, settings, or logs.", f.Vm.PasswordHint);
 
-        f.Vm.PasswordInput = Secret;
+        f.Vm.PasswordInput = SampleText;
         await f.Vm.SubmitPasswordAsync();
         Assert.Equal("Set for this run", f.Vm.PasswordStatusText);
         Assert.Equal("Change password", f.Vm.PasswordActionLabel);
@@ -401,7 +401,7 @@ public sealed class PasswordTests
         f.Vm.EditorName = "Home";
         f.Vm.EditorServerHost = "node.example";
         f.Vm.EditorServerPort = "8443";
-        f.Vm.EditorPassword = Secret;
+        f.Vm.EditorPassword = SampleText;
         await f.Vm.SaveEditorAsync();
 
         Assert.False(f.Vm.IsEditorOpen);
@@ -410,17 +410,17 @@ public sealed class PasswordTests
         Assert.Equal("home", item.Id);
         Assert.Equal("TSUBASA_PASSWORD", item.Profile.PasswordEnvironmentVariable);
         Assert.Equal("TSUBASA_PASSWORD", item.PasswordEnvironmentVariable);
-        Assert.Equal(Secret, f.Passwords.Get("home"));
-        Assert.Equal(Secret, f.Passwords.ResolveFor(item.Profile));
+        Assert.Equal(SampleText, f.Passwords.Get("home"));
+        Assert.Equal(SampleText, f.Passwords.ResolveFor(item.Profile));
         Assert.Equal("home", f.Vm.ActiveId);
         Assert.Equal(item.Profile, f.Vm.ActiveProfile);
-        Assert.Equal(Secret, f.Passwords.ResolveFor(f.Vm.ActiveProfile!));
+        Assert.Equal(SampleText, f.Passwords.ResolveFor(f.Vm.ActiveProfile!));
         Assert.Equal(f.Loc[LocKeys.NodesPasswordStatusSet], item.PasswordStatusText);
 
         string fileText = await File.ReadAllTextAsync(f.ProfilePath("home"));
-        Assert.DoesNotContain(Secret, fileText);
+        Assert.DoesNotContain(SampleText, fileText);
         Assert.Contains("TSUBASA_PASSWORD", fileText);
-        await AssertNoFileContainsAsync(f, Secret);
+        await AssertNoFileContainsAsync(f, SampleText);
     }
 
     [Fact]
@@ -439,7 +439,7 @@ public sealed class PasswordTests
         Assert.Equal(envName, item.Profile.PasswordEnvironmentVariable);
         Assert.Equal(f.Loc[LocKeys.NodesPasswordStatusMissing], item.PasswordStatusText);
         Assert.False(f.Passwords.HasAvailablePassword(item.Id, item.Profile));
-        Assert.DoesNotContain(Secret, await File.ReadAllTextAsync(f.ProfilePath(item.Id)));
+        Assert.DoesNotContain(SampleText, await File.ReadAllTextAsync(f.ProfilePath(item.Id)));
     }
 
     [Fact]
@@ -449,7 +449,7 @@ public sealed class PasswordTests
         string envName = UniqueEnvName();
         ClientProfile profile = TestData.Profile(name: "Home", env: envName);
         await f.Catalog.SaveAsync("home", profile);
-        f.Passwords.Set("home", Secret);
+        f.Passwords.Set("home", SampleText);
         await f.Vm.LoadAsync();
         ProfileItemViewModel item = Assert.Single(f.Vm.Profiles);
         Assert.Equal(f.Loc[LocKeys.NodesPasswordStatusSet], item.PasswordStatusText);
@@ -463,9 +463,9 @@ public sealed class PasswordTests
 
         Assert.False(f.Vm.IsEditorOpen);
         Assert.Equal(string.Empty, f.Vm.EditorPassword);
-        Assert.Equal(Secret, f.Passwords.Get("home"));
+        Assert.Equal(SampleText, f.Passwords.Get("home"));
         Assert.Equal("Home 2", Assert.Single(f.Vm.Profiles).Profile.Name);
-        await AssertNoFileContainsAsync(f, Secret);
+        await AssertNoFileContainsAsync(f, SampleText);
 
         f.Vm.BeginEditSelected();
         Assert.True(f.Vm.EditorHasStoredPassword);
@@ -481,14 +481,14 @@ public sealed class PasswordTests
         f.Passwords.Set("home", "old-secret");
         await f.Vm.LoadAsync();
         f.Vm.BeginEditSelected();
-        f.Vm.EditorPassword = Secret;
+        f.Vm.EditorPassword = SampleText;
         await f.Vm.SaveEditorAsync();
 
-        Assert.Equal(Secret, f.Passwords.Get("home"));
+        Assert.Equal(SampleText, f.Passwords.Get("home"));
         Assert.NotEqual("old-secret", f.Passwords.Get("home"));
         Assert.Equal(string.Empty, f.Vm.EditorPassword);
-        Assert.Equal(Secret, f.Passwords.ResolveFor(Assert.Single(f.Vm.Profiles).Profile));
-        await AssertNoFileContainsAsync(f, Secret);
+        Assert.Equal(SampleText, f.Passwords.ResolveFor(Assert.Single(f.Vm.Profiles).Profile));
+        await AssertNoFileContainsAsync(f, SampleText);
         await AssertNoFileContainsAsync(f, "old-secret");
     }
 
@@ -498,7 +498,7 @@ public sealed class PasswordTests
         using var f = new ProfileFixture();
         await f.Vm.LoadAsync();
         f.Vm.BeginCreate();
-        f.Vm.EditorPassword = Secret;
+        f.Vm.EditorPassword = SampleText;
         f.Vm.CancelEditor();
 
         Assert.False(f.Vm.IsEditorOpen);
@@ -514,7 +514,7 @@ public sealed class PasswordTests
     {
         using var f = new ProfileFixture();
         await f.Catalog.SaveAsync("home", TestData.Profile(name: "Home", env: UniqueEnvName()));
-        f.Passwords.Set("home", Secret);
+        f.Passwords.Set("home", SampleText);
         await f.Vm.LoadAsync();
         f.Vm.RequestDeleteSelected();
         await f.Vm.ConfirmDeleteAsync();
@@ -561,7 +561,7 @@ public sealed class PasswordTests
         Assert.Equal(f.Loc[LocKeys.NodesEditorPasswordHint], f.Vm.EditorPasswordHint);
         var changed = new List<string?>();
         item.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
-        f.Passwords.Set("home", Secret);
+        f.Passwords.Set("home", SampleText);
 
         Assert.Contains(nameof(ProfileItemViewModel.PasswordStatusText), changed);
         Assert.Equal(f.Loc[LocKeys.NodesPasswordStatusSet], item.PasswordStatusText);
@@ -591,15 +591,15 @@ public sealed class PasswordTests
         await shell.InitializeAsync();
         shell.Nodes.BeginCreate();
         shell.Nodes.EditorName = "Shell Node";
-        shell.Nodes.EditorPassword = Secret;
+        shell.Nodes.EditorPassword = SampleText;
         await shell.Nodes.SaveEditorAsync();
 
         Assert.True(shell.Dashboard.HasActiveProfile);
-        Assert.Equal(Secret, store.Get(shell.Nodes.ActiveId));
+        Assert.Equal(SampleText, store.Get(shell.Nodes.ActiveId));
         await shell.Dashboard.StartAsync();
         Assert.False(shell.Dashboard.IsPasswordPromptOpen);
         Assert.Equal(1, session.StartCalls);
-        Assert.Equal(Secret, store.ResolveFor(session.LastStartProfile!));
+        Assert.Equal(SampleText, store.ResolveFor(session.LastStartProfile!));
         Assert.Equal(loc[LocKeys.DashboardPasswordStatusSet], shell.Dashboard.PasswordStatusText);
     }
 }
