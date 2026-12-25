@@ -1,0 +1,458 @@
+namespace TsubasaSharp.Presentation.Localization;
+
+/// <summary>Stable keys for every user-facing string in the presentation layer.</summary>
+public static class LocKeys
+{
+    /// <summary><c>App.Brand</c></summary>
+    /// <summary><c>App.LogoAlt</c></summary>
+    /// <summary><c>Shell.Tagline</c></summary>
+    /// <summary><c>Shell.SidebarNoteTitle</c></summary>
+    /// <summary><c>Shell.SidebarNoteBody</c></summary>
+    /// <summary><c>Shell.NavAccessible</c></summary>
+    /// <summary><c>Shell.BottomNavAccessible</c></summary>
+    /// <summary><c>Nav.Dashboard</c></summary>
+    /// <summary><c>Nav.Nodes</c></summary>
+    /// <summary><c>Nav.Connections</c></summary>
+    /// <summary><c>Nav.Logs</c></summary>
+    /// <summary><c>Nav.Settings</c></summary>
+    /// <summary><c>Page.Dashboard.Title</c></summary>
+    /// <summary><c>Page.Dashboard.Subtitle</c></summary>
+    /// <summary><c>Page.Nodes.Title</c></summary>
+    /// <summary><c>Page.Nodes.Subtitle</c></summary>
+    /// <summary><c>Page.Connections.Title</c></summary>
+    /// <summary><c>Page.Connections.Subtitle</c></summary>
+    /// <summary><c>Page.Logs.Title</c></summary>
+    /// <summary><c>Page.Logs.Subtitle</c></summary>
+    /// <summary><c>Page.Settings.Title</c></summary>
+    /// <summary><c>Page.Settings.Subtitle</c></summary>
+    /// <summary><c>Dashboard.StateEyebrow</c></summary>
+    /// <summary><c>Dashboard.State.Disconnected</c></summary>
+    /// <summary><c>Dashboard.State.Connecting</c></summary>
+    /// <summary><c>Dashboard.State.Connected</c></summary>
+    /// <summary><c>Dashboard.State.Error</c></summary>
+    /// <summary><c>Dashboard.StateHint.Disconnected</c></summary>
+    /// <summary><c>Dashboard.StateHint.Connecting</c></summary>
+    /// <summary><c>Dashboard.StateHint.Connected</c></summary>
+    /// <summary><c>Dashboard.StateHint.Error</c></summary>
+    /// <summary><c>Dashboard.Start</c></summary>
+    /// <summary><c>Dashboard.Stop</c></summary>
+    /// <summary><c>Dashboard.Starting</c></summary>
+    /// <summary><c>Dashboard.Stopping</c></summary>
+    /// <summary><c>Dashboard.ActiveProfile</c></summary>
+    /// <summary><c>Dashboard.NoActiveProfile</c></summary>
+    /// <summary><c>Dashboard.NoActiveProfileHint</c></summary>
+    /// <summary><c>Dashboard.Endpoint</c></summary>
+    /// <summary><c>Dashboard.NoEndpoint</c></summary>
+    /// <summary><c>Dashboard.CopyEndpoint</c></summary>
+    /// <summary><c>Dashboard.CopySuccess</c></summary>
+    /// <summary><c>Dashboard.CopyFailure</c></summary>
+    /// <summary><c>Dashboard.Metric.Active</c></summary>
+    /// <summary><c>Dashboard.Metric.Total</c></summary>
+    /// <summary><c>Dashboard.Metric.Up</c></summary>
+    /// <summary><c>Dashboard.Metric.Down</c></summary>
+    /// <summary><c>Dashboard.Metric.Since</c></summary>
+    /// <summary><c>Dashboard.SessionErrorTitle</c></summary>
+    /// <summary><c>Dashboard.ActionErrorTitle</c></summary>
+    /// <summary><c>Dashboard.Error.NoProfile</c></summary>
+    /// <summary><c>Dashboard.Error.CliMissing</c></summary>
+    /// <summary><c>Dashboard.Error.ProfileInvalid</c></summary>
+    /// <summary><c>Dashboard.Error.Conflict</c></summary>
+    /// <summary><c>Dashboard.Error.StartGeneric</c></summary>
+    /// <summary><c>Dashboard.Error.StopGeneric</c></summary>
+    /// <summary><c>Dashboard.Error.Busy</c></summary>
+    /// <summary><c>Dashboard.Error.Disposed</c></summary>
+    /// <summary><c>Connections.TotalsTitle</c></summary>
+    /// <summary><c>Connections.State</c></summary>
+    /// <summary><c>Connections.Active</c></summary>
+    /// <summary><c>Connections.Total</c></summary>
+    /// <summary><c>Connections.Up</c></summary>
+    /// <summary><c>Connections.Down</c></summary>
+    /// <summary><c>Connections.Since</c></summary>
+    /// <summary><c>Connections.UpdatedAt</c></summary>
+    /// <summary><c>Connections.DetailTitle</c></summary>
+    /// <summary><c>Connections.EmptyTitle</c></summary>
+    /// <summary><c>Connections.EmptyBody</c></summary>
+    /// <summary><c>Connections.EmptyHint</c></summary>
+    /// <summary><c>Logs.FilterTitle</c></summary>
+    /// <summary><c>Logs.LevelFilter</c></summary>
+    /// <summary><c>Logs.Level.All</c></summary>
+    /// <summary><c>Logs.Level.Debug</c></summary>
+    /// <summary><c>Logs.Level.Info</c></summary>
+    /// <summary><c>Logs.Level.Warning</c></summary>
+    /// <summary><c>Logs.Level.Error</c></summary>
+    /// <summary><c>Logs.SearchLabel</c></summary>
+    /// <summary><c>Logs.SearchPlaceholder</c></summary>
+    /// <summary><c>Logs.AutoScroll</c></summary>
+    /// <summary><c>Logs.Clear</c></summary>
+    /// <summary><c>Logs.Count</c></summary>
+    /// <summary><c>Logs.Empty</c></summary>
+    /// <summary><c>Logs.EmptyFiltered</c></summary>
+    /// <summary><c>Logs.ClearError</c></summary>
+    /// <summary><c>Logs.Column.Time</c></summary>
+    /// <summary><c>Logs.Column.Level</c></summary>
+    /// <summary><c>Logs.Column.Message</c></summary>
+    /// <summary><c>Logs.SourceNote</c></summary>
+    /// <summary><c>Logs.AccessibleList</c></summary>
+    /// <summary><c>Nodes.ListTitle</c></summary>
+    /// <summary><c>Nodes.Add</c></summary>
+    /// <summary><c>Nodes.Reload</c></summary>
+    /// <summary><c>Nodes.EmptyTitle</c></summary>
+    /// <summary><c>Nodes.EmptyBody</c></summary>
+    /// <summary><c>Nodes.ActiveBadge</c></summary>
+    /// <summary><c>Nodes.SetActive</c></summary>
+    /// <summary><c>Nodes.Edit</c></summary>
+    /// <summary><c>Nodes.Delete</c></summary>
+    /// <summary><c>Nodes.Probe</c></summary>
+    /// <summary><c>Nodes.Probing</c></summary>
+    /// <summary><c>Nodes.ProfilesListAccessible</c></summary>
+    /// <summary><c>Nodes.Latency.NotTested</c></summary>
+    /// <summary><c>Nodes.Latency.Success</c></summary>
+    /// <summary><c>Nodes.Latency.Timeout</c></summary>
+    /// <summary><c>Nodes.Latency.Failed</c></summary>
+    /// <summary><c>Nodes.Latency.Cancelled</c></summary>
+    /// <summary><c>Nodes.LatencyHint</c></summary>
+    /// <summary><c>Nodes.ActiveErrorTitle</c></summary>
+    /// <summary><c>Nodes.Active.Missing</c></summary>
+    /// <summary><c>Nodes.Active.Invalid</c></summary>
+    /// <summary><c>Nodes.Active.InvalidFile</c></summary>
+    /// <summary><c>Nodes.LoadError</c></summary>
+    /// <summary><c>Nodes.Retry</c></summary>
+    /// <summary><c>Nodes.InvalidTitle</c></summary>
+    /// <summary><c>Nodes.InvalidEntry</c></summary>
+    /// <summary><c>Nodes.SaveError</c></summary>
+    /// <summary><c>Nodes.DeleteConfirmTitle</c></summary>
+    /// <summary><c>Nodes.DeleteConfirmBody</c></summary>
+    /// <summary><c>Nodes.ConfirmDelete</c></summary>
+    /// <summary><c>Nodes.Cancel</c></summary>
+    /// <summary><c>Nodes.DeleteError</c></summary>
+    /// <summary><c>Nodes.SetActiveError</c></summary>
+    /// <summary><c>Nodes.DetailsTitle</c></summary>
+    /// <summary><c>Nodes.DetailsEmpty</c></summary>
+    /// <summary><c>Nodes.Detail.Id</c></summary>
+    /// <summary><c>Nodes.Detail.Name</c></summary>
+    /// <summary><c>Nodes.Detail.Endpoint</c></summary>
+    /// <summary><c>Nodes.Detail.PasswordEnv</c></summary>
+    /// <summary><c>Nodes.Detail.Fec</c></summary>
+    /// <summary><c>Nodes.Detail.Flags</c></summary>
+    /// <summary><c>Nodes.Detail.Latency</c></summary>
+    /// <summary><c>Nodes.PasswordNote</c></summary>
+    /// <summary><c>Nodes.Hint</c></summary>
+    /// <summary><c>Nodes.Editor.NewTitle</c></summary>
+    /// <summary><c>Nodes.Editor.EditTitle</c></summary>
+    /// <summary><c>Nodes.Editor.Id</c></summary>
+    /// <summary><c>Nodes.Editor.IdPlaceholder</c></summary>
+    /// <summary><c>Nodes.Editor.Name</c></summary>
+    /// <summary><c>Nodes.Editor.NamePlaceholder</c></summary>
+    /// <summary><c>Nodes.Editor.ServerHost</c></summary>
+    /// <summary><c>Nodes.Editor.ServerHostPlaceholder</c></summary>
+    /// <summary><c>Nodes.Editor.ServerPort</c></summary>
+    /// <summary><c>Nodes.Editor.PasswordEnv</c></summary>
+    /// <summary><c>Nodes.Editor.PasswordEnvPlaceholder</c></summary>
+    /// <summary><c>Nodes.Editor.FecGeneration</c></summary>
+    /// <summary><c>Nodes.Editor.FecRepairs</c></summary>
+    /// <summary><c>Nodes.Editor.Harq</c></summary>
+    /// <summary><c>Nodes.Editor.Reorder</c></summary>
+    /// <summary><c>Nodes.Editor.Obfs</c></summary>
+    /// <summary><c>Nodes.Editor.Save</c></summary>
+    /// <summary><c>Nodes.Editor.ValidationSummary</c></summary>
+    /// <summary><c>Nodes.Error.Id</c></summary>
+    /// <summary><c>Nodes.Error.IdExists</c></summary>
+    /// <summary><c>Nodes.Error.Name</c></summary>
+    /// <summary><c>Nodes.Error.ServerHost</c></summary>
+    /// <summary><c>Nodes.Error.ServerPort</c></summary>
+    /// <summary><c>Nodes.Error.PasswordEnv</c></summary>
+    /// <summary><c>Nodes.Error.FecGeneration</c></summary>
+    /// <summary><c>Nodes.Error.FecRepairs</c></summary>
+    /// <summary><c>Nodes.Error.HarqNeedsRepairs</c></summary>
+    /// <summary><c>Nodes.Error.Generic</c></summary>
+    /// <summary><c>Nodes.Error.InvalidProfile</c></summary>
+    /// <summary><c>Settings.Language.Title</c></summary>
+    /// <summary><c>Settings.Language.Hint</c></summary>
+    /// <summary><c>Settings.Language.Accessible</c></summary>
+    /// <summary><c>Settings.Theme.Title</c></summary>
+    /// <summary><c>Settings.Theme.Hint</c></summary>
+    /// <summary><c>Settings.Theme.Accessible</c></summary>
+    /// <summary><c>Settings.Theme.Light</c></summary>
+    /// <summary><c>Settings.Theme.Dark</c></summary>
+    /// <summary><c>Settings.Theme.System</c></summary>
+    /// <summary><c>Settings.Proxy.Title</c></summary>
+    /// <summary><c>Settings.Proxy.Hint</c></summary>
+    /// <summary><c>Settings.Proxy.Status</c></summary>
+    /// <summary><c>Settings.Proxy.Enabled</c></summary>
+    /// <summary><c>Settings.Proxy.Disabled</c></summary>
+    /// <summary><c>Settings.Proxy.Unsupported</c></summary>
+    /// <summary><c>Settings.Proxy.Error</c></summary>
+    /// <summary><c>Settings.Proxy.Busy</c></summary>
+    /// <summary><c>Settings.Proxy.Enable</c></summary>
+    /// <summary><c>Settings.Proxy.Disable</c></summary>
+    /// <summary><c>Settings.Proxy.Refresh</c></summary>
+    /// <summary><c>Settings.Proxy.Endpoint</c></summary>
+    /// <summary><c>Settings.Proxy.Backend</c></summary>
+    /// <summary><c>Settings.Proxy.NeedsSession</c></summary>
+    /// <summary><c>Settings.Proxy.NoService</c></summary>
+    /// <summary><c>Settings.Proxy.UnsupportedPlatform</c></summary>
+    /// <summary><c>Settings.Proxy.EnabledNoSession</c></summary>
+    /// <summary><c>Settings.Proxy.LedgerNote</c></summary>
+    /// <summary><c>Settings.Proxy.Error.NotApplied</c></summary>
+    /// <summary><c>Settings.Proxy.Error.SettingsUnavailable</c></summary>
+    /// <summary><c>Settings.Proxy.Error.LedgerCorrupt</c></summary>
+    /// <summary><c>Settings.Proxy.Error.LedgerUnavailable</c></summary>
+    /// <summary><c>Settings.Proxy.Error.ApplyFailed</c></summary>
+    /// <summary><c>Settings.Proxy.Error.RestoreFailed</c></summary>
+    /// <summary><c>Settings.Proxy.Error.Unknown</c></summary>
+    /// <summary><c>Settings.Proxy.Error.Unsupported</c></summary>
+    /// <summary><c>Settings.Proxy.RecoveryRestored</c></summary>
+    /// <summary><c>Settings.Proxy.RecoverySkipped</c></summary>
+    /// <summary><c>Settings.About.Title</c></summary>
+    /// <summary><c>Settings.About.Version</c></summary>
+    /// <summary><c>Settings.About.Runtime</c></summary>
+    /// <summary><c>Settings.About.UiFramework</c></summary>
+    /// <summary><c>Settings.About.Platform</c></summary>
+    /// <summary><c>Settings.PreferencesSaveError</c></summary>
+    /// <summary><c>Settings.Accessible.Appearance</c></summary>
+    /// <summary><c>Common.On</c></summary>
+    /// <summary><c>Common.Off</c></summary>
+    /// <summary><c>Common.Yes</c></summary>
+    /// <summary><c>Common.No</c></summary>
+    /// <summary><c>Obfs.Off</c></summary>
+    /// <summary><c>Obfs.Tls</c></summary>
+    /// <summary><c>Obfs.Random</c></summary>
+    /// <summary><c>Profile.SummaryFormat</c></summary>
+    public const string AppBrand = "App.Brand";
+    public const string AppLogoAlt = "App.LogoAlt";
+    public const string ShellTagline = "Shell.Tagline";
+    public const string ShellSidebarNoteTitle = "Shell.SidebarNoteTitle";
+    public const string ShellSidebarNoteBody = "Shell.SidebarNoteBody";
+    public const string ShellNavAccessible = "Shell.NavAccessible";
+    public const string ShellBottomNavAccessible = "Shell.BottomNavAccessible";
+    public const string NavDashboard = "Nav.Dashboard";
+    public const string NavNodes = "Nav.Nodes";
+    public const string NavConnections = "Nav.Connections";
+    public const string NavLogs = "Nav.Logs";
+    public const string NavSettings = "Nav.Settings";
+    public const string PageDashboardTitle = "Page.Dashboard.Title";
+    public const string PageDashboardSubtitle = "Page.Dashboard.Subtitle";
+    public const string PageNodesTitle = "Page.Nodes.Title";
+    public const string PageNodesSubtitle = "Page.Nodes.Subtitle";
+    public const string PageConnectionsTitle = "Page.Connections.Title";
+    public const string PageConnectionsSubtitle = "Page.Connections.Subtitle";
+    public const string PageLogsTitle = "Page.Logs.Title";
+    public const string PageLogsSubtitle = "Page.Logs.Subtitle";
+    public const string PageSettingsTitle = "Page.Settings.Title";
+    public const string PageSettingsSubtitle = "Page.Settings.Subtitle";
+    public const string DashboardStateEyebrow = "Dashboard.StateEyebrow";
+    public const string DashboardStateDisconnected = "Dashboard.State.Disconnected";
+    public const string DashboardStateConnecting = "Dashboard.State.Connecting";
+    public const string DashboardStateConnected = "Dashboard.State.Connected";
+    public const string DashboardStateError = "Dashboard.State.Error";
+    public const string DashboardStateHintDisconnected = "Dashboard.StateHint.Disconnected";
+    public const string DashboardStateHintConnecting = "Dashboard.StateHint.Connecting";
+    public const string DashboardStateHintConnected = "Dashboard.StateHint.Connected";
+    public const string DashboardStateHintError = "Dashboard.StateHint.Error";
+    public const string DashboardStart = "Dashboard.Start";
+    public const string DashboardStop = "Dashboard.Stop";
+    public const string DashboardStarting = "Dashboard.Starting";
+    public const string DashboardStopping = "Dashboard.Stopping";
+    public const string DashboardActiveProfile = "Dashboard.ActiveProfile";
+    public const string DashboardNoActiveProfile = "Dashboard.NoActiveProfile";
+    public const string DashboardNoActiveProfileHint = "Dashboard.NoActiveProfileHint";
+    public const string DashboardEndpoint = "Dashboard.Endpoint";
+    public const string DashboardNoEndpoint = "Dashboard.NoEndpoint";
+    public const string DashboardCopyEndpoint = "Dashboard.CopyEndpoint";
+    public const string DashboardCopySuccess = "Dashboard.CopySuccess";
+    public const string DashboardCopyFailure = "Dashboard.CopyFailure";
+    public const string DashboardMetricActive = "Dashboard.Metric.Active";
+    public const string DashboardMetricTotal = "Dashboard.Metric.Total";
+    public const string DashboardMetricUp = "Dashboard.Metric.Up";
+    public const string DashboardMetricDown = "Dashboard.Metric.Down";
+    public const string DashboardMetricSince = "Dashboard.Metric.Since";
+    public const string DashboardSessionErrorTitle = "Dashboard.SessionErrorTitle";
+    public const string DashboardActionErrorTitle = "Dashboard.ActionErrorTitle";
+    public const string DashboardErrorNoProfile = "Dashboard.Error.NoProfile";
+    public const string DashboardErrorCliMissing = "Dashboard.Error.CliMissing";
+    public const string DashboardErrorProfileInvalid = "Dashboard.Error.ProfileInvalid";
+    public const string DashboardErrorConflict = "Dashboard.Error.Conflict";
+    public const string DashboardErrorStartGeneric = "Dashboard.Error.StartGeneric";
+    public const string DashboardErrorStopGeneric = "Dashboard.Error.StopGeneric";
+    public const string DashboardErrorBusy = "Dashboard.Error.Busy";
+    public const string DashboardErrorDisposed = "Dashboard.Error.Disposed";
+    public const string ConnectionsTotalsTitle = "Connections.TotalsTitle";
+    public const string ConnectionsState = "Connections.State";
+    public const string ConnectionsActive = "Connections.Active";
+    public const string ConnectionsTotal = "Connections.Total";
+    public const string ConnectionsUp = "Connections.Up";
+    public const string ConnectionsDown = "Connections.Down";
+    public const string ConnectionsSince = "Connections.Since";
+    public const string ConnectionsUpdatedAt = "Connections.UpdatedAt";
+    public const string ConnectionsDetailTitle = "Connections.DetailTitle";
+    public const string ConnectionsEmptyTitle = "Connections.EmptyTitle";
+    public const string ConnectionsEmptyBody = "Connections.EmptyBody";
+    public const string ConnectionsEmptyHint = "Connections.EmptyHint";
+    public const string LogsFilterTitle = "Logs.FilterTitle";
+    public const string LogsLevelFilter = "Logs.LevelFilter";
+    public const string LogsLevelAll = "Logs.Level.All";
+    public const string LogsLevelDebug = "Logs.Level.Debug";
+    public const string LogsLevelInfo = "Logs.Level.Info";
+    public const string LogsLevelWarning = "Logs.Level.Warning";
+    public const string LogsLevelError = "Logs.Level.Error";
+    public const string LogsSearchLabel = "Logs.SearchLabel";
+    public const string LogsSearchPlaceholder = "Logs.SearchPlaceholder";
+    public const string LogsAutoScroll = "Logs.AutoScroll";
+    public const string LogsClear = "Logs.Clear";
+    public const string LogsCount = "Logs.Count";
+    public const string LogsEmpty = "Logs.Empty";
+    public const string LogsEmptyFiltered = "Logs.EmptyFiltered";
+    public const string LogsClearError = "Logs.ClearError";
+    public const string LogsColumnTime = "Logs.Column.Time";
+    public const string LogsColumnLevel = "Logs.Column.Level";
+    public const string LogsColumnMessage = "Logs.Column.Message";
+    public const string LogsSourceNote = "Logs.SourceNote";
+    public const string LogsAccessibleList = "Logs.AccessibleList";
+    public const string NodesListTitle = "Nodes.ListTitle";
+    public const string NodesAdd = "Nodes.Add";
+    public const string NodesReload = "Nodes.Reload";
+    public const string NodesEmptyTitle = "Nodes.EmptyTitle";
+    public const string NodesEmptyBody = "Nodes.EmptyBody";
+    public const string NodesActiveBadge = "Nodes.ActiveBadge";
+    public const string NodesSetActive = "Nodes.SetActive";
+    public const string NodesEdit = "Nodes.Edit";
+    public const string NodesDelete = "Nodes.Delete";
+    public const string NodesProbe = "Nodes.Probe";
+    public const string NodesProbing = "Nodes.Probing";
+    public const string NodesProfilesListAccessible = "Nodes.ProfilesListAccessible";
+    public const string NodesLatencyNotTested = "Nodes.Latency.NotTested";
+    public const string NodesLatencySuccess = "Nodes.Latency.Success";
+    public const string NodesLatencyTimeout = "Nodes.Latency.Timeout";
+    public const string NodesLatencyFailed = "Nodes.Latency.Failed";
+    public const string NodesLatencyCancelled = "Nodes.Latency.Cancelled";
+    public const string NodesLatencyHint = "Nodes.LatencyHint";
+    public const string NodesActiveErrorTitle = "Nodes.ActiveErrorTitle";
+    public const string NodesActiveMissing = "Nodes.Active.Missing";
+    public const string NodesActiveInvalid = "Nodes.Active.Invalid";
+    public const string NodesActiveInvalidFile = "Nodes.Active.InvalidFile";
+    public const string NodesLoadError = "Nodes.LoadError";
+    public const string NodesRetry = "Nodes.Retry";
+    public const string NodesInvalidTitle = "Nodes.InvalidTitle";
+    public const string NodesInvalidEntry = "Nodes.InvalidEntry";
+    public const string NodesSaveError = "Nodes.SaveError";
+    public const string NodesDeleteConfirmTitle = "Nodes.DeleteConfirmTitle";
+    public const string NodesDeleteConfirmBody = "Nodes.DeleteConfirmBody";
+    public const string NodesConfirmDelete = "Nodes.ConfirmDelete";
+    public const string NodesCancel = "Nodes.Cancel";
+    public const string NodesDeleteError = "Nodes.DeleteError";
+    public const string NodesSetActiveError = "Nodes.SetActiveError";
+    public const string NodesDetailsTitle = "Nodes.DetailsTitle";
+    public const string NodesDetailsEmpty = "Nodes.DetailsEmpty";
+    public const string NodesDetailId = "Nodes.Detail.Id";
+    public const string NodesDetailName = "Nodes.Detail.Name";
+    public const string NodesDetailEndpoint = "Nodes.Detail.Endpoint";
+    public const string NodesDetailPasswordEnv = "Nodes.Detail.PasswordEnv";
+    public const string NodesDetailFec = "Nodes.Detail.Fec";
+    public const string NodesDetailFlags = "Nodes.Detail.Flags";
+    public const string NodesDetailLatency = "Nodes.Detail.Latency";
+    public const string NodesPasswordNote = "Nodes.PasswordNote";
+    public const string NodesHint = "Nodes.Hint";
+    public const string NodesEditorNewTitle = "Nodes.Editor.NewTitle";
+    public const string NodesEditorEditTitle = "Nodes.Editor.EditTitle";
+    public const string NodesEditorId = "Nodes.Editor.Id";
+    public const string NodesEditorIdPlaceholder = "Nodes.Editor.IdPlaceholder";
+    public const string NodesEditorName = "Nodes.Editor.Name";
+    public const string NodesEditorNamePlaceholder = "Nodes.Editor.NamePlaceholder";
+    public const string NodesEditorServerHost = "Nodes.Editor.ServerHost";
+    public const string NodesEditorServerHostPlaceholder = "Nodes.Editor.ServerHostPlaceholder";
+    public const string NodesEditorServerPort = "Nodes.Editor.ServerPort";
+    public const string NodesEditorPasswordEnv = "Nodes.Editor.PasswordEnv";
+    public const string NodesEditorPasswordEnvPlaceholder = "Nodes.Editor.PasswordEnvPlaceholder";
+    public const string NodesEditorFecGeneration = "Nodes.Editor.FecGeneration";
+    public const string NodesEditorFecRepairs = "Nodes.Editor.FecRepairs";
+    public const string NodesEditorHarq = "Nodes.Editor.Harq";
+    public const string NodesEditorReorder = "Nodes.Editor.Reorder";
+    public const string NodesEditorObfs = "Nodes.Editor.Obfs";
+    public const string NodesEditorSave = "Nodes.Editor.Save";
+    public const string NodesEditorValidationSummary = "Nodes.Editor.ValidationSummary";
+    public const string NodesErrorId = "Nodes.Error.Id";
+    public const string NodesErrorIdExists = "Nodes.Error.IdExists";
+    public const string NodesErrorName = "Nodes.Error.Name";
+    public const string NodesErrorServerHost = "Nodes.Error.ServerHost";
+    public const string NodesErrorServerPort = "Nodes.Error.ServerPort";
+    public const string NodesErrorPasswordEnv = "Nodes.Error.PasswordEnv";
+    public const string NodesErrorFecGeneration = "Nodes.Error.FecGeneration";
+    public const string NodesErrorFecRepairs = "Nodes.Error.FecRepairs";
+    public const string NodesErrorHarqNeedsRepairs = "Nodes.Error.HarqNeedsRepairs";
+    public const string NodesErrorGeneric = "Nodes.Error.Generic";
+    public const string NodesErrorInvalidProfile = "Nodes.Error.InvalidProfile";
+    public const string SettingsLanguageTitle = "Settings.Language.Title";
+    public const string SettingsLanguageHint = "Settings.Language.Hint";
+    public const string SettingsLanguageAccessible = "Settings.Language.Accessible";
+    public const string SettingsThemeTitle = "Settings.Theme.Title";
+    public const string SettingsThemeHint = "Settings.Theme.Hint";
+    public const string SettingsThemeAccessible = "Settings.Theme.Accessible";
+    public const string SettingsThemeLight = "Settings.Theme.Light";
+    public const string SettingsThemeDark = "Settings.Theme.Dark";
+    public const string SettingsThemeSystem = "Settings.Theme.System";
+    public const string SettingsProxyTitle = "Settings.Proxy.Title";
+    public const string SettingsProxyHint = "Settings.Proxy.Hint";
+    public const string SettingsProxyStatus = "Settings.Proxy.Status";
+    public const string SettingsProxyEnabled = "Settings.Proxy.Enabled";
+    public const string SettingsProxyDisabled = "Settings.Proxy.Disabled";
+    public const string SettingsProxyUnsupported = "Settings.Proxy.Unsupported";
+    public const string SettingsProxyError = "Settings.Proxy.Error";
+    public const string SettingsProxyBusy = "Settings.Proxy.Busy";
+    public const string SettingsProxyEnable = "Settings.Proxy.Enable";
+    public const string SettingsProxyDisable = "Settings.Proxy.Disable";
+    public const string SettingsProxyRefresh = "Settings.Proxy.Refresh";
+    public const string SettingsProxyEndpoint = "Settings.Proxy.Endpoint";
+    public const string SettingsProxyBackend = "Settings.Proxy.Backend";
+    public const string SettingsProxyNeedsSession = "Settings.Proxy.NeedsSession";
+    public const string SettingsProxyNoService = "Settings.Proxy.NoService";
+    public const string SettingsProxyUnsupportedPlatform = "Settings.Proxy.UnsupportedPlatform";
+    public const string SettingsProxyEnabledNoSession = "Settings.Proxy.EnabledNoSession";
+    public const string SettingsProxyLedgerNote = "Settings.Proxy.LedgerNote";
+    public const string SettingsProxyErrorNotApplied = "Settings.Proxy.Error.NotApplied";
+    public const string SettingsProxyErrorSettingsUnavailable = "Settings.Proxy.Error.SettingsUnavailable";
+    public const string SettingsProxyErrorLedgerCorrupt = "Settings.Proxy.Error.LedgerCorrupt";
+    public const string SettingsProxyErrorLedgerUnavailable = "Settings.Proxy.Error.LedgerUnavailable";
+    public const string SettingsProxyErrorApplyFailed = "Settings.Proxy.Error.ApplyFailed";
+    public const string SettingsProxyErrorRestoreFailed = "Settings.Proxy.Error.RestoreFailed";
+    public const string SettingsProxyErrorUnknown = "Settings.Proxy.Error.Unknown";
+    public const string SettingsProxyErrorUnsupported = "Settings.Proxy.Error.Unsupported";
+    public const string SettingsProxyRecoveryRestored = "Settings.Proxy.RecoveryRestored";
+    public const string SettingsProxyRecoverySkipped = "Settings.Proxy.RecoverySkipped";
+    public const string SettingsAboutTitle = "Settings.About.Title";
+    public const string SettingsAboutVersion = "Settings.About.Version";
+    public const string SettingsAboutRuntime = "Settings.About.Runtime";
+    public const string SettingsAboutUiFramework = "Settings.About.UiFramework";
+    public const string SettingsAboutPlatform = "Settings.About.Platform";
+    public const string SettingsPreferencesSaveError = "Settings.PreferencesSaveError";
+    public const string SettingsAccessibleAppearance = "Settings.Accessible.Appearance";
+    public const string CommonOn = "Common.On";
+    public const string CommonOff = "Common.Off";
+    public const string CommonYes = "Common.Yes";
+    public const string CommonNo = "Common.No";
+    public const string ObfsOff = "Obfs.Off";
+    public const string ObfsTls = "Obfs.Tls";
+    public const string ObfsRandom = "Obfs.Random";
+    public const string DashboardPasswordSectionTitle = "Dashboard.Password.SectionTitle";
+    public const string DashboardPasswordStatusSet = "Dashboard.Password.StatusSet";
+    public const string DashboardPasswordStatusEnvironment = "Dashboard.Password.StatusEnvironment";
+    public const string DashboardPasswordStatusMissing = "Dashboard.Password.StatusMissing";
+    public const string DashboardPasswordActionSet = "Dashboard.Password.ActionSet";
+    public const string DashboardPasswordActionChange = "Dashboard.Password.ActionChange";
+    public const string DashboardPasswordRequired = "Dashboard.Password.Required";
+    public const string DashboardPasswordEmpty = "Dashboard.Password.Empty";
+    public const string DashboardPasswordHint = "Dashboard.Password.Hint";
+    public const string DashboardPasswordInputLabel = "Dashboard.Password.InputLabel";
+    public const string DashboardPasswordInputPlaceholder = "Dashboard.Password.InputPlaceholder";
+    public const string DashboardPasswordSave = "Dashboard.Password.Save";
+    public const string DashboardPasswordSaveAndStart = "Dashboard.Password.SaveAndStart";
+    public const string DashboardPasswordCancel = "Dashboard.Password.Cancel";
+    public const string NodesEditorPassword = "Nodes.Editor.Password";
+    public const string NodesEditorPasswordPlaceholder = "Nodes.Editor.PasswordPlaceholder";
+    public const string NodesEditorPasswordHint = "Nodes.Editor.PasswordHint";
+    public const string NodesEditorPasswordKeepHint = "Nodes.Editor.PasswordKeepHint";
+    public const string NodesDetailPassword = "Nodes.Detail.Password";
+    public const string NodesPasswordStatusSet = "Nodes.Password.StatusSet";
+    public const string NodesPasswordStatusEnvironment = "Nodes.Password.StatusEnvironment";
+    public const string NodesPasswordStatusMissing = "Nodes.Password.StatusMissing";
+    public const string ProfileSummaryFormat = "Profile.SummaryFormat";
+}

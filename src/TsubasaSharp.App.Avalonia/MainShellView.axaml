@@ -1,176 +1,635 @@
 <UserControl xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        x:Class="TsubasaSharp.App.Avalonia.MainShellView" Classes="shell">
+        xmlns:ui="using:TsubasaSharp.App.Avalonia"
+        xmlns:vm="using:TsubasaSharp.Presentation"
+        xmlns:l10n="using:TsubasaSharp.Presentation.Localization"
+        x:Class="TsubasaSharp.App.Avalonia.MainShellView"
+        x:DataType="vm:ShellViewModel"
+        Classes="shell">
+    <UserControl.DataTemplates>
+        <!-- ============================ Dashboard ============================ -->
+        <DataTemplate DataType="vm:DashboardViewModel" x:DataType="vm:DashboardViewModel">
+            <StackPanel Spacing="16">
+                <Border Classes="card">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="18">
+                        <StackPanel Spacing="6">
+                            <TextBlock Classes="eyebrow" Text="{ui:Loc Dashboard.StateEyebrow}" />
+                            <TextBlock Classes="metric" Text="{Binding StateLabel}" />
+                            <TextBlock Classes="subtitle" Text="{Binding StateHint}" />
+                            <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Margin="0,6,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Center" MinWidth="120">
+                            <Button Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    Content="{Binding StartLabel}" Command="{Binding StartCommand}" />
+                            <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    Content="{Binding StopLabel}" Command="{Binding StopCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border Classes="error" IsVisible="{Binding HasSessionError}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{ui:Loc Dashboard.SessionErrorTitle}" />
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding SessionErrorText}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="error" IsVisible="{Binding HasActionError}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{ui:Loc Dashboard.ActionErrorTitle}" />
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding ActionErrorText}" />
+                        <TextBlock Classes="caption" Foreground="{DynamicResource TextBrush}" Text="{Binding ActionErrorDetail}" IsVisible="{Binding HasActionErrorDetail}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="card">
+                    <StackPanel Spacing="5">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Dashboard.ActiveProfile}" />
+                        <TextBlock Classes="section" Text="{Binding ActiveProfileName}" />
+                        <TextBlock Classes="value" Text="{Binding ActiveProfileEndpoint}" IsVisible="{Binding HasActiveProfile}" />
+                        <TextBlock Classes="caption" Text="{Binding ActiveProfileSummary}" IsVisible="{Binding HasActiveProfile}" />
+                        <TextBlock Classes="body" Text="{Binding ActiveProfileHint}" IsVisible="{Binding !HasActiveProfile}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="card" IsVisible="{Binding HasActiveProfile}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Dashboard.Password.SectionTitle}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <TextBlock Classes="section" Text="{Binding PasswordStatusText}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Button Grid.Column="1" Classes="ghost" Content="{Binding PasswordActionLabel}" Command="{Binding OpenPasswordPromptCommand}" />
+                        </Grid>
+                        <TextBlock Classes="caption" Text="{Binding PasswordHint}" />
+                        <Border Classes="notice" IsVisible="{Binding IsPasswordPromptOpen}">
+                            <StackPanel Spacing="8">
+                                <TextBlock Classes="body" TextWrapping="Wrap" Text="{Binding PasswordPromptMessage}" IsVisible="{Binding HasPasswordPromptMessage}" />
+                                <StackPanel Spacing="4">
+                                    <TextBlock Classes="label" Text="{ui:Loc Dashboard.Password.InputLabel}" />
+                                    <TextBox Text="{Binding PasswordInput, Mode=TwoWay}" PasswordChar="●" PlaceholderText="{ui:Loc Dashboard.Password.InputPlaceholder}" AutomationProperties.Name="{ui:Loc Dashboard.Password.InputLabel}" />
+                                    <TextBlock Classes="caption" Foreground="{DynamicResource DangerBrush}" Text="{Binding PasswordErrorText}" IsVisible="{Binding HasPasswordError}" />
+                                </StackPanel>
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Classes="primary" Margin="0,0,8,0" Content="{Binding PasswordSubmitLabel}" Command="{Binding SubmitPasswordCommand}" />
+                                    <Button Classes="ghost" Content="{ui:Loc Dashboard.Password.Cancel}" Command="{Binding CancelPasswordPromptCommand}" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="card">
+                    <StackPanel Spacing="6">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Dashboard.Endpoint}" />
+                        <TextBlock Classes="mono" FontSize="20" Text="{Binding EndpointText}" IsVisible="{Binding HasEndpoint}" />
+                        <TextBlock Classes="body" Text="{ui:Loc Dashboard.NoEndpoint}" IsVisible="{Binding !HasEndpoint}" />
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button Classes="ghost" Content="{ui:Loc Dashboard.CopyEndpoint}" Click="OnCopyEndpointClick" IsEnabled="{Binding HasEndpoint}" />
+                            <TextBlock Classes="caption" Text="{Binding CopyFeedback}" IsVisible="{Binding HasCopyFeedback}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="14" RowSpacing="14">
+                    <Border Classes="card">
+                        <StackPanel Spacing="5">
+                            <TextBlock Classes="label" Text="{ui:Loc Dashboard.Metric.Active}" />
+                            <TextBlock Classes="metric" Text="{Binding ActiveConnectionsText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="card" Grid.Column="1">
+                        <StackPanel Spacing="5">
+                            <TextBlock Classes="label" Text="{ui:Loc Dashboard.Metric.Total}" />
+                            <TextBlock Classes="metric" Text="{Binding TotalConnectionsText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="card" Grid.Row="1">
+                        <StackPanel Spacing="5">
+                            <TextBlock Classes="label" Text="{ui:Loc Dashboard.Metric.Up}" />
+                            <TextBlock Classes="metric" Text="{Binding BytesUpText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="card" Grid.Row="1" Grid.Column="1">
+                        <StackPanel Spacing="5">
+                            <TextBlock Classes="label" Text="{ui:Loc Dashboard.Metric.Down}" />
+                            <TextBlock Classes="metric" Text="{Binding BytesDownText}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="card" Grid.Row="2" Grid.ColumnSpan="2">
+                        <StackPanel Spacing="5">
+                            <TextBlock Classes="label" Text="{ui:Loc Dashboard.Metric.Since}" />
+                            <TextBlock Classes="value" Text="{Binding ConnectedSinceText}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- ============================ Connections ============================ -->
+        <DataTemplate DataType="vm:ConnectionsViewModel" x:DataType="vm:ConnectionsViewModel">
+            <StackPanel Spacing="16">
+                <Border Classes="card">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                        <StackPanel Spacing="6">
+                            <TextBlock Classes="eyebrow" Text="{ui:Loc Connections.State}" />
+                            <TextBlock Classes="metric" Text="{Binding StateLabel}" />
+                            <TextBlock Classes="subtitle" Text="{Binding StateHint}" />
+                        </StackPanel>
+                        <Border Grid.Column="1" Classes="pill" VerticalAlignment="Top">
+                            <TextBlock Text="{Binding StateLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <Border Classes="card">
+                    <StackPanel Spacing="14">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Connections.TotalsTitle}" />
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="18" RowSpacing="12">
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Connections.Active}" />
+                                <TextBlock Classes="metric" Text="{Binding ActiveConnectionsText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Connections.Total}" />
+                                <TextBlock Classes="metric" Text="{Binding TotalConnectionsText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Connections.Up}" />
+                                <TextBlock Classes="metric" Text="{Binding BytesUpText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Connections.Down}" />
+                                <TextBlock Classes="metric" Text="{Binding BytesDownText}" />
+                            </StackPanel>
+                        </Grid>
+                        <Border Height="1" Background="{DynamicResource CardBorderBrush}" />
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="18" RowSpacing="6">
+                            <TextBlock Classes="label" Text="{ui:Loc Connections.Since}" />
+                            <TextBlock Classes="value" Grid.Column="1" Text="{Binding ConnectedSinceText}" />
+                            <TextBlock Classes="label" Grid.Row="1" Text="{ui:Loc Connections.UpdatedAt}" />
+                            <TextBlock Classes="value" Grid.Row="1" Grid.Column="1" Text="{Binding UpdatedAtText}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="card">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Connections.DetailTitle}" />
+                        <Border Classes="dashed">
+                            <StackPanel Spacing="6" HorizontalAlignment="Center" MaxWidth="520">
+                                <TextBlock Classes="section" Text="{ui:Loc Connections.EmptyTitle}" HorizontalAlignment="Center" />
+                                <TextBlock Classes="body" TextAlignment="Center" Text="{ui:Loc Connections.EmptyBody}" />
+                                <TextBlock Classes="caption" TextAlignment="Center" Text="{ui:Loc Connections.EmptyHint}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- ============================ Logs ============================ -->
+        <DataTemplate DataType="vm:LogsViewModel" x:DataType="vm:LogsViewModel">
+            <StackPanel Spacing="14">
+                <Border Classes="card">
+                    <StackPanel Spacing="12">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Logs.FilterTitle}" />
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="10">
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="label" Text="{ui:Loc Logs.LevelFilter}" />
+                                <ComboBox ItemsSource="{Binding LevelOptions}" SelectedItem="{Binding SelectedLevelOption, Mode=TwoWay}"
+                                          AutomationProperties.Name="{ui:Loc Logs.LevelFilter}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:LogLevelOptionViewModel">
+                                            <TextBlock Text="{Binding Label}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Classes="label" Text="{ui:Loc Logs.SearchLabel}" />
+                                <TextBox Text="{Binding SearchText, Mode=TwoWay}" PlaceholderText="{ui:Loc Logs.SearchPlaceholder}"
+                                         AutomationProperties.Name="{ui:Loc Logs.SearchLabel}" />
+                            </StackPanel>
+                            <CheckBox Grid.Row="1" Content="{ui:Loc Logs.AutoScroll}" IsChecked="{Binding AutoScroll, Mode=TwoWay}" />
+                            <Button Grid.Row="1" Grid.Column="1" Classes="ghost" HorizontalAlignment="Right" HorizontalContentAlignment="Center"
+                                    Content="{ui:Loc Logs.Clear}" Command="{Binding ClearCommand}" MinWidth="96" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="error" IsVisible="{Binding HasClearError}">
+                    <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding ClearErrorText}" />
+                </Border>
+
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBlock Classes="caption" Text="{ui:Loc Logs.SourceNote}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="caption" Text="{Binding CountText}" VerticalAlignment="Center" />
+                </Grid>
+
+                <Border Classes="dashed" IsVisible="{Binding ShowEmpty}">
+                    <TextBlock Classes="section" TextWrapping="Wrap" HorizontalAlignment="Center" Text="{ui:Loc Logs.Empty}" />
+                </Border>
+                <Border Classes="dashed" IsVisible="{Binding ShowFilteredEmpty}">
+                    <TextBlock Classes="section" TextWrapping="Wrap" HorizontalAlignment="Center" Text="{ui:Loc Logs.EmptyFiltered}" />
+                </Border>
+
+                <Border Classes="card" Padding="0" IsVisible="{Binding ShowLogList}">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="96,88,*" ColumnSpacing="8" Margin="12,12,12,8">
+                            <TextBlock Classes="label" Text="{ui:Loc Logs.Column.Time}" />
+                            <TextBlock Classes="label" Grid.Column="1" Text="{ui:Loc Logs.Column.Level}" />
+                            <TextBlock Classes="label" Grid.Column="2" Text="{ui:Loc Logs.Column.Message}" />
+                        </Grid>
+                        <ListBox Name="LogsList" Classes="logs" ItemsSource="{Binding FilteredLogs}" MinHeight="140" MaxHeight="460"
+                                 AutomationProperties.Name="{ui:Loc Logs.AccessibleList}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:LogRowViewModel">
+                                    <Grid ColumnDefinitions="96,88,*" ColumnSpacing="8">
+                                        <TextBlock Classes="mono" Text="{Binding TimeText}" VerticalAlignment="Top" />
+                                        <TextBlock Grid.Column="1" Classes="label" Text="{Binding LevelText}" VerticalAlignment="Top" TextWrapping="Wrap" />
+                                        <TextBlock Grid.Column="2" Classes="mono" Text="{Binding Message}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- ============================ Nodes & profiles ============================ -->
+        <DataTemplate DataType="vm:ProfilesViewModel" x:DataType="vm:ProfilesViewModel">
+            <StackPanel Spacing="16">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Spacing="3">
+                        <TextBlock Classes="section" Text="{ui:Loc Nodes.ListTitle}" />
+                        <TextBlock Classes="caption" Text="{Binding CatalogDirectory}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Classes="ghost" Content="{ui:Loc Nodes.Reload}" Command="{Binding ReloadCommand}" />
+                        <Button Classes="primary" Content="{ui:Loc Nodes.Add}" Command="{Binding BeginCreateCommand}" />
+                    </StackPanel>
+                </Grid>
+
+                <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}" />
+
+                <Border Classes="error" IsVisible="{Binding HasLoadError}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{ui:Loc Nodes.LoadError}" />
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding LoadErrorDetail}" IsVisible="{Binding HasLoadErrorDetail}" />
+                        <Button Classes="ghost" HorizontalAlignment="Left" Content="{ui:Loc Nodes.Retry}" Command="{Binding RetryLoadCommand}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="error" IsVisible="{Binding HasActivePointerError}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{ui:Loc Nodes.ActiveErrorTitle}" />
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding ActivePointerErrorText}" />
+                        <TextBlock Classes="caption" Foreground="{DynamicResource TextBrush}" Text="{Binding ActivePointerErrorDetail}" IsVisible="{Binding HasActivePointerErrorDetail}" />
+                        <Button Classes="ghost" HorizontalAlignment="Left" Content="{ui:Loc Nodes.Retry}" Command="{Binding RetryLoadCommand}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="error" IsVisible="{Binding HasActiveError}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{ui:Loc Nodes.SetActiveError}" />
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding ActiveErrorDetail}" IsVisible="{Binding HasActiveErrorDetail}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="error" IsVisible="{Binding HasDeleteError}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{ui:Loc Nodes.DeleteError}" />
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding DeleteErrorDetail}" IsVisible="{Binding HasDeleteErrorDetail}" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Add / edit profile editor -->
+                <Border Classes="card" IsVisible="{Binding IsEditorOpen}">
+                    <StackPanel Spacing="14">
+                        <TextBlock Classes="section" Text="{Binding EditorTitle}" />
+                        <Border Classes="error" IsVisible="{Binding HasEditorGeneralError}">
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding EditorGeneralErrorText}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource TextBrush}" Text="{Binding EditorGeneralErrorDetail}" IsVisible="{Binding HasEditorGeneralErrorDetail}" />
+                            </StackPanel>
+                        </Border>
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="12">
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.Id}" />
+                                <TextBox Text="{Binding EditorId, Mode=TwoWay}" PlaceholderText="{ui:Loc Nodes.Editor.IdPlaceholder}"
+                                         IsReadOnly="{Binding IsEditorIdReadOnly}" AutomationProperties.Name="{ui:Loc Nodes.Editor.Id}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource DangerBrush}" Text="{Binding IdErrorText}" IsVisible="{Binding HasIdError}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.Name}" />
+                                <TextBox Text="{Binding EditorName, Mode=TwoWay}" PlaceholderText="{ui:Loc Nodes.Editor.NamePlaceholder}"
+                                         AutomationProperties.Name="{ui:Loc Nodes.Editor.Name}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource DangerBrush}" Text="{Binding NameErrorText}" IsVisible="{Binding HasNameError}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.ServerHost}" />
+                                <TextBox Text="{Binding EditorServerHost, Mode=TwoWay}" PlaceholderText="{ui:Loc Nodes.Editor.ServerHostPlaceholder}"
+                                         AutomationProperties.Name="{ui:Loc Nodes.Editor.ServerHost}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource DangerBrush}" Text="{Binding ServerHostErrorText}" IsVisible="{Binding HasServerHostError}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.ServerPort}" />
+                                <TextBox Text="{Binding EditorServerPort, Mode=TwoWay}" AutomationProperties.Name="{ui:Loc Nodes.Editor.ServerPort}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource DangerBrush}" Text="{Binding ServerPortErrorText}" IsVisible="{Binding HasServerPortError}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.Password}" />
+                                <TextBox Text="{Binding EditorPassword, Mode=TwoWay}" PasswordChar="●" PlaceholderText="{ui:Loc Nodes.Editor.PasswordPlaceholder}"
+                                         AutomationProperties.Name="{ui:Loc Nodes.Editor.Password}" />
+                                <TextBlock Classes="caption" Text="{Binding EditorPasswordHint}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="3" Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.FecGeneration}" />
+                                <TextBox Text="{Binding EditorFecGeneration, Mode=TwoWay}" AutomationProperties.Name="{ui:Loc Nodes.Editor.FecGeneration}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource DangerBrush}" Text="{Binding FecGenerationErrorText}" IsVisible="{Binding HasFecGenerationError}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="3" Grid.Column="1" Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.FecRepairs}" />
+                                <TextBox Text="{Binding EditorFecRepairs, Mode=TwoWay}" AutomationProperties.Name="{ui:Loc Nodes.Editor.FecRepairs}" />
+                                <TextBlock Classes="caption" Foreground="{DynamicResource DangerBrush}" Text="{Binding FecRepairsErrorText}" IsVisible="{Binding HasFecRepairsError}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="4" Spacing="4">
+                                <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.Obfs}" />
+                                <ComboBox ItemsSource="{Binding ObfsOptions}" SelectedItem="{Binding SelectedObfs, Mode=TwoWay}"
+                                          AutomationProperties.Name="{ui:Loc Nodes.Editor.Obfs}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:ObfsOptionViewModel">
+                                            <TextBlock Text="{Binding Label}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Row="4" Grid.Column="1" Spacing="2" VerticalAlignment="Bottom">
+                                <CheckBox Content="{ui:Loc Nodes.Editor.Harq}" IsChecked="{Binding EditorHarq, Mode=TwoWay}" />
+                                <CheckBox Content="{ui:Loc Nodes.Editor.Reorder}" IsChecked="{Binding EditorReorder, Mode=TwoWay}" />
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Classes="primary" Content="{ui:Loc Nodes.Editor.Save}" Command="{Binding SaveEditorCommand}" />
+                            <Button Classes="ghost" Content="{ui:Loc Nodes.Cancel}" Command="{Binding CancelEditorCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Delete confirmation -->
+                <Border Classes="card" IsVisible="{Binding HasPendingDelete}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="section" Text="{Binding PendingDeleteTitle}" />
+                        <TextBlock Classes="body" Text="{Binding PendingDeleteBody}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Classes="danger" Content="{ui:Loc Nodes.ConfirmDelete}" Command="{Binding ConfirmDeleteCommand}" />
+                            <Button Classes="ghost" Content="{ui:Loc Nodes.Cancel}" Command="{Binding CancelDeleteCommand}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Profile list, or an honest empty state -->
+                <Border Classes="dashed" IsVisible="{Binding ShowEmptyState}">
+                    <StackPanel Spacing="6" HorizontalAlignment="Center" MaxWidth="480">
+                        <TextBlock Classes="section" HorizontalAlignment="Center" Text="{ui:Loc Nodes.EmptyTitle}" />
+                        <TextBlock Classes="body" TextAlignment="Center" Text="{ui:Loc Nodes.EmptyBody}" />
+                    </StackPanel>
+                </Border>
+
+                <ListBox Classes="profiles" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                         IsVisible="{Binding HasProfiles}" AutomationProperties.Name="{ui:Loc Nodes.ProfilesListAccessible}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ProfileItemViewModel">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <StackPanel Spacing="3">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Classes="section" Text="{Binding Name}" />
+                                        <Border Classes="pill" IsVisible="{Binding IsActive}">
+                                            <TextBlock Text="{Binding ActiveBadge}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Classes="body" Text="{Binding Endpoint}" />
+                                    <TextBlock Classes="caption" Text="{Binding Summary}" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Classes="caption" Text="{Binding LatencyText}" VerticalAlignment="Top" TextAlignment="Right" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+
+                <!-- Details of the selected profile -->
+                <Border Classes="card" IsVisible="{Binding HasSelectedProfile}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Nodes.DetailsTitle}" />
+                        <TextBlock Classes="section" Text="{Binding SelectedProfile.Name}" />
+                        <TextBlock Classes="caption" Text="{Binding SelectedProfile.Summary}" />
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="18" RowSpacing="6">
+                            <TextBlock Classes="label" Text="{ui:Loc Nodes.Detail.Id}" />
+                            <TextBlock Classes="mono" Grid.Column="1" Text="{Binding SelectedProfile.Id}" />
+                            <TextBlock Classes="label" Grid.Row="1" Text="{ui:Loc Nodes.Detail.Endpoint}" />
+                            <TextBlock Classes="mono" Grid.Row="1" Grid.Column="1" Text="{Binding SelectedProfile.Endpoint}" />
+                            <TextBlock Classes="label" Grid.Row="2" Text="{ui:Loc Nodes.Detail.Password}" />
+                            <TextBlock Classes="value" Grid.Row="2" Grid.Column="1" Text="{Binding SelectedProfile.PasswordStatusText}" TextWrapping="Wrap" />
+                            <TextBlock Classes="label" Grid.Row="3" Text="{ui:Loc Nodes.Detail.Fec}" />
+                            <TextBlock Classes="value" Grid.Row="3" Grid.Column="1" Text="{Binding SelectedProfile.FecDetail}" />
+                            <TextBlock Classes="label" Grid.Row="4" Text="{ui:Loc Nodes.Detail.Flags}" />
+                            <TextBlock Classes="value" Grid.Row="4" Grid.Column="1" Text="{Binding SelectedProfile.FlagsDetail}" />
+                            <TextBlock Classes="label" Grid.Row="5" Text="{ui:Loc Nodes.Detail.Latency}" />
+                            <TextBlock Classes="value" Grid.Row="5" Grid.Column="1" Text="{Binding SelectedProfile.LatencyText}" />
+                        </Grid>
+                        <TextBlock Classes="caption" Text="{ui:Loc Nodes.PasswordNote}" />
+                        <WrapPanel Orientation="Horizontal">
+                            <Button Classes="primary" Margin="0,0,8,8" Content="{ui:Loc Nodes.SetActive}" Command="{Binding SetActiveCommand}" />
+                            <Button Classes="ghost" Margin="0,0,8,8" Content="{ui:Loc Nodes.Edit}" Command="{Binding EditSelectedCommand}" />
+                            <Button Classes="ghost" Margin="0,0,8,8" Content="{Binding ProbeLabel}" Command="{Binding ProbeSelectedCommand}" IsVisible="{Binding IsProbeAvailable}" />
+                            <Button Classes="danger" Margin="0,0,8,8" Content="{ui:Loc Nodes.Delete}" Command="{Binding DeleteSelectedCommand}" />
+                        </WrapPanel>
+                        <TextBlock Classes="caption" Text="{ui:Loc Nodes.LatencyHint}" IsVisible="{Binding IsProbeAvailable}" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="notice" IsVisible="{Binding HasInvalidProfiles}">
+                    <StackPanel Spacing="6">
+                        <TextBlock Classes="section" Text="{ui:Loc Nodes.InvalidTitle}" />
+                        <ItemsControl ItemsSource="{Binding InvalidProfiles}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:InvalidProfileItemViewModel">
+                                    <TextBlock Classes="caption" Text="{Binding Message}" Margin="0,2" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+                <TextBlock Classes="caption" Text="{ui:Loc Nodes.Hint}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- ============================ Settings ============================ -->
+        <DataTemplate DataType="vm:SettingsViewModel" x:DataType="vm:SettingsViewModel">
+            <StackPanel Spacing="16">
+                <Border Classes="error" IsVisible="{Binding HasPreferencesError}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{ui:Loc Settings.PreferencesSaveError}" />
+                        <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding PreferencesErrorText}" />
+                        <TextBlock Classes="caption" Foreground="{DynamicResource TextBrush}" Text="{Binding PreferencesErrorDetail}" IsVisible="{Binding HasPreferencesErrorDetail}" />
+                    </StackPanel>
+                </Border>
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+                    <Border Classes="card">
+                        <StackPanel Spacing="8">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Language.Title}" />
+                            <TextBlock Classes="caption" Text="{ui:Loc Settings.Language.Hint}" />
+                            <ComboBox ItemsSource="{Binding LanguageOptions}" SelectedItem="{Binding SelectedLanguageOption, Mode=TwoWay}"
+                                      AutomationProperties.Name="{ui:Loc Settings.Language.Accessible}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="l10n:LocaleOption">
+                                        <TextBlock Text="{Binding NativeName}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="1" Classes="card">
+                        <StackPanel Spacing="8">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Theme.Title}" />
+                            <TextBlock Classes="caption" Text="{ui:Loc Settings.Theme.Hint}" />
+                            <ComboBox ItemsSource="{Binding ThemeOptions}" SelectedItem="{Binding SelectedThemeOption, Mode=TwoWay}"
+                                      AutomationProperties.Name="{ui:Loc Settings.Theme.Accessible}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ThemeOptionViewModel">
+                                        <TextBlock Text="{Binding Label}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Classes="card">
+                    <StackPanel Spacing="12">
+                        <StackPanel Spacing="3">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Proxy.Title}" />
+                            <TextBlock Classes="caption" Text="{ui:Loc Settings.Proxy.Hint}" />
+                        </StackPanel>
+
+                        <Border Classes="notice" IsVisible="{Binding !HasProxyService}">
+                            <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{ui:Loc Settings.Proxy.NoService}" />
+                        </Border>
+
+                        <StackPanel Spacing="10" IsVisible="{Binding HasProxyService}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Proxy.Status}" />
+                                    <TextBlock Classes="section" TextWrapping="Wrap" Text="{Binding ProxyStatusLabel}" />
+                                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsProxyBusy}" MaxWidth="180" HorizontalAlignment="Left" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Classes="caption" Text="{Binding ProxyStatusDetail}" IsVisible="{Binding HasProxyStatusDetail}" />
+                            <Border Classes="error" IsVisible="{Binding HasProxyErrorDetail}">
+                                <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding ProxyErrorDetail}" />
+                            </Border>
+                            <Border Classes="notice" IsVisible="{Binding HasProxyNotice}">
+                                <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding ProxyNoticeText}" />
+                            </Border>
+                            <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="6">
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Proxy.Endpoint}" IsVisible="{Binding HasProxyEndpoint}" />
+                                <TextBlock Classes="mono" Grid.Column="1" Text="{Binding ProxyEndpointText}" IsVisible="{Binding HasProxyEndpoint}" />
+                                <TextBlock Classes="label" Grid.Row="1" Text="{ui:Loc Settings.Proxy.Backend}" IsVisible="{Binding HasProxyBackend}" />
+                                <TextBlock Classes="value" Grid.Row="1" Grid.Column="1" Text="{Binding ProxyBackendText}" IsVisible="{Binding HasProxyBackend}" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Classes="primary" Content="{Binding ProxyActionLabel}" Command="{Binding ToggleProxyCommand}" IsEnabled="{Binding CanToggleProxy}" />
+                                <Button Classes="ghost" Content="{ui:Loc Settings.Proxy.Refresh}" Command="{Binding RefreshProxyCommand}" />
+                            </StackPanel>
+                            <TextBlock Classes="caption" Text="{ui:Loc Settings.Proxy.LedgerNote}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="card">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="section" Text="{ui:Loc Settings.About.Title}" />
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="18" RowSpacing="6">
+                            <TextBlock Classes="label" Text="{ui:Loc Settings.About.Version}" />
+                            <TextBlock Classes="value" Grid.Column="1" Text="{Binding AppVersion}" />
+                            <TextBlock Classes="label" Grid.Row="1" Text="{ui:Loc Settings.About.Runtime}" />
+                            <TextBlock Classes="value" Grid.Row="1" Grid.Column="1" Text="{Binding AppRuntime}" />
+                            <TextBlock Classes="label" Grid.Row="2" Text="{ui:Loc Settings.About.UiFramework}" />
+                            <TextBlock Classes="value" Grid.Row="2" Grid.Column="1" Text="{Binding AppUiFramework}" />
+                            <TextBlock Classes="label" Grid.Row="3" Text="{ui:Loc Settings.About.Platform}" />
+                            <TextBlock Classes="value" Grid.Row="3" Grid.Column="1" TextWrapping="Wrap" Text="{Binding AppPlatform}" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.DataTemplates>
+
     <Grid Name="RootGrid" ColumnDefinitions="236,*" RowDefinitions="*,Auto">
         <Border Name="Sidebar" Grid.Column="0" Grid.RowSpan="2" Background="{DynamicResource SidebarBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,0,1,0">
             <Grid Margin="18,24,18,20" RowDefinitions="Auto,*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Border Width="34" Height="34" CornerRadius="10" Background="White" ClipToBounds="True"
-                            ToolTip.Tip="Tsubasa-Sharp logo">
-                        <Image Source="avares://TsubasaSharp.App.Avalonia/Assets/logo.png" Width="30" Height="30"
-                               Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border Width="34" Height="34" CornerRadius="10" Background="White" ClipToBounds="True" ToolTip.Tip="{ui:Loc App.LogoAlt}">
+                        <Image Source="avares://TsubasaSharp.App.Avalonia/Assets/logo.png" Width="30" Height="30" Stretch="Uniform"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="{ui:Loc App.LogoAlt}" />
                     </Border>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="TSUBASA-SHARP" FontSize="12" FontWeight="Bold" LetterSpacing="1.2" Foreground="{DynamicResource TextBrush}" />
-                        <TextBlock Text="M0 · 客户端外壳" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
+                        <TextBlock Text="{ui:Loc App.Brand}" FontSize="12" FontWeight="Bold" LetterSpacing="1.2" Foreground="{DynamicResource TextBrush}" />
+                        <TextBlock Text="{ui:Loc Shell.Tagline}" FontSize="11" Foreground="{DynamicResource MutedBrush}" />
                     </StackPanel>
                 </StackPanel>
-                <StackPanel Grid.Row="1" Margin="0,36,0,0" Spacing="5">
-                    <TextBlock Classes="eyebrow" Text="工作台" Margin="13,0,0,7" />
-                    <Button x:Name="Nav0" Classes="nav" Tag="0" Click="OnNavClick" Content="仪表盘" />
-                    <Button x:Name="Nav1" Classes="nav" Tag="1" Click="OnNavClick" Content="节点" />
-                    <Button x:Name="Nav2" Classes="nav" Tag="2" Click="OnNavClick" Content="连接" />
-                    <Button x:Name="Nav3" Classes="nav" Tag="3" Click="OnNavClick" Content="日志" />
-                    <Button x:Name="Nav4" Classes="nav" Tag="4" Click="OnNavClick" Content="设置" />
+                <StackPanel Grid.Row="1" Margin="0,32,0,0" Spacing="5">
+                    <ItemsControl ItemsSource="{Binding NavigationItems}" AutomationProperties.Name="{ui:Loc Shell.NavAccessible}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="5" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:NavigationItemViewModel">
+                                <Button Classes="nav" Classes.selected="{Binding IsSelected}" Command="{Binding SelectCommand}"
+                                        Content="{Binding Label}" AutomationProperties.Name="{Binding Label}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
                 <Border Grid.Row="2" Background="{DynamicResource AccentSoftBrush}" CornerRadius="12" Padding="13">
                     <StackPanel Spacing="5">
-                        <TextBlock Text="空壳阶段" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
-                        <TextBlock Text="内核、节点与配置管理将在 M1 之后接入。" Classes="body" />
+                        <TextBlock Text="{ui:Loc Shell.SidebarNoteTitle}" FontWeight="SemiBold" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
+                        <TextBlock Classes="caption" Text="{ui:Loc Shell.SidebarNoteBody}" />
                     </StackPanel>
                 </Border>
             </Grid>
         </Border>
+
         <ScrollViewer Grid.Column="1" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <Grid Name="ContentRoot" Margin="32,26,32,30" RowDefinitions="Auto,*" RowSpacing="24" MaxWidth="1160" HorizontalAlignment="Stretch">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                    <StackPanel Spacing="5">
-                        <TextBlock Classes="eyebrow" Text="TSUBASA-SHARP / OPERATIONS" />
-                        <TextBlock x:Name="PageTitle" Classes="title" Text="仪表盘" />
-                        <TextBlock x:Name="PageSubtitle" Classes="subtitle" Text="状态、载体与下一步。" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
-                        <Button x:Name="QuickThemeButton" Classes="ghost" Click="OnQuickThemeClick" Content="深色" />
-                        <Border Classes="pill">
-                            <TextBlock Text="未连接" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" />
-                        </Border>
-                    </StackPanel>
-                </Grid>
-                <StackPanel Grid.Row="1" Spacing="16">
-                    <StackPanel x:Name="DashboardPanel" Spacing="16">
-                        <Grid Name="MetricGrid" ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="14">
-                            <Border Name="Metric0" Grid.Row="0" Grid.Column="0" Classes="card">
-                                <StackPanel Spacing="7">
-                                    <TextBlock Classes="eyebrow" Text="隧道" />
-                                    <TextBlock Classes="metric" Text="未启动" />
-                                    <TextBlock Classes="body" Text="没有运行中的内核或守护进程。" />
-                                </StackPanel>
-                            </Border>
-                            <Border Name="Metric1" Grid.Row="0" Grid.Column="1" Classes="card">
-                                <StackPanel Spacing="7">
-                                    <TextBlock Classes="eyebrow" Text="载体" />
-                                    <TextBlock Classes="metric" Text="—" />
-                                    <TextBlock Classes="body" Text="UDP / streams / fake-TCP 尚未接入。" />
-                                </StackPanel>
-                            </Border>
-                            <Border Name="Metric2" Grid.Row="0" Grid.Column="2" Classes="card">
-                                <StackPanel Spacing="7">
-                                    <TextBlock Classes="eyebrow" Text="M0 状态" />
-                                    <TextBlock Classes="metric" Text="实验中" />
-                                    <TextBlock Classes="body" Text="合成基准与结论见 docs/dev/m0-report.md。" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                        <Border Classes="dashed">
-                            <StackPanel Spacing="12" HorizontalAlignment="Center" MaxWidth="480">
-                                <Border Width="44" Height="44" CornerRadius="22" Background="{DynamicResource AccentSoftBrush}" HorizontalAlignment="Center">
-                                    <TextBlock Text="+" FontSize="22" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <TextBlock Text="还没有隧道配置" FontWeight="SemiBold" FontSize="18" Foreground="{DynamicResource TextBrush}" HorizontalAlignment="Center" />
-                                <TextBlock Classes="body" TextAlignment="Center" Text="导入节点分享 URI 或粘贴配置后，这里会显示连接状态、载体与延迟。M0 只验证外壳与数据面，不提供真实导入。" />
-                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
-                                    <Button Classes="primary" Content="导入配置 · M1" IsEnabled="False" />
-                                    <Button Classes="ghost" Content="查看计划" Click="OnOpenPlanClick" />
-                                </StackPanel>
-                                <TextBlock x:Name="PlanHint" Classes="body" TextAlignment="Center" IsVisible="False" Text="计划文档：docs/PLAN.md。当前外壳不读取磁盘上的文件。" />
-                            </StackPanel>
-                        </Border>
-                        <Grid Name="InfoGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="14">
-                            <Border Name="Info0" Grid.Row="0" Grid.Column="0" Classes="card">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Classes="eyebrow" Text="现在可以验证" />
-                                    <TextBlock Classes="section" Text="主题、导航、空状态" />
-                                    <TextBlock Classes="body" Text="切换浅色 / 深色 / 跟随系统；桌面侧栏在窄窗口折叠为底部导航；设置页显示当前主题选择。" />
-                                </StackPanel>
-                            </Border>
-                            <Border Name="Info1" Grid.Row="0" Grid.Column="1" Classes="card">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Classes="eyebrow" Text="明确的边界" />
-                                    <TextBlock Classes="section" Text="不伪造已连接状态" />
-                                    <TextBlock Classes="body" Text="没有内核、守护进程、系统代理或 TUN 实现时，界面固定显示“未启动”。" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                    </StackPanel>
-                    <StackPanel x:Name="PlaceholderPanel" IsVisible="False" Spacing="16">
-                        <Border Classes="dashed">
-                            <StackPanel Spacing="10" HorizontalAlignment="Center" MaxWidth="480">
-                                <TextBlock x:Name="PlaceholderKicker" Classes="eyebrow" Text="空状态" HorizontalAlignment="Center" />
-                                <TextBlock x:Name="PlaceholderTitle" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" Foreground="{DynamicResource TextBrush}" Text="尚无数据" />
-                                <TextBlock x:Name="PlaceholderDescription" Classes="body" TextAlignment="Center" Text="等待内核接入。" />
-                                <Border Classes="pill" HorizontalAlignment="Center" Margin="0,6,0,0">
-                                    <TextBlock x:Name="PlaceholderChip" Text="M1 接入" FontSize="12" Foreground="{DynamicResource AccentBrush}" />
-                                </Border>
-                            </StackPanel>
-                        </Border>
-                        <Border Classes="card">
-                            <StackPanel Spacing="8">
-                                <TextBlock Classes="eyebrow" Text="M0 交付范围" />
-                                <TextBlock Classes="section" Text="可导航外壳 + 状态占位" />
-                                <TextBlock Classes="body" Text="本页仅展示信息架构与空状态，不包含节点、连接或日志数据。接入真实数据后应保留清晰的空状态与错误态。" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                    <StackPanel x:Name="SettingsPanel" IsVisible="False" Spacing="16">
-                        <Border Classes="card">
-                            <StackPanel Spacing="8">
-                                <TextBlock Classes="eyebrow" Text="客户端配置 · M6 本地档案" />
-                                <TextBlock x:Name="ClientProfileTitle" Classes="section" Text="正在读取本地配置…" />
-                                <TextBlock x:Name="ClientProfileSummary" Classes="body" Text="尚未读取。" />
-                            </StackPanel>
-                        </Border>
-                        <Border Classes="card">
-                            <StackPanel Spacing="12">
-                                <TextBlock Classes="eyebrow" Text="外观" />
-                                <TextBlock Classes="section" Text="主题" />
-                                <TextBlock Classes="body" Text="选择立即应用，并写入当前用户的本地偏好文件。默认是浅色。" />
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button x:Name="ThemeLightButton" Classes="chip" Tag="Light" Click="OnThemeClick" Content="浅色" />
-                                    <Button x:Name="ThemeDarkButton" Classes="chip" Tag="Dark" Click="OnThemeClick" Content="深色" />
-                                    <Button x:Name="ThemeSystemButton" Classes="chip" Tag="System" Click="OnThemeClick" Content="跟随系统" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                        <Grid Name="SettingsGrid" ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="14">
-                            <Border Name="SettingsInfo0" Grid.Row="0" Grid.Column="0" Classes="card">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Classes="eyebrow" Text="语言" />
-                                    <TextBlock Classes="section" Text="简体中文" />
-                                    <TextBlock Classes="body" Text="中英切换在 M1 与本地化资源一起接入。" />
-                                </StackPanel>
-                            </Border>
-                            <Border Name="SettingsInfo1" Grid.Row="0" Grid.Column="1" Classes="card">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Classes="eyebrow" Text="外壳版本" />
-                                    <TextBlock Classes="section" Text="0.1.0-m0" />
-                                    <TextBlock Classes="body" Text="Avalonia 12.2.2 · C# 15 · .NET 11。界面不进入逐包路径。" />
-                                </StackPanel>
-                            </Border>
-                        </Grid>
-                    </StackPanel>
+            <Grid Name="ContentRoot" Margin="32,26,32,30" RowDefinitions="Auto,*" RowSpacing="22" MaxWidth="1160" HorizontalAlignment="Stretch">
+                <StackPanel Spacing="5">
+                    <TextBlock Classes="eyebrow" Text="{ui:Loc App.Brand}" />
+                    <TextBlock Classes="title" Text="{Binding PageTitle}" TextWrapping="Wrap" />
+                    <TextBlock Classes="subtitle" Text="{Binding PageSubtitle}" />
                 </StackPanel>
+                <ContentControl Grid.Row="1" Content="{Binding CurrentPageViewModel}" />
             </Grid>
         </ScrollViewer>
-        <Border x:Name="BottomNav" Grid.Row="1" Grid.ColumnSpan="2" IsVisible="False" Background="{DynamicResource BottomNavBrush}"
+
+        <Border Name="BottomNav" Grid.Row="1" Grid.ColumnSpan="2" IsVisible="False" Background="{DynamicResource BottomNavBrush}"
                 BorderBrush="{DynamicResource CardBorderBrush}" BorderThickness="0,1,0,0" Padding="6,7">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="2">
-                <Button x:Name="Tab0" Classes="tab" Tag="0" Click="OnNavClick" Content="概览" />
-                <Button x:Name="Tab1" Classes="tab" Tag="1" Click="OnNavClick" Content="节点" />
-                <Button x:Name="Tab2" Classes="tab" Tag="2" Click="OnNavClick" Content="连接" />
-                <Button x:Name="Tab3" Classes="tab" Tag="3" Click="OnNavClick" Content="日志" />
-                <Button x:Name="Tab4" Classes="tab" Tag="4" Click="OnNavClick" Content="设置" />
-            </StackPanel>
+            <ItemsControl ItemsSource="{Binding NavigationItems}" AutomationProperties.Name="{ui:Loc Shell.BottomNavAccessible}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Columns="5" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:NavigationItemViewModel">
+                        <Button Classes="tab" Classes.selected="{Binding IsSelected}" Command="{Binding SelectCommand}" Margin="2,0"
+                                Content="{Binding Label}" AutomationProperties.Name="{Binding Label}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
         </Border>
     </Grid>
 </UserControl>

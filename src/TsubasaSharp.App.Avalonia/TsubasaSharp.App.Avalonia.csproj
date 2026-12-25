@@ -32,6 +32,8 @@
     <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="Avalonia.Fonts.Inter" />
     <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
+    <ProjectReference Include="..\TsubasaSharp.Presentation\TsubasaSharp.Presentation.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
+    <ProjectReference Include="..\TsubasaSharp.SystemProxy\TsubasaSharp.SystemProxy.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +44,11 @@
 
   <ItemGroup Condition="'$(IsAndroidTarget)' == 'true'">
     <Compile Include="..\TsubasaSharp.Client.Core\*.cs" Link="ClientCore\%(Filename)%(Extension)" />
+    <!-- Android compiles the UI-agnostic presentation sources into the app assembly (same pattern as Client.Core);
+         the desktop head references the TsubasaSharp.Presentation project instead. -->
+    <Compile Include="..\TsubasaSharp.Presentation\**\*.cs"
+             Exclude="..\TsubasaSharp.Presentation\bin\**;..\TsubasaSharp.Presentation\obj\**"
+             Link="Presentation\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Remove="Program.cs" />
     <Compile Include="Platforms/Android/**/*.cs" />
     <AndroidResource Include="Platforms/Android/Resources/**/*">

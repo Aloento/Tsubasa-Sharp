@@ -1,0 +1,422 @@
+using TsubasaSharp.Client.Core;
+using TsubasaSharp.Presentation.Localization;
+
+namespace TsubasaSharp.Presentation;
+
+/// <summary>Supplies the currently selected catalog profile to the dashboard.</summary>
+public interface IActiveProfileSource
+{
+    ClientProfile? ActiveProfile { get; }
+    string? ActiveId => null;
+    event EventHandler? ActiveProfileChanged;
+}
+
+/// <summary>Dashboard state: session chip, active profile, endpoint, totals, and start/stop orchestration.</summary>
+public sealed class DashboardViewModel : ObservableObject, IDisposable
+{
+    private readonly IClientSessionService _session;
+    private readonly LocalizationService _loc;
+    private readonly IActiveProfileSource _profiles;
+    private ClientSessionSnapshot _snapshot;
+    private bool _starting;
+    private bool _stopping;
+    private string? _actionErrorKey;
+    private string? _actionErrorDetail;
+    private string? _copyResultKey;
+    private readonly ProfilePasswordStore? _passwords;
+    private bool _passwordPromptOpen;
+    private string _passwordInput = string.Empty;
+    private bool _pendingStartAfterPassword;
+    private string? _passwordPromptMessageKey;
+    private string? _passwordPromptErrorKey;
+    private bool _disposed;
+
+    public DashboardViewModel(IClientSessionService session, LocalizationService loc, IActiveProfileSource profiles, ProfilePasswordStore? passwords = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(loc);
+        ArgumentNullException.ThrowIfNull(profiles);
+        _session = session;
+        _loc = loc;
+        _profiles = profiles;
+        _passwords = passwords;
+        _snapshot = session.Snapshot;
+
+        StartCommand = new AsyncRelayCommand(StartAsync, CanStart);
+        StopCommand = new AsyncRelayCommand(StopAsync, CanStop);
+        OpenPasswordPromptCommand = new RelayCommand(OpenPasswordPrompt, () => !IsBusy && HasActiveProfile);
+        CancelPasswordPromptCommand = new RelayCommand(CancelPasswordPrompt);
+        SubmitPasswordCommand = new AsyncRelayCommand(SubmitPasswordAsync, () => _passwordPromptOpen && !IsBusy);
+
+        _session.Changed += OnSessionChanged;
+        _profiles.ActiveProfileChanged += OnActiveProfileChanged;
+        _loc.LanguageChanged += OnLanguageChanged;
+        if (_passwords is not null)
+            _passwords.Changed += OnPasswordsChanged;
+    }
+
+    public AsyncRelayCommand StartCommand { get; }
+    public AsyncRelayCommand StopCommand { get; }
+    public RelayCommand OpenPasswordPromptCommand { get; }
+    public RelayCommand CancelPasswordPromptCommand { get; }
+    public AsyncRelayCommand SubmitPasswordCommand { get; }
+
+    public ClientConnectionState State => _snapshot.State;
+    public string StateLabel => _loc[DisplayText.StateKey(State)];
+    public string StateHint => _loc[DisplayText.StateHintKey(State)];
+    public bool IsDisconnected => State == ClientConnectionState.Disconnected;
+    public bool IsConnecting => State == ClientConnectionState.Connecting;
+    public bool IsConnected => State == ClientConnectionState.Connected;
+    public bool IsError => State == ClientConnectionState.Error;
+
+    public bool IsStarting => _starting;
+    public bool IsStopping => _stopping;
+    public bool IsBusy => _starting || _stopping;
+    public string StartLabel => _loc[_starting ? LocKeys.DashboardStarting : LocKeys.DashboardStart];
+    public string StopLabel => _loc[_stopping ? LocKeys.DashboardStopping : LocKeys.DashboardStop];
+
+    public bool HasActiveProfile => _profiles.ActiveProfile is not null;
+    public string ActiveProfileName => _profiles.ActiveProfile?.Name ?? _loc[LocKeys.DashboardNoActiveProfile];
+    public string ActiveProfileEndpoint => _profiles.ActiveProfile is { } profile ? DisplayFormat.Endpoint(profile.ServerHost, profile.ServerPort) : string.Empty;
+    public string ActiveProfileSummary => _profiles.ActiveProfile is { } profile ? DisplayText.ProfileSummary(_loc, profile) : string.Empty;
+    public string ActiveProfileHint => _loc[LocKeys.DashboardNoActiveProfileHint];
+
+    public bool HasEndpoint => _snapshot.ProxyHost is not null && _snapshot.ProxyPort is not null;
+    public string EndpointText => HasEndpoint
+        ? DisplayFormat.Endpoint(_snapshot.ProxyHost!, _snapshot.ProxyPort!.Value)
+        : _loc[LocKeys.DashboardNoEndpoint];
+    public string CopyFeedback => _copyResultKey is null ? string.Empty : _loc[_copyResultKey];
+    public bool HasCopyFeedback => _copyResultKey is not null;
+
+    public string ActiveConnectionsText => DisplayFormat.Count(_snapshot.ActiveConnections);
+    public string TotalConnectionsText => DisplayFormat.Count(_snapshot.TotalConnections);
+    public string BytesUpText => DisplayFormat.Bytes(_snapshot.BytesUp);
+    public string BytesDownText => DisplayFormat.Bytes(_snapshot.BytesDown);
+    public string ConnectedSinceText => DisplayFormat.Timestamp(_snapshot.ConnectedSince);
+
+    public bool HasSessionError => State == ClientConnectionState.Error && !string.IsNullOrWhiteSpace(_snapshot.ErrorMessage);
+    public string SessionErrorText => _snapshot.ErrorMessage ?? string.Empty;
+
+    public bool HasActionError => _actionErrorKey is not null;
+    public string ActionErrorText => _actionErrorKey is null ? string.Empty : _loc[_actionErrorKey];
+    public string ActionErrorDetail => _actionErrorDetail ?? string.Empty;
+    public bool HasActionErrorDetail => !string.IsNullOrEmpty(_actionErrorDetail);
+
+    private string? ActiveProfileKey => _profiles.ActiveId ?? _passwords?.FindProfileId(_profiles.ActiveProfile);
+
+    /// <summary>Localized password availability for the active profile; never contains the secret.</summary>
+    public string PasswordStatusText
+    {
+        get
+        {
+            PasswordSource source = _passwords?.GetPasswordSource(ActiveProfileKey, _profiles.ActiveProfile) ?? PasswordSource.None;
+            return _loc[source switch
+            {
+                PasswordSource.InMemory => LocKeys.DashboardPasswordStatusSet,
+                PasswordSource.Environment => LocKeys.DashboardPasswordStatusEnvironment,
+                _ => LocKeys.DashboardPasswordStatusMissing,
+            }];
+        }
+    }
+
+    public string PasswordActionLabel => _loc[(_passwords?.Has(ActiveProfileKey) ?? false) ? LocKeys.DashboardPasswordActionChange : LocKeys.DashboardPasswordActionSet];
+    public string PasswordHint => _loc[LocKeys.DashboardPasswordHint];
+    public bool IsPasswordPromptOpen => _passwordPromptOpen;
+    public bool HasPasswordPromptMessage => _passwordPromptMessageKey is not null;
+    public string PasswordPromptMessage => _passwordPromptMessageKey is null ? string.Empty : _loc[_passwordPromptMessageKey];
+    public bool HasPasswordError => _passwordPromptErrorKey is not null;
+    public string PasswordErrorText => _passwordPromptErrorKey is null ? string.Empty : _loc[_passwordPromptErrorKey];
+    public string PasswordSubmitLabel => _loc[_pendingStartAfterPassword ? LocKeys.DashboardPasswordSaveAndStart : LocKeys.DashboardPasswordSave];
+
+    /// <summary>Bound to the masked password box. Never trimmed, cleared after use, and never written to disk.</summary>
+    public string PasswordInput
+    {
+        get => _passwordInput;
+        set => SetProperty(ref _passwordInput, value ?? string.Empty);
+    }
+
+    private bool CanStart() => !IsBusy && _profiles.ActiveProfile is not null
+        && State is ClientConnectionState.Disconnected or ClientConnectionState.Error;
+
+    private bool CanStop() => !IsBusy
+        && State is ClientConnectionState.Connecting or ClientConnectionState.Connected or ClientConnectionState.Error;
+
+    /// <summary>Starts the session with the active catalog profile. Every failure is surfaced, never thrown.</summary>
+    public async Task StartAsync()
+    {
+        if (IsBusy)
+            return;
+        ClearActionError();
+        if (_profiles.ActiveProfile is not { } profile)
+        {
+            SetActionError(LocKeys.DashboardErrorNoProfile, null);
+            return;
+        }
+
+        if (_passwords is not null && !_passwords.HasAvailablePassword(ActiveProfileKey, profile))
+        {
+            _pendingStartAfterPassword = true;
+            _passwordPromptErrorKey = null;
+            _passwordPromptMessageKey = LocKeys.DashboardPasswordRequired;
+            _passwordPromptOpen = true;
+            RaisePasswordState();
+            return;
+        }
+
+        SetStarting(true);
+        try
+        {
+            ClientSessionSnapshot result = await _session.StartAsync(profile).ConfigureAwait(true);
+            ApplySnapshot(result);
+            if (result.State == ClientConnectionState.Error)
+                SetActionError(LocKeys.DashboardErrorStartGeneric, result.ErrorMessage);
+        }
+        catch (ClientSessionConflictException ex)
+        {
+            SetActionError(LocKeys.DashboardErrorConflict, ex.Message);
+            ApplySnapshot(_session.Snapshot);
+        }
+        catch (ClientProfileValidationException ex)
+        {
+            SetActionError(LocKeys.DashboardErrorProfileInvalid, ex.Message);
+        }
+        catch (ClientCliNotFoundException ex)
+        {
+            SetActionError(LocKeys.DashboardErrorCliMissing, ex.Message);
+        }
+        catch (ObjectDisposedException ex)
+        {
+            SetActionError(LocKeys.DashboardErrorDisposed, ex.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplySnapshot(_session.Snapshot);
+        }
+        catch (Exception ex)
+        {
+            SetActionError(LocKeys.DashboardErrorStartGeneric, ex.Message);
+            ApplySnapshot(_session.Snapshot);
+        }
+        finally
+        {
+            SetStarting(false);
+        }
+    }
+
+    /// <summary>Stops the session. Idempotent at the controller, and never throws into the UI.</summary>
+    public async Task StopAsync()
+    {
+        if (IsBusy)
+            return;
+        ClearActionError();
+        SetStopping(true);
+        try
+        {
+            ClientSessionSnapshot result = await _session.StopAsync().ConfigureAwait(true);
+            ApplySnapshot(result);
+        }
+        catch (OperationCanceledException)
+        {
+            ApplySnapshot(_session.Snapshot);
+        }
+        catch (Exception ex)
+        {
+            SetActionError(LocKeys.DashboardErrorStopGeneric, ex.Message);
+            ApplySnapshot(_session.Snapshot);
+        }
+        finally
+        {
+            SetStopping(false);
+        }
+    }
+
+    /// <summary>Called by the view after it attempts to write the endpoint to the clipboard.</summary>
+    public void ReportCopyResult(bool copied)
+    {
+        _copyResultKey = copied ? LocKeys.DashboardCopySuccess : LocKeys.DashboardCopyFailure;
+        RaisePropertyChanged(nameof(CopyFeedback));
+        RaisePropertyChanged(nameof(HasCopyFeedback));
+    }
+
+    public void ClearCopyFeedback()
+    {
+        if (_copyResultKey is null)
+            return;
+        _copyResultKey = null;
+        RaisePropertyChanged(nameof(CopyFeedback));
+        RaisePropertyChanged(nameof(HasCopyFeedback));
+    }
+
+    /// <summary>Opens the masked password prompt without starting the session.</summary>
+    public void OpenPasswordPrompt()
+    {
+        if (IsBusy || _profiles.ActiveProfile is null)
+            return;
+        _pendingStartAfterPassword = false;
+        _passwordPromptMessageKey = null;
+        _passwordPromptErrorKey = null;
+        _passwordInput = string.Empty;
+        _passwordPromptOpen = true;
+        RaisePasswordState(includeInput: true);
+    }
+
+    public void CancelPasswordPrompt()
+    {
+        if (!_passwordPromptOpen)
+            return;
+        ClosePasswordPrompt();
+    }
+
+    /// <summary>Stores the entered password in process memory and optionally starts the pending session.</summary>
+    public async Task SubmitPasswordAsync()
+    {
+        if (IsBusy || !_passwordPromptOpen)
+            return;
+        if (_profiles.ActiveProfile is not { } profile || ActiveProfileKey is not { Length: > 0 } profileId || _passwords is null)
+        {
+            ClosePasswordPrompt();
+            SetActionError(LocKeys.DashboardErrorNoProfile, null);
+            return;
+        }
+
+        if (_passwordInput.Length == 0)
+        {
+            _passwordPromptErrorKey = LocKeys.DashboardPasswordEmpty;
+            RaisePasswordState();
+            return;
+        }
+
+        bool startNow = _pendingStartAfterPassword;
+        _passwords.Set(profileId, _passwordInput);
+        ClosePasswordPrompt();
+        if (startNow)
+            await StartAsync().ConfigureAwait(true);
+    }
+
+    private void ClosePasswordPrompt()
+    {
+        _passwordPromptOpen = false;
+        _pendingStartAfterPassword = false;
+        _passwordPromptMessageKey = null;
+        _passwordPromptErrorKey = null;
+        _passwordInput = string.Empty;
+        RaisePasswordState(includeInput: true);
+    }
+
+    private void RaisePasswordState(bool includeInput = false)
+    {
+        RaisePropertyChanged(nameof(PasswordStatusText));
+        RaisePropertyChanged(nameof(PasswordActionLabel));
+        RaisePropertyChanged(nameof(IsPasswordPromptOpen));
+        RaisePropertyChanged(nameof(HasPasswordPromptMessage));
+        RaisePropertyChanged(nameof(PasswordPromptMessage));
+        RaisePropertyChanged(nameof(HasPasswordError));
+        RaisePropertyChanged(nameof(PasswordErrorText));
+        RaisePropertyChanged(nameof(PasswordSubmitLabel));
+        if (includeInput)
+            RaisePropertyChanged(nameof(PasswordInput));
+        OpenPasswordPromptCommand.NotifyCanExecuteChanged();
+        CancelPasswordPromptCommand.NotifyCanExecuteChanged();
+        SubmitPasswordCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnPasswordsChanged(object? sender, EventArgs e)
+    {
+        RaisePropertyChanged(nameof(PasswordStatusText));
+        RaisePropertyChanged(nameof(PasswordActionLabel));
+    }
+
+    private void SetStarting(bool value)
+    {
+        if (_starting == value)
+            return;
+        _starting = value;
+        RaisePropertyChanged(nameof(IsStarting));
+        RaisePropertyChanged(nameof(StartLabel));
+        OnBusyChanged();
+    }
+
+    private void SetStopping(bool value)
+    {
+        if (_stopping == value)
+            return;
+        _stopping = value;
+        RaisePropertyChanged(nameof(IsStopping));
+        RaisePropertyChanged(nameof(StopLabel));
+        OnBusyChanged();
+    }
+
+    private void OnBusyChanged()
+    {
+        RaisePropertyChanged(nameof(IsBusy));
+        StartCommand.NotifyCanExecuteChanged();
+        StopCommand.NotifyCanExecuteChanged();
+        OpenPasswordPromptCommand.NotifyCanExecuteChanged();
+        SubmitPasswordCommand.NotifyCanExecuteChanged();
+    }
+
+    private void SetActionError(string key, string? detail)
+    {
+        _actionErrorKey = key;
+        _actionErrorDetail = detail;
+        RaisePropertyChanged(nameof(HasActionError));
+        RaisePropertyChanged(nameof(ActionErrorText));
+        RaisePropertyChanged(nameof(ActionErrorDetail));
+        RaisePropertyChanged(nameof(HasActionErrorDetail));
+    }
+
+    private void ClearActionError()
+    {
+        if (_actionErrorKey is null && _actionErrorDetail is null)
+            return;
+        _actionErrorKey = null;
+        _actionErrorDetail = null;
+        RaisePropertyChanged(nameof(HasActionError));
+        RaisePropertyChanged(nameof(ActionErrorText));
+        RaisePropertyChanged(nameof(ActionErrorDetail));
+        RaisePropertyChanged(nameof(HasActionErrorDetail));
+    }
+
+    private void OnSessionChanged(object? sender, EventArgs e) => ApplySnapshot(_session.Snapshot);
+
+    private void OnActiveProfileChanged(object? sender, EventArgs e)
+    {
+        if (_passwordPromptOpen)
+            ClosePasswordPrompt();
+        RaisePropertyChanged(nameof(HasActiveProfile));
+        RaisePropertyChanged(nameof(ActiveProfileName));
+        RaisePropertyChanged(nameof(ActiveProfileEndpoint));
+        RaisePropertyChanged(nameof(ActiveProfileSummary));
+        RaisePasswordState();
+        StartCommand.NotifyCanExecuteChanged();
+    }
+
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        RaiseAllPropertiesChanged();
+        StartCommand.NotifyCanExecuteChanged();
+        StopCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ApplySnapshot(ClientSessionSnapshot snapshot)
+    {
+        if (snapshot.Revision < _snapshot.Revision)
+            return;
+        _snapshot = snapshot;
+        RaiseAllPropertiesChanged();
+        StartCommand.NotifyCanExecuteChanged();
+        StopCommand.NotifyCanExecuteChanged();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+        _disposed = true;
+        _session.Changed -= OnSessionChanged;
+        _profiles.ActiveProfileChanged -= OnActiveProfileChanged;
+        _loc.LanguageChanged -= OnLanguageChanged;
+        if (_passwords is not null)
+            _passwords.Changed -= OnPasswordsChanged;
+    }
+}
