@@ -1,31 +1,17 @@
 name: CI
 
+# Change detection runs first on every push and pull request. Component jobs run only
+# when their project-graph inputs, native helper or docs are affected; manual and
+# scheduled runs always request full coverage. The final aggregate job is the
+# required branch-protection check.
+
 "on":
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/**"
-      - "Directory.Build.props"
-      - "Directory.Packages.props"
-      - "global.json"
-      - "TsubasaSharp.slnx"
-      - "src/**"
-      - "tests/**"
-      - "native/**"
-      - "scripts/**"
-      - "packaging/**"
   pull_request:
-    paths:
-      - ".github/workflows/**"
-      - "Directory.Build.props"
-      - "Directory.Packages.props"
-      - "global.json"
-      - "TsubasaSharp.slnx"
-      - "src/**"
-      - "tests/**"
-      - "native/**"
-      - "scripts/**"
-      - "packaging/**"
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
 
 permissions:
   contents: read
@@ -41,10 +27,67 @@ env:
   DOTNET_CLI_UI_LANGUAGE: "en"
 
 jobs:
+  changes:
+    name: Detect affected components
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.affected.outputs.core }}
+      desktop: ${{ steps.affected.outputs.desktop }}
+      android: ${{ steps.affected.outputs.android }}
+      ios: ${{ steps.affected.outputs.ios }}
+      gvisor: ${{ steps.affected.outputs.gvisor }}
+      docs: ${{ steps.affected.outputs.docs }}
+      checks: ${{ steps.affected.outputs.checks }}
+      mode: ${{ steps.affected.outputs.mode }}
+      fallback: ${{ steps.affected.outputs.fallback }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Full history makes the base commit available for push and PR diffs.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compute affected components
+        id: affected
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          args=()
+          case "$EVENT_NAME" in
+            pull_request)
+              if [ -n "$PR_BASE" ] && [ -n "$PR_HEAD" ]; then
+                args=(--base "$PR_BASE" --head "$PR_HEAD")
+              else
+                args=(--full)
+              fi
+              ;;
+            push)
+              if [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ] && [ -n "$PUSH_HEAD" ]; then
+                args=(--base "$PUSH_BEFORE" --head "$PUSH_HEAD")
+              else
+                args=(--full)
+              fi
+              ;;
+            *)
+              args=(--full)
+              ;;
+          esac
+          python3 scripts/ci/affected.py "${args[@]}" \
+            --github-output "$GITHUB_OUTPUT" \
+            --github-summary "$GITHUB_STEP_SUMMARY"
+
   checks:
     name: Repository checks
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -62,9 +105,6 @@ jobs:
       - name: Privacy check
         run: python scripts/ci/check-privacy.py
 
-      - name: Documentation links check
-        run: python scripts/ci/check-docs.py
-
       - name: Packaging configuration check
         run: python scripts/ci/check-package.py
 
@@ -73,6 +113,9 @@ jobs:
 
       - name: Release tooling self-test
         run: python scripts/release/selftest.py
+
+      - name: Change-detection self-test
+        run: python scripts/ci/test-affected.py
 
       - name: Validate workflow YAML
         shell: bash
@@ -112,6 +155,8 @@ jobs:
 
   build-test:
     name: Build and test (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.core == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -129,29 +174,40 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Show .NET information
         run: dotnet --info
 
-      - name: Restore
-        run: dotnet restore TsubasaSharp.slnx
+      # Server-only changes must not compile the Avalonia desktop head. The
+      # solution filter contains every solution project except App.Avalonia.
+      - name: Restore core solution
+        run: dotnet restore TsubasaSharp.Core.slnf
 
       # Windows and Linux x64 run with the checked-in AWS-LC shared library copied
       # by the Crypto project; other RIDs/CPUs (and a missing library) fall back to
       # the .NET BCL AesGcm. FEC falls back to managed AVX2/scalar paths without
       # GFNI. The experimental AesGcmSimd backend is tested only when its CPU
       # features exist.
-      - name: Build (Release)
-        run: dotnet build TsubasaSharp.slnx -c Release --no-restore --nologo
+      - name: Build core solution (Release)
+        run: dotnet build TsubasaSharp.Core.slnf -c Release --no-restore --nologo
 
-      - name: Test (Release)
+      - name: Test core solution (Release)
         env:
           TSUBASA_AEAD_REQUIRE_NATIVE: "1"
-        run: dotnet test TsubasaSharp.slnx -c Release --no-build --no-restore --nologo --logger "console;verbosity=normal"
+        run: dotnet test TsubasaSharp.Core.slnf -c Release --no-build --no-restore --nologo --logger "console;verbosity=normal"
 
-  project-sanity:
-    name: Project and mobile head sanity
+  desktop-sanity:
+    name: Desktop app sanity
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -163,39 +219,118 @@ jobs:
         with:
           global-json-file: global.json
 
-      - name: Validate iOS project metadata
-        shell: bash
-        run: |
-          python - <<'PY'
-          import pathlib
-          import plistlib
-          import xml.etree.ElementTree as ET
-          root = pathlib.Path("src/TsubasaSharp.App.Avalonia")
-          csproj = (root / "TsubasaSharp.App.Avalonia.csproj").read_text(encoding="utf-8")
-          ET.fromstring(csproj)
-          assert "Avalonia.iOS" in csproj, "Avalonia.iOS package reference is missing"
-          assert "IsIosTarget" in csproj, "iOS target switch is missing"
-          ios = root / "Platforms" / "iOS"
-          info = plistlib.loads((ios / "Info.plist").read_bytes())
-          assert info["CFBundleIdentifier"] == "io.github.aloento.tsubasharp"
-          assert info["CFBundleDisplayName"] == "Tsubasa-Sharp"
-          assert isinstance(plistlib.loads((ios / "Entitlements.plist").read_bytes()), dict)
-          for name in ("AppDelegate.cs", "Main.cs", "Info.plist", "Entitlements.plist"):
-              assert (ios / name).is_file(), name
-          print("iOS project metadata OK")
-          PY
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build desktop head (default TFM)
         run: dotnet build src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj -c Release --nologo
 
+  android-sanity:
+    name: Android project sanity
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
       - name: Validate Android project metadata
+        run: python3 scripts/ci/check-mobile-metadata.py android
+
+  ios-sanity:
+    name: iOS project sanity
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate iOS project metadata
+        run: python3 scripts/ci/check-mobile-metadata.py ios
+
+  gvisor:
+    name: gVisor helper build
+    needs: changes
+    if: needs.changes.outputs.gvisor == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go (native/gvisor-helper/go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: native/gvisor-helper/go.mod
+          cache-dependency-path: native/gvisor-helper/go.sum
+
+      - name: Vet gVisor helper module
+        working-directory: native/gvisor-helper
+        run: go vet ./...
+
+      - name: Build helper for all six RIDs and smoke-test Linux x64
         shell: bash
         run: |
-          python - <<'PY'
-          import pathlib
-          import xml.etree.ElementTree as ET
-          root = pathlib.Path("src/TsubasaSharp.App.Avalonia")
-          manifest = root / "Platforms" / "Android" / "AndroidManifest.xml"
-          ET.fromstring(manifest.read_text(encoding="utf-8"))
-          print("Android manifest OK")
+          set -euo pipefail
+          bash scripts/native/build-gvisor-helper.sh
+          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64; do
+            helper="native/$rid/gvisor-helper"
+            case "$rid" in win-*) helper="$helper.exe" ;; esac
+            test -s "$helper" || { echo "missing helper binary: $helper" >&2; exit 1; }
+          done
+          native/linux-x64/gvisor-helper -h >/dev/null
+
+  docs:
+    name: Documentation links
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Documentation links check
+        run: python3 scripts/ci/check-docs.py
+
+  ci:
+    name: CI result
+    needs: [changes, checks, build-test, desktop-sanity, android-sanity, ios-sanity, gvisor, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every job succeeded or was skipped as unaffected
+        shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["NEEDS"])
+          for name in sorted(needs):
+              print(f"{name}: {needs[name].get('result')}")
+          bad = {name: entry.get("result") for name, entry in needs.items() if entry.get("result") not in ("success", "skipped")}
+          if bad:
+              print("CI failed: " + ", ".join(f"{name}={result}" for name, result in sorted(bad.items())), file=sys.stderr)
+              sys.exit(1)
+          print("All CI jobs succeeded or were skipped as unaffected.")
           PY
