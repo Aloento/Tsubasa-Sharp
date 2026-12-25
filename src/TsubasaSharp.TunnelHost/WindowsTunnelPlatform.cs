@@ -22,17 +22,38 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
         function Decode-B64([string]$value) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
+        function Decode-B64StringArray([string]$encoded) {
+            # Windows PowerShell 5.1 returns a JSON array as one non-enumerated object; foreach
+            # flattens it without treating two entries as one space-joined destination string.
+            $parsed = ConvertFrom-Json -InputObject (Decode-B64 $encoded)
+            $items = @()
+            if ($null -ne $parsed) { foreach ($item in $parsed) { $items += [string]$item } }
+            return ,$items
+        }
         $name = Decode-B64 '__NAME_B64__'
-        $bypassJson = Decode-B64 '__BYPASS_B64__'
-        $bypass = @()
-        if ($bypassJson -ne '[]') { $bypass = @($bypassJson | ConvertFrom-Json) }
-        $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
+        $bypass = Decode-B64StringArray '__BYPASS_B64__'
+        # A newly created Wintun adapter becomes visible to the network stack a little after
+        # WintunCreateAdapter returns. Wait briefly for the exact cmdlet used to capture it so
+        # startup does not fail on that visibility race.
+        $adapter = @()
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ($true) {
+            $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
+            if ($adapter.Count -gt 0 -or [DateTime]::UtcNow -ge $deadline) { break }
+            Start-Sleep -Milliseconds 150
+        }
         if ($adapter.Count -eq 0) { throw ('TUN interface not found: ' + $name) }
         $ifIndex = [int]$adapter[0].ifIndex
         $addresses = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object {
             [ordered]@{ address = [string]$_.IPAddress; prefixLength = [int]$_.PrefixLength }
         })
-        $interfaceRoutes = @(Get-NetRoute -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | ForEach-Object { [string]$_.DestinationPrefix })
+        # Every Windows IPv4 interface, including a fresh Wintun adapter, has these two
+        # link-local protocol routes. They are not configured tunnel state and must not make
+        # a clean adapter look dirty; any other active route still causes capture to fail.
+        $interfaceRoutes = @(Get-NetRoute -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object {
+            $entry = $_
+            -not ([string]$entry.Protocol -eq 'Local' -and [string]$entry.DestinationPrefix -in @('224.0.0.0/4', '255.255.255.255/32'))
+        } | ForEach-Object { [string]$_.DestinationPrefix })
         $dns = @((Get-DnsClientServerAddress -InterfaceIndex $ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses | Where-Object { $_ })
         $ipInterface = Get-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1
         if ($null -eq $ipInterface) { throw 'IPv4 interface state is unavailable.' }
@@ -56,7 +77,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             interfaceName = $name
             interfaceIndex = $ifIndex
             dhcp = [string]$ipInterface.Dhcp
-            mtu = [int]$ipInterface.NlMtuBytes
+            mtu = [int]$ipInterface.NlMtu
             addresses = $addresses
             interfaceRoutes = $interfaceRoutes
             dnsServers = $dns
@@ -70,24 +91,33 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
         function Decode-B64([string]$value) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
+        function Decode-B64StringArray([string]$encoded) {
+            # Windows PowerShell 5.1 returns a JSON array as one non-enumerated object; foreach
+            # flattens it without treating two entries as one space-joined destination string.
+            $parsed = ConvertFrom-Json -InputObject (Decode-B64 $encoded)
+            $items = @()
+            if ($null -ne $parsed) { foreach ($item in $parsed) { $items += [string]$item } }
+            return ,$items
+        }
         $name = Decode-B64 '__NAME_B64__'
         $address = Decode-B64 '__ADDRESS_B64__'
         $prefix = __PREFIX__
         $mtu = __MTU__
         $expectedIndex = __EXPECTED_INDEX__
-        $dnsJson = Decode-B64 '__DNS_B64__'
-        $dns = @($dnsJson | ConvertFrom-Json)
-        $addJson = Decode-B64 '__ADD_BYPASS_B64__'
-        $addBypass = @()
-        if ($addJson -ne '[]') { $addBypass = @($addJson | ConvertFrom-Json) }
+        $dns = Decode-B64StringArray '__DNS_B64__'
+        $addBypass = Decode-B64StringArray '__ADD_BYPASS_B64__'
         $gateway = Decode-B64 '__GATEWAY_B64__'
         $upIndex = __UP_INDEX__
+        $tunnelPrefix = '__TUNNEL_PREFIX__'
         $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
         if ($adapter.Count -eq 0) { throw ('TUN interface not found: ' + $name) }
         $ifIndex = [int]$adapter[0].ifIndex
         if ($ifIndex -ne $expectedIndex) { throw 'TUN interface index changed since capture.' }
         Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -Dhcp Disabled -ErrorAction Stop
         New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address -PrefixLength $prefix -AddressFamily IPv4 -ErrorAction Stop | Out-Null
+        # Wintun does not create the connected IPv4 subnet route itself. Without this explicit
+        # on-link route the DNS peer address leaves through the physical default gateway.
+        New-NetRoute -DestinationPrefix $tunnelPrefix -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
         Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -NlMtuBytes $mtu -ErrorAction Stop
         Set-DnsClientServerAddress -InterfaceIndex $ifIndex -ServerAddresses $dns -ErrorAction Stop
         foreach ($entry in $addBypass) {
@@ -102,13 +132,20 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         $ErrorActionPreference = 'Stop'
         $ProgressPreference = 'SilentlyContinue'
         function Decode-B64([string]$value) { return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
+        function Decode-B64StringArray([string]$encoded) {
+            # Windows PowerShell 5.1 returns a JSON array as one non-enumerated object; foreach
+            # flattens it without treating two entries as one space-joined destination string.
+            $parsed = ConvertFrom-Json -InputObject (Decode-B64 $encoded)
+            $items = @()
+            if ($null -ne $parsed) { foreach ($item in $parsed) { $items += [string]$item } }
+            return ,$items
+        }
         $name = Decode-B64 '__NAME_B64__'
+        $tunnelPrefix = '__TUNNEL_PREFIX__'
         $address = Decode-B64 '__ADDRESS_B64__'
         $prefix = __PREFIX__
         $gateway = Decode-B64 '__GATEWAY_B64__'
-        $removeJson = Decode-B64 '__REMOVE_BYPASS_B64__'
-        $removeBypass = @()
-        if ($removeJson -ne '[]') { $removeBypass = @($removeJson | ConvertFrom-Json) }
+        $removeBypass = Decode-B64StringArray '__REMOVE_BYPASS_B64__'
         $dhcpOriginal = Decode-B64 '__DHCP_B64__'
         $originalMtu = __ORIGINAL_MTU__
         foreach ($entry in $removeBypass) {
@@ -124,7 +161,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             exit 0
         }
         $ifIndex = [int]$adapter[0].ifIndex
-        foreach ($destination in @('0.0.0.0/1', '128.0.0.0/1')) {
+        foreach ($destination in @('0.0.0.0/1', '128.0.0.0/1', $tunnelPrefix)) {
             $routes = @(Get-NetRoute -DestinationPrefix $destination -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
             foreach ($route in $routes) {
                 Remove-NetRoute -DestinationPrefix $destination -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
@@ -275,6 +312,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__NAME_B64__", B64(request.InterfaceName)),
             ("__ADDRESS_B64__", B64(request.TunnelAddress.ToString())),
             ("__PREFIX__", request.PrefixLength.ToString(CultureInfo.InvariantCulture)),
+            ("__TUNNEL_PREFIX__", GetTunnelNetworkPrefix(request)),
             ("__MTU__", request.Mtu.ToString(CultureInfo.InvariantCulture)),
             ("__EXPECTED_INDEX__", state.InterfaceIndex.ToString(CultureInfo.InvariantCulture)),
             ("__DNS_B64__", B64(dnsJson)),
@@ -298,6 +336,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__NAME_B64__", B64(request.InterfaceName)),
             ("__ADDRESS_B64__", B64(request.TunnelAddress.ToString())),
             ("__PREFIX__", request.PrefixLength.ToString(CultureInfo.InvariantCulture)),
+            ("__TUNNEL_PREFIX__", GetTunnelNetworkPrefix(request)),
             ("__GATEWAY_B64__", B64(gateway.ToString())),
             ("__REMOVE_BYPASS_B64__", B64(removeJson)),
             ("__DHCP_B64__", B64(state.Dhcp)),
@@ -318,6 +357,17 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
     }
 
     internal static string B64(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
+    internal static string GetTunnelNetworkPrefix(TunnelPlatformRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        byte[] bytes = request.TunnelAddress.GetAddressBytes();
+        if (bytes.Length != 4 || request.PrefixLength is < 0 or > 32)
+            throw new ArgumentException("A valid IPv4 tunnel address and prefix length are required.", nameof(request));
+        for (int bit = request.PrefixLength; bit < 32; bit++)
+            bytes[bit / 8] &= (byte)~(1 << (7 - (bit % 8)));
+        return new IPAddress(bytes).ToString() + "/" + request.PrefixLength.ToString(CultureInfo.InvariantCulture);
+    }
 
     internal static string BuildCaptureScriptForTest(TunnelPlatformRequest request) =>
         Fill(

@@ -77,6 +77,28 @@ public sealed class WindowsTunnelPlatformTests
     }
 
     [Fact]
+    public async Task Capture_script_uses_real_Get_NetIPInterface_property_and_ignores_builtin_link_local_routes()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        await platform.CaptureAsync(TestPlatformRequests.Create());
+
+        string script = DecodeScript(Assert.Single(runner.Calls));
+        Assert.Contains("mtu = [int]$ipInterface.NlMtu", script);
+        Assert.DoesNotContain("NlMtuBytes", script);
+        Assert.Contains("$adapter = @()", script);
+        Assert.Contains("AddSeconds(10)", script);
+        Assert.Contains("224.0.0.0/4", script);
+        Assert.Contains("255.255.255.255/32", script);
+        Assert.Contains("[string]$entry.Protocol -eq 'Local'", script);
+        Assert.True(script.IndexOf("$ifIndex = [int]$adapter[0].ifIndex", StringComparison.Ordinal) < script.IndexOf("$addresses = @(", StringComparison.Ordinal));
+        Assert.DoesNotContain("// A newly", script);
+        Assert.DoesNotContain("// Every Windows", script);
+        Assert.Contains("function Decode-B64StringArray", script);
+        Assert.DoesNotContain("| ConvertFrom-Json", script);
+    }
+
+    [Fact]
     public async Task Apply_and_restore_construct_distinct_powershell_scripts_with_only_uncovered_bypass_payloads()
     {
         var runner = new FakeTunnelProcessRunner();
@@ -99,6 +121,11 @@ public sealed class WindowsTunnelPlatformTests
 
         RecordedTunnelProcess applyCall = Assert.Single(runner.Calls);
         string applyScript = DecodeScript(applyCall, "custom-powershell.exe");
+        Assert.Contains("$dns = Decode-B64StringArray '", applyScript);
+        Assert.Contains("$addBypass = Decode-B64StringArray '", applyScript);
+        Assert.Contains("$tunnelPrefix = '10.111.222.0/30'", applyScript);
+        Assert.Contains("New-NetRoute -DestinationPrefix $tunnelPrefix", applyScript);
+        Assert.DoesNotContain("| ConvertFrom-Json", applyScript);
         Assert.Equal("custom-powershell.exe", applyCall.FileName);
         Assert.NotEqual(captureScript, applyScript);
         string bypassOnlyJson = B64("[\"192.0.2.53\"]");
@@ -126,6 +153,10 @@ public sealed class WindowsTunnelPlatformTests
         RecordedTunnelProcess restoreCall = Assert.Single(runner.Calls);
         string restoreScript = DecodeScript(restoreCall, "custom-powershell.exe");
         Assert.Contains("Remove-NetRoute", restoreScript);
+        Assert.Contains("$removeBypass = Decode-B64StringArray '", restoreScript);
+        Assert.Contains("$tunnelPrefix = '10.111.222.0/30'", restoreScript);
+        Assert.Contains("@('0.0.0.0/1', '128.0.0.0/1', $tunnelPrefix)", restoreScript);
+        Assert.DoesNotContain("| ConvertFrom-Json", restoreScript);
         Assert.Contains("ResetServerAddresses", restoreScript);
         Assert.Contains("$originalMtu = 1500", restoreScript);
         Assert.Contains("$prefix = 30", restoreScript);
