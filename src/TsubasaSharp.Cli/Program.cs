@@ -70,6 +70,33 @@ internal static class Program
                     return WriteOperationalUsageError("status", ex);
                 }
             }
+            if (args[0] == "profile")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    ProfileCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                using var profileCts = new CancellationTokenSource();
+                ConsoleCancelEventHandler profileHandler = (_, e) =>
+                {
+                    e.Cancel = true;
+                    profileCts.Cancel();
+                };
+                Console.CancelKeyPress += profileHandler;
+                try
+                {
+                    return await ProfileCommand.RunAsync(args[1..], Console.Out, Console.Error, profileCts.Token);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("profile", ex);
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= profileHandler;
+                }
+            }
             if (args[0] == "setup")
             {
                 if (CommandLine.HasHelpFlag(args.AsSpan(1)))
