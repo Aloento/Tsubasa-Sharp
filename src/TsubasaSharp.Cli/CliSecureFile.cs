@@ -4,16 +4,26 @@ using System.Text;
 
 namespace TsubasaSharp.Cli;
 
+/// <summary>Windows ACL policy for files written by <see cref="CliSecureFile"/>.</summary>
+internal enum CliFileAclPolicy
+{
+    OwnerOnly,
+    ServerConfig,
+    ServiceState,
+}
+
 /// <summary>
 /// Atomic secret/state file writer. Files are created owner-only (0600 on Unix) in the target directory,
-/// flushed, then renamed over the destination. Windows applies a best-effort current-user-only ACL.
-/// Failure messages contain no file contents.
+/// flushed, then renamed over the destination. On Windows, server configs also grant LocalSystem and
+/// Administrators access so the SCM service can read them, and service state is readable by local users
+/// for status inspection. Failure messages contain no file contents.
 /// </summary>
 internal static class CliSecureFile
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    public static void WriteAtomic(string path, string content, bool overwrite, string? displayPath = null)
+    public static void WriteAtomic(string path, string content, bool overwrite, string? displayPath = null,
+        CliFileAclPolicy aclPolicy = CliFileAclPolicy.OwnerOnly)
     {
         string shown = displayPath ?? path;
         byte[] bytes;
@@ -26,16 +36,17 @@ internal static class CliSecureFile
             throw new CliOperationException("E_FILE_WRITE_FAILED", $"could not encode '{shown}' as UTF-8");
         }
 
-        WriteBytesAtomic(path, bytes, overwrite, shown);
+        WriteBytesAtomic(path, bytes, overwrite, shown, aclPolicy);
     }
 
     /// <summary>Same atomic owner-only write as <see cref="WriteAtomic"/>, for binary content such as QR PNG bytes.</summary>
     public static void WriteAtomicBytes(string path, ReadOnlySpan<byte> content, bool overwrite, string? displayPath = null)
     {
-        WriteBytesAtomic(path, content, overwrite, displayPath ?? path);
+        WriteBytesAtomic(path, content, overwrite, displayPath ?? path, CliFileAclPolicy.OwnerOnly);
     }
 
-    private static void WriteBytesAtomic(string path, ReadOnlySpan<byte> bytes, bool overwrite, string shown)
+    private static void WriteBytesAtomic(string path, ReadOnlySpan<byte> bytes, bool overwrite, string shown,
+        CliFileAclPolicy aclPolicy)
     {
         string? directory = Path.GetDirectoryName(path);
         if (string.IsNullOrEmpty(directory))
@@ -77,7 +88,7 @@ internal static class CliSecureFile
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             else
-                TryApplyCurrentUserAcl(temp);
+                TryApplyWindowsAcl(temp, aclPolicy);
 
             File.Move(temp, path, overwrite);
         }
@@ -90,7 +101,7 @@ internal static class CliSecureFile
         }
     }
 
-    private static void TryApplyCurrentUserAcl(string path)
+    private static void TryApplyWindowsAcl(string path, CliFileAclPolicy policy)
     {
         if (!OperatingSystem.IsWindows()) return;
         try
@@ -101,14 +112,25 @@ internal static class CliSecureFile
 
             var security = new FileSecurity();
             security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-            security.AddAccessRule(new FileSystemAccessRule(
-                user, FileSystemRights.FullControl, AccessControlType.Allow));
+            var fullControl = new HashSet<SecurityIdentifier> { user };
+            if (policy != CliFileAclPolicy.OwnerOnly)
+            {
+                fullControl.Add(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+                fullControl.Add(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            }
+            foreach (SecurityIdentifier sid in fullControl)
+                security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+            if (policy == CliFileAclPolicy.ServiceState)
+            {
+                var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                security.AddAccessRule(new FileSystemAccessRule(users, FileSystemRights.Read, AccessControlType.Allow));
+            }
             security.SetOwner(user);
             new FileInfo(path).SetAccessControl(security);
         }
         catch (Exception)
         {
-            // Best effort on Windows: filesystems/ACL providers may not support per-user ACLs.
+            // Best effort on Windows: filesystems/ACL providers may not support these ACLs.
         }
     }
 

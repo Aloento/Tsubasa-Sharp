@@ -632,6 +632,63 @@ public sealed partial class CliServerProductTests
     }
 
     [Fact]
+    public async Task Serve_WindowsService_OutsideScmFailsClearlyWithoutStateOrSecrets()
+    {
+        using var dir = new TempDir();
+        int port = GetFreeUdpPort();
+        (string configPath, ShareProfile profile) = await SetupServerAsync(dir.Path, port);
+        string statePath = Path.Combine(dir.Path, "status.json");
+
+        CliResult result = await RunCliAsync(new[]
+        {
+            "serve", "--config", configPath, "--state-file", statePath, "--windows-service",
+        });
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(string.Empty, result.Stdout);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Contains("E_WINDOWS_SERVICE_NOT_SCM", result.Stderr, StringComparison.Ordinal);
+            Assert.Contains("Service Control Manager", result.Stderr, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("E_WINDOWS_SERVICE_UNSUPPORTED", result.Stderr, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain(profile.Password, result.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain(profile.Password, result.Stdout, StringComparison.Ordinal);
+        Assert.False(File.Exists(statePath));
+    }
+
+    [Fact]
+    public void Serve_Parse_WindowsServiceFlagIsOptInAndStrict()
+    {
+        string config = Path.GetFullPath("server.json");
+        string state = Path.GetFullPath("status.json");
+        ServeOptions plain = ServeCommand.Parse(new[] { "--config", config, "--state-file", state });
+        Assert.False(plain.WindowsService);
+        ServeOptions service = ServeCommand.Parse(new[] { "--config", config, "--state-file", state, "--windows-service" });
+        Assert.True(service.WindowsService);
+        Assert.Equal(config, service.ConfigPath);
+        Assert.Equal(state, service.StateFile);
+        Assert.Throws<CommandLineException>(() => ServeCommand.Parse(new[] { "--config", config, "--windows-service=true" }));
+        Assert.Throws<CommandLineException>(() => ServeCommand.Parse(new[] { "--config", config, "--windows-service", "--windows-service" }));
+    }
+
+    [Fact]
+    public async Task WindowsServiceFiles_GrantServiceAndAdminAccess()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var dir = new TempDir();
+        int port = GetFreeUdpPort();
+        (string configPath, _) = await SetupServerAsync(dir.Path, port);
+        string statePath = Path.Combine(dir.Path, "status.json");
+        ServiceStateFile.WriteStopped(statePath, "127.0.0.1:" + port);
+
+        AssertWindowsServiceAcl(configPath, allowBuiltinUsersRead: false);
+        AssertWindowsServiceAcl(statePath, allowBuiltinUsersRead: true);
+    }
+
+    [Fact]
     public async Task Serve_StateWriteFailure_StopsRelayAndReportsErrorWithoutState()
     {
         using var dir = new TempDir();
@@ -705,6 +762,8 @@ public sealed partial class CliServerProductTests
         Assert.Contains("tsubasa-sharp.server.config", serveHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("tsubasa-sharp.service-state", serveHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("5 seconds", serveHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--windows-service", serveHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Service Control Manager", serveHelp.Stdout, StringComparison.Ordinal);
 
         CliResult shareHelp = await RunCliAsync(new[] { "share", "--help" });
         Assert.Equal(0, shareHelp.ExitCode);
@@ -979,6 +1038,35 @@ public sealed partial class CliServerProductTests
     {
         if (OperatingSystem.IsWindows()) return;
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+    }
+
+    private static void AssertWindowsServiceAcl(string path, bool allowBuiltinUsersRead)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        System.Security.AccessControl.FileSecurity security = new FileInfo(path).GetAccessControl();
+        Assert.True(security.AreAccessRulesProtected);
+        var localSystem = new System.Security.Principal.SecurityIdentifier(
+            System.Security.Principal.WellKnownSidType.LocalSystemSid, null);
+        var administrators = new System.Security.Principal.SecurityIdentifier(
+            System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid, null);
+        var users = new System.Security.Principal.SecurityIdentifier(
+            System.Security.Principal.WellKnownSidType.BuiltinUsersSid, null);
+        bool systemFull = false, administratorsFull = false, usersRead = false;
+        foreach (System.Security.AccessControl.FileSystemAccessRule rule in
+                 security.GetAccessRules(includeExplicit: true, includeInherited: true,
+                     targetType: typeof(System.Security.Principal.SecurityIdentifier)))
+        {
+            if (rule.AccessControlType != System.Security.AccessControl.AccessControlType.Allow) continue;
+            bool full = (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.FullControl) ==
+                        System.Security.AccessControl.FileSystemRights.FullControl;
+            if (rule.IdentityReference.Equals(localSystem) && full) systemFull = true;
+            if (rule.IdentityReference.Equals(administrators) && full) administratorsFull = true;
+            if (rule.IdentityReference.Equals(users) &&
+                (rule.FileSystemRights & System.Security.AccessControl.FileSystemRights.ReadData) != 0) usersRead = true;
+        }
+        Assert.True(systemFull);
+        Assert.True(administratorsFull);
+        Assert.Equal(allowBuiltinUsersRead, usersRead);
     }
 
     private sealed record CliResult(int ExitCode, string Stdout, string Stderr);

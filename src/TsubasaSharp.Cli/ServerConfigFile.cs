@@ -140,7 +140,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
     public void Save(string path, bool overwrite)
     {
         string json = Serialize();
-        CliSecureFile.WriteAtomic(path, json + "\n", overwrite);
+        CliSecureFile.WriteAtomic(path, json + "\n", overwrite, aclPolicy: CliFileAclPolicy.ServerConfig);
     }
 
     /// <summary>Offline HOST:PORT parser for local listeners. Uses IP literals, '*' or 'localhost' only (never DNS).</summary>
