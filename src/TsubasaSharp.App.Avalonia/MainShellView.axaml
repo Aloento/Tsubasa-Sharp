@@ -261,7 +261,7 @@
                 <Border Classes="card">
                     <StackPanel Spacing="12">
                         <TextBlock Classes="eyebrow" Text="{ui:Loc Logs.FilterTitle}" />
-                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="10">
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="10">
                             <StackPanel Spacing="4">
                                 <TextBlock Classes="label" Text="{ui:Loc Logs.LevelFilter}" />
                                 <ComboBox ItemsSource="{Binding LevelOptions}" SelectedItem="{Binding SelectedLevelOption, Mode=TwoWay}"
@@ -278,15 +278,15 @@
                                 <TextBox Text="{Binding SearchText, Mode=TwoWay}" PlaceholderText="{ui:Loc Logs.SearchPlaceholder}"
                                          AutomationProperties.Name="{ui:Loc Logs.SearchLabel}" />
                             </StackPanel>
-                            <CheckBox Grid.Row="1" Content="{ui:Loc Logs.AutoScroll}" IsChecked="{Binding AutoScroll, Mode=TwoWay}" />
-                            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                            <CheckBox Grid.Row="1" Grid.ColumnSpan="2" Content="{ui:Loc Logs.AutoScroll}" IsChecked="{Binding AutoScroll, Mode=TwoWay}" />
+                            <WrapPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button Classes="ghost" HorizontalContentAlignment="Center" MinWidth="96"
-                                        Content="{ui:Loc Logs.Copy}" Click="OnCopyLogsClick" IsEnabled="{Binding ShowLogList}" />
+                                        Margin="0,0,8,4" Content="{ui:Loc Logs.Copy}" Click="OnCopyLogsClick" IsEnabled="{Binding ShowLogList}" />
                                 <Button Classes="ghost" HorizontalContentAlignment="Center" MinWidth="96"
-                                        Content="{ui:Loc Logs.Export}" Click="OnSaveLogsClick" IsEnabled="{Binding ShowLogList}" />
+                                        Margin="0,0,8,4" Content="{ui:Loc Logs.Export}" Click="OnSaveLogsClick" IsEnabled="{Binding ShowLogList}" />
                                 <Button Classes="ghost" HorizontalContentAlignment="Center"
-                                        Content="{ui:Loc Logs.Clear}" Command="{Binding ClearCommand}" MinWidth="96" />
-                            </StackPanel>
+                                        Margin="0,0,0,4" Content="{ui:Loc Logs.Clear}" Command="{Binding ClearCommand}" MinWidth="96" />
+                            </WrapPanel>
                         </Grid>
                         <TextBlock Classes="caption" Text="{Binding CopyFeedback}" IsVisible="{Binding HasCopyFeedback}" />
                         <TextBlock Classes="caption" Text="{ui:Loc Logs.ExportNote}" TextWrapping="Wrap" IsVisible="{Binding ShowLogList}" />
@@ -655,6 +655,42 @@
                             </Border>
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.Elevated}" IsVisible="{Binding IsElevated}" />
                         </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="card" IsVisible="{Binding HasUpdateService}">
+                    <StackPanel Spacing="10">
+                        <StackPanel Spacing="3">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Update.Title}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Update.Hint}" />
+                        </StackPanel>
+                        <StackPanel Spacing="6">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{Binding UpdateStatusTitle}" />
+                            <ProgressBar IsVisible="{Binding IsUpdateBusy}" IsIndeterminate="{Binding IsUpdateChecking}"
+                                         Minimum="0" Maximum="100" Value="{Binding UpdateDownloadPercent}"
+                                         MaxWidth="260" HorizontalAlignment="Left" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding UpdateStatusDetail}" IsVisible="{Binding HasUpdateDetail}" />
+                        </StackPanel>
+                        <Border Classes="error" IsVisible="{Binding HasUpdateError}">
+                            <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Text="{Binding UpdateErrorText}" />
+                        </Border>
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="6">
+                            <TextBlock Classes="label" Text="{ui:Loc Settings.Update.CurrentVersion}" />
+                            <TextBlock Classes="mono" Grid.Column="1" Text="{Binding UpdateCurrentVersionText}" />
+                            <TextBlock Classes="label" Grid.Row="1" Text="{ui:Loc Settings.Update.LatestVersion}" IsVisible="{Binding HasUpdateLatestVersion}" />
+                            <TextBlock Classes="mono" Grid.Row="1" Grid.Column="1" Text="{Binding UpdateLatestVersionText}" IsVisible="{Binding HasUpdateLatestVersion}" />
+                        </Grid>
+                        <WrapPanel Orientation="Horizontal">
+                            <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Settings.Update.Check}"
+                                    Command="{Binding CheckForUpdatesCommand}" IsEnabled="{Binding CanCheckForUpdates}" />
+                            <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Settings.Update.Download}"
+                                    Command="{Binding DownloadUpdateCommand}" IsEnabled="{Binding CanDownloadUpdate}"
+                                    IsVisible="{Binding ShowDownloadUpdate}" />
+                            <Button Classes="ghost" Margin="0,0,8,4" Content="{ui:Loc Settings.Update.Cancel}"
+                                    Command="{Binding CancelUpdateCommand}" IsEnabled="{Binding CanCancelUpdate}"
+                                    IsVisible="{Binding IsUpdateBusy}" />
+                        </WrapPanel>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Update.Note}" />
                     </StackPanel>
                 </Border>
 

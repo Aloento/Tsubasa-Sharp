@@ -50,13 +50,13 @@ Tsubasa-Sharp 把防火墙、DNS 与操作系统服务管理留给您和您的�
 | 代理忽略 FEC/HARQ/重排设置 | `socks5` 流路径不使用外层 FEC/HARQ/重排，会警告并忽略配置档案中的这些字段；它们只作用于直连 `client`/`server` UDP 隧道，`serve` 只接受基线中继调优 |
 | 客户端报密码缺失 | 客户端只读取配置档案指定的环境变量（默认 `TSUBASA_PASSWORD`）或显式 `--password`，不会回退到默认变量。请在进程所在环境导出；`profile import` 不保存密码 |
 | `fake-tcp` 不可用 | 只支持 Linux x64/arm64，需要 raw socket 与 RST 抑制权限；其它平台或 IPv6 端点保持 UDP（`auto`）或返回 `PlatformNotSupportedException`/`E_TRANSPORT_UNSUPPORTED`（显式要求）。`doctor --json` 说明探测结果；连接建立后不会在载体间迁移 |
-| `update check` 失败 | 没有内置更新源 URL：传入 `--feed` 或设置 `TSUBASA_UPDATE_FEED`，必须是 HTTPS。未提供信任选项时使用内置演示公钥；自定义密钥须同时提供 `--public-key FILE --key-id ID`（或成对的环境变量）。`update download` 只暂存校验过的文件，不安装 |
+| CLI `update check` 失败 | CLI 没有内置更新源 URL：传入 `--feed` 或设置 `TSUBASA_UPDATE_FEED`，必须是 HTTPS。未提供信任选项时使用内置演示公钥；自定义密钥须同时提供 `--public-key FILE --key-id ID`（或成对的环境变量）。`update download` 只暂存校验过的文件，不安装。桌面设置默认使用最新官方已签名更新源与内置演示信任库；可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖默认更新源与通道，其错误只显示本地化固定文本，不包含更新源内容 |
 | Linux `upgrade` 被拒绝 | 在 `/etc/tsubasa-sharp/release-public.pem` 或 `--public-key` 提供受信任的 ECDSA P-256 公钥与匹配的 `--key-id`；清单须为更新的 SemVer 且产物哈希匹配。被中断时先 `rollout status`，再用 `rollout recover`，不要删除状态 |
 | 卸载后仍有残留数据 | 见下文；配置、分享导出文件、恢复日志与暂存更新不会自动清除 |
 
 ## 已知限制与常见问题
 
-**如何升级与回滚？** Linux 服务端使用签名流程：`upgrade --manifest <manifest> --artifact-dir <dir>` 用公钥校验 ECDSA P-256 清单、解包前检查产物摘要、要求更新的 SemVer、切换版本、重启 systemd 并做健康检查，失败自动回滚；`rollback` 使用保留的上一版本；`rollout recover` 重试被中断的日志；`rollout bootstrap` 从已安装负载初始化空的 rollout 根（不下载、不校验签名，拒绝覆盖已有状态）。Windows/macOS 服务端、桌面、移动端与 CLI 没有自动更新衔接：下载较新的归档，校验校验和，手动替换或重装；请自行备份 `/etc/tsubasa-sharp` 与配置档案。
+**如何升级与回滚？** Linux 服务端使用签名流程：`upgrade --manifest <manifest> --artifact-dir <dir>` 用公钥校验 ECDSA P-256 清单、解包前检查产物摘要、要求更新的 SemVer、切换版本、重启 systemd 并做健康检查，失败自动回滚；`rollback` 使用保留的上一版本；`rollout recover` 重试被中断的日志；`rollout bootstrap` 从已安装负载初始化空的 rollout 根（不下载、不校验签名，拒绝覆盖已有状态）。Windows/macOS 服务端、桌面、移动端与 CLI 都没有自动安装衔接。桌面**设置 → 更新**可检查官方已签名更新源（或环境变量覆盖的更新源），并把经校验的桌面归档暂存；它不会安装或启动归档，也没有自定义信任公钥输入。仍请下载、校验并手动替换或重装较新的归档，并自行备份 `/etc/tsubasa-sharp` 与配置档案。
 
 **如何卸载与清理？** Linux 服务端运行 `sudo /usr/local/lib/tsubasa-sharp/uninstall.sh`（停止并禁用单元，默认保留 `/etc/tsubasa-sharp`；`--purge` 移除默认配置目录；永远不会删除 `/var/lib/tsubasa-sharp/rollout`）。Windows 服务端运行归档中的 `uninstall-server.ps1` 移除按用户计划任务与文件。桌面应用使用其安装包的卸载脚本（`uninstall.ps1`、`uninstall.sh` 或 `uninstall.zsh`）。桌面卸载通常保留本地数据：配置档案与 `capture.json` 在本地应用数据 `TsubasaSharp` 下；仅在确认代理不再指向本应用后移除 `system-proxy-ledger.json`；待恢复的 `tunnel-host.journal.json` 必须在路由/DNS 恢复之后才可删除。Android 卸载会移除应用数据与 VPN 授权。卸载不会吊销分享 URI 中的凭据：请重新生成服务端密码并更新合法客户端。
 

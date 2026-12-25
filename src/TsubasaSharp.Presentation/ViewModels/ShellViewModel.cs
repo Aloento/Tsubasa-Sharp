@@ -64,7 +64,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         IUiPreferencesStore preferences,
         AppInfo appInfo,
         TimeSpan? latencyTimeout = null,
-        ProfilePasswordStore? passwords = null)
+        ProfilePasswordStore? passwords = null,
+        IUpdateService? updateService = null)
     {
         ArgumentNullException.ThrowIfNull(loc);
         ArgumentNullException.ThrowIfNull(session);
@@ -74,7 +75,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         _loc = loc;
         Passwords = passwords ?? new ProfilePasswordStore();
 
-        Settings = new SettingsViewModel(loc, preferences, systemProxy, session, appInfo);
+        Settings = new SettingsViewModel(loc, preferences, systemProxy, session, appInfo, updateService: updateService);
         Nodes = new ProfilesViewModel(catalog, loc, probe, latencyTimeout, Passwords);
         ShareImport = new ShareImportViewModel(catalog, loc, Passwords, OnShareImportedAsync);
         Dashboard = new DashboardViewModel(session, loc, Nodes, Passwords);

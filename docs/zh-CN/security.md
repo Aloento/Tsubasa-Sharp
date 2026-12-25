@@ -77,7 +77,7 @@ CLI 把就绪信息与错误写入标准错误，把 JSON 报告写入标准输�
 ## 发布、更新与数据完整性
 
 - **Linux 升级与回滚**：在解包前，用你放在 `/etc/tsubasa-sharp/release-public.pem` 或通过 `--public-key` 提供的 ECDSA P-256 公钥校验滚动发布清单，并比较产物哈希；签名覆盖清单负载，安全性取决于保护该公钥与通过可信渠道获取产物。CLI 不含签名私钥，也不会自动获取发布版本。`rollout bootstrap` 是显式的本地信任根操作（从已安装负载初始化），不校验签名。
-- **更新 check/download**：在信任版本字段前校验 ECDSA P-256 签名的更新源，要求 HTTPS、拒绝 HTTPS→HTTP 重定向，校验大小与 SHA-256，并只在大小与哈希都匹配后原子替换暂存槽。它只暂存，从不执行或安装。没有内置的生产更新源 URL 或生产信任锚；默认使用内置演示公钥（密钥 ID `tsubasa-demo-2026`）。要用其它密钥，必须同时提供 `--public-key` 与 `--key-id`，或同时设置 `TSUBASA_UPDATE_PUBLIC_KEY` 与 `TSUBASA_UPDATE_KEY_ID`；密钥 ID 只来自本地配置。
+- **更新 check/download**：在信任版本字段前校验 ECDSA P-256 签名的更新源，要求 HTTPS、拒绝 HTTPS→HTTP 重定向，校验大小与 SHA-256，并只在大小与哈希都匹配后原子替换暂存槽。它只暂存，从不执行或安装。CLI 没有内置的更新源 URL，也没有内置生产信任锚；默认使用内置演示公钥（密钥 ID `tsubasa-demo-2026`）。CLI 必须显式提供更新源；要用其它密钥，必须同时提供 `--public-key` 与 `--key-id`，或同时设置 `TSUBASA_UPDATE_PUBLIC_KEY` 与 `TSUBASA_UPDATE_KEY_ID`；密钥 ID 只来自本地配置。桌面**设置 → 更新**默认检查最新官方已签名更新源，只使用内置演示信任库（`UpdateTrustStore.Default`）校验，没有自定义信任公钥输入；内置密钥无法验证的更新源会被拒绝。两条路径都不自动安装，也不在启动时检查。
 - **发布签名**：每次发布在未配置 `RELEASE_SIGNING_KEY_PEM` 与 `RELEASE_SIGNING_KEY_ID` 时生成临时演示密钥（`demo` 模式），它只能证明本次运行内一致，不是持久的发布者身份。`SHA256SUMS` 与每个归档的 `.sha256` 是完整性元数据而非签名；`release-manifest.json` 不带发布密钥签名。`SIGNING.txt` 逐项列出签名与未签名内容。更新源与 Linux rollout 清单由签名密钥签名。
 - **分享材料**：`share inspect`/`export` 的 `integritySha256` 是不带密钥的校验和，只能发现意外损坏，不能证明真实性。规则数据清单使用 SHA-256。
 

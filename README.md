@@ -73,7 +73,7 @@ Point a SOCKS5 or HTTP proxy client at `127.0.0.1:1080`. The listener has no aut
 
 - Base v2 UDP sessions can interoperate with upstream tsubasa when both sides use matching settings. This is not complete upstream compatibility: post-quantum key exchange, adaptive FEC switching, upstream streams, multipath, and upstream TUN behavior are not implemented in the shipping data path. See [Protocol](docs/en/protocol.md#upstream-compatibility).
 - No live migration between carriers, and no TCP/TLS fallback for the relay. Automatic carrier selection uses the observed handshake, not a measurement of censorship.
-- The repository publishes no production update trust anchor. Updates are installed by downloading a new release; the CLI can verify and stage a feed asset but does not install it.
+- The repository publishes no production update trust anchor. Updates are installed by downloading a new release. Desktop **Settings → Updates** can check the latest official signed release feed (or an environment override) and stage a verified desktop archive; the CLI also verifies and stages assets when given an explicit feed. Neither path installs or executes the download, and mobile builds have no update UI.
 - The project signs its default release bundle with an ephemeral demo key unless release signing secrets are configured. Use the release public key and checksums to verify downloads; a demo-signed bundle confirms internal consistency, not the publisher identity.
 
 ## Documentation

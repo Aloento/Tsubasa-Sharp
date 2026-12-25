@@ -101,9 +101,11 @@ The recovery journal defaults to `<LocalAppData>/TsubasaSharp/tunnel-host.journa
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `TSUBASA_PASSWORD` | client tunnels, profile default | Default password when a profile does not name another variable; `--password` overrides it |
-| `TSUBASA_UPDATE_FEED` | `update check`/`download` | Feed URL when `--feed` is omitted |
-| `TSUBASA_UPDATE_CHANNEL` | `update check`/`download` | Channel when `--channel` is omitted (default `stable`) |
-| `TSUBASA_UPDATE_PUBLIC_KEY`, `TSUBASA_UPDATE_KEY_ID` | `update check`/`download` | Trusted public-key file path and key id; must be supplied together and both selected by the CLI or both from the environment |
+| `TSUBASA_UPDATE_FEED` | `update check`/`download`; desktop Settings | Feed URL when `--feed` is omitted. The CLI has no default; desktop Settings defaults to the latest official GitHub Release feed |
+| `TSUBASA_UPDATE_CHANNEL` | `update check`/`download`; desktop Settings | Channel when `--channel` is omitted (default `stable`); also overrides the desktop Settings channel |
+| `TSUBASA_UPDATE_PUBLIC_KEY`, `TSUBASA_UPDATE_KEY_ID` | `update check`/`download` (CLI only) | Trusted public-key file path and key id; must be supplied together and both selected by the CLI or both from the environment |
 | `TSUBASA_GVISOR_HELPER` | `tun` | Alternative helper path (the `--gvisor-helper` flag overrides it) |
 
-Command-line options take precedence over these variables. No variable is required for startup, and the GUI does not read the update variables. Never place a secret in a variable name that the CLI logs; password values are never printed.
+Command-line options take precedence over these variables. No variable is required for startup, and no update request runs at startup. Desktop Settings reads `TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` for its update card, but never reads the CLI-only public-key pair. Never place a secret in a variable name that the CLI logs; password values are never printed.
+
+Desktop **Settings → Updates** is separate from the CLI options above: when the user clicks **Check for updates**, it checks the latest official signed feed by default (stable channel, desktop asset) using only the repository's built-in `UpdateTrustStore.Default` demo key. It has no custom trust-key field. `TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` override the default feed and channel. Desktop **Download update** and CLI `update download` both verify size and SHA-256 and only stage a downloadable file; both can be cancelled and neither unpacks, launches, or installs it. The CLI requires an explicit feed and supports custom public-key flags or the paired environment variables.

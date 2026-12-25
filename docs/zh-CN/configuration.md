@@ -164,10 +164,12 @@ DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-p
 | `TSUBASA_PASSWORD` | 客户端命令、默认配置档案变量 | 省略 `--password` 时提供隧道密码；在连接时读取 |
 | `TSUBASA_GVISOR_HELPER` | `tun` | gVisor 辅助程序路径，先于应用目录查找 |
 | `TSUBASA_CLI_PATH` | 桌面 GUI | 在找不到随包 CLI 时显式指定 CLI 位置 |
-| `TSUBASA_UPDATE_FEED` | `update` | 已签名更新源 URL，等同于 `--feed`；没有默认值 |
-| `TSUBASA_UPDATE_CHANNEL` | `update` | 省略 `--channel` 时的通道（`stable`） |
-| `TSUBASA_UPDATE_PUBLIC_KEY`、`TSUBASA_UPDATE_KEY_ID` | `update` | 自定义发布公钥路径与本地密钥 ID；必须成对设置，CLI 标志优先 |
+| `TSUBASA_UPDATE_FEED` | `update`；桌面设置 | 已签名更新源 URL，等同于 `--feed`。CLI 没有默认值；桌面设置默认使用最新官方 GitHub Release 更新源 |
+| `TSUBASA_UPDATE_CHANNEL` | `update`；桌面设置 | 省略 `--channel` 时的通道（`stable`）；也覆盖桌面设置的通道 |
+| `TSUBASA_UPDATE_PUBLIC_KEY`、`TSUBASA_UPDATE_KEY_ID` | 仅 `update` | 自定义发布公钥路径与本地密钥 ID；必须成对设置，CLI 标志优先 |
 | `TSUBASA_AEAD_BACKEND`、`TSUBASA_AEAD_LIBRARY_PATH` | 加密 | 设为 `bcl` 或 `builtin` 强制使用托管 AES-GCM 后端；或指向显式的 AWS-LC 库文件 |
+
+桌面**设置 → 更新**与上述 CLI 选项相互独立：用户点击**检查更新**时，它默认检查最新官方已签名更新源（stable 通道、desktop 产物），并且只使用仓库内置的 `UpdateTrustStore.Default` 演示密钥校验，没有自定义信任公钥输入。`TSUBASA_UPDATE_FEED` 与 `TSUBASA_UPDATE_CHANNEL` 可覆盖默认更新源和通道；公钥对只供 CLI 使用。桌面**下载更新**与 CLI `update download` 都会校验大小与 SHA-256，只暂存可取消的下载；两者都不解包、启动或安装。启动时不会运行更新请求。
 
 DNS 解析：服务端通告地址与 `--host` 在生成配置时确定并写入分享 URI。直连 `client`/`server` 只转发 UDP 数据报，不做本地 DNS；`socks5`/`relay` 把目标域名交给中继解析；`tun` 在本地拦截 DNS 并按规则分流（代理的域名通过中继解析，直连规则使用真实 IP DNS）。DoH/DoT 主机名在修改路由前解析。密码变量在连接时读取，不会被复制到配置档案、日志或报告 JSON；同一用户的其他进程仍可能看到环境变量。
 

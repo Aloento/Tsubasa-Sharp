@@ -99,7 +99,7 @@ CI 仅由 `.github/workflows/ci.yml` 与 `release.yml` 两个工作流组成。`
 
 **签名**：`update-feed.json` 与 `rollout-manifest-linux-x64.json` 由 ECDSA P-256 签名。未配置 `RELEASE_SIGNING_KEY_PEM` 与 `RELEASE_SIGNING_KEY_ID` 时使用每次运行生成的临时演示密钥（`demo` 模式），只证明本次发布内部一致，不是长期信任锚。Android 未配置 `ANDROID_KEYSTORE_*` 时使用临时演示密钥库。Windows PE 未做 Authenticode 签名，macOS 应用仅 ad-hoc 且未公证，Linux 归档没有 GPG/minisign 签名。`release-manifest.json` 与校验和不带发布密钥签名。
 
-**更新源**：`update check`/`update download` 只做校验与暂存，不包含自动安装器或更新界面；feed 的通道默认 `stable`，信任来自显式提供的 `--public-key`/`--key-id`（或成对的环境变量），否则使用内置演示公钥。发布签名密钥与 Android 密钥库机密由运维仓库机密提供，从不写入产物。
+**更新源**：CLI 的 `update check`/`update download` 只做校验与暂存，要求显式提供更新源；`--public-key`/`--key-id`（或成对的环境变量）用于需要带外获取公钥的临时或运营密钥签名更新源，否则使用内置演示公钥。桌面应用的**设置 → 更新**只使用内置演示信任库检查最新官方已签名更新源（可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖），并暂存经校验的桌面归档；它没有自定义信任公钥输入。两者都不含自动安装器、安装程序衔接或启动时检查。feed 的通道默认 `stable`。发布签名密钥与 Android 密钥库机密由运维仓库机密提供，从不写入产物。
 
 ## 验证范围
 
