@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Share;
 
@@ -331,6 +332,7 @@ internal static class ProfileCommand
         Harq = profile.Harq,
         Reorder = profile.Reorder,
         ObfsPrefix = profile.ObfsPrefix,
+        Carrier = profile.Carrier,
         PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
         Password = password,
     };
@@ -364,6 +366,14 @@ internal static class ProfileCommand
         _ => "invalid",
     };
 
+    private static string CarrierText(CarrierSelectionMode value) => value switch
+    {
+        CarrierSelectionMode.Udp => "udp",
+        CarrierSelectionMode.FakeTcp => "fake-tcp",
+        CarrierSelectionMode.Auto => "auto",
+        _ => "invalid",
+    };
+
     private static void WriteListText(TextWriter writer, string directory, ClientProfileCatalogSnapshot snapshot)
     {
         writer.WriteLine("Profile directory: " + directory);
@@ -382,7 +392,7 @@ internal static class ProfileCommand
             ClientProfile profile = entry.Profile!;
             bool active = IsActive(snapshot.Active, entry.Id);
             writer.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{(active ? "*" : " ")} {entry.Id}\t{profile.Name}\t{FormatEndpoint(profile.ServerHost, profile.ServerPort)}\tenv={profile.PasswordEnvironmentVariable}\tfec={profile.FecGeneration}/{profile.FecRepairs}\tharq={(profile.Harq ? "true" : "false")}\treorder={(profile.Reorder ? "true" : "false")}\tobfs={ObfsPrefixText(profile.ObfsPrefix)}"));
+                $"{(active ? "*" : " ")} {entry.Id}\t{profile.Name}\t{FormatEndpoint(profile.ServerHost, profile.ServerPort)}\tenv={profile.PasswordEnvironmentVariable}\tfec={profile.FecGeneration}/{profile.FecRepairs}\tharq={(profile.Harq ? "true" : "false")}\treorder={(profile.Reorder ? "true" : "false")}\tobfs={ObfsPrefixText(profile.ObfsPrefix)}\tcarrier={CarrierText(profile.Carrier)}"));
         }
         if (snapshot.InvalidEntries.Count > 0)
         {
@@ -443,6 +453,7 @@ internal static class ProfileCommand
             stdout.WriteLine(string.Create(CultureInfo.InvariantCulture, $"FEC: generation={profile.FecGeneration}, repairs={profile.FecRepairs}, harq={(profile.Harq ? "true" : "false")}"));
             stdout.WriteLine("Reorder: " + (profile.Reorder ? "true" : "false"));
             stdout.WriteLine("ObfsPrefix: " + ObfsPrefixText(profile.ObfsPrefix));
+            stdout.WriteLine("Carrier: " + CarrierText(profile.Carrier));
             stdout.WriteLine("Password environment variable: " + profile.PasswordEnvironmentVariable);
             stdout.WriteLine("Password: <redacted>");
         }
@@ -461,6 +472,7 @@ internal static class ProfileCommand
         writer.WriteBoolean("harq", profile.Harq);
         writer.WriteBoolean("reorder", profile.Reorder);
         writer.WriteString("obfsPrefix", ObfsPrefixText(profile.ObfsPrefix));
+        writer.WriteString("carrier", CarrierText(profile.Carrier));
         writer.WriteBoolean("active", active);
         writer.WriteEndObject();
     }

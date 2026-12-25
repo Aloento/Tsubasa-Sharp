@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using TsubasaSharp.Cli;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Share;
 
@@ -78,6 +79,64 @@ public sealed class CliProfileCommandTests
         JsonElement exportRoot = ParseJson(jsonExport.Stdout);
         Assert.Equal(ShareExport.Schema, exportRoot.GetProperty("schema").GetString());
         Assert.False(exportRoot.GetProperty("containsSecret").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ExplicitCarrier_IsPreservedByImportListShowExportAndShareUri()
+    {
+        using var dir = new TempDir();
+        string catalogDir = Path.Combine(dir.Path, "profiles");
+        string envName = UniqueEnvName();
+        Environment.SetEnvironmentVariable(envName, TestPassphrase);
+        try
+        {
+            ShareProfile share = CreateShare("Carrier Node", envName, TestPassphrase, carrier: CarrierSelectionMode.FakeTcp);
+            CommandResult imported = await RunProfileAsync("import", "--uri", ShareUriCodec.Encode(share), "--dir", catalogDir, "--json");
+            Assert.Equal(0, imported.ExitCode);
+            Assert.Equal(string.Empty, imported.Stderr);
+            Assert.Equal("fake-tcp", ParseJson(imported.Stdout).GetProperty("profile").GetProperty("carrier").GetString());
+            ClientProfile persisted = await new ClientProfileCatalog(catalogDir).ReadAsync("carrier-node");
+            Assert.Equal(CarrierSelectionMode.FakeTcp, persisted.Carrier);
+
+            CommandResult list = await RunProfileAsync("list", "--dir", catalogDir, "--json");
+            Assert.Equal(0, list.ExitCode);
+            Assert.Equal("fake-tcp", ParseJson(list.Stdout).GetProperty("profiles")[0].GetProperty("carrier").GetString());
+            CommandResult humanList = await RunProfileAsync("list", "--dir", catalogDir);
+            Assert.Equal(0, humanList.ExitCode);
+            Assert.Contains("carrier=fake-tcp", humanList.Stdout, StringComparison.Ordinal);
+
+            CommandResult show = await RunProfileAsync("show", "carrier-node", "--dir", catalogDir, "--json");
+            Assert.Equal(0, show.ExitCode);
+            Assert.Equal("fake-tcp", ParseJson(show.Stdout).GetProperty("profile").GetProperty("carrier").GetString());
+            CommandResult humanShow = await RunProfileAsync("show", "carrier-node", "--dir", catalogDir);
+            Assert.Equal(0, humanShow.ExitCode);
+            Assert.Contains("Carrier: fake-tcp", humanShow.Stdout, StringComparison.Ordinal);
+
+            CommandResult jsonExport = await RunProfileAsync("export", "carrier-node", "--dir", catalogDir, "--json");
+            Assert.Equal(0, jsonExport.ExitCode);
+            Assert.Equal(string.Empty, jsonExport.Stderr);
+            Assert.True(ShareExport.TryVerifyJson(jsonExport.Stdout.Trim(), out ShareExportError exportError), exportError.ToString());
+            JsonElement exportRoot = ParseJson(jsonExport.Stdout);
+            Assert.Equal(ShareExport.SchemaVersion, exportRoot.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal("fake-tcp", exportRoot.GetProperty("profile").GetProperty("carrier").GetString());
+            Assert.DoesNotContain(TestPassphrase, jsonExport.Stdout, StringComparison.Ordinal);
+
+            CommandResult textExport = await RunProfileAsync("export", "carrier-node", "--dir", catalogDir);
+            Assert.Equal(0, textExport.ExitCode);
+            Assert.Contains("Carrier: fake-tcp", textExport.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain(TestPassphrase, textExport.Stdout, StringComparison.Ordinal);
+
+            CommandResult shareUri = await RunProfileAsync("export", "carrier-node", "--share-uri", "--dir", catalogDir);
+            Assert.Equal(0, shareUri.ExitCode);
+            Assert.Contains("warning:", shareUri.Stderr, StringComparison.Ordinal);
+            Assert.True(ShareUriCodec.TryDecode(shareUri.Stdout.Trim(), out ShareProfile? decoded, out ShareUriError uriError), uriError.ToString());
+            Assert.NotNull(decoded);
+            Assert.Equal(CarrierSelectionMode.FakeTcp, decoded.Carrier);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envName, null);
+        }
     }
 
     [Fact]
@@ -527,7 +586,7 @@ public sealed class CliProfileCommandTests
 
     private static string UniqueEnvName() => "TSUBASA_PROFILE_TEST_" + Guid.NewGuid().ToString("N").ToUpperInvariant();
 
-    private static ShareProfile CreateShare(string name, string envName, string password, int port = 443, int fecRepairs = 8) => new()
+    private static ShareProfile CreateShare(string name, string envName, string password, int port = 443, int fecRepairs = 8, CarrierSelectionMode carrier = CarrierSelectionMode.Auto) => new()
     {
         Name = name,
         ServerHost = "example.com",
@@ -537,6 +596,7 @@ public sealed class CliProfileCommandTests
         Harq = true,
         Reorder = true,
         ObfsPrefix = ObfsPrefix.Tls,
+        Carrier = carrier,
         PasswordEnvironmentVariable = envName,
         Password = password,
     };
