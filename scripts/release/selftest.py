@@ -332,6 +332,7 @@ def package_desktop_builds_archives_and_plist():
         win_publish = root / "win-publish"
         win_publish.mkdir()
         (win_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (win_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         (win_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
             json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
             encoding="utf-8",
@@ -366,17 +367,29 @@ def package_desktop_builds_archives_and_plist():
         linux_publish = root / "linux-publish"
         linux_publish.mkdir()
         (linux_publish / "TsubasaSharp.App.Avalonia").write_bytes(b"\x7fELF" + b"\x00" * 32)
+        (linux_publish / "gvisor-helper").write_bytes(b"\x7fELF" + b"\x00" * 32)
         (linux_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
             json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
             encoding="utf-8",
         )
+        linux_cli_publish = root / "linux-cli-publish"
+        linux_cli_publish.mkdir()
+        (linux_cli_publish / "TsubasaSharp.Cli").write_bytes(b"\x7fELF" + b"\x00" * 32)
+        linux_cli = package_cli.package_cli(rid="linux-arm64", version=VERSION, publish_dir=linux_cli_publish, output_dir=root / "linux-cli-out", commit=COMMIT)
+        # A Linux desktop bundle without its matching CLI archive cannot run the engine/TUN helper.
+        assert_raises(
+            package_desktop.PackagingError, package_desktop.package_desktop,
+            rid="linux-arm64", version=VERSION, publish_dir=linux_publish, output_dir=root / "linux-out", commit=COMMIT, build_number="42",
+        )
         linux_archive = package_desktop.package_desktop(
             rid="linux-arm64", version=VERSION, publish_dir=linux_publish, output_dir=root / "linux-out", commit=COMMIT, build_number="42",
+            cli_archive=linux_cli,
         )
         assert linux_archive.name == f"tsubasa-sharp-client-{VERSION}-linux-arm64.tar.gz"
         linux_extracted = root / "linux-extracted"
         archive_utils.extract_archive(linux_archive, linux_extracted)
         assert (linux_extracted / "TsubasaSharp.App.Avalonia").is_file()
+        assert (linux_extracted / "cli" / "tsubasa-sharp").is_file()
         for required in ("install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt"):
             assert (linux_extracted / required).is_file(), required
         archive_utils.verify_sha256sums(linux_extracted)
@@ -519,6 +532,7 @@ def _make_fake_release_input(root: Path) -> Path:
             publish = staging / f"desktop-publish-{rid}"
             publish.mkdir()
             (publish / name).write_bytes(magic)
+            (publish / ("gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper")).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
             (publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
                 json.dumps({"runtimeOptions": {"tfm": "net11.0", "includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
@@ -534,6 +548,7 @@ def _make_fake_release_input(root: Path) -> Path:
         (app / "Info.plist").write_bytes(package_desktop.make_info_plist(VERSION, "42"))
         (app / "PkgInfo").write_text("APPL????", encoding="utf-8")
         (app / "MacOS" / "TsubasaSharp.App.Avalonia").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+        (app / "MacOS" / "gvisor-helper").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
         archive_utils.extract_archive(cli_archives["osx-arm64"], mac_stage / "cli")
         for script_name in ("install.zsh", "uninstall.zsh", "README.txt"):
             shutil.copyfile(package_desktop.PACKAGING_DIR / "macos" / script_name, mac_stage / script_name)
@@ -651,21 +666,21 @@ def build_release_ephemeral_bundle_and_installers():
         assert verified_rollout["runtimeIdentifier"] == "linux-x64"
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-x64")) as client:
             win_names = set(client.namelist())
-            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe"} <= win_names
+            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe"} <= win_names
             assert client.read("VERSION").decode("utf-8").strip() == VERSION
             assert "runtime=CoreCLR self-contained" in client.read("BUILD-INFO.txt").decode("utf-8")
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-arm64")) as client:
-            assert "app/TsubasaSharp.App.Avalonia.exe" in client.namelist()
+            assert {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe"} <= set(client.namelist())
         with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-x64")) as server:
             assert {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt"} <= set(server.namelist())
         with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-arm64")) as server:
             assert "install-server.ps1" in server.namelist()
         with tarfile.open(out / build_release.desktop_archive_name(VERSION, "osx-arm64")) as client_mac:
             mac_names = set(client_mac.getnames())
-            assert {"install.zsh", "uninstall.zsh", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp", "TsubasaSharp.app/Contents/Info.plist", "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia"} <= mac_names
+            assert {"install.zsh", "uninstall.zsh", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp", "TsubasaSharp.app/Contents/Info.plist", "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia", "TsubasaSharp.app/Contents/MacOS/gvisor-helper"} <= mac_names
         with tarfile.open(out / build_release.desktop_archive_name(VERSION, "linux-arm64")) as client_linux:
             linux_names = set(client_linux.getnames())
-            assert {"install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt", "TsubasaSharp.App.Avalonia"} <= linux_names
+            assert {"install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt", "TsubasaSharp.App.Avalonia", "gvisor-helper", "cli/tsubasa-sharp"} <= linux_names
         with zipfile.ZipFile(out / build_release.ios_ipa_name(VERSION)) as ipa:
             ipa_names = ipa.namelist()
             assert "Payload/TsubasaSharp.App.app/Info.plist" in ipa_names

@@ -32,6 +32,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     private string? _passwordPromptMessageKey;
     private string? _passwordPromptErrorKey;
     private bool _firstRunReady = true;
+    private string? _elevationError;
     private bool _disposed;
 
     public DashboardViewModel(IClientSessionService session, LocalizationService loc, IActiveProfileSource profiles, ProfilePasswordStore? passwords = null)
@@ -47,6 +48,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
 
         StartCommand = new AsyncRelayCommand(StartAsync, CanStart);
         StopCommand = new AsyncRelayCommand(StopAsync, CanStop);
+        RequestElevationCommand = new AsyncRelayCommand(RequestElevationAsync, () => NeedsElevation);
         OpenPasswordPromptCommand = new RelayCommand(OpenPasswordPrompt, () => !IsBusy && HasActiveProfile);
         CancelPasswordPromptCommand = new RelayCommand(CancelPasswordPrompt);
         SubmitPasswordCommand = new AsyncRelayCommand(SubmitPasswordAsync, () => _passwordPromptOpen && !IsBusy);
@@ -60,6 +62,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand StartCommand { get; }
     public AsyncRelayCommand StopCommand { get; }
+    public AsyncRelayCommand RequestElevationCommand { get; }
     public RelayCommand OpenPasswordPromptCommand { get; }
     public RelayCommand CancelPasswordPromptCommand { get; }
     public AsyncRelayCommand SubmitPasswordCommand { get; }
@@ -151,6 +154,34 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
 
     public bool HasSessionError => Lifecycle == ClientLifecycleState.Error && !string.IsNullOrWhiteSpace(_snapshot.ErrorMessage);
     public string SessionErrorText => _snapshot.ErrorMessage ?? string.Empty;
+    /// <summary>TUN is selected but the process is not elevated; the dashboard offers to restart elevated.</summary>
+    public bool NeedsElevation => _session is ICaptureModeSessionControl { IsElevated: false } control &&
+        control.Preferences.Mode == ClientCaptureMode.Tun;
+    public bool HasElevationError => !string.IsNullOrEmpty(_elevationError);
+    public string ElevationErrorText => _elevationError ?? string.Empty;
+
+    public async Task RequestElevationAsync()
+    {
+        if (_session is not ICaptureModeSessionControl control)
+            return;
+        _elevationError = null;
+        RaisePropertyChanged(nameof(HasElevationError));
+        RaisePropertyChanged(nameof(ElevationErrorText));
+        try
+        {
+            ElevationRequestResult result = await control.RequestElevationAsync().ConfigureAwait(true);
+            if (!result.Succeeded)
+                _elevationError = string.IsNullOrEmpty(result.ErrorMessage)
+                    ? _loc[LocKeys.SettingsCaptureElevationErrorTitle]
+                    : result.ErrorMessage;
+        }
+        catch (Exception ex)
+        {
+            _elevationError = ex.Message;
+        }
+        RaisePropertyChanged(nameof(HasElevationError));
+        RaisePropertyChanged(nameof(ElevationErrorText));
+    }
 
     public bool HasActionError => _actionErrorKey is not null;
     public string ActionErrorText => _actionErrorKey is null ? string.Empty : _loc[_actionErrorKey];
@@ -524,6 +555,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
         RaiseAllPropertiesChanged();
         StartCommand.NotifyCanExecuteChanged();
         StopCommand.NotifyCanExecuteChanged();
+        RequestElevationCommand.NotifyCanExecuteChanged();
     }
 
     public void Dispose()

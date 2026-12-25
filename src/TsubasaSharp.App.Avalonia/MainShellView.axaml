@@ -34,6 +34,19 @@
                     </StackPanel>
                 </Border>
 
+                <Border Classes="notice" IsVisible="{Binding NeedsElevation}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Classes="body" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Text="{ui:Loc Settings.Capture.ElevationRequired}" />
+                        <Button Classes="primary" HorizontalAlignment="Left" Content="{ui:Loc Settings.Capture.ElevationButton}" Command="{Binding RequestElevationCommand}" />
+                        <Border Classes="error" IsVisible="{Binding HasElevationError}">
+                            <StackPanel Spacing="4">
+                                <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.ElevationErrorTitle}" />
+                                <TextBlock Classes="body" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Text="{Binding ElevationErrorText}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
                 <Border Classes="error" IsVisible="{Binding HasActionError}">
                     <StackPanel Spacing="4">
                         <TextBlock Classes="section" Text="{ui:Loc Dashboard.ActionErrorTitle}" />
