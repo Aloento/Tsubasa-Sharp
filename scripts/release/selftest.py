@@ -866,7 +866,7 @@ def install_server_wrappers_forward_skip_verify():
                     fake_bin = case_dir / "fakebin"
                     fake_bin.mkdir(parents=True)
                     for stub, body in (
-                        ("uname", "#!/bin/sh\necho x86_64\n"),
+                        ("uname", "#!/bin/sh\nif [ \"$1\" = \"-s\" ]; then echo Linux; else echo x86_64; fi\n"),
                         ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
                     ):
                         path = fake_bin / stub
@@ -1110,6 +1110,8 @@ def macos_installer_validates_stages_and_rolls_back():
         def make_bundle(case_root, app_id="io.github.aloento.tsubasharp", cli_text="new-cli", app_text="new-app"):
             bundle = case_root / "bundle"
             (bundle / "cli").mkdir(parents=True)
+            shutil.copyfile(script, bundle / "install.zsh")
+            (bundle / "install.zsh").chmod(0o755)
             (bundle / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
             cli = bundle / "cli" / "tsubasa-sharp"
             cli.write_text("#!/bin/sh\necho " + cli_text + "\n", encoding="utf-8")
@@ -1146,7 +1148,7 @@ def macos_installer_validates_stages_and_rolls_back():
             env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
             env.update(extra_env)
             return _run_command([
-                runner, str(script), "--skip-verify", "--prefix", str(prefix), "--app-dir", str(app_dir),
+                runner, str(bundle / "install.zsh"), "--skip-verify", "--prefix", str(prefix), "--app-dir", str(app_dir),
             ], env=env)
 
         def assert_old_state(prefix, app_dir, share, link):

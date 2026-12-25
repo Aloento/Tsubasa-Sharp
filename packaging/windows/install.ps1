@@ -51,7 +51,7 @@ function Test-BundleChecksums {
     param([string]$Root)
     $sums = Join-Path $Root 'SHA256SUMS'
     if (-not (Test-Path -LiteralPath $sums -PathType Leaf)) { throw "SHA256SUMS is missing from the bundle: $sums" }
-    $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     $count = 0
     foreach ($line in [IO.File]::ReadAllLines($sums)) {
         if ($line.Length -eq 0) { continue }
