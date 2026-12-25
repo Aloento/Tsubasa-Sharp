@@ -10,7 +10,7 @@ Tsubasa-Sharp 是一个自托管网络隧道。在一台拥有公网地址的机
 
 <p align="center"><img src="assets/screenshots/dashboard-zh.png" alt="Tsubasa-Sharp 桌面仪表盘" width="900" /></p>
 
-*桌面仪表盘（中文界面）。当前设置页的捕获选项见[客户端](docs/zh-CN/client.md#desktop-gui)。*
+*桌面仪表盘（中文）。当前设置与捕获选项见[客户端](docs/zh-CN/client.md#desktop-gui)页面。*
 
 ## 你可以做什么
 
