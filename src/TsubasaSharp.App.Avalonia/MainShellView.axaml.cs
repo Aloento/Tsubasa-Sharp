@@ -20,7 +20,9 @@ public partial class MainShellView : UserControl
     private ShellViewModel? _initializedShell;
     private CancellationTokenSource? _copyFeedbackCts;
     private CancellationTokenSource? _logsCopyFeedbackCts;
+    private CancellationTokenSource? _logsExportFeedbackCts;
     private CancellationTokenSource? _shareCopyFeedbackCts;
+    private LogExportWorkflow? _logExportWorkflow;
     private bool _narrowLayoutApplied;
 
     public MainShellView()
@@ -55,6 +57,7 @@ public partial class MainShellView : UserControl
         }
 
         _shell = shell;
+        _logExportWorkflow = null;
         if (shell is null)
             return;
 
@@ -305,6 +308,62 @@ public partial class MainShellView : UserControl
         {
             // A newer copy result replaces this one.
         }
+    }
+
+    private async void OnSaveLogsClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell is null)
+            return;
+
+        LogsViewModel logs = _shell.Logs;
+        LogExportWorkflow workflow = _logExportWorkflow ??= new LogExportWorkflow(logs, PickLogExportStreamAsync);
+        LogExportResult result = await workflow.SaveAsync(_shell.Localization[LocKeys.LogsExport], DateTimeOffset.Now);
+        if (!result.HasFeedback)
+            return;
+
+        _logsExportFeedbackCts?.Cancel();
+        _logsExportFeedbackCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _logsExportFeedbackCts = cts;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(4), cts.Token);
+            logs.ClearExportFeedback();
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer save result replaces this one.
+        }
+    }
+
+    private async Task<Stream?> PickLogExportStreamAsync(string title, string suggestedFileName, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        IStorageProvider? storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (storage is null)
+            throw new InvalidOperationException("The platform save dialog is unavailable.");
+
+        IStorageFile? file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = suggestedFileName,
+            DefaultExtension = "txt",
+            FileTypeChoices = new[]
+            {
+                new FilePickerFileType(title)
+                {
+                    Patterns = new[] { "*.txt" },
+                    MimeTypes = new[] { "text/plain" },
+                },
+            },
+        });
+        if (file is null)
+            return null;
+
+        string? path = file.TryGetLocalPath();
+        if (string.IsNullOrEmpty(path))
+            throw new IOException("The chosen save location is not a local file.");
+        return LogExportWorkflow.OpenFileForOverwrite(path);
     }
 
     private void ApplyResponsiveLayout(double width)

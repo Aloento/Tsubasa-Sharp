@@ -262,4 +262,38 @@ public sealed class LogsTests
         Assert.False(vm.HasCopyFeedback);
         Assert.Equal(string.Empty, vm.CopyFeedback);
     }
+
+    [Fact]
+    public void ExportFeedback_IsLocalizedByLanguageAndFailureReplacesSuccess()
+    {
+        (LogsViewModel vm, FakeSession session, LocalizationService loc) = Create();
+        session.ReplaceLogs(Sample());
+        Assert.False(vm.HasExportFeedback);
+        Assert.Equal(string.Empty, vm.ExportFeedback);
+
+        vm.ReportExportResult(saved: true, count: 3);
+        Assert.True(vm.HasExportFeedback);
+        Assert.Equal(loc.Format(LocKeys.LogsExportSuccess, 3), vm.ExportFeedback);
+        Assert.DoesNotContain("handshake", vm.ExportFeedback, StringComparison.OrdinalIgnoreCase);
+
+        loc.SetLanguage("en-US");
+        Assert.Equal("Saved 3 log rows.", vm.ExportFeedback);
+
+        vm.ReportExportResult(saved: false, count: 3);
+        Assert.True(vm.HasExportFeedback);
+        Assert.Equal(loc[LocKeys.LogsExportFailure], vm.ExportFeedback);
+
+        vm.ClearExportFeedback();
+        Assert.False(vm.HasExportFeedback);
+        Assert.Equal(string.Empty, vm.ExportFeedback);
+    }
+
+    [Fact]
+    public void ExportFileName_UsesPortableInvariantTimestamp()
+    {
+        var timestamp = new DateTimeOffset(2026, 12, 25, 22, 7, 9, TimeSpan.FromHours(8));
+
+        Assert.Equal("tsubasa-sharp-logs-20261225-220709.txt", LogsViewModel.BuildExportFileName(timestamp));
+        Assert.Equal("tsubasa-sharp-logs-20261225-000000.txt", LogsViewModel.BuildExportFileName(new DateTimeOffset(2026, 12, 25, 0, 0, 0, TimeSpan.Zero)));
+    }
 }
