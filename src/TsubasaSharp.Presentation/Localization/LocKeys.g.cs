@@ -587,4 +587,32 @@ public static class LocKeys
     public const string DashboardShareCopySuccess = "Dashboard.Share.CopySuccess";
     public const string DashboardShareCopyFailure = "Dashboard.Share.CopyFailure";
     public const string DashboardImportHint = "Dashboard.ImportHint";
+
+    public const string SettingsCaptureTitle = "Settings.Capture.Title";
+    public const string SettingsCaptureHint = "Settings.Capture.Hint";
+    public const string SettingsCaptureTun = "Settings.Capture.Tun";
+    public const string SettingsCaptureTunHint = "Settings.Capture.TunHint";
+    public const string SettingsCaptureSystemProxy = "Settings.Capture.SystemProxy";
+    public const string SettingsCaptureSystemProxyHint = "Settings.Capture.SystemProxyHint";
+    public const string SettingsCaptureNone = "Settings.Capture.None";
+    public const string SettingsCaptureNoneHint = "Settings.Capture.NoneHint";
+    public const string SettingsCaptureOptionsTitle = "Settings.Capture.OptionsTitle";
+    public const string SettingsCaptureManagedNetstack = "Settings.Capture.ManagedNetstack";
+    public const string SettingsCaptureManagedNetstackHint = "Settings.Capture.ManagedNetstackHint";
+    public const string SettingsCaptureIpv6 = "Settings.Capture.Ipv6";
+    public const string SettingsCaptureIpv6Hint = "Settings.Capture.Ipv6Hint";
+    public const string SettingsCaptureRulesPath = "Settings.Capture.RulesPath";
+    public const string SettingsCaptureRulesPathHint = "Settings.Capture.RulesPathHint";
+    public const string SettingsCaptureDnsServers = "Settings.Capture.DnsServers";
+    public const string SettingsCaptureDnsServersHint = "Settings.Capture.DnsServersHint";
+    public const string SettingsCaptureSave = "Settings.Capture.Save";
+    public const string SettingsCaptureSaveHint = "Settings.Capture.SaveHint";
+    public const string SettingsCaptureElevationRequired = "Settings.Capture.ElevationRequired";
+    public const string SettingsCaptureElevationButton = "Settings.Capture.ElevationButton";
+    public const string SettingsCaptureElevationErrorTitle = "Settings.Capture.ElevationErrorTitle";
+    public const string SettingsCaptureErrorTitle = "Settings.Capture.ErrorTitle";
+    public const string SettingsCaptureElevated = "Settings.Capture.Elevated";
+    public const string SettingsCaptureSaved = "Settings.Capture.Saved";
+    public const string SettingsCaptureRulesWatermark = "Settings.Capture.RulesWatermark";
+    public const string SettingsCaptureDnsWatermark = "Settings.Capture.DnsWatermark";
 }

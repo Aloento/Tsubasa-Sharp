@@ -9,7 +9,8 @@ Every client archive carries the platform installer next to the payload:
 * osx-arm64 (tar.gz): TsubasaSharp.app (ad-hoc signed bundle), cli/, install.zsh,
   uninstall.zsh, README.txt, VERSION, BUILD-INFO.txt and SHA256SUMS. Requires a
   macOS host with codesign.
-* linux-x64 / linux-arm64 (tar.gz): the publish output at the archive root plus
+* linux-x64 / linux-arm64 (tar.gz): the publish output at the archive root plus cli/
+  (extracted matching server archive, also used by the desktop app for TUN/engine),
   install.sh, uninstall.sh, README.txt, VERSION, BUILD-INFO.txt and SHA256SUMS.
 
 Output: tsubasa-sharp-client-<version>-<rid>.<ext> and its .sha256 sidecar.
@@ -161,13 +162,20 @@ def _stage_client(
             shutil.copyfile(source, stage / Path(source).name)
         required = ("app/" + APP_BINARY + ".exe", "cli/tsubasa-sharp.exe", "install.ps1", "uninstall.ps1", "README.txt")
     elif rid.startswith("linux-"):
+        if cli_archive is None:
+            raise PackagingError("a Linux client bundle needs --cli-archive (the matching server archive)")
+        if cli_archive.name != f"tsubasa-sharp-{version}-{rid}.tar.gz":
+            raise PackagingError(f"Linux client bundle needs the matching server archive tsubasa-sharp-{version}-{rid}.tar.gz, got {cli_archive.name}")
         _copy_tree(publish, stage)
+        # The desktop GUI launches the CLI for the engine and for TUN capture, so the Linux root-layout
+        # archive must carry the matching server archive in cli/ just like the Windows/macOS bundles.
+        extract_archive(cli_archive, stage / "cli")
         sources = _copy_installer(rid)
         for source, target_name in zip(sources, ("install.sh", "uninstall.sh", "README.txt")):
             shutil.copyfile(source, stage / target_name)
             if target_name.endswith(".sh"):
                 (stage / target_name).chmod(0o755)
-        required = (APP_BINARY, "install.sh", "uninstall.sh", "README.txt")
+        required = (APP_BINARY, "cli/tsubasa-sharp", "install.sh", "uninstall.sh", "README.txt")
     else:
         if cli_archive is None:
             raise PackagingError("a macOS client bundle needs --cli-archive (the matching server archive)")

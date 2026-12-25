@@ -96,12 +96,49 @@ public sealed class AppComposition : IDisposable
         // session reports a stable unavailable error instead of launching the desktop CLI child process.
         session = new IosSessionService();
 #else
-        var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor };
+        // Prefer the CLI bundled with the desktop payload (app/../cli, cli/, or the macOS bundle sibling)
+        // so TUN and the engine work in packaged installs; an explicit TSUBASA_CLI_PATH still wins.
+        string? bundledCli = BundledCliLocator.TryFind();
+        string? cliOverride = bundledCli is not null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ClientCliLocator.EnvironmentVariable))
+            ? bundledCli
+            : null;
+        var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor, CliPath = cliOverride };
+        // Capture method and TUN options persist across restarts; TUN is the default for a fresh install.
+        FileCapturePreferencesStore captureStore = FileCapturePreferencesStore.CreateDefault();
+        CapturePreferences capturePreferences = CapturePreferences.Default;
+        try
+        {
+            capturePreferences = captureStore.Load().Normalize();
+        }
+        catch (Exception)
+        {
+            // A broken or unreadable capture preferences file falls back to the TUN default.
+        }
+        var elevation = new DesktopElevationService();
         var systemProxy = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));
         proxyService = systemProxy;
         ISystemProxyCapture? capture = systemProxy;
-        var coordinator = new ClientSessionCoordinator(options, capture);
-        session = new ClientSessionCoordinatorService(coordinator, action => Dispatcher.UIThread.Post(action));
+        var coordinator = new ClientSessionCoordinator(
+            options,
+            capture,
+            capturePreferences.Mode == ClientCaptureMode.SystemProxy ? ClientCaptureMode.SystemProxy : ClientCaptureMode.None);
+        var coordinatorService = new ClientSessionCoordinatorService(coordinator, action => Dispatcher.UIThread.Post(action));
+        CaptureModeSessionService? captureService = null;
+        var tunService = new DesktopTunSessionService(new DesktopTunSessionOptions
+        {
+            SessionOptions = options,
+            IsElevated = () => elevation.IsElevated,
+            PreferencesProvider = () => captureService?.Preferences ?? capturePreferences,
+            TempDirectoryRoot = options.TempDirectoryRoot,
+        });
+        captureService = new CaptureModeSessionService(
+            coordinatorService,
+            coordinatorService,
+            tunService,
+            captureStore,
+            elevation,
+            action => Dispatcher.UIThread.Post(action));
+        session = captureService;
 #endif
         // Android implicit usings bring Android.App.Application into scope; qualify Avalonia explicitly.
         string avaloniaVersion = typeof(global::Avalonia.Application).Assembly.GetName().Version?.ToString(3) ?? "—";
@@ -170,7 +207,8 @@ public sealed class AppComposition : IDisposable
             sessionCleaned = _session is IAsyncDisposable iosSession &&
                 iosSession.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
 #else
-            sessionCleaned = ((ClientSessionCoordinatorService)_session).DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
+            sessionCleaned = _session is IAsyncDisposable desktopSession &&
+                desktopSession.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
 #endif
         }
         catch (Exception)

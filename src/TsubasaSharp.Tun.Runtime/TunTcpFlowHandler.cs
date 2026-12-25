@@ -66,6 +66,7 @@ public sealed class TunTcpFlowCounters
     private long _policyRejected;
     private long _routerFailed;
     private long _domainLookupFailed;
+    private long _active;
 
     internal void RecordHandled() => Interlocked.Increment(ref _handled);
     internal void RecordInvalidFlow() => Interlocked.Increment(ref _invalidFlows);
@@ -81,9 +82,11 @@ public sealed class TunTcpFlowCounters
     internal void RecordPolicyRejected() => Interlocked.Increment(ref _policyRejected);
     internal void RecordRouterFailed() => Interlocked.Increment(ref _routerFailed);
     internal void RecordDomainLookupFailed() => Interlocked.Increment(ref _domainLookupFailed);
+    internal void RecordActive(int delta) => Interlocked.Add(ref _active, delta);
 
     public TunTcpFlowSnapshot GetSnapshot() => new()
     {
+        Active = Interlocked.Read(ref _active),
         Handled = Interlocked.Read(ref _handled),
         InvalidFlows = Interlocked.Read(ref _invalidFlows),
         DirectAttempts = Interlocked.Read(ref _directAttempts),
@@ -104,6 +107,8 @@ public sealed class TunTcpFlowCounters
 /// <summary>Bounded snapshot of TCP flow handler counters.</summary>
 public readonly record struct TunTcpFlowSnapshot
 {
+    /// <summary>Flows whose handler is currently running (accepted and not yet closed).</summary>
+    public long Active { get; init; }
     public long Handled { get; init; }
     public long InvalidFlows { get; init; }
     public long DirectAttempts { get; init; }
@@ -162,6 +167,19 @@ public sealed class TunTcpFlowHandler : ITcpConnectionHandler
     {
         ArgumentNullException.ThrowIfNull(context);
         cancellationToken.ThrowIfCancellationRequested();
+        _counters.RecordActive(1);
+        try
+        {
+            return await HandleCoreAsync(context, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _counters.RecordActive(-1);
+        }
+    }
+
+    private async ValueTask<Stream> HandleCoreAsync(TcpFlowContext context, CancellationToken cancellationToken)
+    {
         _counters.RecordHandled();
 
         if (!TryCreateFlow(context, out FlowKey flow))
