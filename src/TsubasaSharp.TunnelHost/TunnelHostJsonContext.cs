@@ -1,0 +1,98 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace TsubasaSharp.TunnelHost;
+
+internal sealed record TunnelPlatformRequestDocument
+{
+    public required string InterfaceName { get; init; }
+    public required string TunnelAddress { get; init; }
+    public required int PrefixLength { get; init; }
+    public required int Mtu { get; init; }
+    public required string[] DnsServers { get; init; }
+    public required string[] BypassAddresses { get; init; }
+}
+
+internal sealed record TunnelPlatformSnapshotDocument
+{
+    public required string PlatformId { get; init; }
+    public required string InterfaceName { get; init; }
+    public required JsonElement OriginalState { get; init; }
+}
+
+internal sealed record TunnelJournalDocument
+{
+    public required string Schema { get; init; }
+    public required int Version { get; init; }
+    public required DateTimeOffset CreatedAtUtc { get; init; }
+    public required TunnelPlatformSnapshotDocument PlatformSnapshot { get; init; }
+    public required TunnelPlatformRequestDocument Request { get; init; }
+}
+
+internal sealed record LinuxDefaultRouteState
+{
+    public required string Gateway { get; init; }
+    public required string Interface { get; init; }
+    public required int Metric { get; init; }
+}
+
+internal sealed record LinuxBypassState
+{
+    public required string Address { get; init; }
+    public required bool Covered { get; init; }
+}
+
+internal sealed record LinuxPlatformState
+{
+    public required string InterfaceName { get; init; }
+    public required string[] Addresses { get; init; }
+    public required string[] InterfaceRoutes { get; init; }
+    public required string[] DnsServers { get; init; }
+    public required string[] DnsDomains { get; init; }
+    public required LinuxDefaultRouteState[] DefaultRoutes { get; init; }
+    public required string UpstreamGateway { get; init; }
+    public required string UpstreamInterface { get; init; }
+    public required LinuxBypassState[] Bypass { get; init; }
+}
+
+internal sealed record WindowsDefaultRouteState
+{
+    public required string Gateway { get; init; }
+    public required int InterfaceIndex { get; init; }
+    public required string InterfaceAlias { get; init; }
+    public required int RouteMetric { get; init; }
+    public required int InterfaceMetric { get; init; }
+    public required string ConnectionState { get; init; }
+}
+
+internal sealed record WindowsAddressState
+{
+    public required string Address { get; init; }
+    public required int PrefixLength { get; init; }
+}
+
+internal sealed record WindowsPlatformState
+{
+    public required string InterfaceName { get; init; }
+    public required int InterfaceIndex { get; init; }
+    public required string Dhcp { get; init; }
+    public required int Mtu { get; init; }
+    public required WindowsAddressState[] Addresses { get; init; }
+    public required string[] InterfaceRoutes { get; init; }
+    public required string[] DnsServers { get; init; }
+    public required WindowsDefaultRouteState[] DefaultRoutes { get; init; }
+    public required string UpstreamGateway { get; init; }
+    public required int UpstreamInterfaceIndex { get; init; }
+    public required string[] BypassAddresses { get; init; }
+    public required string[] CoveredBypass { get; init; }
+}
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = false,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(TunnelJournalDocument))]
+[JsonSerializable(typeof(LinuxPlatformState))]
+[JsonSerializable(typeof(WindowsPlatformState))]
+[JsonSerializable(typeof(string[]))]
+internal sealed partial class TunnelHostJsonContext : JsonSerializerContext;

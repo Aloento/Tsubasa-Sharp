@@ -52,4 +52,6 @@
   <Project Path="tests/TsubasaSharp.Tun.Runtime.Tests/TsubasaSharp.Tun.Runtime.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Rollout/TsubasaSharp.Rollout.csproj" />
   <Project Path="tests/TsubasaSharp.Rollout.Tests/TsubasaSharp.Rollout.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.TunnelHost/TsubasaSharp.TunnelHost.csproj" />
+  <Project Path="tests/TsubasaSharp.TunnelHost.Tests/TsubasaSharp.TunnelHost.Tests.csproj" />
 </Solution>

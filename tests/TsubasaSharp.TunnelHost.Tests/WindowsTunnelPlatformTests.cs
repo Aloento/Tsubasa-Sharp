@@ -1,0 +1,202 @@
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace TsubasaSharp.TunnelHost.Tests;
+
+public sealed class WindowsTunnelPlatformTests
+{
+    private static readonly string CleanCaptureJson = string.Concat("""
+        {
+          "interfaceName":"tsubasa0",
+          "interfaceIndex":17,
+          "dhcp":"Enabled",
+          "mtu":1500,
+          "addresses":[],
+          "interfaceRoutes":[],
+          "dnsServers":[],
+          "defaultRoutes":[
+            {"gateway":"192.0.2.1","interfaceIndex":4,"interfaceAlias":"Ethernet","routeMetric":25,"interfaceMetric":35,"connectionState":"Connected"},
+            {"gateway":"198.51.100.1","interfaceIndex":5,"interfaceAlias":"Other","routeMetric":1,"interfaceMetric":1,"connectionState":"Disconnected"}
+          ],
+          "coveredBypass":["203.0.113.10"]
+        }
+        """.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(static line => line.Trim()));
+
+    private static string B64(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+
+    private static string DecodeScript(RecordedTunnelProcess call, string expectedExecutable = WindowsTunnelPlatform.DefaultPowerShellExecutable)
+    {
+        Assert.Equal(expectedExecutable, call.FileName);
+        Assert.Equal(7, call.Arguments.Length);
+        Assert.Equal(
+            new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand" },
+            call.Arguments.Take(6).ToArray());
+        string script = Encoding.Unicode.GetString(Convert.FromBase64String(call.Arguments[6]));
+        Assert.Equal(Convert.ToBase64String(Encoding.Unicode.GetBytes(script)), call.Arguments[6]);
+        return script;
+    }
+
+    [Fact]
+    public async Task Capture_parses_clean_adapter_selects_connected_upstream_and_passes_data_as_base64_in_constant_script()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.Create();
+
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+
+        Assert.Equal(WindowsTunnelPlatform.PlatformName, platform.Id);
+        Assert.Equal(WindowsTunnelPlatform.PlatformName, snapshot.PlatformId);
+        Assert.Equal("tsubasa0", snapshot.InterfaceName);
+        JsonElement original = snapshot.OriginalState;
+        Assert.Equal(17, original.GetProperty("interfaceIndex").GetInt32());
+        Assert.Equal("Enabled", original.GetProperty("dhcp").GetString());
+        Assert.Equal(1500, original.GetProperty("mtu").GetInt32());
+        Assert.Equal("192.0.2.1", original.GetProperty("upstreamGateway").GetString());
+        Assert.Equal(4, original.GetProperty("upstreamInterfaceIndex").GetInt32());
+        Assert.Equal(2, original.GetProperty("defaultRoutes").GetArrayLength());
+        Assert.Equal(0, original.GetProperty("addresses").GetArrayLength());
+        Assert.Equal(0, original.GetProperty("interfaceRoutes").GetArrayLength());
+        Assert.Equal(0, original.GetProperty("dnsServers").GetArrayLength());
+        Assert.Equal(new[] { "192.0.2.53", "203.0.113.10" }, original.GetProperty("bypassAddresses").EnumerateArray().Select(static e => e.GetString()).ToArray());
+        Assert.Equal(new[] { "203.0.113.10" }, original.GetProperty("coveredBypass").EnumerateArray().Select(static e => e.GetString()).ToArray());
+
+        RecordedTunnelProcess call = Assert.Single(runner.Calls);
+        string script = DecodeScript(call);
+        Assert.Contains("Get-NetAdapter", script);
+        Assert.Contains("ConvertTo-Json", script);
+        Assert.Contains(B64("tsubasa0"), script);
+        Assert.Contains(B64("[\"192.0.2.53\",\"203.0.113.10\"]"), script);
+        Assert.DoesNotContain("tsubasa0", script);
+        Assert.DoesNotContain("192.0.2.53", script);
+        Assert.DoesNotContain("__NAME_B64__", script);
+        Assert.DoesNotContain("__BYPASS_B64__", script);
+    }
+
+    [Fact]
+    public async Task Apply_and_restore_construct_distinct_powershell_scripts_with_only_uncovered_bypass_payloads()
+    {
+        var runner = new FakeTunnelProcessRunner();
+        runner.Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson);
+        var platform = new WindowsTunnelPlatform(runner, "custom-powershell.exe");
+        TunnelPlatformRequest request = TestPlatformRequests.Create();
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        string captureScript = DecodeScript(runner.Calls[0], "custom-powershell.exe");
+        Assert.Equal("custom-powershell.exe", runner.Calls[0].FileName);
+        runner.Calls.Clear();
+        runner.Handler = (_, arguments) =>
+        {
+            string script = Encoding.Unicode.GetString(Convert.FromBase64String(arguments[6]));
+            if (script.Contains("Remove-NetRoute", StringComparison.Ordinal))
+                return FakeTunnelProcessRunner.Ok("\uFEFFwarning line\r\n{\"ok\":true,\"interfacePresent\":true}\r\n");
+            return FakeTunnelProcessRunner.Ok("noise\r\n{\"ok\":true}\r\n");
+        };
+
+        await platform.ApplyAsync(snapshot, request);
+
+        RecordedTunnelProcess applyCall = Assert.Single(runner.Calls);
+        string applyScript = DecodeScript(applyCall, "custom-powershell.exe");
+        Assert.Equal("custom-powershell.exe", applyCall.FileName);
+        Assert.NotEqual(captureScript, applyScript);
+        string bypassOnlyJson = B64("[\"192.0.2.53\"]");
+        Assert.Contains("$prefix = 30", applyScript);
+        Assert.Contains("$mtu = 1400", applyScript);
+        Assert.Contains("$expectedIndex = 17", applyScript);
+        Assert.Contains("$upIndex = 4", applyScript);
+        Assert.Contains(B64("tsubasa0"), applyScript);
+        Assert.Contains(B64("10.111.222.1"), applyScript);
+        Assert.Contains(bypassOnlyJson, applyScript);
+        Assert.Contains("Set-NetIPInterface", applyScript);
+        Assert.Contains("New-NetIPAddress", applyScript);
+        Assert.Contains("Set-DnsClientServerAddress", applyScript);
+        Assert.Contains("New-NetRoute", applyScript);
+        Assert.Contains("0.0.0.0/1", applyScript);
+        Assert.Contains("128.0.0.0/1", applyScript);
+        Assert.DoesNotContain("tsubasa0", applyScript);
+        Assert.DoesNotContain("192.0.2.53", applyScript);
+        Assert.DoesNotContain("203.0.113.10", applyScript);
+        Assert.DoesNotContain("__", applyScript);
+
+        runner.Calls.Clear();
+        await platform.RestoreAsync(snapshot, request);
+
+        RecordedTunnelProcess restoreCall = Assert.Single(runner.Calls);
+        string restoreScript = DecodeScript(restoreCall, "custom-powershell.exe");
+        Assert.Contains("Remove-NetRoute", restoreScript);
+        Assert.Contains("ResetServerAddresses", restoreScript);
+        Assert.Contains("$originalMtu = 1500", restoreScript);
+        Assert.Contains("$prefix = 30", restoreScript);
+        Assert.Contains("$dhcpOriginal", restoreScript);
+        Assert.Contains(B64("Enabled"), restoreScript);
+        Assert.Contains(B64("tsubasa0"), restoreScript);
+        Assert.Contains(B64("10.111.222.1"), restoreScript);
+        Assert.Contains(B64("192.0.2.1"), restoreScript);
+        Assert.Contains(bypassOnlyJson, restoreScript);
+        Assert.Contains("if ($dhcpOriginal -eq 'Enabled')", restoreScript);
+        Assert.DoesNotContain("tsubasa0", restoreScript);
+        Assert.DoesNotContain("203.0.113.10", restoreScript);
+        Assert.DoesNotContain("__", restoreScript);
+    }
+
+    [Fact]
+    public async Task Dirty_adapter_is_rejected_without_apply_and_unsafe_request_is_rejected_before_process_start()
+    {
+        string dirty = CleanCaptureJson.Replace("\"addresses\":[]", "\"addresses\":[{\"address\":\"10.0.0.9\",\"prefixLength\":24}]", StringComparison.Ordinal);
+        var dirtyRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(dirty) };
+        var dirtyPlatform = new WindowsTunnelPlatform(dirtyRunner);
+
+        TunnelPlatformException error = await Assert.ThrowsAsync<TunnelPlatformException>(async () => await dirtyPlatform.CaptureAsync(TestPlatformRequests.Create()));
+        Assert.Contains("already has IPv4 addresses", error.Message);
+        Assert.Single(dirtyRunner.Calls);
+
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        await Assert.ThrowsAsync<ArgumentException>(async () => await platform.CaptureAsync(TestPlatformRequests.Create("t0'; Remove-Item x")));
+        Assert.Empty(runner.Calls);
+    }
+
+    [Fact]
+    public async Task Nonzero_exit_and_malformed_or_incomplete_capture_become_typed_platform_failures()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.Create();
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        runner.Calls.Clear();
+
+        runner.Handler = (_, _) => new TunnelProcessResult(5, "{\"ok\":false}", "Access is denied\r\nsecond line");
+        TunnelPlatformException applyError = await Assert.ThrowsAsync<TunnelPlatformException>(async () => await platform.ApplyAsync(snapshot, request));
+        Assert.Equal(WindowsTunnelPlatform.PlatformName, applyError.PlatformId);
+        Assert.Contains("apply failed", applyError.Message);
+        Assert.Contains("exited with code 5", applyError.Message);
+        Assert.Contains("Access is denied", applyError.Message);
+        Assert.Contains("second line", applyError.Message);
+        Assert.DoesNotContain("\n", applyError.Message);
+        Assert.DoesNotContain("\r", applyError.Message);
+        Assert.Single(runner.Calls);
+        Assert.Contains("New-NetIPAddress", DecodeScript(runner.Calls[0]));
+
+        var malformedRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok("not json at all") };
+        var malformedPlatform = new WindowsTunnelPlatform(malformedRunner);
+        TunnelPlatformException malformed = await Assert.ThrowsAsync<TunnelPlatformException>(async () => await malformedPlatform.CaptureAsync(request));
+        Assert.Contains("returned no JSON object", malformed.Message);
+
+        string missingDefaults = CleanCaptureJson.Replace("\"defaultRoutes\":[", "\"defaultRoutesX\":[", StringComparison.Ordinal);
+        var incompleteRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(missingDefaults) };
+        TunnelPlatformException incomplete = await Assert.ThrowsAsync<TunnelPlatformException>(async () => await new WindowsTunnelPlatform(incompleteRunner).CaptureAsync(request));
+        Assert.Contains("missing defaultRoutes", incomplete.Message);
+    }
+
+    [Fact]
+    public async Task Cancellation_before_capture_prevents_any_process_start()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CleanCaptureJson) };
+        var platform = new WindowsTunnelPlatform(runner);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await platform.CaptureAsync(TestPlatformRequests.Create(), cts.Token));
+        Assert.Empty(runner.Calls);
+    }
+}
