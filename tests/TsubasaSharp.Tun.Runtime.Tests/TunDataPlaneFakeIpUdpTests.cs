@@ -19,6 +19,12 @@ public sealed class TunDataPlaneFakeIpUdpTests
         return result.Engine!;
     }
 
+    // OPEN retries reuse one flow until its ACK arrives, so repeated attempts are valid; every attempt must name the intended target.
+    private static void AssertOnlyOpenTarget(UdpTestRelay relay, string host, int port)
+    {
+        Assert.Equal((host, port), Assert.Single(relay.UdpOpenTargets.Distinct()));
+    }
+
     private static async Task<UpstreamDatagram> ReceiveTestAsync(RelayProxyUdpTransport transport, int timeoutMs = 5000)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs));
@@ -65,7 +71,7 @@ public sealed class TunDataPlaneFakeIpUdpTests
         Assert.Equal(remote, first.Remote);
         Assert.Equal(DatagramStatus.Data, first.Status);
         Assert.Equal("host-one", Encoding.UTF8.GetString(first.Payload.Span));
-        Assert.Equal((HostName, echo.Port), Assert.Single(relay.UdpOpenTargets));
+        AssertOnlyOpenTarget(relay, HostName, echo.Port);
         Assert.DoesNotContain(relay.UdpOpenTargets, target => target.Host == fakeIp.ToString());
         Assert.Equal(1, allocator.ReferenceCount(HostName));
         Assert.Equal(1, transport.GetSnapshot().FakeIpHostBindings);
@@ -80,7 +86,7 @@ public sealed class TunDataPlaneFakeIpUdpTests
         await transport.SendAsync(51001, remote, Encoding.UTF8.GetBytes("host-two"));
         UpstreamDatagram second = await ReceiveTestAsync(transport);
         Assert.Equal("host-two", Encoding.UTF8.GetString(second.Payload.Span));
-        Assert.Single(relay.UdpOpenTargets);
+        AssertOnlyOpenTarget(relay, HostName, echo.Port);
         Assert.Equal(1, transport.GetSnapshot().FlowsOpened);
         Assert.Equal(2, echo.Received);
 
@@ -128,7 +134,7 @@ public sealed class TunDataPlaneFakeIpUdpTests
         await transport.SendAsync(51002, remote, Encoding.UTF8.GetBytes("literal"));
         UpstreamDatagram reply = await ReceiveTestAsync(transport);
         Assert.Equal("literal", Encoding.UTF8.GetString(reply.Payload.Span));
-        Assert.Equal((IPAddress.Loopback.ToString(), echo.Port), Assert.Single(relay.UdpOpenTargets));
+        AssertOnlyOpenTarget(relay, IPAddress.Loopback.ToString(), echo.Port);
         Assert.Equal(0, allocator.ReferenceCount("unrelated.example.test"));
         Assert.Equal(0, transport.GetSnapshot().FakeIpHostBindings);
         Assert.Equal(1, transport.GetSnapshot().ActiveFlows);
@@ -210,7 +216,7 @@ public sealed class TunDataPlaneFakeIpUdpTests
         Assert.Equal(1, failed.SendFailures);
         Assert.Equal(0, failed.FakeIpLookupFailures);
         Assert.Equal(0, allocator.ReferenceCount(HostName));
-        Assert.Equal((HostName, echo.Port), Assert.Single(relay.UdpOpenTargets));
+        AssertOnlyOpenTarget(relay, HostName, echo.Port);
         Assert.Equal(0, echo.Received);
 
         await transport.DisposeAsync();
@@ -245,14 +251,14 @@ public sealed class TunDataPlaneFakeIpUdpTests
         Assert.Equal(1, transport.GetSnapshot().FlowsRejected);
         Assert.Equal(1, transport.GetSnapshot().SendFailures);
         Assert.Equal(1, allocator.ReferenceCount(HostName));
-        Assert.Single(relay.UdpOpenTargets);
+        AssertOnlyOpenTarget(relay, HostName, echo.Port);
 
         var otherRemote = new DatagramEndpoint(remote.Address, remote.Port == 9 ? 10 : 9);
         await Assert.ThrowsAsync<InvalidOperationException>(
             async () => await transport.SendAsync(51005, otherRemote, Encoding.UTF8.GetBytes("conflict")));
         Assert.Equal(2, transport.GetSnapshot().SendFailures);
         Assert.Equal(1, allocator.ReferenceCount(HostName));
-        Assert.Single(relay.UdpOpenTargets);
+        AssertOnlyOpenTarget(relay, HostName, echo.Port);
 
         await transport.SendAsync(51005, remote, Encoding.UTF8.GetBytes("still"));
         UpstreamDatagram second = await ReceiveTestAsync(transport);
@@ -294,7 +300,7 @@ public sealed class TunDataPlaneFakeIpUdpTests
         UpstreamDatagram second = await ReceiveTestAsync(transport);
         Assert.Equal("idle-two", Encoding.UTF8.GetString(second.Payload.Span));
         Assert.Equal(2, transport.GetSnapshot().FlowsOpened);
-        Assert.Equal(2, relay.UdpOpenTargets.Length);
+        Assert.True(relay.UdpOpenTargets.Length >= 2, "The two flows should each have sent OPEN.");
         Assert.All(relay.UdpOpenTargets, target => Assert.Equal((HostName, echo.Port), target));
         Assert.Equal(1, allocator.ReferenceCount(HostName));
 
@@ -383,7 +389,7 @@ public sealed class TunDataPlaneFakeIpUdpTests
         Assert.Equal(payload, reply.Payload);
         Assert.Equal(fakeDestination, reply.Ip.Source);
         Assert.Equal(Packets.Client, reply.Ip.Destination);
-        Assert.Equal((HostName, echo.Port), Assert.Single(relay.UdpOpenTargets));
+        AssertOnlyOpenTarget(relay, HostName, echo.Port);
         Assert.DoesNotContain(relay.UdpOpenTargets, target => target.Host == fakeIp.ToString());
         Assert.Equal(1, resolver.Allocator.ReferenceCount(HostName));
         Assert.Equal(1, transport.GetSnapshot().FakeIpHostBindings);
