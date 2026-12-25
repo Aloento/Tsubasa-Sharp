@@ -266,9 +266,14 @@
                                          AutomationProperties.Name="{ui:Loc Logs.SearchLabel}" />
                             </StackPanel>
                             <CheckBox Grid.Row="1" Content="{ui:Loc Logs.AutoScroll}" IsChecked="{Binding AutoScroll, Mode=TwoWay}" />
-                            <Button Grid.Row="1" Grid.Column="1" Classes="ghost" HorizontalAlignment="Right" HorizontalContentAlignment="Center"
-                                    Content="{ui:Loc Logs.Clear}" Command="{Binding ClearCommand}" MinWidth="96" />
+                            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                                <Button Classes="ghost" HorizontalContentAlignment="Center" MinWidth="96"
+                                        Content="{ui:Loc Logs.Copy}" Click="OnCopyLogsClick" IsEnabled="{Binding ShowLogList}" />
+                                <Button Classes="ghost" HorizontalContentAlignment="Center"
+                                        Content="{ui:Loc Logs.Clear}" Command="{Binding ClearCommand}" MinWidth="96" />
+                            </StackPanel>
                         </Grid>
+                        <TextBlock Classes="caption" Text="{Binding CopyFeedback}" IsVisible="{Binding HasCopyFeedback}" />
                     </StackPanel>
                 </Border>
 

@@ -121,6 +121,9 @@ public static class LocKeys
     /// <summary><c>Logs.SearchPlaceholder</c></summary>
     /// <summary><c>Logs.AutoScroll</c></summary>
     /// <summary><c>Logs.Clear</c></summary>
+    /// <summary><c>Logs.Copy</c></summary>
+    /// <summary><c>Logs.CopySuccess</c></summary>
+    /// <summary><c>Logs.CopyFailure</c></summary>
     /// <summary><c>Logs.Count</c></summary>
     /// <summary><c>Logs.Empty</c></summary>
     /// <summary><c>Logs.EmptyFiltered</c></summary>
@@ -373,6 +376,9 @@ public static class LocKeys
     public const string LogsSearchPlaceholder = "Logs.SearchPlaceholder";
     public const string LogsAutoScroll = "Logs.AutoScroll";
     public const string LogsClear = "Logs.Clear";
+    public const string LogsCopy = "Logs.Copy";
+    public const string LogsCopySuccess = "Logs.CopySuccess";
+    public const string LogsCopyFailure = "Logs.CopyFailure";
     public const string LogsCount = "Logs.Count";
     public const string LogsEmpty = "Logs.Empty";
     public const string LogsEmptyFiltered = "Logs.EmptyFiltered";

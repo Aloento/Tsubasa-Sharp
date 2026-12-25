@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 
@@ -52,6 +54,8 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
     private string _searchText = string.Empty;
     private bool _autoScroll = true;
     private string? _clearErrorKey;
+    private string? _copyResultKey;
+    private int _copyResultCount;
     private bool _disposed;
 
     public LogsViewModel(IClientSessionService session, LocalizationService loc)
@@ -112,6 +116,13 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
 
     public bool HasClearError => _clearErrorKey is not null;
     public string ClearErrorText => _clearErrorKey is null ? string.Empty : _loc[_clearErrorKey];
+    public bool HasCopyFeedback => _copyResultKey is not null;
+    public string CopyFeedback => _copyResultKey switch
+    {
+        null => string.Empty,
+        LocKeys.LogsCopySuccess => _loc.Format(_copyResultKey, _copyResultCount),
+        _ => _loc[_copyResultKey],
+    };
 
     public int TotalCount => _source.Count;
     public int FilteredCount => FilteredLogs.Count;
@@ -119,6 +130,50 @@ public sealed class LogsViewModel : ObservableObject, IDisposable
     public bool ShowEmpty => _source.Count == 0;
     public bool ShowFilteredEmpty => _source.Count > 0 && FilteredLogs.Count == 0;
     public bool ShowLogList => FilteredLogs.Count > 0;
+
+    /// <summary>
+    /// Formats the currently visible (filtered) log rows as plain text for the user-initiated
+    /// clipboard action. Timestamps use invariant round-trip format and levels use fixed ASCII names.
+    /// </summary>
+    public string BuildCopyText()
+    {
+        var builder = new StringBuilder();
+        foreach (LogRowViewModel row in FilteredLogs)
+        {
+            string level = row.Level switch
+            {
+                ClientSessionLogLevel.Debug => "DEBUG",
+                ClientSessionLogLevel.Info => "INFO",
+                ClientSessionLogLevel.Warning => "WARN",
+                ClientSessionLogLevel.Error => "ERROR",
+                _ => "UNKNOWN",
+            };
+            builder.Append(row.Entry.Timestamp.ToString("O", CultureInfo.InvariantCulture));
+            builder.Append(" [").Append(level).Append("] ");
+            builder.AppendLine(row.Entry.Message);
+        }
+        return builder.ToString();
+    }
+
+    /// <summary>Publishes the outcome of the clipboard action without exposing the copied text.</summary>
+    public void ReportCopyResult(bool copied, int count)
+    {
+        _copyResultKey = copied ? LocKeys.LogsCopySuccess : LocKeys.LogsCopyFailure;
+        _copyResultCount = copied ? Math.Max(0, count) : 0;
+        RaisePropertyChanged(nameof(CopyFeedback));
+        RaisePropertyChanged(nameof(HasCopyFeedback));
+    }
+
+    /// <summary>Clears the transient clipboard confirmation.</summary>
+    public void ClearCopyFeedback()
+    {
+        if (_copyResultKey is null)
+            return;
+        _copyResultKey = null;
+        _copyResultCount = 0;
+        RaisePropertyChanged(nameof(CopyFeedback));
+        RaisePropertyChanged(nameof(HasCopyFeedback));
+    }
 
     /// <summary>Clears the controller log buffer; errors are surfaced instead of thrown.</summary>
     public void Clear()
