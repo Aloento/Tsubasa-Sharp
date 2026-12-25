@@ -23,8 +23,10 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     private readonly TimeProvider _time;
     private CapturePreferences _preferences;
     private ClientCaptureMode? _activeMode;
-    private ClientSessionSnapshot _idle;
+    private ClientSessionSnapshot _snapshot;
     private long _revision;
+    private long _proxyObservedRevision = long.MinValue;
+    private long _tunObservedRevision = long.MinValue;
     private bool _disposed;
 
     public CaptureModeSessionService(
@@ -52,7 +54,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         try { loaded = (store.Load() ?? CapturePreferences.Default).Normalize(); }
         catch (Exception) { loaded = CapturePreferences.Default; }
         _preferences = loaded;
-        _idle = CreateIdle(loaded.Mode, revision: 0);
+        _snapshot = CreateIdle(loaded.Mode, revision: 0);
         _proxySession.Changed += OnBackendChanged;
         _tunSession.Changed += OnBackendChanged;
     }
@@ -63,10 +65,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     {
         get
         {
-            lock (_stateLock)
-            {
-                return _activeMode is { } mode ? ServiceFor(mode).Snapshot : _idle;
-            }
+            lock (_stateLock) return _snapshot;
         }
     }
 
@@ -99,9 +98,28 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             if (_disposed) throw new ObjectDisposedException(nameof(CaptureModeSessionService));
             mode = _preferences.Mode;
             _activeMode = mode;
+            PublishBackendSnapshotLocked(mode, ServiceFor(mode).Snapshot);
         }
         RaiseChanged();
-        return ServiceFor(mode).StartAsync(profile, ct);
+        return StartAndPublishAsync(mode, profile, ct);
+    }
+
+    private async Task<ClientSessionSnapshot> StartAndPublishAsync(ClientCaptureMode mode, ClientProfile profile, CancellationToken ct)
+    {
+        ClientSessionSnapshot backendResult = await ServiceFor(mode).StartAsync(profile, ct).ConfigureAwait(false);
+        ClientSessionSnapshot result;
+        bool publish = false;
+        lock (_stateLock)
+        {
+            if (_activeMode == mode)
+            {
+                PublishResolvedResultLocked(mode, backendResult);
+                publish = true;
+            }
+            result = _snapshot;
+        }
+        if (publish) RaiseChanged();
+        return result;
     }
 
     public async Task<ClientSessionSnapshot> StopAsync(CancellationToken ct = default)
@@ -109,38 +127,78 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         ClientCaptureMode mode;
         lock (_stateLock)
         {
-            if (_disposed) return Snapshot;
+            if (_disposed) return _snapshot;
             mode = _activeMode ?? _preferences.Mode;
         }
-        ClientSessionSnapshot result = await ServiceFor(mode).StopAsync(ct).ConfigureAwait(false);
+        ClientSessionSnapshot backendResult = await ServiceFor(mode).StopAsync(ct).ConfigureAwait(false);
+        ClientSessionSnapshot result;
+        bool publish = false;
         lock (_stateLock)
         {
-            if (_activeMode == mode && result.State == ClientConnectionState.Disconnected && result.CaptureState != ClientCaptureState.Failed)
+            if (_activeMode == mode)
             {
-                _activeMode = null;
-                _idle = CreateIdle(_preferences.Mode, NextIdleRevision());
+                ClientSessionSnapshot current = ResolveBackendResultLocked(mode, backendResult);
+                if (current.State == ClientConnectionState.Disconnected && current.CaptureState != ClientCaptureState.Failed)
+                {
+                    _activeMode = null;
+                    _snapshot = CreateIdle(_preferences.Mode, NextRevisionLocked());
+                }
+                else
+                {
+                    PublishLocked(current);
+                }
+                publish = true;
             }
+            result = _snapshot;
         }
-        RaiseChanged();
-        return Snapshot;
+        if (publish) RaiseChanged();
+        return result;
     }
 
-    public Task<ClientSessionSnapshot> RestartAsync(ClientProfile profile, CancellationToken ct = default)
+    public async Task<ClientSessionSnapshot> RestartAsync(ClientProfile profile, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ClientCaptureMode? mode;
-        lock (_stateLock) mode = _activeMode;
-        return mode is { } active
-            ? ServiceFor(active).RestartAsync(profile, ct)
-            : StartAsync(profile, ct);
+        lock (_stateLock)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(CaptureModeSessionService));
+            mode = _activeMode;
+        }
+        if (mode is not { } active) return await StartAsync(profile, ct).ConfigureAwait(false);
+
+        ClientSessionSnapshot backendResult = await ServiceFor(active).RestartAsync(profile, ct).ConfigureAwait(false);
+        ClientSessionSnapshot result;
+        bool publish = false;
+        lock (_stateLock)
+        {
+            if (_activeMode == active)
+            {
+                PublishResolvedResultLocked(active, backendResult);
+                publish = true;
+            }
+            result = _snapshot;
+        }
+        if (publish) RaiseChanged();
+        return result;
     }
 
     public ClientSessionSnapshot ClearLogs()
     {
         ClientCaptureMode mode;
         lock (_stateLock) mode = _activeMode ?? _preferences.Mode;
-        ServiceFor(mode).ClearLogs();
-        return Snapshot;
+        ClientSessionSnapshot backendResult = ServiceFor(mode).ClearLogs();
+        ClientSessionSnapshot result;
+        bool publish = false;
+        lock (_stateLock)
+        {
+            if (_disposed) return _snapshot;
+            if (_activeMode == mode) PublishResolvedResultLocked(mode, backendResult);
+            else _snapshot = _snapshot with { Revision = NextRevisionLocked() };
+            result = _snapshot;
+            publish = true;
+        }
+        if (publish) RaiseChanged();
+        return result;
     }
 
     public async Task<ClientCaptureControlResult> SetSystemProxyEnabledAsync(bool enabled, CancellationToken ct = default)
@@ -155,10 +213,12 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         try
         {
             ClientSessionSnapshot current;
+            CapturePreferences previous;
             lock (_stateLock)
             {
                 if (_disposed) throw new ObjectDisposedException(nameof(CaptureModeSessionService));
-                current = _activeMode is { } active ? ServiceFor(active).Snapshot : _idle;
+                current = _snapshot;
+                previous = _preferences;
             }
             if (IsSessionLive(current))
                 return Failure("Stop the current connection before changing the capture method.");
@@ -169,28 +229,55 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             // Keep the coordinator's armed preference in step with the selected capture mode: arming only
             // selects system proxy; it does not start a session. Disarming clears the preference and, if
             // something was still applied, would restore it first.
+            bool desiredArmed = mode == ClientCaptureMode.SystemProxy;
+            bool previousArmed = previous.Mode == ClientCaptureMode.SystemProxy;
+            bool armingAttempted = false;
             if (_proxyControl.IsSystemProxySupported)
             {
                 ClientCaptureControlResult proxyResult = await _proxyControl
-                    .SetSystemProxyEnabledAsync(mode == ClientCaptureMode.SystemProxy, ct).ConfigureAwait(false);
+                    .SetSystemProxyEnabledAsync(desiredArmed, ct).ConfigureAwait(false);
                 if (!proxyResult.Succeeded) return proxyResult;
+                armingAttempted = true;
             }
 
-            CapturePreferences next = _preferences with { Mode = mode };
+            CapturePreferences next = previous with { Mode = mode };
             try
             {
                 _store.Save(next);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                return Failure("Could not save capture preferences: " + ex.Message);
+                string message = "Could not save capture preferences: " + ex.Message;
+                // The coordinator was already armed/disarmed for the requested mode. Restore the arming
+                // that matches the still-persisted preference so a failed Save never leaves it out of step.
+                if (armingAttempted && desiredArmed != previousArmed)
+                {
+                    ClientCaptureControlResult rollback;
+                    try
+                    {
+                        rollback = await _proxyControl
+                            .SetSystemProxyEnabledAsync(previousArmed, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception rollbackException)
+                    {
+                        return Failure(message + " The capture method could not be restored: " + rollbackException.Message);
+                    }
+                    if (!rollback.Succeeded)
+                    {
+                        string detail = string.IsNullOrWhiteSpace(rollback.ErrorMessage)
+                            ? "the coordinator rejected the rollback."
+                            : rollback.ErrorMessage;
+                        return Failure(message + " The capture method could not be restored: " + detail);
+                    }
+                }
+                return Failure(message);
             }
 
             lock (_stateLock)
             {
                 _preferences = next;
                 _activeMode = null;
-                _idle = CreateIdle(mode, NextIdleRevision());
+                _snapshot = CreateIdle(mode, NextRevisionLocked());
             }
             RaiseChanged();
             return new ClientCaptureControlResult(true, ClientCaptureState.Inactive, null, SystemProxyCaptureFailure.None);
@@ -216,7 +303,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             {
                 if (_disposed) throw new ObjectDisposedException(nameof(CaptureModeSessionService));
                 if (normalized.Mode != _preferences.Mode) return Failure("Change the capture method with SetCaptureModeAsync.");
-                current = _activeMode is { } active ? ServiceFor(active).Snapshot : _idle;
+                current = _snapshot;
             }
             if (IsSessionLive(current))
                 return Failure("Stop the current connection before changing TUN options.");
@@ -231,7 +318,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             lock (_stateLock)
             {
                 _preferences = normalized;
-                if (_activeMode is null) _idle = CreateIdle(normalized.Mode, NextIdleRevision());
+                if (_activeMode is null) _snapshot = CreateIdle(normalized.Mode, NextRevisionLocked());
+                else _snapshot = _snapshot with { Revision = NextRevisionLocked() };
             }
             RaiseChanged();
             return new ClientCaptureControlResult(true, ClientCaptureState.Inactive, null, SystemProxyCaptureFailure.None);
@@ -282,14 +370,50 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     private IClientSessionService ServiceFor(ClientCaptureMode mode) =>
         mode == ClientCaptureMode.Tun ? _tunSession : _proxySession;
 
-    // Idle snapshots must sort after every snapshot either backend has published, otherwise
-    // consumers that ignore lower revisions would keep showing a stale capture mode.
-    private long NextIdleRevision()
+    // This service owns the revision stream for consumers. Backends have independent streams and
+    // raw backend revisions must never leak into a published snapshot, so every snapshot handed out
+    // or published is stamped with the next service revision (starting at zero in the constructor).
+    private long NextRevisionLocked() => checked(++_revision);
+
+    private ClientSessionSnapshot PublishLocked(ClientSessionSnapshot snapshot)
     {
-        long observed = Math.Max(_proxySession.Snapshot.Revision, _tunSession.Snapshot.Revision);
-        long next = Math.Max(_revision + 1, observed + 1);
-        _revision = next;
-        return next;
+        _snapshot = snapshot with { Revision = NextRevisionLocked() };
+        return _snapshot;
+    }
+
+    private long ObservedRevision(ClientCaptureMode mode) =>
+        mode == ClientCaptureMode.Tun ? _tunObservedRevision : _proxyObservedRevision;
+
+    private void SetObservedRevision(ClientCaptureMode mode, long revision)
+    {
+        if (mode == ClientCaptureMode.Tun) _tunObservedRevision = revision;
+        else _proxyObservedRevision = revision;
+    }
+
+    // A snapshot returned by a backend call can be older than an event that was already published
+    // while the call was completing. Accept it only when it is at least as new as this backend's
+    // last observed snapshot; otherwise the already published state wins and is re-stamped.
+    private ClientSessionSnapshot PublishResolvedResultLocked(ClientCaptureMode mode, ClientSessionSnapshot result)
+    {
+        if (result.Revision < ObservedRevision(mode))
+        {
+            _snapshot = _snapshot with { Revision = NextRevisionLocked() };
+            return _snapshot;
+        }
+        return PublishBackendSnapshotLocked(mode, result);
+    }
+
+    private ClientSessionSnapshot ResolveBackendResultLocked(ClientCaptureMode mode, ClientSessionSnapshot result)
+    {
+        if (result.Revision < ObservedRevision(mode)) return _snapshot;
+        SetObservedRevision(mode, result.Revision);
+        return result;
+    }
+
+    private ClientSessionSnapshot PublishBackendSnapshotLocked(ClientCaptureMode mode, ClientSessionSnapshot snapshot)
+    {
+        SetObservedRevision(mode, snapshot.Revision);
+        return PublishLocked(snapshot);
     }
 
     private ClientSessionSnapshot CreateIdle(ClientCaptureMode mode, long revision)
@@ -310,11 +434,25 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
 
     private void OnBackendChanged(object? sender, EventArgs e)
     {
-        bool raise;
+        bool raise = false;
         lock (_stateLock)
         {
             if (_disposed) return;
-            raise = ReferenceEquals(sender, ServiceFor(_activeMode ?? _preferences.Mode));
+            ClientCaptureMode selected = _activeMode ?? _preferences.Mode;
+            if (!ReferenceEquals(sender, ServiceFor(selected))) return;
+            // Events read the backend's current snapshot and always get a fresh service revision, even
+            // for log-only notifications whose backend snapshot revision did not change.
+            if (_activeMode is { } active)
+            {
+                ClientSessionSnapshot current = ServiceFor(active).Snapshot;
+                if (current.Revision >= ObservedRevision(active)) PublishBackendSnapshotLocked(active, current);
+                else _snapshot = _snapshot with { Revision = NextRevisionLocked() };
+            }
+            else
+            {
+                _snapshot = _snapshot with { Revision = NextRevisionLocked() };
+            }
+            raise = true;
         }
         if (raise) RaiseChanged();
     }
