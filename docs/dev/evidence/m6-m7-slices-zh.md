@@ -89,3 +89,14 @@
 | M1 CLI NativeAOT smoke | [51713065449](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713065449) | failure | `Socks5ControlOutput.cs` 的 ready 事件仍调用带 `RequiresUnreferencedCode`/`RequiresDynamicCode` 的泛型 `JsonSerializer.Serialize`（IL2026/IL3050）。修复 `72b2468`：改用 AOT 安全的 `JsonEncodedText.Encode`，输出 JSON 形状不变。 |
 
 这两项是本地桌面/测试构建不会暴露的目标相关问题：Android 工作流使用 `net11.0-android37.0`，NativeAOT 分析只在 `PublishAot=true` 发布时启用。修复后本地 Release 构建仍为 0 警告/0 错误，全量 1906 通过、1 跳过。本地 `win-x64` NativeAOT 发布已通过 IL 分析并到达原生链接阶段，但因本机未装 Visual Studio C++ 工具链而无法本地完成最终链接；目标平台的最终结果以推送后的 Actions 为准。
+
+修复后的第二次推送 `b2bf46a` 四个工作流全部 **success**：
+
+| 工作流 | 运行 ID | 结果 |
+|---|---|---|
+| CI | [51713464850](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713464850) | success |
+| M0 Desktop Shell | [51713464744](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713464744) | success |
+| M0 Android Shell | [51713464757](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713464757) | success（APK 构建与 API 36.1 模拟器冒烟均完成） |
+| M1 CLI NativeAOT smoke | [51713464860](https://github.com/Aloento/Tsubasa-Sharp/actions/runs/51713464860) | success（Linux x64 与 Windows x64 发布） |
+
+这证明该提交在远端 Windows/Ubuntu CI、桌面与 Android 构建工作流、以及 CLI NativeAOT 发布工作流上通过。**Android 模拟器冒烟仍不是真机验收，不改变本页第 4 节对真实 TUN、G12/G13/G14 与完整 M6/M7 的缺口结论。**
