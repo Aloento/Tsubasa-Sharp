@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Share;
@@ -24,7 +25,7 @@ public enum ShareExportError
     MissingProperty,
     /// <summary>The schema name is not <see cref="ShareExport.Schema"/>.</summary>
     InvalidSchema,
-    /// <summary>The schemaVersion is not <see cref="ShareExport.SchemaVersion"/>.</summary>
+    /// <summary>The schemaVersion is not a schema version supported by this reader.</summary>
     UnsupportedVersion,
     /// <summary>The containsSecret flag is true; a secret-free export must set it to false.</summary>
     ContainsSecret,
@@ -47,8 +48,11 @@ public static class ShareExport
     /// <summary>Schema name written to and required by the JSON export.</summary>
     public const string Schema = "tsubasa-sharp.share.export";
 
-    /// <summary>Schema version written to and required by the JSON export.</summary>
-    public const int SchemaVersion = 1;
+    /// <summary>Schema version written by <see cref="ToJson"/>.</summary>
+    public const int SchemaVersion = 2;
+
+    /// <summary>Legacy schema version accepted by the reader; its profile has no carrier field and reads as auto.</summary>
+    public const int LegacySchemaVersion = 1;
 
     /// <summary>Maximum accepted JSON export length in UTF-16 code units.</summary>
     public const int MaxDocumentLength = 16 * 1024;
@@ -62,9 +66,14 @@ public static class ShareExport
         "schema", "schemaVersion", "containsSecret", "encrypted", "warning", "profile", "integritySha256",
     ];
 
-    private static readonly string[] ProfileProperties =
+    private static readonly string[] LegacyProfileProperties =
     [
         "name", "host", "port", "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "passwordEnvironmentVariable",
+    ];
+
+    private static readonly string[] ProfileProperties =
+    [
+        "name", "host", "port", "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "carrier", "passwordEnvironmentVariable",
     ];
 
     /// <summary>
@@ -76,7 +85,7 @@ public static class ShareExport
     {
         ArgumentNullException.ThrowIfNull(profile);
         ExportedProfile exported = ExportedProfile.FromShareProfile(profile.NormalizeAndValidate());
-        byte[] profileJson = WriteProfileJson(exported);
+        byte[] profileJson = WriteProfileJson(exported, includeCarrier: true);
         byte[] digest = SHA256.HashData(profileJson);
 
         byte[] jsonBytes;
@@ -119,6 +128,7 @@ public static class ShareExport
             $"FEC: generation={normalized.FecGeneration}, repairs={normalized.FecRepairs}, harq={(normalized.Harq ? "true" : "false")}",
             "Reorder: " + (normalized.Reorder ? "true" : "false"),
             "ObfsPrefix: " + ShareRules.ToText(normalized.ObfsPrefix),
+            "Carrier: " + ShareRules.CarrierToText(normalized.Carrier),
             "Password environment variable: " + normalized.PasswordEnvironmentVariable,
             "Password: <redacted>",
             "Notice: " + Warning,
@@ -129,11 +139,23 @@ public static class ShareExport
     /// <summary>
     /// Verifies a JSON export produced by <see cref="ToJson"/>: schema, version, explicit non-secret/
     /// non-encrypted flags, warning, field types and ranges, canonical host, and the SHA-256 checksum.
-    /// Unknown, duplicate, and missing properties are rejected. No password field is accepted.
+    /// Unknown, duplicate, and missing properties are rejected. No password field is accepted. Legacy
+    /// schema version 1 documents without a carrier field are accepted and read as auto.
     /// One leading UTF-8 BOM (U+FEFF) is tolerated for documents loaded from files.
     /// </summary>
     public static bool TryVerifyJson(string? json, out ShareExportError error)
     {
+        return TryReadJson(json, out _, out error);
+    }
+
+    /// <summary>
+    /// Verifies a JSON export and returns its secret-free profile fields. Schema version 2 carries a
+    /// validated carrier selection; legacy schema version 1 documents without the field return
+    /// <see cref="CarrierSelectionMode.Auto"/>. The returned profile never contains a password.
+    /// </summary>
+    public static bool TryReadJson(string? json, out ShareExportProfile? profile, out ShareExportError error)
+    {
+        profile = null;
         if (json is not null && json.Length > 0 && json[0] == '\uFEFF')
         {
             json = json[1..];
@@ -197,7 +219,8 @@ public static class ShareExport
                 return false;
             }
 
-            if (version != SchemaVersion)
+            bool legacy = version == LegacySchemaVersion;
+            if (version is not (LegacySchemaVersion or SchemaVersion))
             {
                 error = ShareExportError.UnsupportedVersion;
                 return false;
@@ -233,7 +256,7 @@ public static class ShareExport
             }
 
             var profileValues = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            error = ReadProperties(rootValues["profile"], ProfileProperties, profileValues);
+            error = ReadProperties(rootValues["profile"], legacy ? LegacyProfileProperties : ProfileProperties, profileValues);
             if (error != ShareExportError.None)
             {
                 return false;
@@ -289,6 +312,14 @@ public static class ShareExport
                 return false;
             }
 
+            CarrierSelectionMode carrier = CarrierSelectionMode.Auto;
+            if (!legacy &&
+                (!TryReadString(profileValues, "carrier", out string carrierText) ||
+                 !ShareRules.TryParseCarrier(carrierText, out carrier)))
+            {
+                return false;
+            }
+
             error = ShareExportError.IntegrityMismatch;
             if (!TryReadString(rootValues, "integritySha256", out string integrity) || integrity.Length != 64)
             {
@@ -320,14 +351,26 @@ public static class ShareExport
                 Harq = harq,
                 Reorder = reorder,
                 ObfsPrefix = obfsPrefix,
+                Carrier = carrier,
                 PasswordEnvironmentVariable = environmentVariable,
             };
-            byte[] actual = SHA256.HashData(WriteProfileJson(exported));
+            byte[] actual = SHA256.HashData(WriteProfileJson(exported, includeCarrier: !legacy));
             if (!CryptographicOperations.FixedTimeEquals(actual, expected))
             {
                 return false;
             }
 
+            profile = new ShareExportProfile(
+                exported.Name,
+                exported.Host,
+                exported.Port,
+                exported.FecGeneration,
+                exported.FecRepairs,
+                exported.Harq,
+                exported.Reorder,
+                exported.ObfsPrefix,
+                exported.Carrier,
+                exported.PasswordEnvironmentVariable);
             error = ShareExportError.None;
             return true;
         }
@@ -413,7 +456,7 @@ public static class ShareExport
         return false;
     }
 
-    private static byte[] WriteProfileJson(ExportedProfile profile)
+    private static byte[] WriteProfileJson(ExportedProfile profile, bool includeCarrier)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -427,6 +470,8 @@ public static class ShareExport
             writer.WriteBoolean("harq", profile.Harq);
             writer.WriteBoolean("reorder", profile.Reorder);
             writer.WriteString("obfsPrefix", ShareRules.ToText(profile.ObfsPrefix));
+            if (includeCarrier)
+                writer.WriteString("carrier", ShareRules.CarrierToText(profile.Carrier));
             writer.WriteString("passwordEnvironmentVariable", profile.PasswordEnvironmentVariable);
             writer.WriteEndObject();
         }
@@ -444,6 +489,7 @@ public static class ShareExport
         public required bool Harq { get; init; }
         public required bool Reorder { get; init; }
         public required ObfsPrefix ObfsPrefix { get; init; }
+        public required CarrierSelectionMode Carrier { get; init; }
         public required string PasswordEnvironmentVariable { get; init; }
 
         public static ExportedProfile FromShareProfile(ShareProfile profile) => new()
@@ -456,7 +502,24 @@ public static class ShareExport
             Harq = profile.Harq,
             Reorder = profile.Reorder,
             ObfsPrefix = profile.ObfsPrefix,
+            Carrier = profile.Carrier,
             PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
         };
     }
 }
+
+/// <summary>
+/// Secret-free profile fields returned by <see cref="ShareExport.TryReadJson"/> after schema and checksum verification.
+/// This type never contains a password.
+/// </summary>
+public sealed record ShareExportProfile(
+    string Name,
+    string ServerHost,
+    int ServerPort,
+    int FecGeneration,
+    int FecRepairs,
+    bool Harq,
+    bool Reorder,
+    ObfsPrefix ObfsPrefix,
+    CarrierSelectionMode Carrier,
+    string PasswordEnvironmentVariable);

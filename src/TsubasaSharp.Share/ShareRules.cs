@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Share;
@@ -132,6 +133,33 @@ internal static class ShareRules
         ObfsPrefix.Random => "random",
         _ => throw new ArgumentOutOfRangeException(nameof(value)),
     };
+
+    public static string CarrierToText(CarrierSelectionMode value) => value switch
+    {
+        CarrierSelectionMode.Auto => "auto",
+        CarrierSelectionMode.Udp => "udp",
+        CarrierSelectionMode.FakeTcp => "fake-tcp",
+        _ => throw new ArgumentOutOfRangeException(nameof(value)),
+    };
+
+    public static bool TryParseCarrier(string? text, out CarrierSelectionMode value)
+    {
+        switch (text)
+        {
+            case "auto":
+                value = CarrierSelectionMode.Auto;
+                return true;
+            case "udp":
+                value = CarrierSelectionMode.Udp;
+                return true;
+            case "fake-tcp":
+                value = CarrierSelectionMode.FakeTcp;
+                return true;
+            default:
+                value = CarrierSelectionMode.Auto;
+                return false;
+        }
+    }
 
     public static bool TryParseObfsPrefix(string? text, out ObfsPrefix value)
     {
