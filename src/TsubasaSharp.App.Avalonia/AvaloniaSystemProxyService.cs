@@ -1,4 +1,5 @@
 #if !ANDROID
+using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation;
 using TsubasaSharp.SystemProxy;
 
@@ -9,11 +10,12 @@ namespace TsubasaSharp.App.Avalonia;
 /// the one-time startup recovery before the first status report, and never lets backend exceptions escape
 /// (cancellation is rethrown so the view model can leave its state untouched).
 /// </summary>
-public sealed class AvaloniaSystemProxyService : ISystemProxyService, IDisposable
+public sealed class AvaloniaSystemProxyService : ISystemProxyService, ISystemProxyCapture, IDisposable
 {
     private readonly SystemProxyManager _manager;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private bool _recoveryAttempted;
+    private SystemProxyRecoveryNotice _pendingRecoveryNotice = SystemProxyRecoveryNotice.None;
     private bool _disposed;
 
     public AvaloniaSystemProxyService(SystemProxyManager manager)
@@ -21,6 +23,146 @@ public sealed class AvaloniaSystemProxyService : ISystemProxyService, IDisposabl
         ArgumentNullException.ThrowIfNull(manager);
         _manager = manager;
     }
+
+    // The OS backends currently write HTTP, HTTPS, and SOCKS to the same engine endpoint while the
+    // client engine only serves SOCKS. Until the bridge and per-role endpoints exist, only the SOCKS
+    // role can be claimed; the coordinator will therefore report Degraded rather than Running.
+    public bool IsSupported => _manager.Current.Supported;
+
+    public SystemProxyEndpointRole SupportedRoles => SystemProxyEndpointRole.Socks;
+
+    /// <summary>Applies this app's system proxy with a ledger written before the OS is modified.</summary>
+    public async Task<SystemProxyCaptureResult> ApplyAsync(string host, int port, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+                return SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.Unknown, "The system proxy service is disposed.");
+            try
+            {
+                SystemProxySnapshot snapshot = await _manager.EnableAsync(new SystemProxyEndpoint(host, port), ct).ConfigureAwait(false);
+                _recoveryAttempted = true;
+                if (snapshot.LastError is { } error)
+                    return SystemProxyCaptureResult.Fail(MapFailure(error.Code), error.Message);
+                if (!snapshot.Supported)
+                    return SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.Unsupported, "System proxy capture is not supported on this platform.");
+                return SystemProxyCaptureResult.Success;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (SystemProxyException ex)
+            {
+                return SystemProxyCaptureResult.Fail(MapFailure(ex.Code), ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.Unknown, ex.Message);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Restores the captured original settings. A missing ledger is treated as already restored.</summary>
+    public async Task<SystemProxyCaptureResult> RestoreAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+                return SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.Unknown, "The system proxy service is disposed.");
+            try
+            {
+                SystemProxySnapshot snapshot = await _manager.DisableAsync(ct).ConfigureAwait(false);
+                _recoveryAttempted = true;
+                if (snapshot.LastError is { } error)
+                    return SystemProxyCaptureResult.Fail(MapFailure(error.Code), error.Message);
+                return SystemProxyCaptureResult.Success;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (SystemProxyException ex) when (ex.Code == SystemProxyErrorCode.NotApplied)
+            {
+                _recoveryAttempted = true;
+                return SystemProxyCaptureResult.Success;
+            }
+            catch (SystemProxyException ex)
+            {
+                return SystemProxyCaptureResult.Fail(MapFailure(ex.Code), ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.Unknown, ex.Message);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Recovers a ledger left by a previous run; the recovery notice is shown by the next status read.</summary>
+    public async Task<SystemProxyCaptureResult> RecoverAsync(CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+                return SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.Unknown, "The system proxy service is disposed.");
+            if (_recoveryAttempted)
+                return SystemProxyCaptureResult.Success;
+            try
+            {
+                SystemProxyRecoveryResult result = await _manager.RecoverIfNeededAsync(ct).ConfigureAwait(false);
+                _recoveryAttempted = true;
+                _pendingRecoveryNotice = ToNotice(result.Outcome);
+                return SystemProxyCaptureResult.Success;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (SystemProxyException ex)
+            {
+                return SystemProxyCaptureResult.Fail(MapFailure(ex.Code), ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.Unknown, ex.Message);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static SystemProxyRecoveryNotice ToNotice(SystemProxyRecoveryOutcome outcome) => outcome switch
+    {
+        SystemProxyRecoveryOutcome.Restored => SystemProxyRecoveryNotice.Restored,
+        SystemProxyRecoveryOutcome.AlreadyRestored => SystemProxyRecoveryNotice.Restored,
+        SystemProxyRecoveryOutcome.SkippedUserModified => SystemProxyRecoveryNotice.SkippedUserModified,
+        _ => SystemProxyRecoveryNotice.None,
+    };
+
+    private static SystemProxyCaptureFailure MapFailure(SystemProxyErrorCode code) => code switch
+    {
+        SystemProxyErrorCode.Unsupported => SystemProxyCaptureFailure.Unsupported,
+        SystemProxyErrorCode.NotApplied => SystemProxyCaptureFailure.NotApplied,
+        SystemProxyErrorCode.SettingsUnavailable => SystemProxyCaptureFailure.SettingsUnavailable,
+        SystemProxyErrorCode.LedgerCorrupt => SystemProxyCaptureFailure.LedgerCorrupt,
+        SystemProxyErrorCode.LedgerUnavailable => SystemProxyCaptureFailure.LedgerUnavailable,
+        SystemProxyErrorCode.ApplyFailed => SystemProxyCaptureFailure.ApplyFailed,
+        SystemProxyErrorCode.RestoreFailed => SystemProxyCaptureFailure.RestoreFailed,
+        _ => SystemProxyCaptureFailure.Unknown,
+    };
 
     public async Task<SystemProxyStateView> GetStatusAsync(CancellationToken ct = default)
     {
@@ -33,13 +175,9 @@ public sealed class AvaloniaSystemProxyService : ISystemProxyService, IDisposabl
                 {
                     SystemProxyRecoveryResult result = await _manager.RecoverIfNeededAsync(ct).ConfigureAwait(false);
                     _recoveryAttempted = true;
-                    SystemProxyRecoveryNotice notice = result.Outcome switch
-                    {
-                        SystemProxyRecoveryOutcome.Restored => SystemProxyRecoveryNotice.Restored,
-                        SystemProxyRecoveryOutcome.AlreadyRestored => SystemProxyRecoveryNotice.Restored,
-                        SystemProxyRecoveryOutcome.SkippedUserModified => SystemProxyRecoveryNotice.SkippedUserModified,
-                        _ => SystemProxyRecoveryNotice.None,
-                    };
+                    _pendingRecoveryNotice = ToNotice(result.Outcome);
+                    SystemProxyRecoveryNotice notice = _pendingRecoveryNotice;
+                    _pendingRecoveryNotice = SystemProxyRecoveryNotice.None;
                     return Map(result.Snapshot, notice);
                 }
                 catch (OperationCanceledException)
@@ -62,7 +200,9 @@ public sealed class AvaloniaSystemProxyService : ISystemProxyService, IDisposabl
                 }
             }
 
-            return Map(_manager.Current, SystemProxyRecoveryNotice.None);
+            SystemProxyRecoveryNotice pending = _pendingRecoveryNotice;
+            _pendingRecoveryNotice = SystemProxyRecoveryNotice.None;
+            return Map(_manager.Current, pending);
         }
         finally
         {

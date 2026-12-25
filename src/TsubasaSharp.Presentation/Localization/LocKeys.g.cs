@@ -30,10 +30,26 @@ public static class LocKeys
     /// <summary><c>Dashboard.State.Connecting</c></summary>
     /// <summary><c>Dashboard.State.Connected</c></summary>
     /// <summary><c>Dashboard.State.Error</c></summary>
+    /// <summary><c>Dashboard.State.Stopped</c></summary>
+    /// <summary><c>Dashboard.State.Starting</c></summary>
+    /// <summary><c>Dashboard.State.EngineReady</c></summary>
+    /// <summary><c>Dashboard.State.Running</c></summary>
+    /// <summary><c>Dashboard.State.Degraded</c></summary>
+    /// <summary><c>Dashboard.State.Blocked</c></summary>
+    /// <summary><c>Dashboard.State.SwitchingCarrier</c></summary>
+    /// <summary><c>Dashboard.State.Stopping</c></summary>
     /// <summary><c>Dashboard.StateHint.Disconnected</c></summary>
     /// <summary><c>Dashboard.StateHint.Connecting</c></summary>
     /// <summary><c>Dashboard.StateHint.Connected</c></summary>
     /// <summary><c>Dashboard.StateHint.Error</c></summary>
+    /// <summary><c>Dashboard.StateHint.Stopped</c></summary>
+    /// <summary><c>Dashboard.StateHint.Starting</c></summary>
+    /// <summary><c>Dashboard.StateHint.EngineReady</c></summary>
+    /// <summary><c>Dashboard.StateHint.Running</c></summary>
+    /// <summary><c>Dashboard.StateHint.Degraded</c></summary>
+    /// <summary><c>Dashboard.StateHint.Blocked</c></summary>
+    /// <summary><c>Dashboard.StateHint.SwitchingCarrier</c></summary>
+    /// <summary><c>Dashboard.StateHint.Stopping</c></summary>
     /// <summary><c>Dashboard.Start</c></summary>
     /// <summary><c>Dashboard.Stop</c></summary>
     /// <summary><c>Dashboard.Starting</c></summary>
@@ -245,10 +261,26 @@ public static class LocKeys
     public const string DashboardStateConnecting = "Dashboard.State.Connecting";
     public const string DashboardStateConnected = "Dashboard.State.Connected";
     public const string DashboardStateError = "Dashboard.State.Error";
+    public const string DashboardStateStopped = "Dashboard.State.Stopped";
+    public const string DashboardStateStarting = "Dashboard.State.Starting";
+    public const string DashboardStateEngineReady = "Dashboard.State.EngineReady";
+    public const string DashboardStateRunning = "Dashboard.State.Running";
+    public const string DashboardStateDegraded = "Dashboard.State.Degraded";
+    public const string DashboardStateBlocked = "Dashboard.State.Blocked";
+    public const string DashboardStateSwitchingCarrier = "Dashboard.State.SwitchingCarrier";
+    public const string DashboardStateStopping = "Dashboard.State.Stopping";
     public const string DashboardStateHintDisconnected = "Dashboard.StateHint.Disconnected";
     public const string DashboardStateHintConnecting = "Dashboard.StateHint.Connecting";
     public const string DashboardStateHintConnected = "Dashboard.StateHint.Connected";
     public const string DashboardStateHintError = "Dashboard.StateHint.Error";
+    public const string DashboardStateHintStopped = "Dashboard.StateHint.Stopped";
+    public const string DashboardStateHintStarting = "Dashboard.StateHint.Starting";
+    public const string DashboardStateHintEngineReady = "Dashboard.StateHint.EngineReady";
+    public const string DashboardStateHintRunning = "Dashboard.StateHint.Running";
+    public const string DashboardStateHintDegraded = "Dashboard.StateHint.Degraded";
+    public const string DashboardStateHintBlocked = "Dashboard.StateHint.Blocked";
+    public const string DashboardStateHintSwitchingCarrier = "Dashboard.StateHint.SwitchingCarrier";
+    public const string DashboardStateHintStopping = "Dashboard.StateHint.Stopping";
     public const string DashboardStart = "Dashboard.Start";
     public const string DashboardStop = "Dashboard.Stop";
     public const string DashboardStarting = "Dashboard.Starting";
@@ -418,6 +450,11 @@ public static class LocKeys
     public const string SettingsProxyErrorUnsupported = "Settings.Proxy.Error.Unsupported";
     public const string SettingsProxyRecoveryRestored = "Settings.Proxy.RecoveryRestored";
     public const string SettingsProxyRecoverySkipped = "Settings.Proxy.RecoverySkipped";
+    public const string SettingsProxyArmed = "Settings.Proxy.Armed";
+    public const string SettingsProxyAppliedUnprotected = "Settings.Proxy.AppliedUnprotected";
+    public const string SettingsProxyArmedDetail = "Settings.Proxy.ArmedDetail";
+    public const string SettingsProxyScopeNotice = "Settings.Proxy.ScopeNotice";
+    public const string SettingsProxyActiveNotProtected = "Settings.Proxy.ActiveNotProtected";
     public const string SettingsAboutTitle = "Settings.About.Title";
     public const string SettingsAboutVersion = "Settings.About.Version";
     public const string SettingsAboutRuntime = "Settings.About.Runtime";

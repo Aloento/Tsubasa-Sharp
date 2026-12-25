@@ -40,6 +40,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private readonly IUiPreferencesStore _preferences;
     private readonly ISystemProxyService? _proxy;
     private readonly IClientSessionService _session;
+    private readonly ISystemProxySessionControl? _sessionControl;
     private readonly AppInfo _appInfo;
 
     private ThemePreference _theme;
@@ -47,6 +48,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private ThemeOptionViewModel _selectedThemeOption;
     private SystemProxyStateView _proxyState = SystemProxyStateView.UnsupportedView;
     private bool _proxyBusy;
+    private SystemProxyCaptureFailure _controlFailure = SystemProxyCaptureFailure.None;
+    private string? _controlError;
     private string? _preferencesErrorKey;
     private string? _preferencesErrorDetail;
     private bool _disposed;
@@ -56,7 +59,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         IUiPreferencesStore preferences,
         ISystemProxyService? proxy,
         IClientSessionService session,
-        AppInfo appInfo)
+        AppInfo appInfo,
+        ISystemProxySessionControl? sessionControl = null)
     {
         ArgumentNullException.ThrowIfNull(loc);
         ArgumentNullException.ThrowIfNull(preferences);
@@ -66,6 +70,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _preferences = preferences;
         _proxy = proxy;
         _session = session;
+        _sessionControl = sessionControl ?? session as ISystemProxySessionControl;
         _appInfo = appInfo;
 
         UiPreferences loaded;
@@ -90,7 +95,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _selectedLanguageOption = LocalizationService.Locales.FirstOrDefault(l => l.Code == _loc.CurrentLanguage) ?? LocalizationService.Locales[0];
 
         ToggleProxyCommand = new AsyncRelayCommand(ToggleProxyAsync, () => CanToggleProxy);
-        RefreshProxyCommand = new AsyncRelayCommand(RefreshProxyStatusAsync, () => _proxy is not null && !_proxyBusy);
+        RefreshProxyCommand = new AsyncRelayCommand(RefreshProxyStatusAsync, () => _proxy is not null && !_proxyBusy && !IsProxyTransitioning && !IsSessionTransitioning);
 
         _session.Changed += OnSessionChanged;
         _loc.LanguageChanged += OnLanguageChanged;
@@ -183,15 +188,52 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     // ---- System proxy ----
 
-    public bool HasProxyService => _proxy is not null;
-    public SystemProxyStatus ProxyStatus => _proxyState.Status;
-    public bool IsProxyEnabled => _proxyState.Status == SystemProxyStatus.Enabled;
-    public bool IsProxySupported => _proxy is not null && _proxyState.Status != SystemProxyStatus.Unsupported;
-    public bool IsProxyBusy => _proxyBusy;
+    private bool UsesCoordinator => _sessionControl is not null;
 
-    public string ProxyStatusLabel => _loc[_proxyBusy ? LocKeys.SettingsProxyBusy : _proxyState.Status switch
+    public bool HasProxyService => _proxy is not null;
+    public SystemProxyStatus ProxyStatus => !UsesCoordinator
+        ? _proxyState.Status
+        : _proxy is null || !_sessionControl!.IsSystemProxySupported
+            ? SystemProxyStatus.Unsupported
+            : ComputeCoordinatorProxyStatus();
+
+    private SystemProxyStatus ComputeCoordinatorProxyStatus()
     {
-        SystemProxyStatus.Enabled => LocKeys.SettingsProxyEnabled,
+        ClientSessionSnapshot snapshot = _session.Snapshot;
+        if (snapshot.CaptureState == ClientCaptureState.Failed)
+            return SystemProxyStatus.Error;
+        if (snapshot.Lifecycle == ClientLifecycleState.Error && snapshot.CaptureState != ClientCaptureState.Inactive)
+            return SystemProxyStatus.Error;
+        if (_controlFailure is not SystemProxyCaptureFailure.None and not SystemProxyCaptureFailure.Unsupported)
+            return SystemProxyStatus.Error;
+        if (snapshot.CaptureState is ClientCaptureState.Applying or ClientCaptureState.Restoring or ClientCaptureState.Active)
+            return SystemProxyStatus.Enabled;
+        if (snapshot.CaptureMode == ClientCaptureMode.SystemProxy)
+            return SystemProxyStatus.Armed;
+        return SystemProxyStatus.Disabled;
+    }
+
+    public bool IsProxyEnabled => !UsesCoordinator
+        ? _proxyState.Status == SystemProxyStatus.Enabled
+        : _session.Snapshot.CaptureMode == ClientCaptureMode.SystemProxy ||
+          _session.Snapshot.CaptureState is ClientCaptureState.Applying or ClientCaptureState.Active or ClientCaptureState.Restoring;
+
+    public bool IsProxySupported => _proxy is not null &&
+        (UsesCoordinator ? _sessionControl!.IsSystemProxySupported : _proxyState.Status != SystemProxyStatus.Unsupported);
+
+    public bool IsProxyBusy => _proxyBusy;
+    private bool IsProxyTransitioning => UsesCoordinator &&
+        _session.Snapshot.CaptureState is ClientCaptureState.Applying or ClientCaptureState.Restoring;
+    private bool IsSessionTransitioning => UsesCoordinator &&
+        _session.Snapshot.Lifecycle is ClientLifecycleState.Starting or ClientLifecycleState.Stopping or ClientLifecycleState.SwitchingCarrier;
+    public bool IsProxyWorking => _proxyBusy || IsProxyTransitioning;
+
+    public string ProxyStatusLabel => _loc[_proxyBusy || IsProxyTransitioning ? LocKeys.SettingsProxyBusy : ProxyStatus switch
+    {
+        SystemProxyStatus.Enabled => UsesCoordinator && _session.Snapshot.Lifecycle != ClientLifecycleState.Running
+            ? LocKeys.SettingsProxyAppliedUnprotected
+            : LocKeys.SettingsProxyEnabled,
+        SystemProxyStatus.Armed => LocKeys.SettingsProxyArmed,
         SystemProxyStatus.Unsupported => LocKeys.SettingsProxyUnsupported,
         SystemProxyStatus.Error => LocKeys.SettingsProxyError,
         _ => LocKeys.SettingsProxyDisabled,
@@ -202,17 +244,31 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>True only when a connected session has published a local proxy endpoint.</summary>
     public bool HasSessionEndpoint => TryGetSessionEndpoint(out _, out _);
 
-    public bool CanEnableProxy => _proxy is not null && IsProxySupported && !_proxyBusy && !IsProxyEnabled && HasSessionEndpoint;
-    public bool CanDisableProxy => _proxy is not null && IsProxySupported && !_proxyBusy && IsProxyEnabled;
+    public bool CanEnableProxy => _proxy is not null && IsProxySupported && !_proxyBusy && !IsProxyTransitioning && !IsSessionTransitioning &&
+        !IsProxyEnabled && (UsesCoordinator || HasSessionEndpoint);
+    public bool CanDisableProxy => _proxy is not null && IsProxySupported && !_proxyBusy && !IsProxyTransitioning && !IsSessionTransitioning && IsProxyEnabled;
     public bool CanToggleProxy => CanEnableProxy || CanDisableProxy;
-    public bool ShowProxyNeedsSession => _proxy is not null && IsProxySupported && !IsProxyEnabled && !HasSessionEndpoint;
+    public bool ShowProxyNeedsSession => !UsesCoordinator && _proxy is not null && IsProxySupported && !IsProxyEnabled && !HasSessionEndpoint;
 
     private string ComputeProxyStatusDetail()
     {
         if (_proxy is null)
             return _loc[LocKeys.SettingsProxyNoService];
-        if (_proxyState.Status == SystemProxyStatus.Unsupported)
+        if (ProxyStatus == SystemProxyStatus.Unsupported)
             return _loc[LocKeys.SettingsProxyUnsupportedPlatform];
+        if (UsesCoordinator)
+        {
+            if (_proxyBusy)
+                return string.Empty;
+            ClientSessionSnapshot snapshot = _session.Snapshot;
+            if (ProxyStatus == SystemProxyStatus.Error)
+                return _controlError ?? snapshot.CaptureError ?? snapshot.ErrorMessage ?? string.Empty;
+            if (snapshot.CaptureState == ClientCaptureState.Active && snapshot.Lifecycle != ClientLifecycleState.Running)
+                return _loc[LocKeys.SettingsProxyActiveNotProtected];
+            if (ProxyStatus == SystemProxyStatus.Armed)
+                return _loc[LocKeys.SettingsProxyArmedDetail];
+            return string.Empty;
+        }
         if (_proxyState.Failure != SystemProxyFailure.None)
             return _loc[DisplayText.ProxyFailureKey(_proxyState.Failure)];
         if (_proxyState.Status == SystemProxyStatus.Error)
@@ -226,11 +282,32 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public string ProxyStatusDetail => ComputeProxyStatusDetail();
     public bool HasProxyStatusDetail => ProxyStatusDetail.Length > 0;
-    public bool HasProxyErrorDetail => _proxyState.Failure != SystemProxyFailure.None && !string.IsNullOrEmpty(_proxyState.Detail);
-    public string ProxyErrorDetail => _proxyState.Failure == SystemProxyFailure.None ? string.Empty : _proxyState.Detail ?? string.Empty;
+    public bool HasProxyErrorDetail => UsesCoordinator
+        ? ProxyStatus == SystemProxyStatus.Error && !string.IsNullOrEmpty(CoordinatorErrorDetail)
+        : _proxyState.Failure != SystemProxyFailure.None && !string.IsNullOrEmpty(_proxyState.Detail);
+    public string ProxyErrorDetail => UsesCoordinator
+        ? (HasProxyErrorDetail ? CoordinatorErrorDetail! : string.Empty)
+        : _proxyState.Failure == SystemProxyFailure.None ? string.Empty : _proxyState.Detail ?? string.Empty;
+    private string? CoordinatorErrorDetail => _controlError ?? _session.Snapshot.CaptureError ?? _session.Snapshot.ErrorMessage;
+    private string? CurrentProxyEndpoint
+    {
+        get
+        {
+            if (UsesCoordinator &&
+                _session.Snapshot.CaptureState is (ClientCaptureState.Active or ClientCaptureState.Applying) &&
+                _session.Snapshot.ProxyHost is { Length: > 0 } host &&
+                _session.Snapshot.ProxyPort is { } port && port > 0)
+            {
+                return DisplayFormat.Endpoint(host, port);
+            }
 
-    public string ProxyEndpointText => _proxyState.EndpointText ?? "—";
-    public bool HasProxyEndpoint => _proxyState.EndpointText is not null;
+            return _proxyState.EndpointText;
+        }
+    }
+    public string ProxyScopeNotice => _loc[LocKeys.SettingsProxyScopeNotice];
+
+    public string ProxyEndpointText => CurrentProxyEndpoint ?? "—";
+    public bool HasProxyEndpoint => CurrentProxyEndpoint is not null;
     public string ProxyBackendText => _proxyState.BackendName ?? string.Empty;
     public bool HasProxyBackend => !string.IsNullOrEmpty(_proxyState.BackendName);
 
@@ -259,6 +336,12 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             SystemProxyStateView state = await _proxy.GetStatusAsync().ConfigureAwait(true);
             _proxyState = state ?? SystemProxyStateView.UnsupportedView;
+            if (UsesCoordinator && _session.Snapshot.CaptureState != ClientCaptureState.Failed &&
+                _controlFailure == SystemProxyCaptureFailure.Unknown)
+            {
+                _controlFailure = SystemProxyCaptureFailure.None;
+                _controlError = null;
+            }
         }
         catch (Exception ex)
         {
@@ -269,6 +352,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 Detail = ex.Message,
                 BackendName = _proxyState.BackendName,
             };
+            if (UsesCoordinator)
+            {
+                _controlFailure = SystemProxyCaptureFailure.Unknown;
+                _controlError = ex.Message;
+            }
         }
         finally
         {
@@ -296,6 +384,42 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         if (_proxy is null || _proxyBusy)
             return;
+        if (UsesCoordinator)
+        {
+            if (enabled && !IsProxySupported)
+                return;
+            SetProxyBusy(true);
+            try
+            {
+                ClientCaptureControlResult result = await _sessionControl!.SetSystemProxyEnabledAsync(enabled).ConfigureAwait(true);
+                _controlFailure = result.Succeeded
+                    ? SystemProxyCaptureFailure.None
+                    : result.Failure == SystemProxyCaptureFailure.None
+                        ? SystemProxyCaptureFailure.Unknown
+                        : result.Failure;
+                _controlError = result.Succeeded
+                    ? null
+                    : result.ErrorMessage ?? _session.Snapshot.CaptureError ?? _session.Snapshot.ErrorMessage;
+            }
+            catch (OperationCanceledException)
+            {
+                // The coordinator has already restored capture and stopped the engine before throwing.
+                _controlFailure = SystemProxyCaptureFailure.None;
+                _controlError = null;
+            }
+            catch (Exception ex)
+            {
+                _controlFailure = SystemProxyCaptureFailure.Unknown;
+                _controlError = ex.Message;
+            }
+            finally
+            {
+                SetProxyBusy(false);
+                RaiseAllPropertiesChanged();
+            }
+
+            return;
+        }
         if (!_proxyState.IsSupported && enabled)
             return;
         string host = string.Empty;
@@ -355,6 +479,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             return;
         _proxyBusy = value;
         RaisePropertyChanged(nameof(IsProxyBusy));
+        RaisePropertyChanged(nameof(IsProxyWorking));
         RaisePropertyChanged(nameof(ProxyStatusLabel));
         RaisePropertyChanged(nameof(CanEnableProxy));
         RaisePropertyChanged(nameof(CanDisableProxy));
@@ -365,13 +490,32 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     private void OnSessionChanged(object? sender, EventArgs e)
     {
+        ClientSessionSnapshot snapshot = _session.Snapshot;
+        if (UsesCoordinator && !_proxyBusy && snapshot.Lifecycle != ClientLifecycleState.Error && snapshot.CaptureState != ClientCaptureState.Failed)
+        {
+            _controlFailure = SystemProxyCaptureFailure.None;
+            _controlError = null;
+        }
+
+        RaisePropertyChanged(nameof(IsProxyEnabled));
+        RaisePropertyChanged(nameof(IsProxySupported));
+        RaisePropertyChanged(nameof(ProxyStatus));
+        RaisePropertyChanged(nameof(ProxyStatusLabel));
+        RaisePropertyChanged(nameof(ProxyActionLabel));
         RaisePropertyChanged(nameof(HasSessionEndpoint));
         RaisePropertyChanged(nameof(CanEnableProxy));
+        RaisePropertyChanged(nameof(CanDisableProxy));
         RaisePropertyChanged(nameof(CanToggleProxy));
         RaisePropertyChanged(nameof(ShowProxyNeedsSession));
         RaisePropertyChanged(nameof(ProxyStatusDetail));
         RaisePropertyChanged(nameof(HasProxyStatusDetail));
+        RaisePropertyChanged(nameof(HasProxyErrorDetail));
+        RaisePropertyChanged(nameof(ProxyErrorDetail));
+        RaisePropertyChanged(nameof(ProxyEndpointText));
+        RaisePropertyChanged(nameof(HasProxyEndpoint));
+        RaisePropertyChanged(nameof(IsProxyWorking));
         ToggleProxyCommand.NotifyCanExecuteChanged();
+        RefreshProxyCommand.NotifyCanExecuteChanged();
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e)

@@ -116,7 +116,7 @@ public sealed class ShellTests : IDisposable
         Assert.Equal("节点与档案", _shell.NavigationItems[1].Label);
         Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.PageNodesTitle], _shell.PageTitle);
         Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.PageNodesSubtitle], _shell.PageSubtitle);
-        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.DashboardStateDisconnected], _shell.Dashboard.StateLabel);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.DashboardStateStopped], _shell.Dashboard.StateLabel);
         Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.NodesProbe], _shell.Nodes.ProbeLabel);
         Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.LogsLevelAll], _shell.Logs.LevelOptions[0].Label);
         Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsThemeDark], _shell.Settings.ThemeOptions[1].Label);
@@ -190,4 +190,3 @@ public sealed class ShellTests : IDisposable
         _shell.Dispose();
     }
 }
-

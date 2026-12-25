@@ -28,16 +28,19 @@ public sealed record ClientSessionLogEntry(DateTimeOffset Timestamp, ClientSessi
 /// revision is older than the last snapshot they applied.
 /// </summary>
 /// <param name="Revision">Monotonically increasing revision of the controller state.</param>
-/// <param name="State">Lifecycle state of the session.</param>
-/// <param name="Profile">Profile of the current session; null while disconnected.</param>
-/// <param name="ProxyHost">Host of the ready local proxy endpoint, or null when not connected.</param>
-/// <param name="ProxyPort">Port of the ready local proxy endpoint, or null when not connected.</param>
+/// <param name="State">
+/// Legacy transport-level engine state. <see cref="ClientConnectionState.Connected"/> only means the
+/// local engine reported ready; it is not traffic protection. New UI code must use <see cref="Lifecycle"/>.
+/// </param>
+/// <param name="Profile">Profile of the current session; null while stopped.</param>
+/// <param name="ProxyHost">Host of the ready local proxy endpoint, or null when the engine is not ready.</param>
+/// <param name="ProxyPort">Port of the ready local proxy endpoint, or null when the engine is not ready.</param>
 /// <param name="ErrorMessage">Safe, redacted description of the last failure, or null.</param>
 /// <param name="ActiveConnections">Last reported number of active proxy connections.</param>
 /// <param name="TotalConnections">Last reported cumulative number of proxy connections.</param>
 /// <param name="BytesUp">Last reported number of bytes sent through the proxy.</param>
 /// <param name="BytesDown">Last reported number of bytes received through the proxy.</param>
-/// <param name="ConnectedSince">UTC time at which the engine reported ready, or null when not connected.</param>
+/// <param name="ConnectedSince">UTC time at which the engine reported ready, or null when not ready.</param>
 /// <param name="LastStatsAt">UTC local time at which the last stats event was applied, or null.</param>
 /// <param name="UpdatedAt">UTC time of the last snapshot or log update.</param>
 public sealed record ClientSessionSnapshot(
@@ -55,6 +58,95 @@ public sealed record ClientSessionSnapshot(
     DateTimeOffset? LastStatsAt,
     DateTimeOffset UpdatedAt)
 {
-    /// <summary>True while the controller is connecting or has a ready engine.</summary>
+    private readonly ClientLifecycleState? _lifecycle;
+
+    /// <summary>
+    /// Honest lifecycle state. When not set explicitly it is derived from capture, role, and health
+    /// evidence. Running is never returned unless capture is active, HTTP and HTTPS roles are covered,
+    /// and health evidence is fresh; a mismatched explicit Running value falls back to the derived state.
+    /// </summary>
+    public ClientLifecycleState Lifecycle
+    {
+        get
+        {
+            if (_lifecycle == ClientLifecycleState.Running && !HasRunningEvidence)
+            {
+                return DeriveLifecycle();
+            }
+
+            return _lifecycle ?? DeriveLifecycle();
+        }
+        init => _lifecycle = value;
+    }
+
+    /// <summary>Requested capture mode for this session (SystemProxy may be armed while stopped).</summary>
+    public ClientCaptureMode CaptureMode { get; init; } = ClientCaptureMode.None;
+
+    /// <summary>Actual state of the capture operation owned by the coordinator.</summary>
+    public ClientCaptureState CaptureState { get; init; } = ClientCaptureState.Inactive;
+
+    /// <summary>OS proxy roles effectively configured by the active capture.</summary>
+    public SystemProxyEndpointRole CaptureRoles { get; init; } = SystemProxyEndpointRole.None;
+
+    /// <summary>Stable description of why capture failed or was restored, or null.</summary>
+    public string? CaptureError { get; init; }
+
+    /// <summary>Engine health evidence (fresh stats after ready). Unknown and Unhealthy never count as protected.</summary>
+    public ClientSessionHealth Health { get; init; } = ClientSessionHealth.Unknown;
+
+    /// <summary>UTC time of the last health evidence, or null when none has been observed.</summary>
+    public DateTimeOffset? HealthEvidenceAt { get; init; }
+
+    /// <summary>Increments for every engine launch; asynchronous results from older launches are discarded.</summary>
+    public long SessionGeneration { get; init; }
+
+    /// <summary>True while the controller is starting or has a ready engine (legacy transport meaning).</summary>
     public bool IsActive => State is ClientConnectionState.Connecting or ClientConnectionState.Connected;
+
+    /// <summary>True when a ready local engine endpoint is available, regardless of capture.</summary>
+    public bool IsEngineReady => ProxyHost is not null && ProxyPort is not null;
+
+    /// <summary>True when OS capture is applied and the coordinator has not begun restoring it.</summary>
+    public bool IsCaptureActive => CaptureState == ClientCaptureState.Active;
+
+    /// <summary>
+    /// True only when the session is Running: capture is active, HTTP and HTTPS are covered, and recent
+    /// health evidence exists. A local SOCKS-only endpoint is never protected.
+    /// </summary>
+    public bool IsProtected =>
+        Lifecycle == ClientLifecycleState.Running &&
+        CaptureState == ClientCaptureState.Active &&
+        SystemProxyRoleSet.CoversRequired(CaptureRoles) &&
+        Health == ClientSessionHealth.Healthy;
+
+    /// <summary>True when the engine is ready but no capture is active; only a local proxy endpoint exists.</summary>
+    public bool IsLocalOnly => Lifecycle == ClientLifecycleState.EngineReady && CaptureState == ClientCaptureState.Inactive;
+
+    private bool HasRunningEvidence =>
+        CaptureState == ClientCaptureState.Active &&
+        SystemProxyRoleSet.CoversRequired(CaptureRoles) &&
+        Health == ClientSessionHealth.Healthy;
+
+    private ClientLifecycleState DeriveLifecycle()
+    {
+        if (State == ClientConnectionState.Error || CaptureState == ClientCaptureState.Failed)
+            return ClientLifecycleState.Error;
+        if (CaptureState == ClientCaptureState.Applying || State == ClientConnectionState.Connecting)
+            return ClientLifecycleState.Starting;
+        if (CaptureState == ClientCaptureState.Restoring)
+            return ClientLifecycleState.Stopping;
+        if (State == ClientConnectionState.Disconnected)
+            return ClientLifecycleState.Stopped;
+
+        if (CaptureState == ClientCaptureState.Active)
+        {
+            if (Health == ClientSessionHealth.Unhealthy)
+                return ClientLifecycleState.Blocked;
+            if (Health == ClientSessionHealth.Healthy && SystemProxyRoleSet.CoversRequired(CaptureRoles))
+                return ClientLifecycleState.Running;
+            return ClientLifecycleState.Degraded;
+        }
+
+        return ClientLifecycleState.EngineReady;
+    }
 }

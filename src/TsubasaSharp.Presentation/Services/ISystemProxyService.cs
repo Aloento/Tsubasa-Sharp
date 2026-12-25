@@ -6,6 +6,8 @@ public enum SystemProxyStatus
     Enabled,
     Unsupported,
     Error,
+    /// <summary>The user opted in, but capture has not been applied yet (armed for the next start).</summary>
+    Armed,
 }
 
 /// <summary>Stable failure categories mirrored from the system proxy host without referencing it from UI code.</summary>

@@ -26,9 +26,10 @@ public sealed class ConnectionsTests
         var vm = new ConnectionsViewModel(new FakeSession(snapshot), loc);
 
         Assert.Equal(ClientConnectionState.Connected, vm.State);
-        Assert.Equal(loc[LocKeys.DashboardStateConnected], vm.StateLabel);
-        Assert.Equal(loc[LocKeys.DashboardStateHintConnected], vm.StateHint);
-        Assert.True(vm.IsConnected);
+        Assert.Equal(loc[LocKeys.DashboardStateEngineReady], vm.StateLabel);
+        Assert.Equal(loc[LocKeys.DashboardStateHintEngineReady], vm.StateHint);
+        Assert.False(vm.IsConnected);
+        Assert.True(vm.IsLocalOnly);
         Assert.True(vm.IsActive);
         Assert.Equal("2", vm.ActiveConnectionsText);
         Assert.Equal("5", vm.TotalConnectionsText);
@@ -52,10 +53,11 @@ public sealed class ConnectionsTests
         session.SetSnapshot(FakeSession.MakeSnapshot(revision: 1, state: ClientConnectionState.Connecting));
         Assert.False(vm.IsConnected);
         Assert.True(vm.IsActive);
-        Assert.Equal(loc[LocKeys.DashboardStateConnecting], vm.StateLabel);
+        Assert.Equal(loc[LocKeys.DashboardStateStarting], vm.StateLabel);
 
         session.SetSnapshot(FakeSession.MakeSnapshot(revision: 2, state: ClientConnectionState.Connected, activeConnections: 10, totalConnections: 20, bytesUp: 1024, bytesDown: 1536, connectedSince: DateTimeOffset.UnixEpoch));
-        Assert.True(vm.IsConnected);
+        Assert.False(vm.IsConnected);
+        Assert.True(vm.IsLocalOnly);
         Assert.Equal("10", vm.ActiveConnectionsText);
         Assert.Equal("20", vm.TotalConnectionsText);
         Assert.Equal("1.0 KB", vm.BytesUpText);
@@ -72,7 +74,8 @@ public sealed class ConnectionsTests
 
         session.SetSnapshot(FakeSession.MakeSnapshot(revision: 2, state: ClientConnectionState.Disconnected));
 
-        Assert.True(vm.IsConnected);
+        Assert.True(vm.IsActive);
+        Assert.False(vm.IsConnected);
         Assert.Equal("3", vm.ActiveConnectionsText);
         Assert.Equal("4", vm.TotalConnectionsText);
     }
@@ -88,8 +91,8 @@ public sealed class ConnectionsTests
         loc.SetLanguage("en-US");
 
         Assert.NotEqual(before, vm.StateLabel);
-        Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardStateConnected], vm.StateLabel);
-        Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardStateHintConnected], vm.StateHint);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardStateEngineReady], vm.StateLabel);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardStateHintEngineReady], vm.StateHint);
         Assert.Equal("3", vm.ActiveConnectionsText);
     }
 

@@ -22,6 +22,36 @@ public static class DisplayText
         _ => LocKeys.DashboardStateHintDisconnected,
     };
 
+    /// <summary>
+    /// Maps the capture-aware lifecycle to its label. The legacy <see cref="ClientConnectionState"/>
+    /// overload remains only for callers that have not moved to <see cref="ClientSessionSnapshot.Lifecycle"/> yet.
+    /// </summary>
+    public static string StateKey(ClientLifecycleState state) => state switch
+    {
+        ClientLifecycleState.Starting => LocKeys.DashboardStateStarting,
+        ClientLifecycleState.EngineReady => LocKeys.DashboardStateEngineReady,
+        ClientLifecycleState.Running => LocKeys.DashboardStateRunning,
+        ClientLifecycleState.Degraded => LocKeys.DashboardStateDegraded,
+        ClientLifecycleState.Blocked => LocKeys.DashboardStateBlocked,
+        ClientLifecycleState.SwitchingCarrier => LocKeys.DashboardStateSwitchingCarrier,
+        ClientLifecycleState.Stopping => LocKeys.DashboardStateStopping,
+        ClientLifecycleState.Error => LocKeys.DashboardStateError,
+        _ => LocKeys.DashboardStateStopped,
+    };
+
+    public static string StateHintKey(ClientLifecycleState state) => state switch
+    {
+        ClientLifecycleState.Starting => LocKeys.DashboardStateHintStarting,
+        ClientLifecycleState.EngineReady => LocKeys.DashboardStateHintEngineReady,
+        ClientLifecycleState.Running => LocKeys.DashboardStateHintRunning,
+        ClientLifecycleState.Degraded => LocKeys.DashboardStateHintDegraded,
+        ClientLifecycleState.Blocked => LocKeys.DashboardStateHintBlocked,
+        ClientLifecycleState.SwitchingCarrier => LocKeys.DashboardStateHintSwitchingCarrier,
+        ClientLifecycleState.Stopping => LocKeys.DashboardStateHintStopping,
+        ClientLifecycleState.Error => LocKeys.DashboardStateHintError,
+        _ => LocKeys.DashboardStateHintStopped,
+    };
+
     public static string ObfsKey(ObfsPrefix prefix) => prefix switch
     {
         ObfsPrefix.Tls => LocKeys.ObfsTls,

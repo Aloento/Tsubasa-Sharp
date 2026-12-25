@@ -15,8 +15,18 @@ public sealed class ClientSessionOptions
     /// <summary>Default grace period the process host allows before killing the engine process tree.</summary>
     public static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(2);
 
+    /// <summary>Default time without new stats after ready before engine health becomes unverified.</summary>
+    public static readonly TimeSpan DefaultHealthTimeout = TimeSpan.FromSeconds(3);
+
     /// <summary>Time to wait for the engine ready event. Must be positive. Defaults to 10 seconds.</summary>
     public TimeSpan ReadyTimeout { get; init; } = DefaultReadyTimeout;
+
+    /// <summary>
+    /// Time allowed between fresh stats events after ready before health is marked unverified. Must be
+    /// positive. Defaults to 3 seconds. This is control-stream liveness evidence, not an independent
+    /// end-to-end reachability probe.
+    /// </summary>
+    public TimeSpan HealthTimeout { get; init; } = DefaultHealthTimeout;
 
     /// <summary>
     /// Grace period passed to the engine process before it is forcibly killed. Must not be negative.
@@ -56,4 +66,10 @@ public sealed class ClientSessionOptions
     /// platform temporary directory. Tests can point it at a path containing spaces.
     /// </summary>
     public string? TempDirectoryRoot { get; init; }
+
+    /// <summary>
+    /// Clock used for timestamps and the ready/health timeouts. Defaults to <see cref="TimeProvider.System"/>.
+    /// Tests inject a manual time provider so ready and health transitions are deterministic.
+    /// </summary>
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 }

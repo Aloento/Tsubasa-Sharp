@@ -17,21 +17,18 @@ namespace TsubasaSharp.App.Avalonia;
 /// </summary>
 public sealed class AppComposition : IDisposable
 {
-    private readonly ClientSessionController _controller;
-    private readonly ClientSessionControllerService _session;
+    private readonly ClientSessionCoordinatorService _session;
     private readonly ISystemProxyService? _proxyService;
     private bool _disposed;
 
     private AppComposition(
         ShellViewModel shell,
         FileUiPreferencesStore preferences,
-        ClientSessionController controller,
-        ClientSessionControllerService session,
+        ClientSessionCoordinatorService session,
         ISystemProxyService? proxyService)
     {
         Shell = shell;
         Preferences = preferences;
-        _controller = controller;
         _session = session;
         _proxyService = proxyService;
     }
@@ -58,14 +55,18 @@ public sealed class AppComposition : IDisposable
         // Passwords only live in this process for the current run. The provider prefers the
         // password entered in the UI and falls back to the profile's environment variable.
         var passwords = new ProfilePasswordStore();
-        var controller = new ClientSessionController(new ClientSessionOptions { PasswordProvider = passwords.ResolveFor });
-        var session = new ClientSessionControllerService(controller, action => Dispatcher.UIThread.Post(action));
+        var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor };
         var catalog = new ProfileCatalogService(new ClientProfileCatalog(AppPaths.ProfilesDirectory));
         var probe = new NodeLatencyProbe();
         ISystemProxyService? proxyService = null;
+        ISystemProxyCapture? capture = null;
 #if !ANDROID
-        proxyService = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));
+        var systemProxy = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));
+        proxyService = systemProxy;
+        capture = systemProxy;
 #endif
+        var coordinator = new ClientSessionCoordinator(options, capture);
+        var session = new ClientSessionCoordinatorService(coordinator, action => Dispatcher.UIThread.Post(action));
         // Android implicit usings bring Android.App.Application into scope; qualify Avalonia explicitly.
         string avaloniaVersion = typeof(global::Avalonia.Application).Assembly.GetName().Version?.ToString(3) ?? "—";
         var info = new AppInfo(
@@ -83,7 +84,7 @@ public sealed class AppComposition : IDisposable
             info,
             TimeSpan.FromSeconds(3),
             passwords);
-        return new AppComposition(shell, preferences, controller, session, proxyService);
+        return new AppComposition(shell, preferences, session, proxyService);
     }
 
     private static string GetAppVersion()
@@ -115,23 +116,27 @@ public sealed class AppComposition : IDisposable
             // Never let UI teardown prevent the engine and proxy from being restored.
         }
 
+        bool sessionCleaned = false;
         try
         {
-            if (_proxyService is IDisposable disposable)
+            // The coordinator restores an owned OS proxy, writes the failure into its snapshot and
+            // keeps the backend ledger when restoration cannot be confirmed.
+            sessionCleaned = _session.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(15));
+        }
+        catch (Exception)
+        {
+            // Process exit will finish any remaining cleanup.
+        }
+
+        try
+        {
+            // Do not dispose the adapter gate while its coordinator cleanup may still be running.
+            if (sessionCleaned && _proxyService is IDisposable disposable)
                 disposable.Dispose();
         }
         catch (Exception)
         {
             // The manager records failures in its snapshot and preserves its restore ledger.
-        }
-
-        try
-        {
-            _session.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
-        }
-        catch (Exception)
-        {
-            // Process exit will finish any remaining cleanup.
         }
     }
 }

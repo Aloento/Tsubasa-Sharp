@@ -243,7 +243,8 @@ public sealed class PasswordTests
         Assert.False(f.Vm.HasPasswordPromptMessage);
         Assert.False(f.Vm.HasPasswordError);
         Assert.Equal(f.Loc[LocKeys.DashboardPasswordSave], f.Vm.PasswordSubmitLabel);
-        Assert.True(f.Vm.IsConnected);
+        Assert.False(f.Vm.IsConnected);
+        Assert.True(f.Vm.IsEngineReady);
         Assert.False(f.Vm.IsBusy);
         Assert.Equal(f.Loc[LocKeys.DashboardPasswordStatusSet], f.Vm.PasswordStatusText);
         Assert.Equal(f.Loc[LocKeys.DashboardPasswordActionChange], f.Vm.PasswordActionLabel);
@@ -264,7 +265,8 @@ public sealed class PasswordTests
         Assert.False(f.Vm.IsPasswordPromptOpen);
         Assert.Equal(1, f.Session.StartCalls);
         Assert.Equal(SampleText, f.Store.ResolveFor(f.Session.LastStartProfile!));
-        Assert.True(f.Vm.IsConnected);
+        Assert.False(f.Vm.IsConnected);
+        Assert.True(f.Vm.IsEngineReady);
     }
 
     [Fact]

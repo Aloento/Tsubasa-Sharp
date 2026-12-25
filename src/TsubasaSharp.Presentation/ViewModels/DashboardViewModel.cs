@@ -62,12 +62,30 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand SubmitPasswordCommand { get; }
 
     public ClientConnectionState State => _snapshot.State;
-    public string StateLabel => _loc[DisplayText.StateKey(State)];
-    public string StateHint => _loc[DisplayText.StateHintKey(State)];
-    public bool IsDisconnected => State == ClientConnectionState.Disconnected;
-    public bool IsConnecting => State == ClientConnectionState.Connecting;
-    public bool IsConnected => State == ClientConnectionState.Connected;
-    public bool IsError => State == ClientConnectionState.Error;
+    public ClientLifecycleState Lifecycle => _snapshot.Lifecycle;
+    public ClientCaptureState CaptureState => _snapshot.CaptureState;
+    public ClientCaptureMode CaptureMode => _snapshot.CaptureMode;
+    public ClientSessionHealth Health => _snapshot.Health;
+    public string StateLabel => _loc[DisplayText.StateKey(Lifecycle)];
+    public string StateHint => _loc[DisplayText.StateHintKey(Lifecycle)];
+
+    /// <summary>Legacy name retained for older bindings; lifecycle-based aliases below are preferred.</summary>
+    public bool IsDisconnected => Lifecycle == ClientLifecycleState.Stopped;
+    public bool IsConnecting => Lifecycle == ClientLifecycleState.Starting;
+    public bool IsError => Lifecycle == ClientLifecycleState.Error;
+    public bool IsStopped => Lifecycle == ClientLifecycleState.Stopped;
+    public bool IsStartingState => Lifecycle == ClientLifecycleState.Starting;
+    public bool IsEngineReady => Lifecycle == ClientLifecycleState.EngineReady;
+    public bool IsRunning => Lifecycle == ClientLifecycleState.Running;
+    public bool IsSwitchingCarrier => Lifecycle == ClientLifecycleState.SwitchingCarrier;
+    public bool IsStoppingState => Lifecycle == ClientLifecycleState.Stopping;
+
+    /// <summary>True only for a fully captured, healthy session; engine-ready alone is never "connected" here.</summary>
+    public bool IsConnected => IsProtected;
+    public bool IsProtected => _snapshot.IsProtected;
+    public bool IsLocalOnly => _snapshot.IsLocalOnly;
+    public bool IsDegraded => Lifecycle == ClientLifecycleState.Degraded;
+    public bool IsBlocked => Lifecycle == ClientLifecycleState.Blocked;
 
     public bool IsStarting => _starting;
     public bool IsStopping => _stopping;
@@ -94,7 +112,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     public string BytesDownText => DisplayFormat.Bytes(_snapshot.BytesDown);
     public string ConnectedSinceText => DisplayFormat.Timestamp(_snapshot.ConnectedSince);
 
-    public bool HasSessionError => State == ClientConnectionState.Error && !string.IsNullOrWhiteSpace(_snapshot.ErrorMessage);
+    public bool HasSessionError => Lifecycle == ClientLifecycleState.Error && !string.IsNullOrWhiteSpace(_snapshot.ErrorMessage);
     public string SessionErrorText => _snapshot.ErrorMessage ?? string.Empty;
 
     public bool HasActionError => _actionErrorKey is not null;
@@ -136,10 +154,10 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     }
 
     private bool CanStart() => !IsBusy && _profiles.ActiveProfile is not null
-        && State is ClientConnectionState.Disconnected or ClientConnectionState.Error;
+        && Lifecycle is ClientLifecycleState.Stopped or ClientLifecycleState.Error;
 
     private bool CanStop() => !IsBusy
-        && State is ClientConnectionState.Connecting or ClientConnectionState.Connected or ClientConnectionState.Error;
+        && Lifecycle != ClientLifecycleState.Stopped;
 
     /// <summary>Starts the session with the active catalog profile. Every failure is surfaced, never thrown.</summary>
     public async Task StartAsync()
@@ -168,7 +186,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
         {
             ClientSessionSnapshot result = await _session.StartAsync(profile).ConfigureAwait(true);
             ApplySnapshot(result);
-            if (result.State == ClientConnectionState.Error)
+            if (result.Lifecycle == ClientLifecycleState.Error)
                 SetActionError(LocKeys.DashboardErrorStartGeneric, result.ErrorMessage);
         }
         catch (ClientSessionConflictException ex)

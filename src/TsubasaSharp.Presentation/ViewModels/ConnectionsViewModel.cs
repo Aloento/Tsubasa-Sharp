@@ -26,9 +26,12 @@ public sealed class ConnectionsViewModel : ObservableObject, IDisposable
     }
 
     public ClientConnectionState State => _snapshot.State;
-    public string StateLabel => _loc[DisplayText.StateKey(State)];
-    public string StateHint => _loc[DisplayText.StateHintKey(State)];
-    public bool IsConnected => State == ClientConnectionState.Connected;
+    public ClientLifecycleState Lifecycle => _snapshot.Lifecycle;
+    public string StateLabel => _loc[DisplayText.StateKey(Lifecycle)];
+    public string StateHint => _loc[DisplayText.StateHintKey(Lifecycle)];
+    public bool IsConnected => _snapshot.IsProtected;
+    public bool IsProtected => _snapshot.IsProtected;
+    public bool IsLocalOnly => _snapshot.IsLocalOnly;
     public bool IsActive => State is ClientConnectionState.Connecting or ClientConnectionState.Connected;
 
     public string ActiveConnectionsText => DisplayFormat.Count(_snapshot.ActiveConnections);

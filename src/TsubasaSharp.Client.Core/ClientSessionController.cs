@@ -61,10 +61,12 @@ public sealed class ClientSessionController : IAsyncDisposable
 
     private readonly object _gate = new();
     private readonly ClientSessionOptions _options;
+    private readonly TimeProvider _time;
     private readonly ClientControlModel _control = new();
     private readonly Queue<ClientSessionLogEntry> _logs = new();
     private ClientSessionSnapshot _snapshot;
     private EngineSession? _engine;
+    private EngineSession? _cleanupSession;
     private Task? _pendingCleanup;
     private bool _disposed;
     private TaskCompletionSource? _disposeCompletion;
@@ -77,6 +79,7 @@ public sealed class ClientSessionController : IAsyncDisposable
     {
         _options = options ?? new ClientSessionOptions();
         ValidateOptions(_options);
+        _time = _options.TimeProvider ?? TimeProvider.System;
         _snapshot = new ClientSessionSnapshot(
             Revision: 0,
             State: ClientConnectionState.Disconnected,
@@ -90,7 +93,10 @@ public sealed class ClientSessionController : IAsyncDisposable
             BytesDown: 0,
             ConnectedSince: null,
             LastStatsAt: null,
-            UpdatedAt: DateTimeOffset.UtcNow);
+            UpdatedAt: _time.GetUtcNow())
+        {
+            Lifecycle = ClientLifecycleState.Stopped,
+        };
     }
 
     /// <summary>
@@ -228,7 +234,7 @@ public sealed class ClientSessionController : IAsyncDisposable
     public async Task<ClientSessionSnapshot> StopAsync(CancellationToken ct = default)
     {
         EngineSession? cleanupSession = null;
-        Task? cleanupTask = null;
+        EngineSession? waitedSession = null;
         ClientSessionSnapshot result;
         bool changed = false;
 
@@ -238,7 +244,7 @@ public sealed class ClientSessionController : IAsyncDisposable
             if ((state is ClientConnectionState.Connecting or ClientConnectionState.Connected) && _engine is not null)
             {
                 cleanupSession = InitiateDisconnectLocked(_engine);
-                cleanupTask = cleanupSession.CleanupCompletion!.Task;
+                waitedSession = cleanupSession;
                 result = _snapshot;
                 changed = true;
             }
@@ -246,13 +252,13 @@ public sealed class ClientSessionController : IAsyncDisposable
             {
                 ResetToDisconnectedLocked();
                 result = _snapshot;
-                cleanupTask = _pendingCleanup;
+                waitedSession = _cleanupSession;
                 changed = true;
             }
             else
             {
                 result = _snapshot;
-                cleanupTask = _pendingCleanup;
+                waitedSession = _cleanupSession;
             }
         }
 
@@ -271,9 +277,12 @@ public sealed class ClientSessionController : IAsyncDisposable
         // here to keep cancellation of only this caller's wait deterministic when cleanup is fast.
         ct.ThrowIfCancellationRequested();
 
-        if (cleanupTask is not null)
+        if (waitedSession?.CleanupCompletion is { } completion)
         {
-            await cleanupTask.WaitAsync(ct).ConfigureAwait(false);
+            await completion.Task.WaitAsync(ct).ConfigureAwait(false);
+            // The cleanup finalization publishes the terminal Stopped (or Error) snapshot and
+            // stores it on the session, so a concurrent new start cannot change what this call returns.
+            result = waitedSession.CompletionSnapshot ?? result;
         }
 
         return result;
@@ -319,7 +328,7 @@ public sealed class ClientSessionController : IAsyncDisposable
             _snapshot = _snapshot with
             {
                 Revision = checked(_snapshot.Revision + 1),
-                UpdatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = _time.GetUtcNow(),
             };
             snapshot = _snapshot;
             changed = true;
@@ -448,7 +457,9 @@ public sealed class ClientSessionController : IAsyncDisposable
         }
 
         var session = new EngineSession(profile, ownerToken);
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
+        long generation = checked(_snapshot.SessionGeneration + 1);
+        session.Generation = generation;
         _snapshot = _snapshot with
         {
             Revision = checked(_snapshot.Revision + 1),
@@ -464,6 +475,13 @@ public sealed class ClientSessionController : IAsyncDisposable
             ConnectedSince = null,
             LastStatsAt = null,
             UpdatedAt = now,
+            Lifecycle = ClientLifecycleState.Starting,
+            CaptureState = ClientCaptureState.Inactive,
+            CaptureRoles = SystemProxyEndpointRole.None,
+            CaptureError = null,
+            Health = ClientSessionHealth.Unknown,
+            HealthEvidenceAt = null,
+            SessionGeneration = generation,
         };
         AppendLogLocked(ClientSessionLogLevel.Info, $"Starting engine for profile '{profile.Name}'.");
         _engine = session;
@@ -571,7 +589,8 @@ public sealed class ClientSessionController : IAsyncDisposable
         Task pumps = Task.WhenAll(outputPump, errorPump);
         Task exitMonitor = Task.Run(() => MonitorExitAsync(session, process, pumps, token), CancellationToken.None);
         Task timeoutMonitor = Task.Run(() => MonitorReadyTimeoutAsync(session, token), CancellationToken.None);
-        session.Loops = Task.WhenAll(outputPump, errorPump, exitMonitor, timeoutMonitor);
+        Task healthMonitor = Task.Run(() => MonitorHealthAsync(session, token), CancellationToken.None);
+        session.Loops = Task.WhenAll(outputPump, errorPump, exitMonitor, timeoutMonitor, healthMonitor);
     }
 
     private void CreateTempProfile(EngineSession session)
@@ -712,7 +731,7 @@ public sealed class ClientSessionController : IAsyncDisposable
     {
         try
         {
-            await Task.Delay(_options.ReadyTimeout, token).ConfigureAwait(false);
+            await Task.Delay(_options.ReadyTimeout, _time, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -720,6 +739,60 @@ public sealed class ClientSessionController : IAsyncDisposable
         }
 
         FailSession(session, "Timed out waiting for the engine to become ready.", connectingOnly: true);
+    }
+
+    private async Task MonitorHealthAsync(EngineSession session, CancellationToken token)
+    {
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                await Task.Delay(_options.HealthTimeout, _time, token).ConfigureAwait(false);
+                bool changed = false;
+                bool stop = false;
+
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(_engine, session))
+                    {
+                        stop = true;
+                    }
+                    else if (_snapshot.State == ClientConnectionState.Connected)
+                    {
+                        DateTimeOffset? baseline = _snapshot.HealthEvidenceAt ?? _snapshot.ConnectedSince;
+                        DateTimeOffset now = _time.GetUtcNow();
+                        if (baseline is not null &&
+                            now - baseline.Value >= _options.HealthTimeout &&
+                            _snapshot.Health != ClientSessionHealth.Unhealthy)
+                        {
+                            _snapshot = _snapshot with
+                            {
+                                Revision = checked(_snapshot.Revision + 1),
+                                Health = ClientSessionHealth.Unhealthy,
+                                UpdatedAt = now,
+                            };
+                            AppendLogLocked(
+                                ClientSessionLogLevel.Warning,
+                                $"No fresh engine stats were received for {_options.HealthTimeout.TotalSeconds:0.#} seconds; engine health is unverified.");
+                            changed = true;
+                        }
+                    }
+                }
+
+                if (changed)
+                {
+                    RaiseChanged();
+                }
+
+                if (stop)
+                {
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
     }
 
     private void HandleOutputLine(EngineSession session, string line)
@@ -806,7 +879,7 @@ public sealed class ClientSessionController : IAsyncDisposable
                 return;
             }
 
-            var now = DateTimeOffset.UtcNow;
+            var now = _time.GetUtcNow();
             _snapshot = _snapshot with
             {
                 Revision = checked(_snapshot.Revision + 1),
@@ -816,6 +889,9 @@ public sealed class ClientSessionController : IAsyncDisposable
                 ErrorMessage = null,
                 ConnectedSince = now,
                 UpdatedAt = now,
+                Lifecycle = ClientLifecycleState.EngineReady,
+                Health = ClientSessionHealth.Unknown,
+                HealthEvidenceAt = null,
             };
             AppendLogLocked(ClientSessionLogLevel.Info, $"Engine ready at {FormatEndpoint(host, port)}.");
             session.StartCompletion.TrySetResult(_snapshot);
@@ -849,7 +925,7 @@ public sealed class ClientSessionController : IAsyncDisposable
                 return;
             }
 
-            var now = DateTimeOffset.UtcNow;
+            var now = _time.GetUtcNow();
             _snapshot = _snapshot with
             {
                 Revision = checked(_snapshot.Revision + 1),
@@ -859,6 +935,9 @@ public sealed class ClientSessionController : IAsyncDisposable
                 BytesDown = bytesDown,
                 LastStatsAt = now,
                 UpdatedAt = now,
+                Health = ClientSessionHealth.Healthy,
+                HealthEvidenceAt = now,
+                Lifecycle = ClientLifecycleState.EngineReady,
             };
             changed = true;
         }
@@ -906,7 +985,7 @@ public sealed class ClientSessionController : IAsyncDisposable
             }
 
             string errorText = failed.Snapshot.ErrorMessage ?? "Connection failed.";
-            var now = DateTimeOffset.UtcNow;
+            var now = _time.GetUtcNow();
             _snapshot = _snapshot with
             {
                 Revision = checked(_snapshot.Revision + 1),
@@ -916,6 +995,9 @@ public sealed class ClientSessionController : IAsyncDisposable
                 ErrorMessage = errorText,
                 ConnectedSince = null,
                 UpdatedAt = now,
+                Lifecycle = ClientLifecycleState.Error,
+                Health = ClientSessionHealth.Unknown,
+                HealthEvidenceAt = null,
             };
             AppendLogLocked(ClientSessionLogLevel.Error, errorText);
             _engine = null;
@@ -928,6 +1010,87 @@ public sealed class ClientSessionController : IAsyncDisposable
             RaiseChanged();
             StartCleanup(session);
         }
+    }
+
+    /// <summary>
+    /// Fails the active session from outside the engine (for example when OS system proxy capture cannot
+    /// be applied). Publishes <see cref="ClientLifecycleState.Error"/> immediately, clears the endpoint,
+    /// marks capture as failed, and stops the engine in the background. Returns the terminal snapshot after
+    /// engine cleanup. Cancelling <paramref name="ct"/> cancels only the wait; cleanup continues.
+    /// </summary>
+    /// <param name="message">User-readable failure description; redacted before publication.</param>
+    /// <param name="captureError">Optional capture-specific diagnostic; defaults to <paramref name="message"/>.</param>
+    /// <param name="ct">Cancels this caller's wait only.</param>
+    /// <returns>The Error snapshot after cleanup, or the current snapshot when no session is active.</returns>
+    public async Task<ClientSessionSnapshot> FailAsync(string message, string? captureError = null, CancellationToken ct = default)
+    {
+        EngineSession? session = null;
+        Task<ClientSessionSnapshot>? cleanup = null;
+        bool changed = false;
+
+        lock (_gate)
+        {
+            session = _engine;
+            if (session is null || _snapshot.State is not (ClientConnectionState.Connecting or ClientConnectionState.Connected))
+            {
+                return _snapshot;
+            }
+
+            string safe = ClientSessionTextRedactor.Redact(
+                message,
+                session.Profile.PasswordEnvironmentVariable,
+                int.MaxValue,
+                session.PasswordValue);
+            string safeCapture = captureError is null
+                ? safe
+                : ClientSessionTextRedactor.Redact(
+                    captureError,
+                    session.Profile.PasswordEnvironmentVariable,
+                    int.MaxValue,
+                    session.PasswordValue);
+            ClientTransitionResult failed = _control.Fail(safe);
+            if (!failed.Succeeded)
+            {
+                return _snapshot;
+            }
+
+            string errorText = failed.Snapshot.ErrorMessage ?? "Connection failed.";
+            DateTimeOffset now = _time.GetUtcNow();
+            _snapshot = _snapshot with
+            {
+                Revision = checked(_snapshot.Revision + 1),
+                State = ClientConnectionState.Error,
+                ProxyHost = null,
+                ProxyPort = null,
+                ErrorMessage = errorText,
+                ConnectedSince = null,
+                UpdatedAt = now,
+                Lifecycle = ClientLifecycleState.Error,
+                CaptureState = ClientCaptureState.Failed,
+                CaptureError = safeCapture,
+                Health = ClientSessionHealth.Unknown,
+                HealthEvidenceAt = null,
+            };
+            AppendLogLocked(ClientSessionLogLevel.Error, errorText);
+            _engine = null;
+            BeginCleanupLocked(session, _snapshot);
+            cleanup = session.CleanupCompletion!.Task;
+            changed = true;
+        }
+
+        if (!changed)
+        {
+            return Snapshot;
+        }
+
+        RaiseChanged();
+        StartCleanup(session!);
+        if (cleanup is not null && !cleanup.IsCompleted)
+        {
+            await cleanup.WaitAsync(ct).ConfigureAwait(false);
+        }
+
+        return session!.CompletionSnapshot ?? Snapshot;
     }
 
     private EngineSession InitiateDisconnectLocked(EngineSession session)
@@ -952,7 +1115,13 @@ public sealed class ClientSessionController : IAsyncDisposable
             BytesDown = 0,
             ConnectedSince = null,
             LastStatsAt = null,
-            UpdatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = _time.GetUtcNow(),
+            Lifecycle = ClientLifecycleState.Stopping,
+            CaptureState = ClientCaptureState.Inactive,
+            CaptureRoles = SystemProxyEndpointRole.None,
+            CaptureError = null,
+            Health = ClientSessionHealth.Unknown,
+            HealthEvidenceAt = null,
         };
         AppendLogLocked(ClientSessionLogLevel.Info, "Stopping engine.");
         _engine = null;
@@ -982,7 +1151,13 @@ public sealed class ClientSessionController : IAsyncDisposable
             BytesDown = 0,
             ConnectedSince = null,
             LastStatsAt = null,
-            UpdatedAt = DateTimeOffset.UtcNow,
+            UpdatedAt = _time.GetUtcNow(),
+            Lifecycle = ClientLifecycleState.Stopped,
+            CaptureState = ClientCaptureState.Inactive,
+            CaptureRoles = SystemProxyEndpointRole.None,
+            CaptureError = null,
+            Health = ClientSessionHealth.Unknown,
+            HealthEvidenceAt = null,
         };
     }
 
@@ -991,6 +1166,7 @@ public sealed class ClientSessionController : IAsyncDisposable
         session.CompletionSnapshot = completionSnapshot;
         session.CleanupCompletion = new TaskCompletionSource<ClientSessionSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingCleanup = session.CleanupCompletion.Task;
+        _cleanupSession = session;
     }
 
     private void StartCleanup(EngineSession session)
@@ -1066,12 +1242,32 @@ public sealed class ClientSessionController : IAsyncDisposable
         finally
         {
             session.PasswordValue = null;
+            bool finalizedChanged = false;
             lock (_gate)
             {
                 if (ReferenceEquals(_pendingCleanup, session.CleanupCompletion?.Task))
                 {
+                    if (_snapshot.Lifecycle == ClientLifecycleState.Stopping)
+                    {
+                        _snapshot = _snapshot with
+                        {
+                            Revision = checked(_snapshot.Revision + 1),
+                            Lifecycle = ClientLifecycleState.Stopped,
+                            UpdatedAt = _time.GetUtcNow(),
+                        };
+                        AppendLogLocked(ClientSessionLogLevel.Info, "Engine stopped.");
+                        finalizedChanged = true;
+                    }
+
+                    session.CompletionSnapshot = _snapshot;
                     _pendingCleanup = null;
+                    _cleanupSession = null;
                 }
+            }
+
+            if (finalizedChanged)
+            {
+                RaiseChanged();
             }
 
             ClientSessionSnapshot completion = session.CompletionSnapshot ?? Snapshot;
@@ -1127,7 +1323,7 @@ public sealed class ClientSessionController : IAsyncDisposable
 
     private void AppendLogLocked(ClientSessionLogLevel level, string message)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         _logs.Enqueue(new ClientSessionLogEntry(now, level, message));
         while (_logs.Count > _options.LogCapacity)
         {
@@ -1178,6 +1374,19 @@ public sealed class ClientSessionController : IAsyncDisposable
                 nameof(options),
                 options.ReadyTimeout,
                 "ReadyTimeout must be positive and representable by Task.Delay.");
+        }
+
+        if (options.HealthTimeout <= TimeSpan.Zero || options.HealthTimeout.TotalMilliseconds > uint.MaxValue - 1)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                options.HealthTimeout,
+                "HealthTimeout must be positive and representable by Task.Delay.");
+        }
+
+        if (options.TimeProvider is null)
+        {
+            throw new ArgumentException("TimeProvider must not be null.", nameof(options));
         }
 
         if (options.StopTimeout < TimeSpan.Zero || options.StopTimeout.TotalMilliseconds > int.MaxValue)
@@ -1335,6 +1544,8 @@ public sealed class ClientSessionController : IAsyncDisposable
         }
 
         internal ClientProfile Profile { get; }
+
+        internal long Generation { get; set; }
 
         internal TaskCompletionSource<ClientSessionSnapshot> StartCompletion { get; }
 

@@ -522,10 +522,11 @@
                                 <StackPanel Spacing="4">
                                     <TextBlock Classes="label" Text="{ui:Loc Settings.Proxy.Status}" />
                                     <TextBlock Classes="section" TextWrapping="Wrap" Text="{Binding ProxyStatusLabel}" />
-                                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsProxyBusy}" MaxWidth="180" HorizontalAlignment="Left" />
+                                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsProxyWorking}" MaxWidth="180" HorizontalAlignment="Left" />
                                 </StackPanel>
                             </Grid>
                             <TextBlock Classes="caption" Text="{Binding ProxyStatusDetail}" IsVisible="{Binding HasProxyStatusDetail}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProxyScopeNotice}" />
                             <Border Classes="error" IsVisible="{Binding HasProxyErrorDetail}">
                                 <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" Text="{Binding ProxyErrorDetail}" />
                             </Border>

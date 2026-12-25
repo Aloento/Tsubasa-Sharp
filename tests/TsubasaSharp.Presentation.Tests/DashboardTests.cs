@@ -24,8 +24,8 @@ public sealed class DashboardTests
         Assert.False(vm.IsConnecting);
         Assert.False(vm.IsConnected);
         Assert.False(vm.IsError);
-        Assert.Equal(loc[LocKeys.DashboardStateDisconnected], vm.StateLabel);
-        Assert.Equal(loc[LocKeys.DashboardStateHintDisconnected], vm.StateHint);
+        Assert.Equal(loc[LocKeys.DashboardStateStopped], vm.StateLabel);
+        Assert.Equal(loc[LocKeys.DashboardStateHintStopped], vm.StateHint);
         Assert.False(vm.HasActiveProfile);
         Assert.Equal(loc[LocKeys.DashboardNoActiveProfile], vm.ActiveProfileName);
         Assert.Equal(string.Empty, vm.ActiveProfileEndpoint);
@@ -92,10 +92,12 @@ public sealed class DashboardTests
         Assert.Equal(1, session.StartCalls);
         Assert.Same(profile, session.LastStartProfile);
         Assert.Equal(ClientConnectionState.Connected, vm.State);
-        Assert.True(vm.IsConnected);
+        Assert.False(vm.IsConnected);
+        Assert.True(vm.IsEngineReady);
+        Assert.True(vm.IsLocalOnly);
         Assert.False(vm.IsDisconnected);
-        Assert.Equal(loc[LocKeys.DashboardStateConnected], vm.StateLabel);
-        Assert.Equal(loc[LocKeys.DashboardStateHintConnected], vm.StateHint);
+        Assert.Equal(loc[LocKeys.DashboardStateEngineReady], vm.StateLabel);
+        Assert.Equal(loc[LocKeys.DashboardStateHintEngineReady], vm.StateHint);
         Assert.True(vm.HasEndpoint);
         Assert.Equal("127.0.0.1:1080", vm.EndpointText);
         Assert.Equal("2", vm.ActiveConnectionsText);
@@ -130,7 +132,7 @@ public sealed class DashboardTests
         Assert.True(vm.IsStarting);
         Assert.True(vm.IsBusy);
         Assert.Equal(ClientConnectionState.Connecting, vm.State);
-        Assert.Equal(loc[LocKeys.DashboardStateConnecting], vm.StateLabel);
+        Assert.Equal(loc[LocKeys.DashboardStateStarting], vm.StateLabel);
         Assert.Equal(loc[LocKeys.DashboardStarting], vm.StartLabel);
         Assert.False(vm.StartCommand.CanExecute(null));
         Assert.False(vm.StopCommand.CanExecute(null));
@@ -145,7 +147,9 @@ public sealed class DashboardTests
 
         Assert.False(vm.IsStarting);
         Assert.False(vm.IsBusy);
-        Assert.True(vm.IsConnected);
+        Assert.False(vm.IsConnected);
+        Assert.True(vm.IsEngineReady);
+        Assert.True(vm.IsLocalOnly);
         Assert.Equal("127.0.0.1:1080", vm.EndpointText);
         Assert.Equal("1", vm.ActiveConnectionsText);
         Assert.Equal("2 B", vm.BytesDownText);
@@ -240,7 +244,7 @@ public sealed class DashboardTests
 
         Assert.Equal(1, session.StopCalls);
         Assert.True(vm.IsDisconnected);
-        Assert.Equal(loc[LocKeys.DashboardStateDisconnected], vm.StateLabel);
+        Assert.Equal(loc[LocKeys.DashboardStateStopped], vm.StateLabel);
         Assert.False(vm.HasEndpoint);
         Assert.Equal(loc[LocKeys.DashboardNoEndpoint], vm.EndpointText);
         Assert.False(vm.HasSessionError);
@@ -287,7 +291,8 @@ public sealed class DashboardTests
         Assert.Equal("stop blew up", vm.ActionErrorDetail);
         Assert.False(vm.IsBusy);
         Assert.False(vm.IsStopping);
-        Assert.True(vm.IsConnected);
+        Assert.False(vm.IsConnected);
+        Assert.True(vm.IsEngineReady);
     }
 
     [Fact]
@@ -315,7 +320,8 @@ public sealed class DashboardTests
         int changes = 0;
         vm.PropertyChanged += (_, _) => changes++;
         session.SetSnapshot(FakeSession.MakeSnapshot(revision: 0, state: ClientConnectionState.Disconnected));
-        Assert.True(vm.IsConnected);
+        Assert.False(vm.IsConnected);
+        Assert.True(vm.IsEngineReady);
         Assert.Equal(0, changes);
     }
 
@@ -331,7 +337,7 @@ public sealed class DashboardTests
 
         loc.SetLanguage("en-US");
 
-        Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardStateDisconnected], vm.StateLabel);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardStateStopped], vm.StateLabel);
         Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardNoActiveProfile], vm.ActiveProfileName);
         Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardNoEndpoint], vm.EndpointText);
         Assert.Equal(LocalizationCatalog.English[LocKeys.DashboardErrorNoProfile], vm.ActionErrorText);
