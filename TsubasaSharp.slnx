@@ -36,4 +36,6 @@
   <Project Path="tests/TsubasaSharp.SystemProxy.Tests/TsubasaSharp.SystemProxy.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Presentation/TsubasaSharp.Presentation.csproj" />
   <Project Path="tests/TsubasaSharp.Presentation.Tests/TsubasaSharp.Presentation.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Share/TsubasaSharp.Share.csproj" />
+  <Project Path="tests/TsubasaSharp.Share.Tests/TsubasaSharp.Share.Tests.csproj" />
 </Solution>
