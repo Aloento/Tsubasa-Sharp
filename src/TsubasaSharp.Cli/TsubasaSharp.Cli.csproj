@@ -11,6 +11,7 @@
     <ProjectReference Include="..\TsubasaSharp.Socks5\TsubasaSharp.Socks5.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Obfs\TsubasaSharp.Obfs.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Share\TsubasaSharp.Share.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.Protocol.Tests" />

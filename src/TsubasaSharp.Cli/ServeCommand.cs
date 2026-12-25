@@ -1,0 +1,220 @@
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using TsubasaSharp.Client.Core;
+using TsubasaSharp.Crypto;
+using TsubasaSharp.Obfs;
+
+namespace TsubasaSharp.Cli;
+
+internal sealed record ServeOptions(string ConfigPath, string StateFile);
+
+/// <summary>
+/// Runs the real UDP relay from a strict server config. The running state file is written only after
+/// the relay has bound its listener, is refreshed every five seconds, and is replaced by stopped on
+/// cancellation/fault. No GUI or service-manager integration is involved.
+/// </summary>
+internal static class ServeCommand
+{
+    public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken)
+    {
+        ServeOptions options = Parse(args);
+        ServerConfigFile config = ServerConfigFile.Load(options.ConfigPath);
+
+        byte[] psk = PasswordKeyDerivation.DerivePsk(config.Profile.Password);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        try
+        {
+            using ObfsCodec? obfs = config.Profile.ObfsPrefix switch
+            {
+                ObfsPrefix.Tls => new ObfsCodec(psk, ObfsPrefixStyle.TlsRecord),
+                ObfsPrefix.Random => new ObfsCodec(psk, ObfsPrefixStyle.Random),
+                _ => null,
+            };
+
+            Task<int> relay;
+            try
+            {
+                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs);
+            }
+            catch (Exception ex)
+            {
+                throw ListenFailure(config, ex);
+            }
+
+            if (relay.IsFaulted)
+            {
+                try { await relay.ConfigureAwait(false); }
+                catch (Exception ex) { throw ListenFailure(config, ex); }
+            }
+
+            // Cancellation may arrive before the first state write, or the listener may have stopped
+            // synchronously. In either case never publish "running" after the relay has finished.
+            if (relay.IsCompleted || linked.IsCancellationRequested)
+            {
+                int earlyExit;
+                try { earlyExit = await relay.ConfigureAwait(false); }
+                catch (Exception ex) { throw ListenFailure(config, ex); }
+                linked.Cancel();
+                ServiceStateFile.WriteStopped(options.StateFile, config.ListenText);
+                return earlyExit;
+            }
+
+            try
+            {
+                ServiceStateFile.WriteRunning(options.StateFile, config.ListenText);
+            }
+            catch (CliOperationException ex)
+            {
+                linked.Cancel();
+                await DrainAsync(relay).ConfigureAwait(false);
+                throw new CliOperationException(ex.Code,
+                    $"relay listener was stopped because the service state could not be written: {ex.Message}");
+            }
+
+            CliLog.Info("serve", $"running listen={config.ListenText} state={options.StateFile}");
+
+            Exception? heartbeatFailure = null;
+            Task heartbeat = RunHeartbeatAsync(options.StateFile, config.ListenText, linked.Token,
+                ex => { heartbeatFailure = ex; linked.Cancel(); });
+
+            int relayExit = 0;
+            Exception? relayFailure = null;
+            try
+            {
+                relayExit = await relay.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                relayFailure = ex;
+            }
+
+            linked.Cancel();
+            await heartbeat.ConfigureAwait(false);
+
+            CliOperationException? stoppedWriteFailure = null;
+            try
+            {
+                ServiceStateFile.WriteStopped(options.StateFile, config.ListenText);
+            }
+            catch (CliOperationException ex)
+            {
+                stoppedWriteFailure = ex;
+            }
+
+            if (heartbeatFailure is not null)
+            {
+                string suffix = stoppedWriteFailure is null ? string.Empty : " The stopped state also could not be written.";
+                throw new CliOperationException("E_STATE_WRITE_FAILED",
+                    "relay stopped because the service state heartbeat failed." + suffix);
+            }
+            if (relayFailure is not null)
+            {
+                string suffix = stoppedWriteFailure is null ? string.Empty : " The stopped state also could not be written.";
+                throw new CliOperationException("E_SERVE_RUNTIME_FAILED",
+                    $"relay stopped with an error ({relayFailure.GetType().Name})." + suffix);
+            }
+            if (stoppedWriteFailure is not null) throw stoppedWriteFailure;
+            return relayExit;
+        }
+        finally
+        {
+            linked.Cancel();
+            CryptographicOperations.ZeroMemory(psk);
+        }
+    }
+
+    public static ServeOptions Parse(string[] args)
+    {
+        string? configPath = null;
+        string? stateFile = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string raw = args[i];
+            int equals = raw.IndexOf('=');
+            string option = equals >= 0 ? raw[..equals] : raw;
+            string? inline = equals >= 0 ? raw[(equals + 1)..] : null;
+            string TakeValue()
+            {
+                if (inline is not null) return inline;
+                if (i + 1 >= args.Length) throw new CommandLineException($"option {option} requires a value");
+                return args[++i];
+            }
+
+            switch (option)
+            {
+                case "--config":
+                    if (configPath is not null) throw new CommandLineException("--config may be specified only once");
+                    configPath = FullPath(TakeValue(), "--config");
+                    break;
+                case "--state-file":
+                    if (stateFile is not null) throw new CommandLineException("--state-file may be specified only once");
+                    stateFile = FullPath(TakeValue(), "--state-file");
+                    break;
+                default:
+                    throw new CommandLineException(option.StartsWith('-', StringComparison.Ordinal)
+                        ? "unknown option for serve"
+                        : "unexpected argument for serve");
+            }
+        }
+
+        if (configPath is null) throw new CommandLineException("missing required option --config PATH");
+        return new ServeOptions(configPath, stateFile ?? Path.GetFullPath(StatusCommand.DefaultStateFilePath()));
+    }
+
+    public static void WriteHelp(TextWriter writer)
+    {
+        writer.WriteLine("Usage: tsubasa-sharp serve --config PATH [--state-file PATH]");
+        writer.WriteLine("");
+        writer.WriteLine("Loads a strict v1 server configuration (schema tsubasa-sharp.server.config), derives the PSK with Argon2id,");
+        writer.WriteLine("configures optional OBFS, and runs the UDP relay until Ctrl+C. It does not require a GUI or administrator privileges.");
+        writer.WriteLine("Deterministic config mode is 'relay'. The fields are schema, version, mode, listen{host,port}, advertise{host,port},");
+        writer.WriteLine("name, password, fecGeneration, fecRepairs, harq, reorder, and obfsPrefix (off|tls|random); unknown, duplicate,");
+        writer.WriteLine("missing, or out-of-range fields are rejected without echoing config contents.");
+        writer.WriteLine("");
+        writer.WriteLine("Service state uses schema tsubasa-sharp.service-state v1 and the same fields read by 'tsubasa-sharp status'.");
+        writer.WriteLine("Running state is written only after the listener is bound, refreshed every 5 seconds, and replaced by stopped on Ctrl+C.");
+        writer.WriteLine("Running state includes pid, processStartTimeUtc and listen, with health=unknown. A state-file write failure stops the relay");
+        writer.WriteLine("and is reported as an error; it never reports running after a failed write. Default state path: platform default for status.");
+        writer.WriteLine("This command does not install/start a system service, probe look-site, or manage TUN. No password or share URI is logged.");
+        writer.WriteLine("Exit codes: 0 normal Ctrl+C shutdown, 1 config/listen/state/runtime failure, 2 usage error.");
+    }
+
+    private static async Task RunHeartbeatAsync(string stateFile, string listen, CancellationToken cancellationToken, Action<Exception> onFailure)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(ServiceStateFile.HeartbeatInterval);
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+                ServiceStateFile.WriteRunning(stateFile, listen);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            onFailure(ex);
+        }
+    }
+
+    private static async Task DrainAsync(Task relay)
+    {
+        try { await relay.ConfigureAwait(false); }
+        catch (Exception) { }
+    }
+
+    private static CliOperationException ListenFailure(ServerConfigFile config, Exception exception) =>
+        new("E_SERVE_LISTEN_FAILED", $"could not bind relay listener {config.ListenText}: {exception.GetType().Name}.");
+
+    private static string FullPath(string value, string option)
+    {
+        if (value.Length == 0) throw new CommandLineException($"{option} requires a non-empty path");
+        try
+        {
+            return Path.GetFullPath(value);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new CommandLineException($"{option}: path is not valid");
+        }
+    }
+}

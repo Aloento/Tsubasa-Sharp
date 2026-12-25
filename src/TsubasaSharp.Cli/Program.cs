@@ -68,6 +68,73 @@ internal static class Program
                     return WriteOperationalUsageError("status", ex);
                 }
             }
+            if (args[0] == "setup")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    SetupCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                try
+                {
+                    return SetupCommand.Run(args.AsSpan(1), Console.Out);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("setup", ex);
+                }
+                catch (CliOperationException ex)
+                {
+                    return WriteSetupFailure(args.AsSpan(1), ex);
+                }
+            }
+            if (args[0] == "serve")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    ServeCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                using var serveCts = new CancellationTokenSource();
+                ConsoleCancelEventHandler serveHandler = (_, e) =>
+                {
+                    e.Cancel = true;
+                    serveCts.Cancel();
+                };
+                Console.CancelKeyPress += serveHandler;
+                try
+                {
+                    return await ServeCommand.RunAsync(args[1..], serveCts.Token);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("serve", ex);
+                }
+                catch (CliOperationException ex)
+                {
+                    return WriteOperationFailure(ex);
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= serveHandler;
+                }
+            }
+            if (args[0] == "share")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    ShareCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                try
+                {
+                    return ShareCommand.Run(args.AsSpan(1), Console.Out, Console.Error);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("share", ex);
+                }
+            }
             if (args[0] == "client")
             {
                 if (CommandLine.HasHelpFlag(args.AsSpan(1)))
@@ -161,5 +228,32 @@ internal static class Program
         Console.Error.WriteLine($"tsubasa-sharp: {ex.Message}");
         Console.Error.WriteLine($"Try 'tsubasa-sharp {command} --help'.");
         return 2;
+    }
+
+    private static int WriteOperationFailure(CliOperationException ex)
+    {
+        Console.Error.WriteLine($"tsubasa-sharp: {ex.Code}: {ex.Message}");
+        return 1;
+    }
+
+    private static int WriteSetupFailure(ReadOnlySpan<string> args, CliOperationException ex)
+    {
+        bool json = false;
+        foreach (string arg in args)
+            if (arg == "--json") json = true;
+        if (!json) return WriteOperationFailure(ex);
+
+        Console.Out.WriteLine(CliJson.Write(writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("schema", SetupCommand.ErrorSchema);
+            writer.WriteNumber("v", SetupCommand.SchemaVersion);
+            writer.WriteBoolean("ok", false);
+            writer.WriteBoolean("started", false);
+            writer.WriteString("code", ex.Code);
+            writer.WriteString("message", ex.Message);
+            writer.WriteEndObject();
+        }));
+        return 1;
     }
 }

@@ -1,0 +1,285 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using TsubasaSharp.Client.Core;
+using TsubasaSharp.Share;
+
+namespace TsubasaSharp.Cli;
+
+/// <summary>Strict v1 server configuration shared by setup and serve. Instances contain a password: never log them.</summary>
+internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAddress, int ListenPort)
+{
+    public const string Schema = "tsubasa-sharp.server.config";
+    public const int Version = 1;
+    public const int MaxBytes = 64 * 1024;
+
+    private static readonly string[] RootProperties =
+    [
+        "schema", "version", "mode", "listen", "advertise", "name", "password",
+        "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix",
+    ];
+
+    private static readonly string[] EndpointProperties = ["host", "port"];
+
+    public IPEndPoint ListenEndpoint => new(ListenAddress, ListenPort);
+
+    public string ListenText => FormatEndpoint(ListenEndpoint);
+
+    public string AdvertiseText => Profile.FormatServerEndpoint();
+
+    public static ServerConfigFile Create(ShareProfile profile, IPEndPoint listen)
+    {
+        ValidateProfile(profile);
+        if (listen.Port is < 1 or > 65535)
+            throw new CliOperationException("E_SERVER_CONFIG_INVALID", "server config listen port must be 1..65535.");
+        return new ServerConfigFile(profile, listen.Address, listen.Port);
+    }
+
+    public static ServerConfigFile Load(string path)
+    {
+        byte[] bytes;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (stream.Length > MaxBytes)
+                throw new CliOperationException("E_SERVER_CONFIG_TOO_LARGE", $"server config exceeds the {MaxBytes}-byte limit.");
+            bytes = new byte[checked((int)stream.Length)];
+            stream.ReadExactly(bytes);
+        }
+        catch (CliOperationException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new CliOperationException("E_SERVER_CONFIG_NOT_FOUND", $"server config not found: '{path}'.");
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or NotSupportedException)
+        {
+            throw new CliOperationException("E_SERVER_CONFIG_UNREADABLE", $"server config could not be read: '{path}' ({ex.GetType().Name}).");
+        }
+
+        string json;
+        try
+        {
+            json = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true).GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new CliOperationException("E_SERVER_CONFIG_INVALID", "server config is not valid UTF-8.");
+        }
+
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(json, new JsonDocumentOptions
+            {
+                AllowTrailingCommas = false,
+                CommentHandling = JsonCommentHandling.Disallow,
+                MaxDepth = 16,
+            });
+            return Parse(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            throw new CliOperationException("E_SERVER_CONFIG_INVALID", "server config is not valid JSON.");
+        }
+    }
+
+    public string Serialize()
+    {
+        return CliJson.Write(writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("schema", Schema);
+            writer.WriteNumber("version", Version);
+            writer.WriteString("mode", "relay");
+            writer.WritePropertyName("listen");
+            writer.WriteStartObject();
+            writer.WriteString("host", ListenAddress.ToString());
+            writer.WriteNumber("port", ListenPort);
+            writer.WriteEndObject();
+            writer.WritePropertyName("advertise");
+            writer.WriteStartObject();
+            writer.WriteString("host", Profile.ServerHost);
+            writer.WriteNumber("port", Profile.ServerPort);
+            writer.WriteEndObject();
+            writer.WriteString("name", Profile.Name);
+            writer.WriteString("password", Profile.Password);
+            writer.WriteNumber("fecGeneration", Profile.FecGeneration);
+            writer.WriteNumber("fecRepairs", Profile.FecRepairs);
+            writer.WriteBoolean("harq", Profile.Harq);
+            writer.WriteBoolean("reorder", Profile.Reorder);
+            writer.WriteString("obfsPrefix", ObfsPrefixToText(Profile.ObfsPrefix));
+            writer.WriteEndObject();
+        });
+    }
+
+    public void Save(string path, bool overwrite)
+    {
+        string json = Serialize();
+        CliSecureFile.WriteAtomic(path, json + "\n", overwrite);
+    }
+
+    /// <summary>Offline HOST:PORT parser for local listeners. Uses IP literals, '*' or 'localhost' only (never DNS).</summary>
+    public static IPEndPoint ParseListenEndpoint(string value)
+    {
+        string host;
+        string portText;
+        if (value.StartsWith('[', StringComparison.Ordinal))
+        {
+            int close = value.IndexOf(']', StringComparison.Ordinal);
+            if (close <= 1 || close + 1 >= value.Length || value[close + 1] != ':')
+                throw new CliOperationException("E_SERVER_CONFIG_INVALID", "listen must be HOST:PORT; bracket IPv6 literals.");
+            host = value[1..close];
+            portText = value[(close + 2)..];
+        }
+        else
+        {
+            int colon = value.LastIndexOf(':');
+            if (colon <= 0 || colon == value.Length - 1)
+                throw new CliOperationException("E_SERVER_CONFIG_INVALID", "listen must be HOST:PORT.");
+            host = value[..colon];
+            portText = value[(colon + 1)..];
+            if (host.Contains(':', StringComparison.Ordinal))
+                throw new CliOperationException("E_SERVER_CONFIG_INVALID", "listen: bracket IPv6 hosts, e.g. [::1]:port.");
+        }
+
+        if (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out int port) || port is < 1 or > 65535)
+            throw new CliOperationException("E_SERVER_CONFIG_INVALID", "listen port must be in 1..65535.");
+
+        IPAddress address;
+        if (host == "*") address = IPAddress.Any;
+        else if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) address = IPAddress.Loopback;
+        else if (IPAddress.TryParse(host, out IPAddress? parsed) && !host.Contains('%', StringComparison.Ordinal)) address = parsed;
+        else throw new CliOperationException("E_SERVER_CONFIG_INVALID", "listen host must be an IP literal, '*' or 'localhost'.");
+
+        return new IPEndPoint(address, port);
+    }
+
+    public static string FormatEndpoint(IPEndPoint endpoint) => endpoint.AddressFamily == AddressFamily.InterNetworkV6
+        ? $"[{endpoint.Address}]:{endpoint.Port}"
+        : $"{endpoint.Address}:{endpoint.Port}";
+
+    private static ServerConfigFile Parse(JsonElement root)
+    {
+        Dictionary<string, JsonElement> values = ReadObject(root, RootProperties, "server config");
+        if (RequireString(values, "schema", "schema") != Schema)
+            throw Invalid("server config schema must be '" + Schema + "'.");
+        if (RequireInt(values, "version", "version") != Version)
+            throw Invalid("server config version must be 1.");
+        if (RequireString(values, "mode", "mode") != "relay")
+            throw Invalid("server config mode must be 'relay'.");
+
+        Dictionary<string, JsonElement> listenValues = ReadObject(values["listen"], EndpointProperties, "listen");
+        string listenHost = RequireString(listenValues, "host", "listen.host");
+        int listenPort = RequireInt(listenValues, "port", "listen.port");
+        IPAddress listenAddress = ParseListenHostOnly(listenHost);
+        if (listenPort is < 1 or > 65535) throw Invalid("listen.port must be in 1..65535.");
+
+        Dictionary<string, JsonElement> advertiseValues = ReadObject(values["advertise"], EndpointProperties, "advertise");
+        string advertiseHost = RequireString(advertiseValues, "host", "advertise.host");
+        int advertisePort = RequireInt(advertiseValues, "port", "advertise.port");
+
+        string name = RequireString(values, "name", "name");
+        string password = RequireString(values, "password", "password");
+        int fecGeneration = RequireInt(values, "fecGeneration", "fecGeneration");
+        int fecRepairs = RequireInt(values, "fecRepairs", "fecRepairs");
+        bool harq = RequireBool(values, "harq", "harq");
+        bool reorder = RequireBool(values, "reorder", "reorder");
+        ObfsPrefix obfs = ParseObfsPrefix(RequireString(values, "obfsPrefix", "obfsPrefix"));
+
+        var profile = new ShareProfile
+        {
+            Name = name,
+            ServerHost = advertiseHost,
+            ServerPort = advertisePort,
+            FecGeneration = fecGeneration,
+            FecRepairs = fecRepairs,
+            Harq = harq,
+            Reorder = reorder,
+            ObfsPrefix = obfs,
+            Password = password,
+        };
+        return Create(profile, new IPEndPoint(listenAddress, listenPort));
+    }
+
+    private static IPAddress ParseListenHostOnly(string host)
+    {
+        if (host == "*") return IPAddress.Any;
+        if (string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)) return IPAddress.Loopback;
+        if (IPAddress.TryParse(host, out IPAddress? parsed) && !host.Contains('%', StringComparison.Ordinal)) return parsed;
+        throw Invalid("listen.host must be an IP literal, '*' or 'localhost'.");
+    }
+
+    private static void ValidateProfile(ShareProfile profile)
+    {
+        try
+        {
+            profile.Validate();
+        }
+        catch (ShareUriException ex)
+        {
+            throw Invalid($"server configuration validation failed ({ex.Error}).");
+        }
+    }
+
+    private static Dictionary<string, JsonElement> ReadObject(JsonElement element, string[] properties, string scope)
+    {
+        if (element.ValueKind != JsonValueKind.Object) throw Invalid($"{scope} must be a JSON object.");
+        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (!properties.Contains(property.Name, StringComparer.Ordinal))
+                throw Invalid($"{scope} contains an unknown property.");
+            if (!values.TryAdd(property.Name, property.Value))
+                throw Invalid($"{scope} contains a duplicate property.");
+        }
+
+        foreach (string expected in properties)
+            if (!values.ContainsKey(expected)) throw Invalid($"{scope} is missing required property '{expected}'.");
+        return values;
+    }
+
+    private static string RequireString(Dictionary<string, JsonElement> values, string key, string field)
+    {
+        JsonElement value = values[key];
+        if (value.ValueKind != JsonValueKind.String) throw Invalid($"{field} must be a string.");
+        return value.GetString()!;
+    }
+
+    private static int RequireInt(Dictionary<string, JsonElement> values, string key, string field)
+    {
+        JsonElement value = values[key];
+        if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int parsed) ||
+            !string.Equals(value.GetRawText(), parsed.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal))
+            throw Invalid($"{field} must be an integer.");
+        return parsed;
+    }
+
+    private static bool RequireBool(Dictionary<string, JsonElement> values, string key, string field)
+    {
+        JsonElement value = values[key];
+        if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw Invalid($"{field} must be a boolean.");
+        return value.GetBoolean();
+    }
+
+    private static ObfsPrefix ParseObfsPrefix(string value) => value switch
+    {
+        "off" => ObfsPrefix.Off,
+        "tls" => ObfsPrefix.Tls,
+        "random" => ObfsPrefix.Random,
+        _ => throw Invalid("obfsPrefix must be off, tls, or random."),
+    };
+
+    public static string ObfsPrefixToText(ObfsPrefix value) => value switch
+    {
+        ObfsPrefix.Off => "off",
+        ObfsPrefix.Tls => "tls",
+        ObfsPrefix.Random => "random",
+        _ => "off",
+    };
+
+    private static CliOperationException Invalid(string message) => new("E_SERVER_CONFIG_INVALID", message);
+}
