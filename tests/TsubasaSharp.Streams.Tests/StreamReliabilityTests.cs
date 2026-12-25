@@ -210,6 +210,7 @@ public sealed class StreamReliabilityTests
     public async Task LostReleaseAckWithFullWindowRecoversByProbe()
     {
         const int chunk = DefaultChunkPayload;
+        var time = new ManualTimeProvider();
         var clientOutbox = new PacketOutbox();
         var serverOutbox = new PacketOutbox();
         await using var client = new StreamMux(p => clientOutbox.Add(p), new StreamMuxOptions
@@ -221,8 +222,9 @@ public sealed class StreamReliabilityTests
             MaxRetransmitTimeout = TimeSpan.FromMilliseconds(120),
             TickInterval = TimeSpan.FromMilliseconds(5),
             OpenTimeout = TimeSpan.FromSeconds(5),
+            TimeProvider = time,
         });
-        await using var server = new StreamMux(p => serverOutbox.Add(p), TestDefaults.Manual(StreamMuxRole.Server));
+        await using var server = new StreamMux(p => serverOutbox.Add(p), TestDefaults.Manual(StreamMuxRole.Server, timeProvider: time));
         var (clientStream, serverStream) = await ManualMux.OpenAsync(client, clientOutbox, server, serverOutbox);
 
         byte[] payload = TestDefaults.Bytes(55, 3 * chunk);
@@ -249,36 +251,25 @@ public sealed class StreamReliabilityTests
         Assert.Equal(2, serverOutbox.Count);
         Assert.Equal(0, clientOutbox.Count);
 
-        await TestAsync.UntilAsync(() => clientOutbox.Count > 0, "window probe retransmission", 3000);
-        var probes = clientOutbox.Drain();
-        Assert.NotEmpty(probes);
-        Assert.All(probes, p =>
-        {
-            Assert.Equal(Wire.TypeData, Wire.Type(p));
-            Assert.Equal(0UL, Wire.Seq(p));
-        });
-        foreach (byte[] probe in probes) server.ReceivePacket(probe);
+        // The release ACKs sitting in serverOutbox are deliberately not delivered. Advance the
+        // injected clock to the first retransmission timeout: the client has already been told that
+        // both in-flight chunks arrived, so instead of retransmitting both it emits one window probe.
+        time.Advance(TimeSpan.FromMilliseconds(25));
+        byte[] probe = Assert.Single(clientOutbox.Drain());
+        Assert.Equal(Wire.TypeData, Wire.Type(probe));
+        Assert.Equal(0UL, Wire.Seq(probe));
+        server.ReceivePacket(probe);
         ManualMux.DeliverAll(serverOutbox, client);
         Assert.True(clientStream.Statistics.Retransmits >= 1);
 
-        // The timer may enqueue another probe or retransmit the third chunk while this test is
-        // being scheduled; every queued packet is legitimate wire traffic. Wait for the third chunk
-        // and deliver all observed packets instead of assuming the outbox holds exactly one packet.
-        var thirdPackets = new List<byte[]>();
-        await TestAsync.UntilAsync(() =>
-        {
-            thirdPackets.AddRange(clientOutbox.Drain());
-            return thirdPackets.Any(p => Wire.Type(p) == Wire.TypeData && Wire.Seq(p) == 2UL);
-        }, "third chunk after release", 3000);
-        Assert.All(thirdPackets, p =>
-        {
-            Assert.Equal(Wire.TypeData, Wire.Type(p));
-            // Only the old window probe (seq 0) and the newly released third chunk (seq 2) are legitimate
-            // while waiting for this release. Retransmitting an already-ACKed chunk or another sequence is not.
-            Assert.True(Wire.Seq(p) is 0UL or 2UL, $"unexpected data sequence {Wire.Seq(p)} after window release");
-        });
-        Assert.Contains(thirdPackets, p => Wire.Seq(p) == 2UL);
-        foreach (byte[] packet in thirdPackets) server.ReceivePacket(packet);
+        // Receiving the probe forces the server to repeat its released sequence, which wakes the
+        // blocked writer. The wake continuation runs asynchronously, so wait for it to enqueue the
+        // third chunk; unlike the retransmission timer, this does not depend on elapsed wall time.
+        await TestAsync.UntilAsync(() => clientOutbox.Count > 0, "third chunk after released window", 3000);
+        byte[] third = Assert.Single(clientOutbox.Drain());
+        Assert.Equal(Wire.TypeData, Wire.Type(third));
+        Assert.Equal(2UL, Wire.Seq(third));
+        server.ReceivePacket(third);
         int thirdRead = await serverStream.ReadAsync(buffer.AsMemory()).AsTask().WithDeadline("server read of third chunk");
         Assert.Equal(chunk, thirdRead);
         received.Write(buffer, 0, thirdRead);

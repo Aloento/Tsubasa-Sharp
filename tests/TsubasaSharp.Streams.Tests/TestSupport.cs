@@ -9,7 +9,7 @@ internal static class TestDefaults
 {
     public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
 
-    public static StreamMuxOptions Manual(StreamMuxRole role, int maxStreams = 8, int? maxPendingAccepts = null, int windowChunks = 16, int maxSendBufferBytes = 256 * 1024) => new()
+    public static StreamMuxOptions Manual(StreamMuxRole role, int maxStreams = 8, int? maxPendingAccepts = null, int windowChunks = 16, int maxSendBufferBytes = 256 * 1024, TimeProvider? timeProvider = null) => new()
     {
         Role = role,
         MaxStreams = maxStreams,
@@ -20,6 +20,7 @@ internal static class TestDefaults
         MaxRetransmitTimeout = TimeSpan.FromSeconds(10),
         TickInterval = TimeSpan.FromMilliseconds(100),
         OpenTimeout = TimeSpan.FromSeconds(10),
+        TimeProvider = timeProvider ?? TimeProvider.System,
     };
 
     public static StreamMuxOptions Networked(StreamMuxRole role, int maxStreams = 32, int? maxPendingAccepts = null, int windowChunks = 32, int maxSendBufferBytes = 256 * 1024, int rtoMs = 40, int maxRtoMs = 500, int tickMs = 5) => new()
