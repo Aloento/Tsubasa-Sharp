@@ -49,6 +49,8 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp upgrade --manifest PATH --artifact-dir DIR [--version SEMVER] [--root DIR] [--public-key FILE] [--key-id ID] [--json]");
         writer.WriteLine("  tsubasa-sharp rollback [--root DIR] [--public-key FILE] [--key-id ID] [--json]");
         writer.WriteLine("  tsubasa-sharp rollout (status | recover | bootstrap --version SEMVER --release-dir DIR) [options] [--json]");
+        writer.WriteLine("  tsubasa-sharp update check [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--json]");
+        writer.WriteLine("  tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind KIND] [--updates-dir DIR] [--json]");
         writer.WriteLine("");
         writer.WriteLine("Operational baseline: version prints build/runtime metadata (--version --json is the PLAN form);");
         writer.WriteLine("doctor runs offline preflight checks and lists runtime-only/unavailable checks in notRun;");
@@ -62,6 +64,8 @@ internal static class CommandLine
         writer.WriteLine("share inspect/export validates a share URI or file and prints only a secret-free description; share qr emits secret QR/PNG intentionally (never in JSON).");
         writer.WriteLine("setup/serve/share exit codes: 0 success, 1 operational/validation failure, 2 usage error. See each --help.");
         writer.WriteLine("upgrade/rollback/rollout verify signed release manifests, retain a previous release, health-check and auto-rollback; run 'tsubasa-sharp upgrade --help' for systemd unit and stable-link requirements.");
+        writer.WriteLine("update check/download verify the ECDSA P-256 signed update feed (tsubasa.update-feed v1), never trust unverified fields, and only stage a hash-verified asset without installing or executing it.");
+        writer.WriteLine("update feed URL comes from --feed or TSUBASA_UPDATE_FEED (none is built in or contacted at startup); run 'tsubasa-sharp update --help' for channels, JSON schemas and exit codes.");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 are the M3 first-slice local proxy experiment: relay terminates a");
         writer.WriteLine("v2 UDP session with capabilities=0x8 and accepts the provisional TSMS/1 stream");

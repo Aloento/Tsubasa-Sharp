@@ -194,6 +194,24 @@ internal static class Program
                     Console.CancelKeyPress -= rolloutHandler;
                 }
             }
+            if (args[0] == "update")
+            {
+                using var updateCts = new CancellationTokenSource();
+                ConsoleCancelEventHandler updateHandler = (_, e) =>
+                {
+                    e.Cancel = true;
+                    updateCts.Cancel();
+                };
+                Console.CancelKeyPress += updateHandler;
+                try
+                {
+                    return await UpdateCommand.RunAsync(args[1..], Console.Out, Console.Error, updateCts.Token);
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= updateHandler;
+                }
+            }
             if (args[0] == "client")
             {
                 if (CommandLine.HasHelpFlag(args.AsSpan(1)))
