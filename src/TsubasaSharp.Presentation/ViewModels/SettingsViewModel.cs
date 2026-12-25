@@ -71,6 +71,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private UpdateServiceError _updateError = UpdateServiceError.None;
     private string _updateCurrentVersion = string.Empty;
     private string? _updateLatestVersion;
+    private string? _updateStagedPath;
+    private bool _updateFolderOpenError;
     private int _updateDownloadPercent;
     private bool _updateBusy;
     private CancellationTokenSource? _updateCts;
@@ -140,6 +142,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         CheckForUpdatesCommand = new AsyncRelayCommand(CheckForUpdatesAsync, () => CanCheckForUpdates);
         DownloadUpdateCommand = new AsyncRelayCommand(DownloadUpdateAsync, () => CanDownloadUpdate);
         CancelUpdateCommand = new RelayCommand(CancelUpdate, () => CanCancelUpdate);
+        OpenUpdateFolderCommand = new RelayCommand(OpenUpdateFolder, () => CanOpenUpdateFolder);
 
         _session.Changed += OnSessionChanged;
         _loc.LanguageChanged += OnLanguageChanged;
@@ -158,6 +161,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand CheckForUpdatesCommand { get; }
     public AsyncRelayCommand DownloadUpdateCommand { get; }
     public RelayCommand CancelUpdateCommand { get; }
+    public RelayCommand OpenUpdateFolderCommand { get; }
 
     public LocaleOption SelectedLanguageOption
     {
@@ -607,12 +611,18 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public string UpdateCurrentVersionText => _updateCurrentVersion;
     public string UpdateLatestVersionText => _updateLatestVersion ?? string.Empty;
     public bool HasUpdateLatestVersion => !string.IsNullOrEmpty(_updateLatestVersion);
+    public string UpdateStagedPath => _updateStagedPath ?? string.Empty;
+    public bool HasUpdateStagedPath => _updateStatus == UpdateUiStatus.Staged && !string.IsNullOrEmpty(_updateStagedPath);
+    public bool HasUpdateFolderOpenError => HasUpdateStagedPath && _updateFolderOpenError;
+    public string UpdateFolderOpenErrorText => HasUpdateFolderOpenError ? _loc[LocKeys.SettingsUpdateFolderOpenError] : string.Empty;
     public bool ShowDownloadUpdate => _updateService is not null &&
         _updateStatus is UpdateUiStatus.Available or UpdateUiStatus.Downloading;
     public bool CanCheckForUpdates => _updateService is not null && !_updateBusy && !_disposed;
     public bool CanDownloadUpdate => _updateService is not null && !_updateBusy && !_disposed &&
         _updateStatus == UpdateUiStatus.Available;
     public bool CanCancelUpdate => !_disposed && _updateBusy;
+    public bool CanOpenUpdateFolder => _updateService is not null && !_updateBusy && !_disposed &&
+        _updateStatus == UpdateUiStatus.Staged && !string.IsNullOrEmpty(_updateStagedPath);
 
     /// <summary>Checks the signed feed only when invoked by the user. Never starts from initialization.</summary>
     public async Task CheckForUpdatesAsync()
@@ -693,6 +703,33 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>Opens only the folder of the currently displayed verified staged archive; never runs its contents.</summary>
+    public void OpenUpdateFolder()
+    {
+        IUpdateService? service = _updateService;
+        string? stagedPath = _updateStagedPath;
+        if (service is null || _disposed || _updateBusy || _updateStatus != UpdateUiStatus.Staged ||
+            string.IsNullOrEmpty(stagedPath))
+            return;
+
+        bool opened;
+        try
+        {
+            opened = service.OpenStagedUpdateFolder(stagedPath);
+        }
+        catch (Exception)
+        {
+            opened = false;
+        }
+        if (_disposed || _updateStatus != UpdateUiStatus.Staged ||
+            !string.Equals(stagedPath, _updateStagedPath, StringComparison.Ordinal))
+            return;
+
+        _updateFolderOpenError = !opened;
+        RaisePropertyChanged(nameof(HasUpdateFolderOpenError));
+        RaisePropertyChanged(nameof(UpdateFolderOpenErrorText));
+    }
+
     private CancellationTokenSource BeginUpdateOperation(UpdateUiStatus status, bool clearLatestVersion)
     {
         var cts = new CancellationTokenSource();
@@ -701,6 +738,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _updateBusy = true;
         _updateError = UpdateServiceError.None;
         _updateDownloadPercent = 0;
+        _updateStagedPath = null;
+        _updateFolderOpenError = false;
         if (clearLatestVersion)
             _updateLatestVersion = null;
         RaiseUpdateStateChanged();
@@ -767,6 +806,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
         _updateError = UpdateServiceError.None;
         _updateLatestVersion = result.LatestVersion;
+        _updateStagedPath = null;
+        _updateFolderOpenError = false;
         _updateDownloadPercent = 0;
     }
 
@@ -785,14 +826,21 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             case UpdateUiStageStatus.Staged:
                 _updateStatus = UpdateUiStatus.Staged;
                 _updateDownloadPercent = 100;
+                _updateStagedPath = string.IsNullOrWhiteSpace(result.StagedPath) ? null : result.StagedPath;
+                if (!string.IsNullOrEmpty(result.LatestVersion))
+                    _updateLatestVersion = result.LatestVersion;
                 break;
             case UpdateUiStageStatus.UpToDate:
                 _updateStatus = UpdateUiStatus.UpToDate;
                 _updateDownloadPercent = 0;
+                _updateStagedPath = null;
+                _updateLatestVersion = result.LatestVersion;
                 break;
             case UpdateUiStageStatus.NoReleaseForPlatform:
                 _updateStatus = UpdateUiStatus.NoReleaseForPlatform;
                 _updateDownloadPercent = 0;
+                _updateStagedPath = null;
+                _updateLatestVersion = result.LatestVersion;
                 break;
             default:
                 ApplyUpdateError(result.Error);
@@ -800,8 +848,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
 
         _updateError = UpdateServiceError.None;
-        if (!string.IsNullOrEmpty(result.LatestVersion))
-            _updateLatestVersion = result.LatestVersion;
+        _updateFolderOpenError = false;
     }
 
     private void ApplyCheckCancelled()
@@ -809,6 +856,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _updateStatus = UpdateUiStatus.Idle;
         _updateError = UpdateServiceError.None;
         _updateLatestVersion = null;
+        _updateStagedPath = null;
+        _updateFolderOpenError = false;
         _updateDownloadPercent = 0;
     }
 
@@ -816,6 +865,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     {
         _updateStatus = UpdateUiStatus.Available;
         _updateError = UpdateServiceError.None;
+        _updateStagedPath = null;
+        _updateFolderOpenError = false;
         _updateDownloadPercent = 0;
     }
 
@@ -826,6 +877,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             ? UpdateServiceError.Unexpected
             : error;
         _updateLatestVersion = null;
+        _updateStagedPath = null;
+        _updateFolderOpenError = false;
         _updateDownloadPercent = 0;
     }
 
@@ -834,6 +887,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         UpdateServiceError.NotConfigured => LocKeys.SettingsUpdateErrorNotConfigured,
         UpdateServiceError.InvalidConfiguration => LocKeys.SettingsUpdateErrorInvalidConfiguration,
         UpdateServiceError.ChannelMismatch => LocKeys.SettingsUpdateErrorChannelMismatch,
+        UpdateServiceError.ChannelRequiresFeed => LocKeys.SettingsUpdateErrorChannelRequiresFeed,
         UpdateServiceError.InvalidFeed => LocKeys.SettingsUpdateErrorInvalidFeed,
         UpdateServiceError.SignatureRejected => LocKeys.SettingsUpdateErrorSignatureRejected,
         UpdateServiceError.InsecureTransport => LocKeys.SettingsUpdateErrorInsecureTransport,
@@ -858,6 +912,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         RaisePropertyChanged(nameof(UpdateCurrentVersionText));
         RaisePropertyChanged(nameof(UpdateLatestVersionText));
         RaisePropertyChanged(nameof(HasUpdateLatestVersion));
+        RaisePropertyChanged(nameof(UpdateStagedPath));
+        RaisePropertyChanged(nameof(HasUpdateStagedPath));
+        RaisePropertyChanged(nameof(HasUpdateFolderOpenError));
+        RaisePropertyChanged(nameof(UpdateFolderOpenErrorText));
         RaisePropertyChanged(nameof(UpdateDownloadPercent));
         RaisePropertyChanged(nameof(IsUpdateBusy));
         RaisePropertyChanged(nameof(IsUpdateChecking));
@@ -866,9 +924,11 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         RaisePropertyChanged(nameof(CanCheckForUpdates));
         RaisePropertyChanged(nameof(CanDownloadUpdate));
         RaisePropertyChanged(nameof(CanCancelUpdate));
+        RaisePropertyChanged(nameof(CanOpenUpdateFolder));
         CheckForUpdatesCommand.NotifyCanExecuteChanged();
         DownloadUpdateCommand.NotifyCanExecuteChanged();
         CancelUpdateCommand.NotifyCanExecuteChanged();
+        OpenUpdateFolderCommand.NotifyCanExecuteChanged();
     }
 
     public Task InitializeAsync() => RefreshProxyStatusAsync();
@@ -1079,6 +1139,8 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         if (_disposed)
             return;
         _disposed = true;
+        _updateStagedPath = null;
+        _updateFolderOpenError = false;
         try
         {
             // Do not dispose the token source here: the in-flight operation disposes it in its own finally.

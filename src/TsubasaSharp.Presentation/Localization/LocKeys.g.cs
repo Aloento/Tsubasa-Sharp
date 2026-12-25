@@ -524,13 +524,17 @@ public static class LocKeys
     public const string SettingsUpdateDetailStaged = "Settings.Update.Detail.Staged";
     public const string SettingsUpdateCurrentVersion = "Settings.Update.CurrentVersion";
     public const string SettingsUpdateLatestVersion = "Settings.Update.LatestVersion";
+    public const string SettingsUpdateStagedPath = "Settings.Update.StagedPath";
+    public const string SettingsUpdateOpenFolder = "Settings.Update.OpenFolder";
     public const string SettingsUpdateCheck = "Settings.Update.Check";
     public const string SettingsUpdateDownload = "Settings.Update.Download";
     public const string SettingsUpdateCancel = "Settings.Update.Cancel";
     public const string SettingsUpdateNote = "Settings.Update.Note";
+    public const string SettingsUpdateFolderOpenError = "Settings.Update.FolderOpenError";
     public const string SettingsUpdateErrorNotConfigured = "Settings.Update.Error.NotConfigured";
     public const string SettingsUpdateErrorInvalidConfiguration = "Settings.Update.Error.InvalidConfiguration";
     public const string SettingsUpdateErrorChannelMismatch = "Settings.Update.Error.ChannelMismatch";
+    public const string SettingsUpdateErrorChannelRequiresFeed = "Settings.Update.Error.ChannelRequiresFeed";
     public const string SettingsUpdateErrorInvalidFeed = "Settings.Update.Error.InvalidFeed";
     public const string SettingsUpdateErrorSignatureRejected = "Settings.Update.Error.SignatureRejected";
     public const string SettingsUpdateErrorInsecureTransport = "Settings.Update.Error.InsecureTransport";

@@ -25,12 +25,14 @@ public sealed class UpdateSettingsTests
         UpdateUiStageStatus status,
         string current = "0.1.0",
         string? latest = "1.0.0",
-        UpdateServiceError error = UpdateServiceError.None) => new()
+        UpdateServiceError error = UpdateServiceError.None,
+        string? stagedPath = null) => new()
         {
             Status = status,
             CurrentVersion = current,
             LatestVersion = latest,
             Error = error,
+            StagedPath = stagedPath,
         };
 
     [Fact]
@@ -51,14 +53,21 @@ public sealed class UpdateSettingsTests
         Assert.False(vm.CanCheckForUpdates);
         Assert.False(vm.CanDownloadUpdate);
         Assert.False(vm.CanCancelUpdate);
+        Assert.False(vm.CanOpenUpdateFolder);
         Assert.False(vm.ShowDownloadUpdate);
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.Equal(string.Empty, vm.UpdateStagedPath);
+        Assert.False(vm.HasUpdateFolderOpenError);
+        Assert.Equal(string.Empty, vm.UpdateFolderOpenErrorText);
         Assert.False(vm.CheckForUpdatesCommand.CanExecute(null));
         Assert.False(vm.DownloadUpdateCommand.CanExecute(null));
         Assert.False(vm.CancelUpdateCommand.CanExecute(null));
+        Assert.False(vm.OpenUpdateFolderCommand.CanExecute(null));
 
         await vm.CheckForUpdatesAsync();
         await vm.DownloadUpdateAsync();
         vm.CancelUpdate();
+        vm.OpenUpdateFolder();
 
         Assert.Equal(UpdateUiStatus.Idle, vm.UpdateStatus);
     }
@@ -122,6 +131,7 @@ public sealed class UpdateSettingsTests
     public async Task Check_Available_ThenDownloadReportsProgress_AndOnlyStages()
     {
         LocalizationService loc = TestData.Loc("en-US");
+        const string stagedPath = "C:\\staging\\example\\tsubasa-2.0.0.zip";
         var update = new FakeUpdateService
         {
             OnCheck = _ => Task.FromResult(CheckResult(UpdateUiCheckStatus.Available, "1.4.0", "2.0.0")),
@@ -158,7 +168,7 @@ public sealed class UpdateSettingsTests
             canDownloadDuring = vm.CanDownloadUpdate;
             canCancelDuring = vm.CanCancelUpdate;
             showDownloadDuring = vm.ShowDownloadUpdate;
-            return Task.FromResult(StageResult(UpdateUiStageStatus.Staged, "1.4.0", "2.0.0"));
+            return Task.FromResult(StageResult(UpdateUiStageStatus.Staged, "1.4.0", "2.0.0", stagedPath: stagedPath));
         };
         vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
 
@@ -190,6 +200,14 @@ public sealed class UpdateSettingsTests
         Assert.True(vm.CanCheckForUpdates);
         Assert.False(vm.HasUpdateError);
         Assert.Contains("manual", vm.UpdateStatusTitle, StringComparison.OrdinalIgnoreCase);
+        Assert.True(vm.HasUpdateStagedPath);
+        Assert.Equal(stagedPath, vm.UpdateStagedPath);
+        Assert.True(vm.CanOpenUpdateFolder);
+        Assert.True(vm.OpenUpdateFolderCommand.CanExecute(null));
+        Assert.False(vm.HasUpdateFolderOpenError);
+        Assert.Equal(string.Empty, vm.UpdateFolderOpenErrorText);
+        Assert.Equal(0, update.OpenFolderCalls);
+        Assert.Contains("archive is ready", vm.UpdateStatusDetail, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -485,6 +503,252 @@ public sealed class UpdateSettingsTests
         Assert.Equal(1, update.DisposeCalls);
     }
 
+    [Fact]
+    public async Task StagedPath_OpenFolder_UsesExactPath_AndFailureIsLocalizedWithoutLeakingIt()
+    {
+        LocalizationService loc = TestData.Loc("en-US");
+        const string stagedPath = "C:\\staging\\example\\tsubasa-2.0.0.zip";
+        var update = new FakeUpdateService
+        {
+            OnCheck = _ => Task.FromResult(CheckResult(UpdateUiCheckStatus.Available, "1.4.0", "2.0.0")),
+        };
+        update.OnStage = (_, _) => Task.FromResult(
+            StageResult(UpdateUiStageStatus.Staged, "1.4.0", "2.0.0", stagedPath: stagedPath));
+        using SettingsViewModel vm = Create(update, loc);
+        var changed = new List<string?>();
+        vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        await vm.CheckForUpdatesAsync();
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.Equal(string.Empty, vm.UpdateStagedPath);
+        Assert.False(vm.CanOpenUpdateFolder);
+        vm.OpenUpdateFolder();
+        Assert.Equal(0, update.OpenFolderCalls);
+
+        await vm.DownloadUpdateAsync();
+        Assert.Equal(UpdateUiStatus.Staged, vm.UpdateStatus);
+        Assert.True(vm.HasUpdateStagedPath);
+        Assert.Equal(stagedPath, vm.UpdateStagedPath);
+        Assert.True(vm.CanOpenUpdateFolder);
+        Assert.True(vm.OpenUpdateFolderCommand.CanExecute(null));
+
+        update.OnOpenFolder = _ => false;
+        vm.OpenUpdateFolderCommand.Execute(null);
+        Assert.Equal(1, update.OpenFolderCalls);
+        Assert.Equal(stagedPath, update.LastOpenFolderPath);
+        Assert.Equal(UpdateUiStatus.Staged, vm.UpdateStatus);
+        Assert.True(vm.HasUpdateStagedPath);
+        Assert.Equal(stagedPath, vm.UpdateStagedPath);
+        Assert.True(vm.HasUpdateFolderOpenError);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsUpdateFolderOpenError], vm.UpdateFolderOpenErrorText);
+        Assert.DoesNotContain(stagedPath, vm.UpdateFolderOpenErrorText, StringComparison.Ordinal);
+        Assert.DoesNotContain("example", vm.UpdateFolderOpenErrorText, StringComparison.Ordinal);
+        Assert.False(vm.HasUpdateError);
+        Assert.True(vm.CanCheckForUpdates);
+        Assert.Contains(nameof(SettingsViewModel.HasUpdateFolderOpenError), changed);
+        Assert.Contains(nameof(SettingsViewModel.UpdateFolderOpenErrorText), changed);
+        Assert.Contains(nameof(SettingsViewModel.UpdateStagedPath), changed);
+
+        loc.SetLanguage("zh-Hans");
+        Assert.True(vm.HasUpdateFolderOpenError);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsUpdateFolderOpenError], vm.UpdateFolderOpenErrorText);
+        Assert.Equal(stagedPath, vm.UpdateStagedPath);
+
+        update.OnOpenFolder = _ => throw new InvalidOperationException("launcher-detail " + stagedPath);
+        vm.OpenUpdateFolder();
+        Assert.Equal(2, update.OpenFolderCalls);
+        Assert.True(vm.HasUpdateFolderOpenError);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsUpdateFolderOpenError], vm.UpdateFolderOpenErrorText);
+        Assert.DoesNotContain("launcher-detail", vm.UpdateFolderOpenErrorText, StringComparison.Ordinal);
+        Assert.DoesNotContain(stagedPath, vm.UpdateFolderOpenErrorText, StringComparison.Ordinal);
+
+        update.OnOpenFolder = _ => true;
+        vm.OpenUpdateFolder();
+        Assert.Equal(3, update.OpenFolderCalls);
+        Assert.False(vm.HasUpdateFolderOpenError);
+        Assert.Equal(string.Empty, vm.UpdateFolderOpenErrorText);
+        Assert.Equal(UpdateUiStatus.Staged, vm.UpdateStatus);
+        Assert.True(vm.HasUpdateStagedPath);
+    }
+
+    [Fact]
+    public async Task StagedPath_ClearsWhenANewCheckStarts_AndOnErrorCancelDispose()
+    {
+        LocalizationService loc = TestData.Loc("en-US");
+        const string stagedPath = "C:\\staging\\example\\tsubasa-2.0.0.zip";
+        var update = new FakeUpdateService();
+        update.OnStage = (_, _) => Task.FromResult(
+            StageResult(UpdateUiStageStatus.Staged, "1.4.0", "2.0.0", stagedPath: stagedPath));
+        using SettingsViewModel vm = Create(update, loc);
+
+        async Task StageAsync()
+        {
+            update.OnCheck = _ => Task.FromResult(CheckResult(UpdateUiCheckStatus.Available, "1.4.0", "2.0.0"));
+            await vm.CheckForUpdatesAsync();
+            await vm.DownloadUpdateAsync();
+            Assert.True(vm.HasUpdateStagedPath);
+        }
+
+        await StageAsync();
+        update.OnOpenFolder = _ => false;
+        vm.OpenUpdateFolder();
+        Assert.True(vm.HasUpdateFolderOpenError);
+        int openFolderCalls = update.OpenFolderCalls;
+        var checkGate = new TaskCompletionSource<UpdateCheckInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+        update.OnCheck = _ => checkGate.Task;
+        Task checkTask = vm.CheckForUpdatesAsync();
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.False(vm.HasUpdateFolderOpenError);
+        Assert.Equal(string.Empty, vm.UpdateFolderOpenErrorText);
+        Assert.Equal(string.Empty, vm.UpdateStagedPath);
+        Assert.False(vm.CanOpenUpdateFolder);
+        Assert.False(vm.OpenUpdateFolderCommand.CanExecute(null));
+        vm.OpenUpdateFolder();
+        Assert.Equal(openFolderCalls, update.OpenFolderCalls);
+        checkGate.SetResult(CheckResult(
+            UpdateUiCheckStatus.Error, "1.4.0", latest: null, error: UpdateServiceError.NetworkError));
+        await checkTask.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(UpdateUiStatus.Error, vm.UpdateStatus);
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.False(vm.HasUpdateFolderOpenError);
+
+        await StageAsync();
+        update.OnCheck = async ct =>
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false);
+            return CheckResult(UpdateUiCheckStatus.UpToDate);
+        };
+        Task cancelCheck = vm.CheckForUpdatesAsync();
+        Assert.False(vm.HasUpdateStagedPath);
+        vm.CancelUpdate();
+        await cancelCheck.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(UpdateUiStatus.Idle, vm.UpdateStatus);
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.False(vm.CanOpenUpdateFolder);
+
+        await StageAsync();
+        Assert.True(vm.CanOpenUpdateFolder);
+        update.OnOpenFolder = _ => false;
+        vm.OpenUpdateFolder();
+        Assert.True(vm.HasUpdateFolderOpenError);
+        openFolderCalls = update.OpenFolderCalls;
+        vm.Dispose();
+        Assert.Equal(string.Empty, vm.UpdateStagedPath);
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.False(vm.HasUpdateFolderOpenError);
+        Assert.Equal(string.Empty, vm.UpdateFolderOpenErrorText);
+        Assert.False(vm.CanOpenUpdateFolder);
+        Assert.False(vm.OpenUpdateFolderCommand.CanExecute(null));
+        vm.OpenUpdateFolder();
+        Assert.Equal(openFolderCalls, update.OpenFolderCalls);
+        Assert.Equal(1, update.DisposeCalls);
+    }
+
+    [Theory]
+    [InlineData(UpdateUiCheckStatus.UpToDate)]
+    [InlineData(UpdateUiCheckStatus.NoReleaseForPlatform)]
+    public async Task CheckResult_WithNullLatest_ClearsStaleVersion(UpdateUiCheckStatus nextStatus)
+    {
+        LocalizationService loc = TestData.Loc("en-US");
+        var update = new FakeUpdateService
+        {
+            OnCheck = _ => Task.FromResult(CheckResult(UpdateUiCheckStatus.Available, "1.4.0", "2.0.0")),
+        };
+        using SettingsViewModel vm = Create(update, loc);
+        await vm.CheckForUpdatesAsync();
+        Assert.Equal("2.0.0", vm.UpdateLatestVersionText);
+        Assert.True(vm.HasUpdateLatestVersion);
+
+        update.OnCheck = _ => Task.FromResult(CheckResult(nextStatus, "1.4.0", latest: null));
+        await vm.CheckForUpdatesAsync();
+
+        Assert.Equal(
+            nextStatus == UpdateUiCheckStatus.UpToDate ? UpdateUiStatus.UpToDate : UpdateUiStatus.NoReleaseForPlatform,
+            vm.UpdateStatus);
+        Assert.Equal(string.Empty, vm.UpdateLatestVersionText);
+        Assert.False(vm.HasUpdateLatestVersion);
+        Assert.False(vm.ShowDownloadUpdate);
+        Assert.False(vm.CanDownloadUpdate);
+    }
+
+    [Theory]
+    [InlineData(UpdateUiStageStatus.UpToDate)]
+    [InlineData(UpdateUiStageStatus.NoReleaseForPlatform)]
+    public async Task StageResult_WithNullLatest_ClearsStaleVersion(UpdateUiStageStatus nextStatus)
+    {
+        LocalizationService loc = TestData.Loc("en-US");
+        var update = new FakeUpdateService
+        {
+            OnCheck = _ => Task.FromResult(CheckResult(UpdateUiCheckStatus.Available, "1.4.0", "2.0.0")),
+        };
+        update.OnStage = (_, _) => Task.FromResult(
+            StageResult(nextStatus, "1.4.0", latest: null, stagedPath: "C:\\staging\\example\\stale.zip"));
+        using SettingsViewModel vm = Create(update, loc);
+        await vm.CheckForUpdatesAsync();
+        Assert.Equal("2.0.0", vm.UpdateLatestVersionText);
+
+        await vm.DownloadUpdateAsync();
+
+        Assert.Equal(
+            nextStatus == UpdateUiStageStatus.UpToDate ? UpdateUiStatus.UpToDate : UpdateUiStatus.NoReleaseForPlatform,
+            vm.UpdateStatus);
+        Assert.Equal(string.Empty, vm.UpdateLatestVersionText);
+        Assert.False(vm.HasUpdateLatestVersion);
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.Equal(string.Empty, vm.UpdateStagedPath);
+        Assert.False(vm.CanOpenUpdateFolder);
+        Assert.False(vm.HasUpdateFolderOpenError);
+    }
+
+    [Fact]
+    public async Task StageResult_StagedWithNullLatest_KeepsStagedVersion_AndShowsPath()
+    {
+        LocalizationService loc = TestData.Loc("en-US");
+        const string stagedPath = "C:\\staging\\example\\tsubasa-2.0.0.zip";
+        var update = new FakeUpdateService
+        {
+            OnCheck = _ => Task.FromResult(CheckResult(UpdateUiCheckStatus.Available, "1.4.0", "2.0.0")),
+        };
+        update.OnStage = (_, _) => Task.FromResult(
+            StageResult(UpdateUiStageStatus.Staged, "1.4.0", latest: null, stagedPath: stagedPath));
+        using SettingsViewModel vm = Create(update, loc);
+        await vm.CheckForUpdatesAsync();
+
+        await vm.DownloadUpdateAsync();
+
+        Assert.Equal(UpdateUiStatus.Staged, vm.UpdateStatus);
+        Assert.Equal("2.0.0", vm.UpdateLatestVersionText);
+        Assert.True(vm.HasUpdateLatestVersion);
+        Assert.True(vm.HasUpdateStagedPath);
+        Assert.Equal(stagedPath, vm.UpdateStagedPath);
+        Assert.True(vm.CanOpenUpdateFolder);
+    }
+
+    [Fact]
+    public async Task StageResult_StagedWithoutPath_HidesFolderAction()
+    {
+        LocalizationService loc = TestData.Loc("en-US");
+        var update = new FakeUpdateService
+        {
+            OnCheck = _ => Task.FromResult(CheckResult(UpdateUiCheckStatus.Available, "1.4.0", "2.0.0")),
+        };
+        update.OnStage = (_, _) => Task.FromResult(
+            StageResult(UpdateUiStageStatus.Staged, "1.4.0", "2.0.0", stagedPath: "  "));
+        using SettingsViewModel vm = Create(update, loc);
+        await vm.CheckForUpdatesAsync();
+
+        await vm.DownloadUpdateAsync();
+
+        Assert.Equal(UpdateUiStatus.Staged, vm.UpdateStatus);
+        Assert.False(vm.HasUpdateStagedPath);
+        Assert.Equal(string.Empty, vm.UpdateStagedPath);
+        Assert.False(vm.CanOpenUpdateFolder);
+        Assert.False(vm.OpenUpdateFolderCommand.CanExecute(null));
+        Assert.False(vm.HasUpdateFolderOpenError);
+        vm.OpenUpdateFolder();
+        Assert.Equal(0, update.OpenFolderCalls);
+    }
+
     [Theory]
     [InlineData(0, 0, 0)]
     [InlineData(-1, 10, 0)]
@@ -503,6 +767,7 @@ public sealed class UpdateSettingsTests
         UpdateServiceError.NotConfigured => LocKeys.SettingsUpdateErrorNotConfigured,
         UpdateServiceError.InvalidConfiguration => LocKeys.SettingsUpdateErrorInvalidConfiguration,
         UpdateServiceError.ChannelMismatch => LocKeys.SettingsUpdateErrorChannelMismatch,
+        UpdateServiceError.ChannelRequiresFeed => LocKeys.SettingsUpdateErrorChannelRequiresFeed,
         UpdateServiceError.InvalidFeed => LocKeys.SettingsUpdateErrorInvalidFeed,
         UpdateServiceError.SignatureRejected => LocKeys.SettingsUpdateErrorSignatureRejected,
         UpdateServiceError.InsecureTransport => LocKeys.SettingsUpdateErrorInsecureTransport,
@@ -521,12 +786,15 @@ internal sealed class FakeUpdateService : IUpdateService
 {
     public int CheckCalls { get; private set; }
     public int StageCalls { get; private set; }
+    public int OpenFolderCalls { get; private set; }
     public int DisposeCalls { get; private set; }
     public CancellationToken LastCheckToken { get; private set; }
     public CancellationToken LastStageToken { get; private set; }
+    public string? LastOpenFolderPath { get; private set; }
     public IProgress<UpdateDownloadProgressInfo>? LastProgress { get; private set; }
     public Func<CancellationToken, Task<UpdateCheckInfo>>? OnCheck { get; set; }
     public Func<IProgress<UpdateDownloadProgressInfo>?, CancellationToken, Task<UpdateStageInfo>>? OnStage { get; set; }
+    public Func<string, bool>? OnOpenFolder { get; set; }
 
     public Task<UpdateCheckInfo> CheckAsync(CancellationToken cancellationToken)
     {
@@ -543,6 +811,13 @@ internal sealed class FakeUpdateService : IUpdateService
         LastProgress = progress;
         return OnStage?.Invoke(progress, cancellationToken)
             ?? Task.FromResult(new UpdateStageInfo { Status = UpdateUiStageStatus.Staged, CurrentVersion = "0.1.0", LatestVersion = "1.0.0" });
+    }
+
+    public bool OpenStagedUpdateFolder(string stagedAssetPath)
+    {
+        OpenFolderCalls++;
+        LastOpenFolderPath = stagedAssetPath;
+        return OnOpenFolder?.Invoke(stagedAssetPath) ?? true;
     }
 
     public void Dispose() => DisposeCalls++;
