@@ -299,7 +299,7 @@
                 </Border>
 
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                    <TextBlock Classes="caption" Text="{ui:Loc Logs.SourceNote}" VerticalAlignment="Center" />
+                    <TextBlock Classes="caption" Text="{ui:Loc Logs.SourceNote}" TextWrapping="Wrap" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Classes="caption" Text="{Binding CountText}" VerticalAlignment="Center" />
                 </Grid>
 
