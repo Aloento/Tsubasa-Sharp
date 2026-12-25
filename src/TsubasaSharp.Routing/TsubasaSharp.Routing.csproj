@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TsubasaSharp.Routing</RootNamespace>
+    <AssemblyName>TsubasaSharp.Routing</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Client.Net/TsubasaSharp.Client.Net.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Dns/TsubasaSharp.Dns.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Rules/TsubasaSharp.Rules.csproj" />
+  </ItemGroup>
+</Project>
