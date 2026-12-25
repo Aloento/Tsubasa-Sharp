@@ -18,6 +18,8 @@
 
 发布页提供英文与简体中文脚本：`install-server-en.ps1` / `install-server-zh-CN.ps1`（Windows）与 `install-server-en.sh` / `install-server-zh-CN.sh`（Linux）。脚本会验证发布、安装匹配的服务端归档（若归档已放在脚本旁则直接使用）、在缺少配置时创建配置、安装后台服务或计划任务，并打印下一步。
 
+Linux 一键脚本只用于首次安装启动：检测到已有 rollout 状态时，它会在改动文件或服务之前失败退出（非零退出码）。更新已安装的服务器请使用带签名的 `tsubasa-sharp upgrade --manifest <manifest> --artifact-dir <dir>` 流程，不要重复运行一键脚本。
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-server-zh-CN.ps1
 ```
