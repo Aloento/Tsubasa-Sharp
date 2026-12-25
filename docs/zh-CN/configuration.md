@@ -2,33 +2,36 @@
 
 **简体中文** | [English](../en/configuration.md) · [项目 README](../../README.zh-CN.md)
 
-Tsubasa-Sharp 将服务端配置、客户端配置档案与分享材料保存在彼此独立、严格校验的格式中。本页列出它们的字段与规则。密码、分享 URI、二维码图片以及服务端配置文件都是凭据。
+Tsubasa-Sharp 把服务端配置、客户端配置档案、分享材料和桌面捕获偏好保存在彼此独立、严格校验的格式中。本页列出字段、位置与规则。服务端配置、分享 URI、二维码与密码都是凭据。
 
-## 配置格式
+## 文件位置
 
-| 格式 | 使用者 | 是否包含机密？ |
-| --- | --- | --- |
-| 服务端配置，架构 `tsubasa-sharp.server.config` v1 | `serve`、服务端设置与 rollout | **是**，共享密码 |
-| 客户端配置档案，架构 `tsubasa-sharp.client-profile` v1 | 桌面、Android、CLI `socks5`/`tun` | 否，仅保存密码环境变量的名称 |
-| 分享 URI，`tsubasa-sharp://v1/share?...` | 设备间导入/导出 | **是**，明文密码 |
-| 更新源，架构 `tsubasa.update-feed` v1 | `update check` / `update download` | 否；已签名的元数据 |
-| 发布清单，`tsubasa.release-manifest` v1 | `upgrade` | 否；已签名的发布元数据 |
+| 用途 | 位置 |
+| --- | --- |
+| 服务端配置 | Linux `/etc/tsubasa-sharp/server.json`；Windows `%LOCALAPPDATA%\TsubasaSharp\server.json`；macOS `~/Library/Application Support/TsubasaSharp/server.json` |
+| 服务状态文件 | Linux `/run/tsubasa-sharp/status.json`；Windows `%ProgramData%\TsubasaSharp\status.json`；macOS `/Library/Application Support/TsubasaSharp/status.json` |
+| 客户端配置档案目录（GUI 与 `profile` 命令共用） | 当前用户本地应用数据 `TsubasaSharp/profiles`；`--dir` 可另选目录 |
+| 桌面捕获偏好 | 当前用户本地应用数据 `TsubasaSharp/capture.json` |
+| TUN 恢复日志 | 当前用户本地应用数据 `TsubasaSharp/tunnel-host.journal.json`（`tun --journal` 可覆盖） |
+| 更新暂存区 | 当前用户本地应用数据 `TsubasaSharp/updates`（`update download --updates-dir` 可覆盖） |
+| gVisor 辅助程序 | 应用或 CLI 旁的 `native/<rid>/gvisor-helper[.exe]`；`--gvisor-helper` 或 `TSUBASA_GVISOR_HELPER` 可覆盖 |
+| Linux 服务与 rollout | 当前版本链接 `/usr/local/lib/tsubasa-sharp/current`；rollout 根 `/var/lib/tsubasa-sharp/rollout`；发布公钥 `/etc/tsubasa-sharp/release-public.pem` |
 
-JSON 格式会拒绝未知、重复或缺失的字段。校验是严格的，而非尽力而为。
+Linux 服务由 `tsubasa-sharp.service` 启动，`ExecStart` 指向稳定链接下的 `serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json`。设置 `--dir` 后，`profile` 命令读写指定目录而不是默认目录。
 
 ## 服务端配置
 
-`setup server` 会生成带随机密码的配置。一个最小有效文件类似下面这样。`password` 的值只是占位符；切勿分享真实值。
+`setup server` 生成带随机密码的 `server.json`。最小有效文件如下（省略了 `password` 字段，实际文件必须包含它）：
 
 ```json
 {
   "schema": "tsubasa-sharp.server.config",
   "version": 1,
   "mode": "relay",
-  "listen": { "host": "0.0.0.0", "port": 443 },
+  "transport": "auto",
+  "listen": { "host": "*", "port": 443 },
   "advertise": { "host": "vpn.example.com", "port": 443 },
   "name": "basic-v1",
-  "password": "<generated-password>",
   "fecGeneration": 16,
   "fecRepairs": 0,
   "harq": false,
@@ -39,19 +42,41 @@ JSON 格式会拒绝未知、重复或缺失的字段。校验是严格的，而
 
 | 字段 | 含义与约束 |
 | --- | --- |
-| `schema`, `version`, `mode` | 固定的架构标识符、版本 `1` 与模式 `relay` |
-| `listen.host`, `listen.port` | 服务端绑定的 UDP 地址。CLI 默认 `0.0.0.0:PORT` |
-| `advertise.host`, `advertise.port` | 客户端应访问的地址；会写入分享 URI。请使用可达的主机名或公网 IPv4 地址 |
+| `schema`, `version`, `mode` | 固定架构标识 `tsubasa-sharp.server.config`、版本 `1` 与模式 `relay` |
+| `transport` | 可选，缺省或 `auto`：运行时探测成功时在同一端口同时监听 UDP 与 fake-TCP，否则只保留 UDP 并说明原因；`udp`：只监听 UDP；`fake-tcp`：只监听 fake-TCP（仅 Linux x64/arm64，需要 raw socket 与 RST 抑制权限） |
+| `listen.host`, `listen.port` | 服务端绑定地址；接受 IP 字面量、`*`（所有 IPv4 与 IPv6 接口）与 `localhost`，不支持任意主机名。`setup server` 默认 `*:443` |
+| `advertise.host`, `advertise.port` | 客户端应访问的地址与端口，会写入分享 URI；必须是可达的主机名或 IP 地址 |
 | `name` | 配置档案显示名称，默认 `basic-v1` |
-| `password` | 共享密码。`setup server` 生成 32 个随机字节（43 个 base64url 字符）。客户端使用相同的值 |
-| `fecGeneration`, `fecRepairs`, `harq`, `reorder` | 隧道调优。`serve` 只接受 `16`、`0`、`false`、`false`，其他值以 `E_SERVE_PROFILE_UNSUPPORTED` 拒绝 |
-| `obfsPrefix` | `off`、`random` 或 `tls`。混淆会话时客户端必须与之匹配 |
+| `password` | 共享密码。`setup server` 生成随机密码；客户端使用相同的值。文件是机密 |
+| `fecGeneration`, `fecRepairs`, `harq`, `reorder` | 外层调优。`serve` 只接受基线 `16`、`0`、`false`、`false`，其他值以 `E_SERVE_PROFILE_UNSUPPORTED` 拒绝 |
+| `obfsPrefix` | `off`、`random` 或 `tls`；启用混淆的会话必须匹配 |
 
-在平台支持的情况下，`setup server` 以仅所有者可读的权限写入文件。请把整个文件当作机密。`serve` 在启动时从密码派生加密密钥；它从不把密码写入日志。`setup server` 与安装脚本不会探测对外公布的地址或开放防火墙端口。有关路径、服务运维与升级，请参见[服务端](server.md)。
+`serve` 以严格模式解析：未知、重复、缺失或越界的字段都会被拒绝，且不会回显配置内容。文件上限 64 KiB。`setup server` 以原子且仅所有者可读的权限写入 Unix 文件；`serve` 从密码派生密钥，从不把密码写入日志。`setup server` 不探测 `advertise` 地址，也不开放防火墙端口。路径与运维见[服务端](server.md)。
+
+## 分享 URI 与格式版本
+
+分享 URI 是客户端配置档案加明文密码的可复制描述：
+
+```text
+tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs=...&harq=...&reorder=...&obfsPrefix=...&carrier=...&env=...&secret=...
+```
+
+| 参数 | 含义 |
+| --- | --- |
+| `host`, `port` | 服务器主机（主机名、IPv4 或 IPv6 字面量）与端口；IPv6 字面量使用方括号 |
+| `name` | 配置档案显示名称 |
+| `fecGeneration`, `fecRepairs`, `harq`, `reorder`, `obfsPrefix` | 与客户端配置档案相同的调优与混淆字段 |
+| `carrier` | 可选，`auto`、`udp` 或 `fake-tcp`；为 `auto` 时在 URI 中省略，缺省即 `auto` |
+| `env` | 可选的密码环境变量名；默认为 `TSUBASA_PASSWORD` |
+| `secret` | 必需的明文密码，经 URL 编码；32–1024 个 UTF-8 字节 |
+
+完整 URI 上限 8192 个 UTF-16 代码单元。未知、重复、缺失、越界或含控制字符的字段、其它版本号与带 fragment 的 URI 都会被拒绝。`share inspect` 与 `share export` 输出不含机密的描述（`containsSecret:false`、`encrypted:false` 与不带密钥的 `integritySha256`）；`share export` 不是加密备份。`share qr` 把完整 URI 渲染为终端二维码或 PNG（上限 2331 个 UTF-8 字节，含机密）。`profile export ID --share-uri` 同样输出机密。
+
+当前分享与导出格式 `schemaVersion` 为 **2**，比旧版增加 `carrier` 字段；旧版 `schemaVersion` 1 仍可校验和读取，缺少 `carrier` 时按 `auto` 处理（旧哈希不覆盖该字段）。没有订阅格式、云同步或加密分享。轮换密码需要重新生成服务端机密并更新客户端；旧 URI 随即失效。
 
 ## 客户端配置档案
 
-配置档案是 JSON 文件，不包含密码。桌面与 Android 应用把它们保存在平台本地应用数据目录下的 `TsubasaSharp/profiles` 中，例如 Windows 上的 `%LOCALAPPDATA%\TsubasaSharp\profiles` 或 Linux 上的 `~/.local/share/TsubasaSharp/profiles`。相邻的 `profiles/active-profile` 文件记录当前选中的配置档案。`shell-theme.txt`（Light、Dark 或 System）、`shell-language.txt`（`zh-Hans` 或 `en-US`）与 `system-proxy-ledger.json` 也位于该根目录中。
+配置档案是 JSON 文件，不保存密码，只保存提供密码的环境变量名。桌面 GUI 与 `profile` 命令共用同一目录（默认当前用户本地应用数据 `TsubasaSharp/profiles`，可用 `--dir` 指定）。活动配置档案由同目录的原子激活指针记录。每个目录最多 64 个配置档案，单个文件上限 16 KiB。
 
 ```json
 {
@@ -66,7 +91,8 @@ JSON 格式会拒绝未知、重复或缺失的字段。校验是严格的，而
     "fecRepairs": 8,
     "harq": false,
     "reorder": false,
-    "obfsPrefix": "off"
+    "obfsPrefix": "off",
+    "carrier": "auto"
   }
 }
 ```
@@ -74,75 +100,82 @@ JSON 格式会拒绝未知、重复或缺失的字段。校验是严格的，而
 | 字段 | 含义与约束 |
 | --- | --- |
 | `name` | 显示名称，非空、去除首尾空白、最多 64 个字符、不含控制字符 |
-| `serverHost` | 服务器主机名或 IP 地址；不含空白或控制字符 |
-| `serverPort` | 服务器端点的 TCP/UDP 端口，1–65535（隧道本身使用服务端的 UDP 端口） |
-| `passwordEnvironmentVariable` | 提供密码的环境变量，需匹配 `[A-Z][A-Z0-9_]{0,127}`；默认 `TSUBASA_PASSWORD` |
-| `fecGeneration` | 每代 FEC 的源块数，1–256 |
-| `fecRepairs` | 每代修复块数，0–256；当 `harq` 为 true 时必须大于 0 |
-| `harq`, `reorder` | 在直接的 UDP 客户端命令上启用 NACK 驱动的修复与接收端重排 |
+| `serverHost` | 服务器主机名或 IP 地址（IPv6 字面量可带方括号）；不含空白或控制字符 |
+| `serverPort` | 服务器端口 1–65535 |
+| `passwordEnvironmentVariable` | 提供密码的环境变量名，需匹配 `[A-Z][A-Z0-9_]{0,127}`；默认 `TSUBASA_PASSWORD` |
+| `fecGeneration` | FEC 代大小 1–256 |
+| `fecRepairs` | 修复数 0–256；`harq` 为 true 时必须大于 0 |
+| `harq`, `reorder` | 在直连 UDP 客户端上启用 NACK 修复与接收端重排 |
 | `obfsPrefix` | `off`、`random` 或 `tls`；必须与服务端匹配 |
+| `carrier` | `auto`（缺省、默认）、`udp` 或 `fake-tcp`；未知值被拒绝。`relay`/`socks5 --carrier` 标志覆盖它 |
 
-限制：配置档案文件最多 16 KiB，配置档案 ID 需匹配 `[a-z0-9][a-z0-9-]{0,39}`，每个存储最多保存 64 个配置档案。写入是原子的。没有跨进程锁，因此请避免同时从两个实例编辑同一个配置档案。带 `--profile` 的 `socks5` 与 `tun` 会加载配置档案，但不会把其中的 FEC、HARQ 或重排值应用到流模式流量；它们会打印警告。GUI 的入门丢包预设使用 generation 16 与 repairs 8；这只是起点，并非最优或自动选择。这些字段都不是机密，但它们引用的环境变量是。
+未知字段会被拒绝。写入是原子的；没有跨进程锁，请避免同时从两个实例编辑同一配置档案。`socks5 --profile` 与 `tun --profile` 读取配置档案：`socks5` 忽略其中的 FEC/HARQ/重排并给出一次警告；这些外层调优对 TSMS/1 流不生效；`tun` 使用 `carrier` 选择中继载体。`--profile` 不会读取密码环境变量，直到命令真正需要密码；`profile` 命令本身从不读取机密（`export --share-uri` 除外）。
 
-## 分享 URI
+## 桌面捕获首选项
 
-分享 URI 是客户端配置档案加密码的可复制描述。其基本形式为：
+桌面 GUI 把捕获方式与 TUN 选项保存在当前用户本地应用数据 `TsubasaSharp/capture.json`（版本 1）：
 
-```text
-tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs=...&harq=...&reorder=...&obfsPrefix=...&env=...&secret=...
+```json
+{
+  "version": 1,
+  "mode": "tun",
+  "useManagedNetstack": false,
+  "enableIpv6": false,
+  "rulesPath": "",
+  "dnsServers": ""
+}
 ```
 
-| 参数 | 含义 |
+| 字段 | 含义 |
 | --- | --- |
-| `host`, `port` | 服务器主机与端口 |
-| `name` | 配置档案显示名称 |
-| `fecGeneration`, `fecRepairs`, `harq`, `reorder`, `obfsPrefix` | 与配置档案相同的调优字段 |
-| `env` | 可选的密码环境变量名称；默认为 `TSUBASA_PASSWORD` |
-| `secret` | 必需的明文密码，经过 URL 编码；32–1024 个 UTF-8 字节 |
+| `mode` | `tun`、`systemProxy` 或 `none`；全新安装缺省为 `tun` |
+| `useManagedNetstack` | 为 true 时用显式受管 netstack 代替默认的 gVisor 辅助程序 |
+| `enableIpv6` | 在 TUN 子进程中启用 IPv6 包处理与 IPv6 DNS 应答（仅 Windows/Linux） |
+| `rulesPath` | 规则文件路径；空值使用默认的 `MATCH,PROXY` 规则 |
+| `dnsServers` | 逗号分隔的上游 DNS 地址列表；空值使用 CLI 默认值 |
 
-完整 URI 限制为 8192 个 UTF-16 代码单元。未知、重复、越界或缺失的字段会被拒绝。`share inspect` 与 `share export` 校验 URI 或文件，并打印不含机密的描述（`containsSecret:false`、`encrypted:false`，以及一个无密钥的 `integritySha256` 校验和）。`share export` 不是加密备份。`share qr` 会把完整 URI 渲染为终端文本或 PNG，上限为 2331 个 UTF-8 字节；其中包含机密。GUI 可以导入粘贴或保存的 URI，并且只在密码位于内存中时导出 URI。它不能扫描或保存二维码。没有订阅格式、云同步或加密分享。轮换密码意味着重新生成服务端机密并更新客户端；旧的 URI 会停止工作。
+文件缺失、超过 16 KiB、不可读或格式错误时按缺省值（TUN）处理；保存时校验并原子写入。文件不含任何密码或凭据。GUI 只把上述选项传给 `tun` 子进程；DoH/DoT、引导地址、服务器名、规则清单、恢复日志、适配器创建、Wintun 路径、DNS 后端、relay IP、MTU、接口名与运行时长等高级选项只在 CLI 可用。捕获方式与 TUN 选项只能在会话未连接或未连接中时修改，保存后于下次**启动**生效。
 
-## TUN 规则与 DNS 设置
+## 系统代理捕获账本
 
-`tun --rules PATH` 接受一种刻意保持精简的规则语法。支持的元素包括：
+使用**系统代理**捕获时，系统代理管理器在修改操作系统代理设置之前，把原始设置记录到数据目录下的 `system-proxy-ledger.json`，停止时按记录恢复。损坏、不支持或前后不一致的账本会被报告为损坏且**不会被覆盖**；如果恢复失败，控制器会让下次启动时的代理捕获保持禁用，以免再次覆盖设置。账本记录的是操作系统代理设置，不含密码。捕获引擎自身仍只把客户端套接字绑定到回环地址，请勿对外暴露。
 
-- 带 `manual` 模式的 `GROUP`、中继节点，以及选中的中继；
-- `DOMAIN`、`DOMAIN-SUFFIX` 与 `DOMAIN-KEYWORD` 规则，动作为 `PROXY` 或 `REJECT`；
-- 限定为上述域名种类的 `GEOSITE` 数据集，以及仅域名的 `RULE-SET` 数据集；
-- 末尾的 `MATCH`，可指向 `PROXY`、`REJECT` 或 `DIRECT`。只有当平台套接字保护器可用时，`MATCH,DIRECT` 才会运行；带有其他规则时，DIRECT 会被拒绝。
+## TUN 规则、DNS 与恢复日志
 
-IP、端口、进程、协议与 IPv6 条件会被拒绝，而不是被静默忽略。规则文件上限为 1 MiB。`--rule-manifest PATH` 通过 `RuleDataLoader.LoadBundle` 加载仓库的本地规则数据包，并校验其清单哈希；它从不下载数据。该数据包包含 GeoSite、GeoIP-lite 以及域名/IP 规则集文件，许可与来源说明见 [data/rule-data/README.md](../../data/rule-data/README.md)。CLI TUN 使用其中的域名数据；完整的 Rules/DNS 库比随附的 TUN 命令具有更宽的模型。
+`tun --rules PATH` 接受一个刻意精简的规则子集：
 
-DNS 选项见 [CLI 参考](cli.md)，用于选择明文 UDP 或 TCP 解析器，或加密的 DoH/DoT。`--dns` 不能与 DoH/DoT 同时使用；请用 `--dns-bootstrap` 固定解析器的 IPv4 地址。`--doh-url`、`--dot-host`、`--dot-port`、`--dns-server-name`、`--system-dns`、`--linux-dns-backend`、`--journal`、`--mtu`、`--interface` 与 `--relay-ip` 用于调整会话。权威选项列表请参见 CLI 页面。
+- `GROUP` 行（`manual` 模式，中继节点，选中的中继）；
+- `DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD` 规则，动作为 `PROXY` 或 `REJECT`；
+- GEOSITE 数据集中仅由上述域名种类组成的条目，以及仅域名的 RULE-SET 数据集；
+- 末尾的 `MATCH` 规则：`MATCH,PROXY(group)`、`MATCH,REJECT` 或 `MATCH,DIRECT`。
 
-## 环境变量
+`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME`、含 `DOMAIN-REGEX` 的 GEOSITE、混合或 IP 型数据集，以及任何非 `MATCH` 的 `DIRECT` 规则都会被拒绝，而不是静默忽略。`MATCH,DIRECT` 只在平台提供套接字保护器时可用（Linux `SO_BINDTODEVICE` 加 CAP_NET_RAW，Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 加上游绑定）；此时默认解析器改为直连的真实 IP DNS。`Rules` 库本身支持 IPv6/IP-CIDR6，本地代理路径也处理 IPv6 目标，但 `tun` 仍拒绝 IP 规则类型。
+
+`--rule-manifest PATH` 指向本地哈希校验的规则数据包，提供 GEOSITE 与仅域名 RULE-SET 数据集，不下载数据；缺失/不可读为 `E_TUN_RULES_UNREADABLE`，非法/被篡改/不支持为 `E_TUN_RULE_DATA_INVALID`，都在修改系统状态前校验。规则文件上限 1 MiB。
+
+DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-protocol tcp` 或 DoH/DoT 可选，DoH/DoT 始终校验证书与主机名且无明文回退。`--dns` 不能与 DoH/DoT 合用；`--doh-url`/`--dot-host` 隐含协议；`--dns-bootstrap` 固定解析器 IPv4 地址并加入绕过；`--dns-server-name` 设置 SNI/Host；没有引导地址时主机名在修改路由前解析一次。代理 DNS 使用 fake-IP，由中继解析真实地址；`--system-dns` 可覆盖写入系统的隧道内 DNS 接收地址（默认隧道地址 +1）。IPv6 TUN 默认地址 `fd00:111:222::1`、前缀长度 126；`--ipv6` 与 TUN fake-IP 不能同时启用，`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP。
+
+恢复日志（`--journal PATH`）记录修改前的路由、DNS、代理设置与 TUN 状态，供异常退出后的恢复使用。schema 2 保存 IPv6 相关设置；读取 schema 1 日志时 IPv6 视为关闭。`rollout` 的 `status`/`recover` 与 TUN 恢复见[运维与故障排查](operations.md)。
+
+## 环境变量与 DNS 解析
 
 | 变量 | 使用者 | 用途 |
 | --- | --- | --- |
-| `TSUBASA_PASSWORD` | 客户端命令、默认配置档案变量 | 当省略 `--password` 时提供隧道密码 |
-| `TSUBASA_UPDATE_FEED` | `update` | 已签名更新源的 URL；等同于 `--feed`。没有默认值 |
-| `TSUBASA_UPDATE_CHANNEL` | `update` | 省略 `--channel` 时的默认通道（`stable`） |
-| `TSUBASA_UPDATE_PUBLIC_KEY` | `update` | 与 `TSUBASA_UPDATE_KEY_ID` 配对使用的有界 PEM 公钥路径；等同于 `--public-key`。两项必须同时提供；只有两者都未提供时才使用演示密钥 |
-| `TSUBASA_UPDATE_KEY_ID` | `update` | 与 `TSUBASA_UPDATE_PUBLIC_KEY` 配对的本地密钥 ID；等同于 `--key-id`。绝不从更新源读取 |
-| `TSUBASA_CLI_PATH` | 桌面/Android GUI | 当应用找不到 CLI 时，显式指定 CLI 可执行文件或 DLL 路径 |
-| `TSUBASA_AEAD_BACKEND` | 加密 | 设为 `bcl` 或 `builtin`，强制使用托管 AES-GCM 后端而非原生库 |
-| `DOTNET_ROOT`, `DOTNET_HOST_PATH` | GUI 的 CLI 发现 | 当以 DLL 方式运行 CLI 时定位 .NET 宿主 |
+| `TSUBASA_PASSWORD` | 客户端命令、默认配置档案变量 | 省略 `--password` 时提供隧道密码；在连接时读取 |
+| `TSUBASA_GVISOR_HELPER` | `tun` | gVisor 辅助程序路径，先于应用目录查找 |
+| `TSUBASA_CLI_PATH` | 桌面 GUI | 在找不到随包 CLI 时显式指定 CLI 位置 |
+| `TSUBASA_UPDATE_FEED` | `update` | 已签名更新源 URL，等同于 `--feed`；没有默认值 |
+| `TSUBASA_UPDATE_CHANNEL` | `update` | 省略 `--channel` 时的通道（`stable`） |
+| `TSUBASA_UPDATE_PUBLIC_KEY`、`TSUBASA_UPDATE_KEY_ID` | `update` | 自定义发布公钥路径与本地密钥 ID；必须成对设置，CLI 标志优先 |
+| `TSUBASA_AEAD_BACKEND`、`TSUBASA_AEAD_LIBRARY_PATH` | 加密 | 设为 `bcl` 或 `builtin` 强制使用托管 AES-GCM 后端；或指向显式的 AWS-LC 库文件 |
 
-密码变量在连接时读取，不会被复制到配置档案文件、日志或生成的报告 JSON 中。同一用户运行的其他进程仍可能看到环境变量；请保护好账户与终端。
+DNS 解析：服务端通告地址与 `--host` 在生成配置时确定并写入分享 URI。直连 `client`/`server` 只转发 UDP 数据报，不做本地 DNS；`socks5`/`relay` 把目标域名交给中继解析；`tun` 在本地拦截 DNS 并按规则分流（代理的域名通过中继解析，直连规则使用真实 IP DNS）。DoH/DoT 主机名在修改路由前解析。密码变量在连接时读取，不会被复制到配置档案、日志或报告 JSON；同一用户的其他进程仍可能看到环境变量。
 
-## 更新源与发布清单
+## 校验规则
 
-更新源是对规范化 JSON 文档的 ECDSA P-256 签名。客户端在信任版本、通道或资源字段之前先校验签名，要求 HTTPS，只遵循按策略检查的重定向（HTTPS 响应可以跨源跳转；降级到 HTTP 会被拒绝），并检查下载文件的大小与 SHA-256。没有内置的更新源 URL，也没有安装步骤；`update` 只暂存已校验的文件并记录其状态。未提供信任选项时，CLI 使用仓库内置的演示信任锚（`UpdateTrustStore.Default`）；这不是生产信任策略。对于由其他密钥签名的更新源，请使用通过独立可信渠道获得的公钥，同时传入 `--public-key FILE` 与 `--key-id ID`，或同时设置 `TSUBASA_UPDATE_PUBLIC_KEY` 与 `TSUBASA_UPDATE_KEY_ID`。文件上限为 16 KiB，必须包含一个 ECDSA P-256 SubjectPublicKeyInfo 公钥 PEM；密钥 ID 只来自本地配置。选项优先于环境变量；只提供其中一项是用法错误；密钥材料或文件内容不会被打印。已暂存的资源仍需要单独明确地安装。参见 [CLI 参考](cli.md)。
+- 服务端配置：架构与版本固定，严格模式，上限 64 KiB；不支持的外层调优返回 `E_SERVE_PROFILE_UNSUPPORTED`；未知载体返回 `E_TRANSPORT_UNSUPPORTED`，绑定失败返回 `E_TRANSPORT_BIND_FAILED`。
+- 分享 URI：上限 8192 个 UTF-16 代码单元，密码 32–1024 个 UTF-8 字节；无效载体返回 `ShareUriError.InvalidCarrier`；二维码载荷上限 2331 个 UTF-8 字节。
+- 客户端配置档案：严格 JSON（未知字段被拒绝），名称最长 64，端口 1–65535，FEC 代大小 1–256，修复数 0–256，环境变量名最长 128 且匹配 `[A-Z][A-Z0-9_]{0,127}`；ID 匹配 `[a-z0-9][a-z0-9-]{0,39}` 且不能是 Windows 保留设备名；最多 64 个配置档案。
+- TUN：`TunnelHostOptions.Validate` 在 IPv6 与 TUN fake-IP 同时启用时故障关闭；规则文件与规则清单在修改路由前校验；`--run-seconds` 为 1..86400；`--mtu` 等非法值返回 `E_TUN_OPTIONS_INVALID`。
 
-Linux rollout 清单使用 `tsubasa.release-manifest` v1 架构：`version`、`runtimeIdentifier`、制品名称与 SHA-256、`publishedAt`、`signature`，以及可选的 `minVersion` 与 `releaseNotes`。`upgrade` 会用你放在 `/etc/tsubasa-sharp/release-public.pem` 或通过 `--public-key` 传入的公钥校验它。清单不会被自动获取，CLI 也不携带发布签名密钥。生成与轮换签名密钥由运维人员负责。
-
-## 最小手动配置档案示例
-
-把上面的配置档案保存为 `home.profile.json`，然后只在运行时提供密码：
-
-```sh
-export TSUBASA_PASSWORD='...'
-tsubasa-sharp socks5 --profile home.profile.json --listen 127.0.0.1:1080
-```
-
-出错时，请修正报告的字段，并用 `tsubasa-sharp doctor --profile home.profile.json` 重新检查。未知字段是错误，而不是被忽略的扩展。
+出错时请修正报告的字段，并用 `tsubasa-sharp doctor --profile <PATH>` 做离线预检。未知字段是错误，而不是被忽略的扩展。

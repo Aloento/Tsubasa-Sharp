@@ -2,79 +2,86 @@
 
 **简体中文** | [English](../en/protocol.md) · [项目 README](../../README.zh-CN.md)
 
-Tsubasa-Sharp 通过 UDP 使用 v2 线协议承载隧道会话。本页说明产品中已发布的分层、其背后的密码学与丢包恢复机制，以及当前数据通路的边界。部分协议库比实际发布的前端更完整；这些情况会被明确标注。
-
-![从应用经本地代理或 TUN 到中继的分层路径](../../assets/diagrams/architecture.svg)
+本页描述 Tsubasa-Sharp 实际发布数据路径中的协议与已知边界。协议面向与固定版本上游 tsubasa 的基础 v2 UDP 会话互通，但**不**提供完整的上游功能对等。
 
 ## 分层
 
-1. **本地接入。** 本地混合 SOCKS5/HTTP 监听器（`socks5`）接受 TCP 连接；在 TUN 路径上，IPv4 TUN 设备收集 TCP 与 UDP 流量。`tun` 在流到达中继客户端之前加入 fake-IP DNS 与策略路由。
-2. **流与数据报复用。** 中继会话协商能力，并打开逻辑流（TSMS/1）或经认证的数据报。中继解析目标名称并连接到目的地。
-3. **会话成帧。** 内部 DATA/FRAG 帧承载负载；序列号支持分片重组与可选重排。KEEPALIVE 与控制帧支持存活检测与探测。
-4. **丢包恢复（可选）。** 外层 FECDATA/FECREPAIR 帧与 NACK 驱动的 HARQ 保护内部会话，并带有可选的接收端重排缓冲区。
-5. **线路包装（可选）。** 外层混淆可以包装每个数据报。产品路径是 UDP；fake-TCP 是库层载体，CLI 或 GUI 中没有接入数据面。
+| 层 | 发布实现 |
+| --- | --- |
+| 载体 | UDP；中继路径另支持 fake-TCP（Linux x64/arm64）。直连 `client`/`server` 只使用 UDP |
+| v2 会话 | 加密 UDP 数据报会话：X25519、Argon2id 预共享密钥派生、HKDF-SHA256 密钥分离、AES-256-GCM 认证加密 |
+| 混淆 | 可选的 PSK 混淆外层：5 字节随机前缀，或 TLS 记录风格前缀 |
+| 丢包恢复与重排 | 可选的代际 FEC、HARQ 与接收端重排；自适应探测可切换参数。仅用于直连 UDP 隧道与对应会话，不用于 TSMS/1 流负载 |
+| 流与应用层 | TSMS/1：认证会话内的流（能力位 `0x8`）承载中继 TCP、本地 SOCKS5/HTTP 代理与 TUN TCP；经认证的 UDP 数据报扩展（能力位 `0x100`）承载 TUN UDP |
+| 本地数据面 | `tun`：gVisor netstack（默认）或显式受管 netstack 终结本地 TCP，UDP 映射到数据报扩展，DNS 由主进程拦截并以 fake-IP 区分代理与直连 |
 
-## v2 基础会话
+## UDP 会话握手与能力
 
-- **预共享密钥。** 密码使用 Argon2id 拉伸，以固定的 `tsubasa-psk-v1` 标签作为盐，时间成本 3，内存 64 MiB，并行度 4，输出 32 字节。相同的密码在客户端与服务端得到相同的密钥。
-- **握手。** 发起方与响应方执行临时 X25519 交换，通过共享密钥的密钥化转录进行认证。时间戳检查接受有限的时钟窗口（约 ±120 秒），重复的临时密钥会被记忆约四分钟。方向性会话密钥用 HKDF-SHA256 派生，按角色与转录上下文分离。
-- **记录保护。** 会话负载使用 AES-256-GCM，12 字节随机数与 16 字节标签。每个会话阶段与路径的重放窗口会拒绝重复或过期的帧。出站握手重试从 250 ms 开始退避，逐次翻倍直到 5 秒间隔。
-- **成帧。** TLV 能力协商是握手的一部分。内部帧类型包括 DATA、FRAG、KEEPALIVE 与 none（`Data`）。分片负载在有限状态下重组。对于普通的 `client`/`server` UDP 命令，能力位图保持 `0`；只有下文描述的中继/代理路径会对其进行扩展。
-- **后量子原语。** ML-KEM-768 原语与已知答案测试向量存在于密码学层中，但发布的 CLI 数据通路不会协商后量子密钥交换。目前请将会话密钥建立视为基于 X25519。
+- 双方以共享密码派生 PSK：Argon2id，salt 为字符串 `tsubasa-psk-v1`，`t = 3`、`m = 64 MiB`、`p = 4`，输出 32 字节密钥。
+- 握手使用临时 X25519 密钥交换，经 HKDF-SHA256 派生方向密钥；记录层为 AES-256-GCM（12 字节 nonce、16 字节标签）与 TLV 握手消息。时间戳允许 ±120 秒偏差，防止陈旧握手重放。
+- 握手重试从 250 毫秒开始逐次翻倍，最多 5 秒；临时密钥缓存在约 4 分钟内有效。
+- 服务端在 `serve` 中根据密码与配置打开监听；会话（无论来自 UDP 还是 fake-TCP 载体）协商能力位：`0x8` 表示 TSMS/1 流，`0x100` 表示经认证的 UDP 数据报扩展。`0x100` 是私有扩展，不属于上游协议。
+- 仓库包含 ML-KEM-768 原语，但发布数据路径从不声明后量子能力位（bit 0），也不进行 KEM 交换或阶段切换。客户端与服务端都不会协商 PQ。
 
-基础 v2 会话有局限：它并未完整实现上游的每一种行为，CLI 也不协商 carries 或仿形流。普通的 `client` 与 `server` 命令最好被理解为通往单一固定上游的 UDP 隧道。
+## 数据、FRAG、FEC、HARQ 与重排
 
-## 可选的丢包恢复与重排
+基础会话承载 `DATA`、分片 `FRAG` 与 `KEEPALIVE` 等数据报类型；分片重组由接收端完成。可选的可靠性与抗丢包机制如下：
 
-外层 FEC 层把内部 DATA/FRAG 帧分组为代（generation）。发送方发出 FECDATA 源符号，以及最多为配置数量的 FECREPAIR 符号。代在 20 ms 的部分计时器触发时或满时刷新，因此配置的代大小是最大值，而不是最小延迟。
+- **外层 FEC**：按代生成修复块，代大小（`fecGeneration`，1–256，默认 16）与修复数（`fecRepairs`，0–256）可配置；不完整的代会在 20 毫秒后刷新发送。`fecRepairs=0` 关闭 FEC 与自适应。
+- **HARQ**：NACK 驱动的选择性修复，要求 `fecRepairs > 0`。
+- **接收端重排**：可选的缺口等待；默认深度 256、保持 40 毫秒、接受迟到数据 1000 毫秒。
+- **自适应探测**：直连 `client`/`server` 在未显式指定 FEC 且未加 `--basic` 时默认启用。探测应答率低于 80% 时，会改用 generation 16、repairs 8，并启用 HARQ。该选择基于实测应答率，不测量审查环境，也不是延迟或吞吐的最优调参。
+- **服务端基线**：`serve` 只接受 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，其它值以 `E_SERVE_PROFILE_UNSUPPORTED` 拒绝。上游默认开启 HARQ 与重排，本项目默认关闭；上游的 `Rest`/`Wide` 自适应 FEC 声明在此未实现。
+- 这些是会话的**外层**机制，只作用于直接 UDP 客户端/服务端的 UDP 数据报。`relay`/`socks5` 的 TSMS/1 流与 `tun` 不应用外层 FEC、HARQ 或重排；`socks5 --profile` 会忽略配置档案中的这些字段并打印警告。
 
-- `--fec` 或 `--fec-repairs N` 启用固定的外层 FEC。`--fec-gen N` 设置源符号数（1–256，默认 16）。
-- `--harq` 需要 FEC。它为缺失的源符号启用经认证的 NACK，并允许发送方用新的修复符号响应；最近封存的代会被保留以用于此目的。
-- `--reorder` 选择在**外层 FEC 恢复与内部分片重组之后**进行接收端重排。`--reorder-depth`、`--reorder-hold` 与 `--reorder-late` 控制环形缓冲区深度、保持计时器与迟到接受窗口。
-- 如果不指定显式选项，`client` 与 `server` 会发送小的加密 PROBEREQ/PROBE 轮次。如果一轮回复不足 80%，发送方启用外层 FEC（generation 16、repairs 8）与 HARQ。无丢包的路径保持在普通 DATA/FRAG 上。`--basic` 禁用探测。该阈值只是启发式规则，并非自动最优配置；在某条路径上有帮助的配置档案未必对另一条路径有帮助。
+## 混淆
 
-流模式中继路径（`relay`/`socks5`）不应用这套外层 FEC/HARQ/重排逻辑；其会话通过 UDP 使用普通的 v2 流投递。代理的 UDP 是尽力而为的，不做修复。FEC 能减少某些类型的丢包，但不会凭空创造带宽，也不保证性能。
+`--obfs` 与 `obfsPrefix`（服务端 `obfsPrefix` 字段）需要两端一致。启用后每个数据报前添加与 PSK 相关的混淆外层：AES-256-CTR 与 17 字节外层头；前缀样式为 `none`/`random`（5 字节随机）或 `tls`（以 `17 03 03` 加长度的 TLS 记录风格前缀）。它是一个共享密钥的流密码外层，不是 TLS，也不提供协议伪装保证。
 
-## 流与本地代理
+## TSMS/1 流（relay、SOCKS、TUN 使用）
 
-混合监听器是一个没有身份验证的本地端口。它接受 RFC 1928 SOCKS5 无认证 CONNECT，以及有限的 HTTP 代理服务：一个 CONNECT 隧道，或单次 absolute-form 的明文 HTTP/1.x 请求。它不支持 HTTP keep-alive、WebSocket 升级、SOCKS5 BIND 或本地 UDP ASSOCIATE。
+`relay`、`socks5` 与 `tun` 在认证的 v2 会话内（UDP 或 fake-TCP 载体）使用 TSMS/1：能力位 `0x8` 表示支持流，客户端在流上发送 STREAM 帧，中继解码后为目标主机打开 TCP 连接并转发。目标域名只在运行中继的机器上解析。`socks5` 在同一本地 TCP 端口接受无认证的 SOCKS5 `CONNECT`（IPv4、IPv6、域名）与 HTTP 绝对形式请求/`CONNECT`，每条客户端连接处理一个请求，去除逐跳代理头；`BIND` 与 `UDP ASSOCIATE` 被拒绝。
 
-本地连接在中继会话内打开逻辑流。当前中继公布能力 `0x108`：`0x8` 用于内部临时的 **TSMS/1** 流复用器（STREAM 帧标签 `0x0F`），`0x100` 用于经认证的 UDP 数据报扩展。每个流由中继作为 TCP 连接打开到请求的目标。目标主机名由中继解析，绝不由本地代理客户端解析。域名连接使用 Happy Eyeballs 策略：优先 IPv4，IPv6 尝试以 250 ms 为间隔启动。该行为属于产品中继路径，并不代表与上游 streams 线协议完全兼容。
+UDP 负载使用经认证的数据报扩展（能力位 `0x100`）。`tun` 把代理规则的 UDP 流映射到该扩展，未协商或被拒绝时该流故障关闭，绝不回退为直连。直连规则依赖平台套接字保护器。
 
-一个保留的探测流用于报告中继存活状态；`socks5 --control` 在标准输出上以 NDJSON 发布 ready、stats、health 与 stopped 事件。隐私细节：流在客户端与中继之间加密。中继可以看到目标地址、解析名称并观察流量元数据；只有目标使用 TLS 且未配置拦截时，到目标的 TLS 才是端到端的（Tsubasa-Sharp 不实现拦截）。
+TSMS/1 是本项目自有协议，不是上游流协议。仓库中存在 `UpstreamStreams` 编解码器与部分 `StreamConnection`，但只在测试中使用：没有 REPAIR/FEC、没有发送节奏与拥塞控制、没有数据报投递，不进入发布路径。
 
-`UpstreamStreams` 库包含一个上游 streams 线协议编解码器与一个由测试工具验证的小型状态机。它未接入 CLI/SOCKS5 路径，也不替代 TSMS/1。完整的上游 streams 行为（包括 FEC/REPAIR 生成、节奏/拥塞控制与自适应窗口）尚未发布。
+## 载体指纹（fake-TCP）
 
-## 经认证的 UDP 扩展
+fake-TCP 是中继路径的一等载体：它用原始 TCP 套接字承载同一个 v2 认证会话，之后仍是 TSMS/1 流与 `0x100` 数据报扩展。它不是 TCP/TLS 回退，也不承诺伪装或绕过特定网络。
 
-对于来自 TUN 的 UDP 流，`relay` 与 `tun` 协商 `0x100` 能力。每条流都绑定到经中继校验的目标地址；中继不允许数据报切换目的地。数据报随会话加密，并以尽力而为方式发送：没有重传或顺序保证，队列有界，多余的包会被丢弃并计数，中继路径丢失后不会自动重连。本地 SOCKS5 不提供 UDP；该扩展只存在于 TUN 数据面与中继之间。网络地址转换表项按自身超时老化，与流的拆除相互独立。
+- **平台**：只支持 Linux x64/arm64；需要 raw socket 与 RST 抑制规则（iptables/nftables），通常要求 root 或相应的 `CAP_NET_RAW`/`CAP_NET_ADMIN`。其它平台与 IPv6 端点（自动选择时）保持 UDP。显式要求 fake-TCP 而平台不支持时抛出明确的 `PlatformNotSupportedException`，CLI 返回 `E_TRANSPORT_UNSUPPORTED`。
+- **服务端**：`serve` 的 `transport` 可选 `udp`、`fake-tcp` 或 `auto`。`auto` 在 IPv4 监听且运行时能力探测成功时，在同一端口同时绑定 UDP 与 fake-TCP；否则记录原因并只保留 UDP。显式绑定失败为 `E_TRANSPORT_BIND_FAILED`。
+- **客户端**：`client` 配置档案的 `carrier`（默认 `auto`）与 `relay`/`socks5 --carrier auto|udp|fake-tcp` 控制选择。`auto` 在能力可用时：先尝试 UDP，`UdpFallbackDelay` 为 2 秒；若中继无响应，再用 fake-TCP，最长 `FakeTcpConnectTimeout` 5 秒或剩余握手期限；之后回到 UDP 用完剩余时间。能力不可用（Windows、macOS、其它系统）或端点为 IPv6 时，只用 UDP 并给予完整 `HandshakeTimeout`（30 秒）。
+- **约束**：直连 `client`/`server` 仅 UDP，并拒绝 `--carrier`。会话建立后不会在载体之间在线迁移。`tun` 使用 fake-TCP 时需要把中继地址加入绕过列表（`RelayBypassAddresses`），否则原始数据包会回环进 TUN 路由；该组合未做运行时验证。
+- **分享与探测**：分享 URI 与导出格式 `schemaVersion` 2 增加 `carrier`（`auto` 时在 URI 中省略），旧版 1 仍可读取并按 `auto` 处理。`doctor` 报告载体与 fake-TCP 能力细节；探测结果按运行环境缓存，并解释不可用的原因。
 
-## TUN 数据面
+## IPv6
 
-需要特权的 `tun` 命令仅支持 IPv4，其规则集比 Rules 库更窄。在 Linux 上它使用 TUN 设备；在 Windows 上需要 Wintun 及其驱动。它把隧道宿主与 TCP 终止器、DNS 策略解析器、fake-IP 域名查找、中继流客户端、数据报扩展、路由/DNS 所有权以及恢复日志组合在一起。
+- **监听与地址语法**：通配监听 `*` 绑定 `IPv6Any` 并使用双模式（同时接受 IPv4 与 IPv6）。默认 `--listen *:PORT`，`setup server` 默认 `*:443`。配置、命令行与 URI 接受 IPv6 字面量，端点使用 `[addr]:port` 方括号语法。
+- **代理与规则**：`relay`、`socks5` 的 SOCKS5 `CONNECT` 接受 IPv6 目标，规则库支持 IPv6 与 `IP-CIDR6`。但 `tun` 仍拒绝 `IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME` 等规则类型，只接受域名规则与 `MATCH`。
+- **TUN IPv6**：`tun --ipv6` 打开 `TunnelHostOptions.EnableIpv6`，默认 IPv6 隧道地址 `fd00:111:222::1`、前缀长度 126。Windows 与 Linux 的捕获、应用与恢复包括 IPv6 地址、路由与 DNS；gVisor 处理 IPv6 TCP，UDP NAT 与 DNS 也支持 IPv6。`EnableIpv6` 与 `EnableFakeIp` 同时为真时校验失败并故障关闭；CLI `tun` 在 `--ipv6` 下自动关闭 TUN fake-IP。恢复日志 schema 2 保存 IPv6 设置，读取 schema 1 时视为关闭。
+- **DNS**：独立 `DnsResolver` 支持 fake-IP 与 IPv6。fake-IP 合成 `A`；`AAAA` 等非 A 查询交给配置的代理传输（绝不直连），代理池为空时返回空 NODATA。启用 fake-IP 时，代理层应答中任何区段的真实 A/AAAA 记录以及 SVCB/HTTPS 中的 IPv4/IPv6 地址提示都会在缓存和返回之前被剥离。
+- **移动端**：Android 与 iOS 隧道引擎保持 IPv4 故障关闭，不提供 IPv6 隧道；iOS 扩展虽请求 `NEIPv6` 路由，但 `AllowIpv6=false` / `Ipv6Enabled=false`。macOS 没有 TUN 宿主实现。
+- **验证范围**：真实操作系统的路由/DNS 变更与完整 TUN 路径仅在 Windows/Linux 上做过单元测试与模拟验证；没有完成提权后的端到端运行验证。
 
-- **路由与 DNS。** 它安装分流路由与隧道子网，让隧道对端成为 DNS 接收点，并在干净停止时从日志恢复路由与解析器配置。DNS 可以使用明文 UDP/TCP，或加密的 DoH/DoT；DoH/DoT 始终启用证书与主机名校验，不回退到明文。主机名形式的解析器必须在路由更改前解析为 IPv4，或用 `--dns-bootstrap` 固定。
-- **fake-IP 应答。** fake-IP 模式只为 IPv4 A 查询合成地址。对于进入代理 DNS 传输层的代理问题，响应各分节中的 A/AAAA 记录以及 SVCB/HTTPS 的 IPv4/IPv6 地址提示会在写入缓存或返回前被移除，避免客户端取得绕过 fake-IP 域名映射的真实地址。未配置代理 DNS 传输时，非 A 查询得到空应答，绝不回退到直连 DNS。
-- **规则。** 接受的规则涵盖手工选择中继的组、精确/后缀/关键词域名规则、`GEOSITE` 与仅域名的 `RULE-SET` 条目，以及末尾的 `MATCH`。IP、端口、协议、进程与 IPv6 条件会被拒绝，而不是被忽略。`MATCH,DIRECT` 需要平台套接字保护器；其他 DIRECT 规则会被拒绝。
-- **直连套接字。** Linux 把直连套接字绑定到物理接口（`SO_BINDTODEVICE`）；Windows 使用单播接口选择。没有该保护器时，DIRECT 不可用。代理 UDP 使用上文描述的中继扩展。
-- **验证范围。** 在 Linux 的隔离网络命名空间中，已经验证过正常的启动/路由/DNS/代理/直连/干净停止生命周期。Windows、macOS 与 Android 的 TUN 路径在此没有同等的实机验证；macOS TUN 未实现。抓包泄漏测试、崩溃/重启浸泡测试与对比吞吐量测量均未完成。桌面 GUI 不提供 TUN。
+<a id="upstream-compatibility"></a>
 
-## 其他载体研究
+## 上游兼容性矩阵与差距
 
-- **Fake-TCP。** 该库使用自己的序列号/ACK 状态机构造看似 TCP 的数据报，而不使用内核 TCP 栈。可靠端点增加了有界缓冲区、重传与流量控制；Linux 上已有 raw-socket 与成帧测试工具测试。发布的 CLI 与 GUI 不选择它，也不声称任何拥塞控制或跨主机性能结果，移动端构建不提供它。基于模式的中间设备可能会识别这种流量。
-- **载体选择。** `Carrier` 库包含与上游兼容的线协议选择器与有状态协调器。它未连接到 CLI、UI 或真实网络适配器，因此产品中不会在 UDP 与 fake-TCP 之间自动切换。
-- **仿形与填充研究。** `Look` 及相关项目建模首包形状与长度预算。它们未接入运行时，也不实现完整的 TLS/QUIC 握手，不应被视为能对坚定的观察者隐藏流量。
-- **混淆。** `--obfs` 在由 PSK 派生的密钥下使用 AES-256-CTR 与 17 字节外层头部包装每个线协议数据报。前缀样式包括无前缀、随机 5 字节前缀（默认）与类 TLS 记录前缀。它会改变线路上的字节；但它不是 TLS、QUIC，也不承诺不可追踪，且不隐藏时序或流量体积元数据。
+对照固定版本：上游 `tsubasa` 提交 `808c8d6`，`yamabiko` 提交 `ea74a17`。可以成立的兼容性声明只有一条：**两端使用相同设置时，基础 v2 UDP 数据报会话可以互通**（X25519 + Argon2id PSK、AES-256-GCM、TLV 握手，以及已实现的 DATA/FRAG/FEC/HARQ/重排与混淆）。这不是完整功能对等。
 
-## 运行影响
+| 能力 | 状态 | 说明 |
+| --- | --- | --- |
+| 基础 v2 UDP 数据报会话 | 可互通（设置一致时） | 握手、加密记录与已实现的数据报类型 |
+| 后量子 ML-KEM | 未实现 | 仅含原语；不声明 bit 0，无 KEM 交换或阶段切换 |
+| 自适应 FEC 声明（Rest/Wide） | 未实现 | 本项目的自适应探测是本地应答率探测，不解析上游声明 |
+| 上游流协议 | 未用于发布路径 | `relay`/`socks5`/`tun` 使用 TSMS/1；`UpstreamStreams` 仅测试，缺 REPAIR/FEC、节奏与拥塞控制、数据报投递 |
+| 中继 UDP 扩展 | 私有能力 `0x100` | 上游没有对应的可互操作扩展 |
+| 多路径、路径选择、端口范围、漫游、报告、hop/carry | 不存在 | 仅 path 0 |
+| `Look` 合成填充/整形研究 | 未接入 | 不进入发布数据路径 |
+| QUIC/TLS 回退 | 不存在 | 只有 PSK 混淆外层，且不是 TLS |
+| 上游 VPN/网关/多客户端 TUN | 未实现 | 本项目 TUN 是自己的本地 TCP 栈经 TSMS/1 中继，不采用上游 VPN/网关语义 |
+| CLI 与配置兼容 | 否 | 参数与配置文件格式自成一套，不兼容上游命令行 |
 
-- **一个 UDP 端点。** 中继监听单个 UDP 套接字，客户端必须能直接访问它。每个防火墙/NAT 边界都必须允许入站 UDP；发布代码中没有 TCP/TLS 回退、HTTP 升级或端口共享回退。`setup server --host` 以及服务端防火墙由运维者负责。
-- **Rollout 设置是会话配置的一部分。** 两端必须在密码、传输设置、FEC/HARQ/重排以及 `--obfs` 上保持一致。不匹配通常表现为握手失败或沉默，而不是有帮助的应用错误。服务端无法在中继流路径上启用外层 FEC；使用 `serve` 时应采用基线配置。
-- **FEC 消耗数据包并增加延迟。** 每个代次都会加入修复符号并等待其刷新定时器；HARQ 保留近期代次状态，可能增加反馈流量。自适应探测响应的是观察到的回复率，不是实测页面延迟或 CPU 开销。请在自己的路径上比较设置，而不要假定更多修复总是更好。
-- **重排有其自身的缓冲取舍。** `--reorder` 最多延迟到保持窗口，并接受有界迟到窗口。它可以在数据包相对正常路径提前到达时恢复顺序；无法修复从未到达的数据包。
-- **DNS 与路由是本地状态。** 中继为流解析域名。TUN 安装路由/DNS 并记录日志；正常停止时从该日志恢复它们。非正常停止后需要用同一日志/接口恢复，且同一主机上不应启动两次客户端。
-- **Android 共享数据面，而非所有桌面功能。** 其 VpnService 客户端使用共享 TUN 流水线、保护钩子、中继客户端与数据报扩展。该引擎尚未在本仓库的检查于物理设备上验证。iOS IPA 不包含对等引擎。
-
-## 兼容性与非目标
-
-Tsubasa-Sharp 是一个独立的 C# 实现，以 v2 协议与选定的上游行为为指导。CLI 的本地代理使用 TSMS/1，不能直接替代上游 streams 端点。当 UDP 不可用时，没有通用的 TCP/TLS 回退，没有内嵌的 sing-box/Mihomo 核心，也不支持加载 Clash 风格的订阅文件。多路径、负载均衡、IPv6 TUN、ICMP、按进程规则与完整的浏览器透明代理不在当前发布版本的范围内。安全属性与部署指南见[安全与隐私](security.md)。
+上游仓库中的测试/互通脚本存在，但不在本仓库 CI 中运行。上游 `tsubasa` 与 `yamabiko` 以 PolyForm Noncommercial 1.0.0 许可；本项目**没有复制任何上游代码**，只把它们作为测试与基准的参考；相关实现是独立完成的。详见 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)。请勿根据本页推断本项目与上游功能完全对等。
