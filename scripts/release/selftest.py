@@ -392,6 +392,19 @@ def apksigner_certificate_output_old_and_build_tools_37_formats():
     assert android_sign.parse_apksigner_certificate_sha256_digests(noise) == []
 
 
+@test
+def signing_subprocess_preserves_binary_der_and_text_outputs():
+    marker = bytes([0x82, 0x00, 0xff, 0x1f])
+    code = f"import sys; sys.stdout.buffer.write(bytes({list(marker)!r}))"
+    result = android_sign._run([sys.executable, "-c", code], binary=True)
+    assert result.stdout == marker
+    text = android_sign._run([sys.executable, "-c", "print('keytool-text')"])
+    assert text.stdout.strip() == "keytool-text"
+    failing = "import sys; sys.stderr.buffer.write(bytes([0x82, 0xff])); raise SystemExit(3)"
+    exc = assert_raises(android_sign.AndroidSigningError, android_sign._run, [sys.executable, "-c", failing], binary=True)
+    assert "failed with exit code 3" in str(exc)
+
+
 def _make_fake_release_input(root: Path) -> Path:
     inputs = root / "release-input"
     inputs.mkdir()

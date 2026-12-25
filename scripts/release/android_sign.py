@@ -85,13 +85,19 @@ def _find_apksigner() -> str:
     raise AndroidSigningError(f"apksigner was not found under {android_home}/build-tools")
 
 
-def _run(command: list[str], *, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run(
+    command: list[str], *, env_extra: dict[str, str] | None = None, binary: bool = False
+) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     if env_extra:
         env.update(env_extra)
-    result = subprocess.run(command, capture_output=True, text=True, check=False, env=env)
+    # ``keytool -exportcert`` writes binary DER to stdout; decoding it as text
+    # (UTF-8 on hosted Linux runners) fails or corrupts the certificate.
+    result = subprocess.run(command, capture_output=True, text=not binary, check=False, env=env)
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", errors="replace")
         raise AndroidSigningError(f"{Path(command[0]).name} failed with exit code {result.returncode}: {detail[:2000]}")
     return result
 
@@ -215,7 +221,7 @@ def _export_certificate(keytool: str, keystore: str, alias: str, store_password:
     env_extra = {"TSUBASA_KEYTOOL_STORE_PASSWORD": store_password}
     common = [keytool, "-exportcert", "-alias", alias, "-keystore", keystore, "-storepass:env", "TSUBASA_KEYTOOL_STORE_PASSWORD"]
     pem = _run(common + ["-rfc"], env_extra=env_extra).stdout.encode("utf-8")
-    der = _run(common, env_extra=env_extra).stdout.encode("latin-1")
+    der = _run(common, env_extra=env_extra, binary=True).stdout
     if b"-----BEGIN CERTIFICATE-----" not in pem or b"-----END CERTIFICATE-----" not in pem:
         raise AndroidSigningError("keytool -exportcert -rfc did not produce a PEM certificate")
     if not der:
