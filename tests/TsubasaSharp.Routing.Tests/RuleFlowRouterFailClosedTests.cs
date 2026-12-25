@@ -122,14 +122,14 @@ public sealed class RuleFlowRouterFailClosedTests
     [Fact]
     public void SnapshotProviderException_FailsClosedWithoutLeakingDetails()
     {
-        const string secret = "provider-secret-token-7f3a";
+        const string SampleDetail = "provider-detail-token-7f3a";
         int calls = 0;
         var router = new RuleFlowRouter(
             TestRules.Compile(TestRules.BaseRoutingRules),
             stateProvider: () =>
             {
                 Interlocked.Increment(ref calls);
-                throw new InvalidOperationException(secret);
+                throw new InvalidOperationException(SampleDetail);
             });
 
         FlowDecision decision = router.Decide(TestFlow.V4("192.0.2.10"), "www.cn.example.test");
@@ -138,7 +138,7 @@ public sealed class RuleFlowRouterFailClosedTests
         Assert.Equal(FlowAction.Proxy, decision.Action);
         Assert.Contains("state provider failed", reason, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("fail closed=PROXY", reason, StringComparison.Ordinal);
-        Assert.DoesNotContain(secret, reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(SampleDetail, reason, StringComparison.Ordinal);
         Assert.DoesNotContain("www.cn.example.test", reason, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1, calls);
     }
@@ -197,8 +197,8 @@ public sealed class RuleFlowRouterFailClosedTests
     [Fact]
     public void ReverseLookupException_FailsClosedWithoutLeakingDetails()
     {
-        const string secret = "lookup-secret-token-91b2";
-        var lookup = new DelegateDomainLookup(_ => throw new InvalidOperationException(secret));
+        const string SampleDetail = "lookup-detail-token-91b2";
+        var lookup = new DelegateDomainLookup(_ => throw new InvalidOperationException(SampleDetail));
         var router = new RuleFlowRouter(TestRules.Compile(TestRules.BaseRoutingRules), lookup);
 
         FlowDecision decision = router.Decide(TestFlow.V4("198.18.0.5"), null);
@@ -207,7 +207,7 @@ public sealed class RuleFlowRouterFailClosedTests
         Assert.Equal(FlowAction.Proxy, decision.Action);
         Assert.Contains("reverse lookup failed", reason, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("fail closed=PROXY", reason, StringComparison.Ordinal);
-        Assert.DoesNotContain(secret, reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(SampleDetail, reason, StringComparison.Ordinal);
         Assert.DoesNotContain("198.18.0.5", reason, StringComparison.Ordinal);
         Assert.Equal(1, lookup.Calls);
     }
