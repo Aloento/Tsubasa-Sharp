@@ -125,6 +125,9 @@ def _build_macos_app(publish: Path, app: Path, version: str, build_number: str) 
     if not executable.is_file():
         raise PackagingError(f"publish directory is missing {APP_BINARY}")
     executable.chmod(0o755)
+    helper = macos / "gvisor-helper"
+    if helper.is_file():
+        helper.chmod(0o755)
     for library in macos.glob("*.dylib"):
         library.chmod(0o755)
     (contents / "Info.plist").write_bytes(make_info_plist(version, build_number))
@@ -197,6 +200,14 @@ def _stage_client(
     for relative in required:
         if not (stage / relative).is_file():
             raise PackagingError(f"client bundle staging is missing {relative}")
+    if rid.startswith("linux-") or rid.startswith("osx-"):
+        # Unix tar archives derive execute bits from the staged file modes. The GUI helper and the
+        # bundled CLI helper may arrive from artifact storage without them; restore them here.
+        helpers = ["cli/gvisor-helper", "gvisor-helper"] if rid.startswith("linux-") else [
+            "cli/gvisor-helper", "TsubasaSharp.app/Contents/MacOS/gvisor-helper",
+        ]
+        for relative in helpers:
+            (stage / relative).chmod(0o755)
     cli_version = stage / "cli" / "VERSION"
     if cli_version.is_file() and cli_version.read_text(encoding="utf-8").strip() != version:
         raise PackagingError("the bundled CLI archive has a different VERSION than the client archive")

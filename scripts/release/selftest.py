@@ -410,6 +410,10 @@ def package_cli_builds_platform_archives():
             extracted = root / f"extracted-{rid}"
             archive_utils.extract_archive(archive, extracted)
             assert (extracted / executable).read_bytes() == magic
+            if sys.platform != "win32" and extension == ".tar.gz":
+                with tarfile.open(archive) as bundle:
+                    for entry in (executable, helper):
+                        assert bundle.getmember(entry).mode & 0o111, entry
             assert (extracted / "VERSION").read_text(encoding="utf-8").strip() == VERSION
             info = (extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
             assert "kind=cli" in info and "runtime=NativeAOT" in info and f"rid={rid}" in info and f"commit={COMMIT}" in info
@@ -505,6 +509,10 @@ def package_desktop_builds_archives_and_plist():
         assert (linux_extracted / "cli" / "tsubasa-sharp").is_file()
         assert (linux_extracted / "gvisor-helper").is_file()
         assert (linux_extracted / "cli" / "gvisor-helper").is_file()
+        if sys.platform != "win32":
+            with tarfile.open(linux_archive) as bundle:
+                for entry in ("TsubasaSharp.App.Avalonia", "gvisor-helper", "cli/tsubasa-sharp", "cli/gvisor-helper"):
+                    assert bundle.getmember(entry).mode & 0o111, entry
         for required in ("install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt"):
             assert (linux_extracted / required).is_file(), required
         archive_utils.verify_sha256sums(linux_extracted)

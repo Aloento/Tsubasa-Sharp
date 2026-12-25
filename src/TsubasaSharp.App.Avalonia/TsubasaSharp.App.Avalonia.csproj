@@ -53,6 +53,9 @@
     <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" Condition="'$(IsMobileTarget)' != 'true'" />
     <ProjectReference Include="..\TsubasaSharp.Presentation\TsubasaSharp.Presentation.csproj" Condition="'$(IsMobileTarget)' != 'true'" />
     <ProjectReference Include="..\TsubasaSharp.SystemProxy\TsubasaSharp.SystemProxy.csproj" Condition="'$(IsMobileTarget)' != 'true'" />
+    <!-- Both mobile heads compile the shared client sources directly. The carrier enum used by
+         ClientProfile and share export is therefore referenced explicitly for those heads. -->
+    <ProjectReference Include="..\TsubasaSharp.Carrier\TsubasaSharp.Carrier.csproj" Condition="'$(IsMobileTarget)' == 'true'" />
     <!-- Build the TUN runtime for the RID so its pinned native/<rid>/gvisor-helper is copied into the
          desktop output and publish payload (the helper ships next to TsubasaSharp.Tun.Runtime.dll). -->
     <ProjectReference Include="..\TsubasaSharp.Tun.Runtime\TsubasaSharp.Tun.Runtime.csproj" ReferenceOutputAssembly="false" Condition="'$(IsMobileTarget)' != 'true'" />

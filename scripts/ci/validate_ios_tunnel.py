@@ -275,6 +275,16 @@ def check_app_csproj(checker: Checker, app_id: str, display_version: str, bundle
         item for item in items(csproj, "ProjectReference")
         if "TsubasaSharp.App.iOS.Extension.csproj" in item.attrib.get("Include", "").replace("\\", "/")
     ]
+    carrier_references = [
+        item for item in items(csproj, "ProjectReference")
+        if item.attrib.get("Include", "").replace("\\", "/").endswith("TsubasaSharp.Carrier/TsubasaSharp.Carrier.csproj")
+    ]
+    checker.check(
+        len(carrier_references) == 1
+        and "IsMobileTarget" in condition(carrier_references[0])
+        and "'true'" in condition(carrier_references[0]),
+        "app csproj must reference TsubasaSharp.Carrier exactly once for mobile heads that compile shared client sources",
+    )
     checker.check(len(extension_references) == 1, "app csproj must reference the extension project exactly once")
     if extension_references:
         reference = extension_references[0]
@@ -284,7 +294,7 @@ def check_app_csproj(checker: Checker, app_id: str, display_version: str, bundle
                       "the extension ProjectReference must set ReferenceOutputAssembly=false")
         checker.check("IsIosTarget" in condition(reference) and "'true'" in condition(reference),
                       "the extension ProjectReference must be conditioned on IsIosTarget == true")
-        checker.check((checker.path(APP_DIR) / reference.attrib.get("Include", "")).resolve().is_file(),
+        checker.check((checker.path(APP_DIR) / reference.attrib.get("Include", "").replace("\\", "/")).resolve().is_file(),
                       "the extension ProjectReference path does not resolve to the extension csproj")
 
     compile_items = items(csproj, "Compile")
@@ -319,7 +329,7 @@ def check_extension_csproj(checker: Checker, supported_os: str) -> None:
     ]
     checker.check(len(runtime_reference) == 1, "extension csproj must reference TsubasaSharp.Tun.Runtime")
     if runtime_reference:
-        resolved = (checker.path(EXT_DIR) / runtime_reference[0].attrib["Include"]).resolve()
+        resolved = (checker.path(EXT_DIR) / runtime_reference[0].attrib["Include"].replace("\\", "/")).resolve()
         checker.check(resolved.is_file(), "extension Tun.Runtime ProjectReference path does not resolve")
 
 

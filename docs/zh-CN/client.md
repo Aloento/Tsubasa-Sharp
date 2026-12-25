@@ -90,7 +90,7 @@ iOS 应用（`net11.0-ios`）中包含两部分：
 - 要真正使用隧道，需要付费 Apple Developer 团队：为 `io.github.aloento.tsubasharp` 与 `io.github.aloento.tsubasharp.PacketTunnel` 两个 App ID 启用 Network Extensions 与 App Groups 能力，生成描述文件与匹配 entitlement，重新签名应用及 `PlugIns/*.appex`，再通过 Xcode 或你的分发方式安装。免费团队不能使用 Network Extensions。
 - 它是手动旁加载/重签的构建，不通过 App Store 或 TestFlight 分发。
 - 移动端引擎按 IPv4 故障关闭方式工作：扩展即使请求了 `NEIPv6` 路由，也以 `AllowIpv6=false`/`Ipv6Enabled=false` 运行，不承载 IPv6 隧道。
-- 验证范围：`App.iOS.Tests` 的 83 个测试与 `scripts/ci/validate_ios_tunnel.py` 的 148 项静态检查通过，iOS 源码也针对 Microsoft.iOS 引用程序集做过临时编译；但扩展**没有**在设备上或完整 Xcode 发布流程中做过运行时验证。
+- 验证范围：`App.iOS.Tests` 的 83 个测试与 `scripts/ci/validate_ios_tunnel.py` 的 149 项静态检查通过，iOS 源码也针对 Microsoft.iOS 引用程序集做过临时编译；但扩展**没有**在设备上或完整 Xcode 发布流程中做过运行时验证。
 
 ## CLI 隧道（client、relay、socks5、tun）
 
