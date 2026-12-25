@@ -141,7 +141,7 @@ public sealed partial class CliServerProductTests
         Assert.Contains("terminalQr: true", stdout, StringComparison.Ordinal);
         int qrWarning = stdout.IndexOf("screenshot", StringComparison.Ordinal);
         Assert.True(qrWarning >= 0 && qrWarning < stdout.IndexOf(terminalQr, StringComparison.Ordinal));
-        Assert.EndsWith(terminalQr, stdout.TrimEnd());
+        Assert.EndsWith(terminalQr, stdout.TrimEnd('\n'));
         Assert.DoesNotContain(uri, text.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(imported.Profile!.Password, text.Stderr, StringComparison.Ordinal);
         AssertOwnerOnly(configPath);
@@ -351,7 +351,7 @@ public sealed partial class CliServerProductTests
         int warning = stdout.IndexOf("warning: ", StringComparison.Ordinal);
         int qrIndex = stdout.IndexOf(qr, StringComparison.Ordinal);
         Assert.True(warning >= 0 && warning < qrIndex);
-        Assert.EndsWith(qr, stdout.TrimEnd());
+        Assert.EndsWith(qr, stdout.TrimEnd('\n'));
         Assert.DoesNotContain(uri, stdout, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("tsubasa-sharp://", stdout, StringComparison.Ordinal);
