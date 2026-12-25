@@ -3,32 +3,86 @@ using System.Text;
 namespace TsubasaSharp.UpstreamStreams;
 
 /// <summary>
-/// Minimal reliable stream connection speaking the upstream Tsubasa stream wire format:
-/// numbered packets with TALLY reports, OPEN/STREAM/FIN/RESET, MAXDATA/WINDOWS flow control,
-/// and retransmission of unacknowledged packets driven by Tick. FEC (REPAIR/MEMBER) and
-/// DATAGRAM/ACKFREQ are parsed but not acted on.
+/// Upstream Tsubasa stream connection: numbered packets with TALLY reports, OPEN/STREAM/FIN/RESET,
+/// MAXDATA/WINDOWS flow control, MEMBER stripe accounting, REPAIR forward erasure correction and
+/// DATAGRAM delivery. Congestion control and pacing are sender-local policy on top of the wire
+/// protocol; they do not change the bytes the peer reads.
 /// </summary>
 public sealed class StreamConnection
 {
     private const int MaxAcceptBacklog = 64;
+    private const int MaxRecvSets = 4096;
+    private const int StripeSpanLimit = 1024;
+    private const int MaxOutgoingDatagrams = 64;
+    private const long DatagramLifetimeMilliseconds = 50;
+    private const int PacketOverhead = 28;
+    private const long MaxCongestionWindow = 8L * 1024 * 1024;
+    private const int MaxRepairsPerStripe = 4 * StreamProtocol.StripeMax;
 
     private sealed class SentPacket
     {
-        public SentPacket(byte[] bytes, long lastSentAt)
+        public SentPacket(ulong pn, byte[] bytes, long sentAt, SendStripe stripe, int index)
         {
+            Pn = pn;
             Bytes = bytes;
-            LastSentAt = lastSentAt;
+            LastSentAt = sentAt;
+            SentAt = sentAt;
+            Stripe = stripe;
+            Index = index;
         }
 
+        public ulong Pn { get; }
         public byte[] Bytes { get; }
+        public long SentAt { get; }
         public long LastSentAt { get; set; }
+        public SendStripe Stripe { get; }
+        public int Index { get; }
+        public bool Arrived { get; set; }
     }
+
+    private sealed class SendStripe
+    {
+        public ulong First;
+        public ulong LastPn;
+        public readonly List<SentPacket> Members = new();
+        public readonly List<StreamFecRepair> Generated = new();
+        public bool Closed;
+        public bool Done;
+        public bool Whole;
+        public int Got;
+        public int RemoteRepairs;
+        public int PendingRepairs;
+        public int ResendCursor;
+        public bool MissingKnown;
+        public int Span => LastPn > First ? (int)(LastPn - First) : 0;
+        public int K => Members.Count;
+    }
+
+    private readonly record struct PendingRepair(SendStripe Stripe, StreamFecRepair Repair);
+
+    private sealed class RecvStripe
+    {
+        public ulong First;
+        public int Span;
+        public int K;
+        public int E;
+        public bool Whole;
+        public readonly Dictionary<int, byte[]> Members = new();
+        public readonly List<StreamFecRepair> Repairs = new();
+        public int Got => K > 0 ? Math.Min(Members.Count, K) : Members.Count;
+    }
+
+    private readonly record struct OutgoingDatagram(ulong StreamId, byte[] Data, long QueuedAt);
 
     private readonly object _gate = new();
     private readonly StreamConnectionOptions _options;
     private readonly Action<ReadOnlyMemory<byte>> _send;
     private readonly Func<long> _now;
     private readonly SortedDictionary<ulong, SentPacket> _unacked = new();
+    private readonly List<SendStripe> _stripes = new();
+    private readonly Queue<PendingRepair> _repairs = new();
+    private readonly List<RecvStripe> _recvSets = new();
+    private readonly Queue<OutgoingDatagram> _datagrams = new();
     private readonly Dictionary<ulong, StreamChannel> _channels = new();
     private readonly List<StreamChannel> _channelList = new();
     private readonly Queue<StreamChannel> _acceptQueue = new();
@@ -36,6 +90,8 @@ public sealed class StreamConnection
     private readonly HashSet<ulong> _recvAhead = new();
     private TaskCompletionSource? _acceptSignal;
     private int _cursor;
+    private SendStripe? _openStripe;
+    private uint _nextRepairIndex;
     private ulong _nextLocalStreamId;
     private ulong _nextPacketNumber;
     private ulong _peerWindow;
@@ -46,12 +102,30 @@ public sealed class StreamConnection
     private ulong _connRecvMax;
     private bool _connTold;
     private bool _windowsDue;
+    private ulong _recvBase = 1;
     private ulong _recvNext = 1;
     private ulong _recvLargest;
     private ulong _farLargest;
     private ulong _farSettled;
     private ulong _farNext;
     private bool _closed;
+
+    private long _cwnd;
+    private bool _hasRtt;
+    private double _srttMilliseconds;
+    private double _rttvarMilliseconds;
+    private bool _pacingInitialized;
+    private bool _pacingElapsed;
+    private long _pacingStartedAt;
+    private long _lastPacingRefill;
+    private double _pacingTokens;
+    private ulong _ackSequence;
+    private bool _ackFrequencySent;
+    private int _advertisedAckEvery = -1;
+    private long _advertisedAckDelayUs = -1;
+    private ulong _peerAckFrequencySequence;
+    private int _peerAckEvery = StreamProtocol.DefaultAckEvery;
+    private long _peerAckDelayUs = 5000;
 
     /// <summary>Creates one endpoint. Send is invoked with each complete stream-layer packet to wrap in the outer 0x0F frame.</summary>
     public StreamConnection(StreamConnectionOptions options, Action<ReadOnlyMemory<byte>> send)
@@ -68,6 +142,7 @@ public sealed class StreamConnection
         _connRecvMax = options.ConnectionWindow;
         _windowsDue = options.StreamWindow != StreamProtocol.DefaultStreamWindow
             || options.ConnectionWindow != StreamProtocol.DefaultConnectionWindow;
+        _cwnd = Math.Max(16384L, 16L * options.MaxPacketSize);
     }
 
     public bool IsClient => _options.IsClient;
@@ -97,6 +172,45 @@ public sealed class StreamConnection
         }
     }
 
+    /// <summary>Sender congestion window in bytes; additive increase per acknowledged report, halved on loss.</summary>
+    public long CongestionWindow
+    {
+        get
+        {
+            lock (_gate) return _cwnd;
+        }
+    }
+
+    /// <summary>Smoothed round-trip time in milliseconds, or 0 before a sample of at least 1 ms is available.</summary>
+    public double SmoothedRoundTripMilliseconds
+    {
+        get
+        {
+            lock (_gate) return _hasRtt ? _srttMilliseconds : 0;
+        }
+    }
+
+    /// <summary>Acknowledgment packet threshold requested by the peer's newest ACKFREQ (1..8).</summary>
+    public int PeerAckEvery
+    {
+        get
+        {
+            lock (_gate) return _peerAckEvery;
+        }
+    }
+
+    /// <summary>Acknowledgment delay in microseconds requested by the peer's newest ACKFREQ (0..5000).</summary>
+    public long PeerAckDelayMicroseconds
+    {
+        get
+        {
+            lock (_gate) return _peerAckDelayUs;
+        }
+    }
+
+    /// <summary>Largest DATAGRAM payload this connection accepts, leaving room for frame and packet framing.</summary>
+    public int MaxDatagramSize => Math.Max(0, _options.MaxPacketSize - 64);
+
     internal object Gate => _gate;
     internal StreamConnectionOptions Options => _options;
     internal bool IsClosedLocked => _closed;
@@ -114,6 +228,12 @@ public sealed class StreamConnection
     internal void QueueConnectionControlLocked(StreamFrame frame)
     {
         _ctrl.Enqueue(frame);
+    }
+
+    internal void EnqueueDatagramLocked(ulong streamId, byte[] data)
+    {
+        if (_datagrams.Count >= MaxOutgoingDatagrams) _datagrams.Dequeue();
+        _datagrams.Enqueue(new OutgoingDatagram(streamId, data, _now()));
     }
 
     internal static TaskCompletionSource GetSignal(ref TaskCompletionSource? signal)
@@ -197,43 +317,25 @@ public sealed class StreamConnection
                 }
             }
 
-            if (packet.PacketNumber != 0 && !_closed)
-            {
-                ulong pn = packet.PacketNumber;
-                ulong watermark = pn - packet.Below;
-                if (watermark > _recvNext)
-                {
-                    _recvNext = watermark;
-                    if (_recvAhead.Count > 0) _recvAhead.RemoveWhere(pnSeen => pnSeen < _recvNext);
-                }
-                bool duplicate = pn < _recvNext || !_recvAhead.Add(pn);
-                if (pn > _recvLargest) _recvLargest = pn;
-                if (!duplicate)
-                {
-                    foreach (StreamFrame frame in packet.Frames) ApplyOwnFrameLocked(frame);
-                    while (_recvAhead.Remove(_recvNext)) _recvNext++;
-                }
-                if (!_closed)
-                {
-                    FlushPendingLocked(outbox);
-                    if (_recvLargest > 0)
-                    {
-                        ulong top = _recvLargest == ulong.MaxValue ? ulong.MaxValue : _recvLargest + 1;
-                        ulong nextClamped = Math.Min(_recvNext, top);
-                        TallyFrame tally = new(_recvLargest, nextClamped, nextClamped, Array.Empty<TallyStripe>());
-                        outbox.Add(StreamPacket.ReportOnly(tally).Encode());
-                    }
-                }
-            }
-            else if (!_closed)
+            if (!_closed && packet.PacketNumber != 0)
+                OnNumberedPacketLocked(packet);
+
+            if (!_closed)
             {
                 FlushPendingLocked(outbox);
+                if (_recvLargest > 0 && packet.PacketNumber != 0)
+                    outbox.Add(StreamPacket.ReportOnly(BuildTallyLocked()).Encode());
             }
         }
         Dispatch(outbox);
     }
 
-    /// <summary>Retransmits unacknowledged packets older than RetransmitMilliseconds and flushes new frames.</summary>
+    /// <summary>
+    /// Resends unacknowledged packets older than RetransmitMilliseconds (including repair packets), closes a
+    /// stalled open stripe and queues missing repair symbols, then flushes new work. Retransmission is a
+    /// fallback to forward erasure correction for a peer that is slow to report; the wire remains the
+    /// stream protocol's numbered packets, REPAIR and MEMBER frames.
+    /// </summary>
     public void Tick()
     {
         List<byte[]> outbox = new();
@@ -241,13 +343,20 @@ public sealed class StreamConnection
         {
             if (_closed) return;
             long now = _now();
+            if (_openStripe is { } open && open.Members.Any(member => !member.Arrived && now - member.SentAt >= _options.RetransmitMilliseconds))
+                CloseOpenStripeLocked();
             foreach (SentPacket sent in _unacked.Values)
             {
+                if (sent.Arrived) continue;
                 if (now - sent.LastSentAt >= _options.RetransmitMilliseconds)
                 {
                     outbox.Add(sent.Bytes);
                     sent.LastSentAt = now;
                 }
+            }
+            foreach (SendStripe stripe in _stripes)
+            {
+                if (!stripe.Done && stripe.MissingKnown) EnsureRepairsLocked(stripe);
             }
             FlushPendingLocked(outbox);
         }
@@ -261,6 +370,277 @@ public sealed class StreamConnection
         {
             CloseInternalLocked();
         }
+    }
+
+    private void OnNumberedPacketLocked(StreamPacket packet)
+    {
+        ulong pn = packet.PacketNumber;
+        ulong watermark = pn - packet.Below;
+        AdvanceReceiveWatermarkLocked(watermark);
+
+        bool duplicate = pn < _recvNext || !_recvAhead.Add(pn);
+        if (pn > _recvLargest) _recvLargest = pn;
+        if (duplicate) return;
+
+        foreach (StreamFrame frame in packet.Frames)
+        {
+            switch (frame)
+            {
+                case MemberFrame member:
+                    OnMemberLocked(pn, member, packet.OwnPart);
+                    break;
+                case RepairFrame repair:
+                    OnRepairLocked(repair);
+                    break;
+                default:
+                    ApplyOwnFrameLocked(frame);
+                    break;
+            }
+        }
+        AdvanceRecvNextLocked();
+    }
+
+    private void AdvanceReceiveWatermarkLocked(ulong watermark)
+    {
+        if (watermark <= _recvBase) return;
+        _recvBase = watermark;
+        _recvSets.RemoveAll(set => set.First < watermark);
+        if (watermark > _recvNext) _recvNext = watermark;
+        _recvAhead.RemoveWhere(pn => pn < watermark);
+        AdvanceRecvNextLocked();
+    }
+
+    private void AdvanceRecvNextLocked()
+    {
+        while (_recvNext != ulong.MaxValue && _recvAhead.Remove(_recvNext)) _recvNext++;
+    }
+
+    private int FindRecvSetIndex(ulong first)
+    {
+        int low = 0, high = _recvSets.Count - 1;
+        while (low <= high)
+        {
+            int middle = low + ((high - low) >> 1);
+            ulong value = _recvSets[middle].First;
+            if (value == first) return middle;
+            if (value < first) low = middle + 1;
+            else high = middle - 1;
+        }
+        return ~low;
+    }
+
+    private RecvStripe GetOrCreateRecvSet(ulong first)
+    {
+        int index = FindRecvSetIndex(first);
+        if (index >= 0) return _recvSets[index];
+        int insertAt = ~index;
+        if (_recvSets.Count >= MaxRecvSets)
+        {
+            for (int i = 0; i < _recvSets.Count; i++)
+            {
+                if (_recvSets[i].Whole)
+                {
+                    _recvSets.RemoveAt(i);
+                    if (i < insertAt) insertAt--;
+                    break;
+                }
+            }
+            if (_recvSets.Count >= MaxRecvSets) throw new InvalidOperationException("receive stripe table is full");
+            index = FindRecvSetIndex(first);
+            insertAt = ~index;
+        }
+        RecvStripe created = new() { First = first };
+        _recvSets.Insert(insertAt, created);
+        return created;
+    }
+
+    private void OnMemberLocked(ulong pn, MemberFrame member, byte[] ownPart)
+    {
+        if (member.Offset >= pn) return;
+        ulong first = pn - member.Offset;
+        if (first == 0 || first < _recvBase || member.Index >= StreamProtocol.StripeMax) return;
+        RecvStripe? set;
+        try
+        {
+            set = GetOrCreateRecvSet(first);
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+        if (set.Whole) return;
+        int index = (int)member.Index;
+        if (set.K > 0 && index >= set.K) return;
+        if (set.Members.ContainsKey(index)) return;
+        set.Members[index] = ownPart;
+        if (set.K > 0)
+        {
+            if (set.Members.Count >= set.K) MarkRecvWholeLocked(set);
+            else TryRecvSetLocked(set);
+        }
+    }
+
+    private void OnRepairLocked(RepairFrame repair)
+    {
+        if (repair.First == 0 || repair.First < _recvBase) return;
+        if (repair.K < 1 || repair.K > StreamProtocol.StripeMax) return;
+        if (repair.Span >= StripeSpanLimit || repair.K > repair.Span + 1) return;
+        if (repair.First > ulong.MaxValue - repair.Span) return;
+        if (repair.Coded.Length == 0 || repair.Coded.Length > ushort.MaxValue) return;
+
+        int existing = FindRecvSetIndex(repair.First);
+        if (existing >= 0)
+        {
+            RecvStripe found = _recvSets[existing];
+            if (found.Whole) return;
+            if (found.K > 0 && (found.K != (int)repair.K || found.Span != (int)repair.Span || found.E != repair.Coded.Length)) return;
+        }
+        else if (repair.First < _recvNext)
+        {
+            // A repair for a stripe already wholly below the contiguous watermark is redundant.
+            return;
+        }
+
+        RecvStripe set;
+        try
+        {
+            set = GetOrCreateRecvSet(repair.First);
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+        if (set.Whole) return;
+        if (set.K == 0)
+        {
+            set.K = (int)repair.K;
+            set.Span = (int)repair.Span;
+            set.E = repair.Coded.Length;
+        }
+        else if (set.K != (int)repair.K || set.Span != (int)repair.Span || set.E != repair.Coded.Length)
+        {
+            return;
+        }
+        if (set.Repairs.Count >= 2 * set.K + 8) return;
+
+        byte[] coded = repair.Coded.ToArray();
+        for (int i = 0; i < set.Repairs.Count; i++)
+        {
+            StreamFecRepair present = set.Repairs[i];
+            if (present.Seed == repair.Seed && present.Coded.AsSpan().SequenceEqual(coded)) return;
+        }
+        set.Repairs.Add(new StreamFecRepair(repair.Seed, coded));
+        TryRecvSetLocked(set);
+    }
+
+    private void TryRecvSetLocked(RecvStripe set)
+    {
+        if (set.K == 0 || set.Whole) return;
+        int missing = set.K - set.Got;
+        if (missing > 0 && set.Repairs.Count < 2 * missing) return;
+        int absent = 0;
+        for (int i = 0; i < set.K; i++) if (!set.Members.ContainsKey(i)) absent++;
+        if (absent == 0)
+        {
+            MarkRecvWholeLocked(set);
+            return;
+        }
+        if (set.Repairs.Count < 2 * absent) return;
+
+        ReadOnlyMemory<byte>?[] halves = new ReadOnlyMemory<byte>?[2 * set.K];
+        for (int i = 0; i < set.K; i++)
+        {
+            if (!set.Members.TryGetValue(i, out byte[]? own)) continue;
+            int half = (own.Length + 1) / 2;
+            halves[2 * i] = own.AsMemory(0, half);
+            halves[2 * i + 1] = own.AsMemory(half);
+        }
+        StreamFecRepair[] repairs = set.Repairs.ToArray();
+        if (!StreamFec.TryRebuild(halves, repairs, set.E, out byte[]?[]? recovered) || recovered is null) return;
+
+        List<byte[]> rebuilt = new();
+        for (int i = 0; i < set.K; i++)
+        {
+            if (set.Members.ContainsKey(i)) continue;
+            byte[] first = recovered[2 * i] ?? Array.Empty<byte>();
+            byte[] second = recovered[2 * i + 1] ?? Array.Empty<byte>();
+            byte[] own = new byte[first.Length + second.Length];
+            first.CopyTo(own, 0);
+            second.CopyTo(own, first.Length);
+            rebuilt.Add(own);
+        }
+        MarkRecvWholeLocked(set);
+        foreach (byte[] own in rebuilt) OnRebuiltLocked(own);
+    }
+
+    private static void MarkRecvWholeLocked(RecvStripe set)
+    {
+        set.Whole = true;
+        set.Members.Clear();
+        set.Repairs.Clear();
+    }
+
+    private void OnRebuiltLocked(byte[] ownPart)
+    {
+        StreamPacket packet;
+        try
+        {
+            packet = StreamPacket.Parse(ownPart);
+        }
+        catch (StreamWireException)
+        {
+            return;
+        }
+        if (packet.PacketNumber == 0 || packet.Below > packet.PacketNumber) return;
+        ulong pn = packet.PacketNumber;
+        if (pn < _recvNext || !_recvAhead.Add(pn))
+        {
+            AdvanceRecvNextLocked();
+            return;
+        }
+        if (pn > _recvLargest) _recvLargest = pn;
+        foreach (StreamFrame frame in packet.Frames)
+        {
+            switch (frame)
+            {
+                case MemberFrame:
+                case RepairFrame:
+                    break;
+                default:
+                    ApplyOwnFrameLocked(frame);
+                    break;
+            }
+        }
+        AdvanceRecvNextLocked();
+    }
+
+    private TallyFrame BuildTallyLocked()
+    {
+        ulong top = _recvLargest;
+        ulong topPlusOne = top == ulong.MaxValue ? ulong.MaxValue : top + 1;
+        ulong next = Math.Min(_recvNext, topPlusOne);
+        SetsBelowLocked(next);
+
+        int count = Math.Min(_recvSets.Count, StreamProtocol.MaxTallyStripesNamed);
+        List<TallyStripe> stripes = new(count);
+        for (int i = 0; i < count; i++)
+        {
+            RecvStripe set = _recvSets[i];
+            if (set.Whole) stripes.Add(TallyStripe.WholeStripe(set.First));
+            else
+            {
+                int packets = set.K > 0 ? Math.Min(set.Got, set.K) : Math.Min(set.Got, StreamProtocol.StripeMax);
+                stripes.Add(new TallyStripe(set.First, false, packets, Math.Min(set.Repairs.Count, StreamProtocol.StripeRepairsMax)));
+            }
+        }
+        // Packets below the settled mark are no longer kept: settling is immediate here, which is
+        // more aggressive than the upstream lateness estimate but is a valid TALLY snapshot.
+        return new TallyFrame(top, topPlusOne, next, stripes, _recvSets.Count > count);
+    }
+
+    private void SetsBelowLocked(ulong next)
+    {
+        while (_recvSets.Count > 1 && _recvSets[1].First <= next) _recvSets.RemoveAt(0);
     }
 
     private void ApplyOwnFrameLocked(StreamFrame frame)
@@ -286,8 +666,20 @@ public sealed class StreamConnection
             case WindowsFrame windows:
                 OnWindowsLocked(windows);
                 break;
+            case DatagramFrame datagram:
+                if (_channels.TryGetValue(datagram.StreamId, out StreamChannel? datagramChannel))
+                    datagramChannel.PushDatagramLocked(datagram.Data.ToArray());
+                break;
+            case AckFrequencyFrame frequency:
+                if (frequency.Sequence > _peerAckFrequencySequence)
+                {
+                    _peerAckFrequencySequence = frequency.Sequence;
+                    _peerAckEvery = (int)Math.Clamp(frequency.Every, 1UL, (ulong)StreamProtocol.DefaultAckEvery);
+                    _peerAckDelayUs = (long)Math.Min(frequency.DelayMicroseconds, 5000UL);
+                }
+                break;
             default:
-                // PING, ACKFREQ, DATAGRAM, MEMBER, REPAIR: parsed, not acted on.
+                // PING is answered implicitly by the report sent for the packet that carried it.
                 break;
         }
     }
@@ -362,18 +754,172 @@ public sealed class StreamConnection
             return;
         }
         if (tally.Largest < _farLargest || tally.Settled < _farSettled || tally.Next < _farNext) return;
+        bool newlyHeard = tally.Largest > _farLargest;
         _farLargest = tally.Largest;
         _farSettled = tally.Settled;
         _farNext = tally.Next;
-        if (_unacked.Count == 0) return;
-        List<ulong>? retire = null;
-        foreach (ulong pn in _unacked.Keys)
+        long now = _now();
+
+        if (newlyHeard && _unacked.TryGetValue(tally.Largest, out SentPacket? heard) && now >= heard.SentAt)
+            UpdateRoundTripLocked(now - heard.SentAt);
+
+        CloseOpenStripeLocked();
+        IReadOnlyList<TallyStripe> named = tally.Stripes;
+        int namedIndex = 0;
+        ulong lastNamed = tally.Stripes.Count > 0 ? tally.Stripes[^1].First : 0;
+        ulong stop = Math.Max(tally.Settled, tally.Next);
+        for (int i = 0; i < _stripes.Count; i++)
         {
-            if (pn >= tally.Next) break;
-            (retire ??= new List<ulong>()).Add(pn);
+            SendStripe stripe = _stripes[i];
+            if (stripe.First >= stop && stripe.First > lastNamed) break;
+            if (stripe.Done) continue;
+            while (namedIndex < named.Count && named[namedIndex].First < stripe.First) namedIndex++;
+            foreach (SentPacket member in stripe.Members)
+                if (member.Pn < tally.Next) member.Arrived = true;
+
+            bool covered = false;
+            if (stripe.Closed && stripe.First + (ulong)stripe.Span < tally.Next)
+            {
+                MarkSendStripeWholeLocked(stripe);
+            }
+            else if (namedIndex < named.Count && named[namedIndex].First == stripe.First)
+            {
+                TallyStripe entry = named[namedIndex];
+                if (entry.Whole)
+                {
+                    if (stripe.Closed) MarkSendStripeWholeLocked(stripe);
+                    else stripe.MissingKnown = false;
+                }
+                else
+                {
+                    covered = true;
+                    stripe.Got = Math.Min(entry.Packets, stripe.K);
+                    stripe.RemoteRepairs = entry.Repairs;
+                    if (stripe.Got == stripe.K && stripe.Closed) MarkSendStripeWholeLocked(stripe);
+                }
+            }
+            else if (stripe.First < tally.Settled && (!tally.More || stripe.First < lastNamed))
+            {
+                covered = true;
+                int below = 0;
+                foreach (SentPacket member in stripe.Members)
+                    if (member.Pn < tally.Next) below++;
+                stripe.Got = Math.Min(below, stripe.K);
+                stripe.RemoteRepairs = 0;
+                if (stripe.Got == stripe.K && stripe.Closed) MarkSendStripeWholeLocked(stripe);
+            }
+            if (!stripe.Done && covered) stripe.MissingKnown = stripe.Got < stripe.K;
         }
-        if (retire is null) return;
-        foreach (ulong pn in retire) _unacked.Remove(pn);
+        _stripes.RemoveAll(stripe => stripe.Done);
+
+        bool lost = false;
+        List<ulong>? retired = null;
+        foreach (KeyValuePair<ulong, SentPacket> entry in _unacked)
+        {
+            if (entry.Key >= tally.Settled) break;
+            if (!entry.Value.Arrived) lost = true;
+            (retired ??= new List<ulong>()).Add(entry.Key);
+        }
+        if (retired is not null)
+        {
+            foreach (ulong pn in retired) _unacked.Remove(pn);
+            if (lost) _cwnd = Math.Max(2L * _options.MaxPacketSize, _cwnd / 2);
+            else _cwnd = Math.Min(MaxCongestionWindow, _cwnd + _options.MaxPacketSize);
+            MaybeQueueAckFrequencyLocked();
+        }
+
+        foreach (SendStripe stripe in _stripes)
+        {
+            if (!stripe.Done && stripe.MissingKnown) EnsureRepairsLocked(stripe);
+        }
+    }
+
+    private void UpdateRoundTripLocked(long sampleMilliseconds)
+    {
+        if (sampleMilliseconds < 1) return;
+        if (!_hasRtt)
+        {
+            _hasRtt = true;
+            _srttMilliseconds = sampleMilliseconds;
+            _rttvarMilliseconds = sampleMilliseconds / 2.0;
+            _pacingInitialized = false;
+            _pacingElapsed = false;
+        }
+        else
+        {
+            _rttvarMilliseconds = 0.75 * _rttvarMilliseconds + 0.25 * Math.Abs(_srttMilliseconds - sampleMilliseconds);
+            _srttMilliseconds = 0.875 * _srttMilliseconds + 0.125 * sampleMilliseconds;
+        }
+        MaybeQueueAckFrequencyLocked();
+    }
+
+    private void MaybeQueueAckFrequencyLocked()
+    {
+        if (!_hasRtt) return;
+        int every = (int)Math.Clamp(_cwnd / (4L * _options.MaxPacketSize), 1L, (long)StreamProtocol.DefaultAckEvery);
+        long delayMicroseconds = Math.Clamp((long)(_srttMilliseconds * 250.0), 1000L, 5000L);
+        if (_ackFrequencySent && every == _advertisedAckEvery && delayMicroseconds == _advertisedAckDelayUs) return;
+        _ackSequence++;
+        _ctrl.Enqueue(new AckFrequencyFrame(_ackSequence, (ulong)every, (ulong)delayMicroseconds));
+        _advertisedAckEvery = every;
+        _advertisedAckDelayUs = delayMicroseconds;
+        _ackFrequencySent = true;
+    }
+
+    private void MarkSendStripeWholeLocked(SendStripe stripe)
+    {
+        if (stripe.Done) return;
+        stripe.Whole = true;
+        stripe.Got = stripe.K;
+        foreach (SentPacket member in stripe.Members) member.Arrived = true;
+        stripe.Done = true;
+    }
+
+    private void CloseOpenStripeLocked()
+    {
+        if (_openStripe is { } stripe)
+        {
+            stripe.Closed = true;
+            _openStripe = null;
+        }
+    }
+
+    private void EnsureRepairsLocked(SendStripe stripe)
+    {
+        if (stripe.Done || !stripe.Closed || stripe.K == 0) return;
+        int missing = stripe.K - stripe.Got;
+        if (missing <= 0) return;
+        int cap = Math.Min(4 * stripe.K + 8, MaxRepairsPerStripe);
+        int want = Math.Min(2 * missing, cap);
+        if (want <= 0) return;
+
+        if (stripe.Generated.Count < want)
+        {
+            int add = want - stripe.Generated.Count;
+            ReadOnlyMemory<byte>[] halves = new ReadOnlyMemory<byte>[2 * stripe.K];
+            for (int i = 0; i < stripe.K; i++)
+            {
+                byte[] own = stripe.Members[i].Bytes;
+                int half = (own.Length + 1) / 2;
+                halves[2 * i] = own.AsMemory(0, half);
+                halves[2 * i + 1] = own.AsMemory(half);
+            }
+            int symbolLength = StreamFec.SymbolLength(halves);
+            StreamFecRepair[] generated = StreamFec.EncodeRepairs(halves, symbolLength, unchecked((int)_nextRepairIndex), add);
+            _nextRepairIndex = unchecked(_nextRepairIndex + (uint)add);
+            stripe.Generated.AddRange(generated);
+        }
+
+        int received = Math.Min(stripe.RemoteRepairs, stripe.Generated.Count);
+        int owed = want - received - stripe.PendingRepairs;
+        for (int i = 0; i < owed; i++)
+        {
+            int pick = (stripe.ResendCursor + i) % stripe.Generated.Count;
+            PendingRepair pending = new(stripe, stripe.Generated[pick]);
+            _repairs.Enqueue(pending);
+            stripe.PendingRepairs++;
+        }
+        if (owed > 0) stripe.ResendCursor = (stripe.ResendCursor + owed) % stripe.Generated.Count;
     }
 
     private void CloseInternalLocked()
@@ -382,83 +928,208 @@ public sealed class StreamConnection
         _closed = true;
         _ctrl.Clear();
         _unacked.Clear();
+        _stripes.Clear();
+        _repairs.Clear();
+        _datagrams.Clear();
+        _recvSets.Clear();
+        _recvAhead.Clear();
+        _openStripe = null;
         foreach (StreamChannel channel in _channelList) channel.OnConnectionClosedLocked();
         _acceptQueue.Clear();
         Pulse(ref _acceptSignal);
     }
 
-    /// <summary>Builds as many numbered packets from queued frames as the peer's windows and MaxPacketSize allow.</summary>
+    private bool HasWorkLocked()
+    {
+        if (_repairs.Count > 0 || _ctrl.Count > 0 || _windowsDue || _datagrams.Count > 0) return true;
+        foreach (StreamChannel channel in _channelList)
+            if (channel.HasSendableLocked()) return true;
+        return false;
+    }
+
+    private long InFlightBytesLocked()
+    {
+        long total = 0;
+        foreach (SentPacket packet in _unacked.Values)
+            if (!packet.Arrived) total += packet.Bytes.Length + PacketOverhead;
+        return total;
+    }
+
+    private ulong WatermarkLocked(ulong pn)
+    {
+        while (_stripes.Count > 0 && _stripes[0].Done) _stripes.RemoveAt(0);
+        return _stripes.Count > 0 ? _stripes[0].First : pn;
+    }
+
+    private void RefillPacingLocked(long now)
+    {
+        if (!_hasRtt || _srttMilliseconds < 1.0) return;
+        if (!_pacingInitialized)
+        {
+            _pacingInitialized = true;
+            _pacingStartedAt = now;
+            _lastPacingRefill = now;
+            _pacingTokens = 2.0 * _options.MaxPacketSize;
+            return;
+        }
+        if (now > _pacingStartedAt) _pacingElapsed = true;
+        if (now > _lastPacingRefill)
+        {
+            double elapsed = now - _lastPacingRefill;
+            double rate = Math.Max(1.0, _cwnd / _srttMilliseconds);
+            double burst = Math.Max(2.0 * _options.MaxPacketSize, Math.Min(_cwnd, 4.0 * _options.MaxPacketSize));
+            _pacingTokens = Math.Min(burst, _pacingTokens + elapsed * rate);
+            _lastPacingRefill = now;
+        }
+    }
+
+    /// <summary>
+    /// Builds as many numbered packets as the peer's windows, congestion window, pacing budget and
+    /// MaxPacketSize allow. A packet carrying anything but a REPAIR is a stripe member and ends in a
+    /// MEMBER frame; REPAIR packets go first and are not members. The open stripe is closed when it
+    /// reaches the span or member limit, on a report, and when a tick finds it stalled.
+    /// </summary>
     internal void FlushPendingLocked(List<byte[]> outbox)
     {
         if (_closed) return;
+        long now = _now();
+        RefillPacingLocked(now);
+        bool paced = _pacingInitialized && _pacingElapsed && _hasRtt && _srttMilliseconds >= 1.0;
         while (true)
         {
+            if (!HasWorkLocked()) break;
+            long inflight = InFlightBytesLocked();
+            if (inflight + PacketOverhead + 1 > _cwnd) break;
+            if (paced && _pacingTokens <= 0) break;
+
             ulong pn = _nextPacketNumber + 1;
-            ulong watermark = pn;
-            if (_unacked.Count > 0)
-            {
-                foreach (ulong key in _unacked.Keys)
-                {
-                    watermark = key;
-                    break;
-                }
-            }
-            WireWriter writer = new();
-            writer.WriteUvarint(pn);
-            writer.WriteUvarint(pn - watermark);
+            ulong watermark = WatermarkLocked(pn);
+            if (watermark > pn) watermark = pn;
+            ulong below = pn - watermark;
+            int headerLength = Uvarint.EncodedLength(pn) + Uvarint.EncodedLength(below);
+            int maxPacket = _options.MaxPacketSize;
+            if (headerLength + StreamProtocol.MemberRoom + 1 > maxPacket) break;
+            int bodyLimit = maxPacket - headerLength - StreamProtocol.MemberRoom;
 
+            WireWriter body = new();
+            PendingRepair pending = default;
+            bool repair = false;
             bool windowsWritten = false;
-            if (_windowsDue)
+            while (_repairs.Count > 0)
             {
-                int before = writer.Length;
-                new WindowsFrame(_options.StreamWindow, _options.ConnectionWindow).EncodeTo(writer);
-                if (writer.Length <= _options.MaxPacketSize) windowsWritten = true;
-                else writer.Truncate(before);
+                PendingRepair candidate = _repairs.Dequeue();
+                if (candidate.Stripe.PendingRepairs > 0) candidate.Stripe.PendingRepairs--;
+                if (candidate.Stripe.Done) continue;
+                pending = candidate;
+                repair = true;
+                body.WriteByte((byte)StreamFrameType.Repair);
+                body.WriteUvarint(candidate.Stripe.First);
+                body.WriteUvarint((ulong)candidate.Stripe.Span);
+                body.WriteUvarint((ulong)candidate.Stripe.K);
+                body.WriteUInt32BigEndian(candidate.Repair.Seed);
+                body.WriteUvarint((ulong)candidate.Repair.Coded.Length);
+                body.WriteBytes(candidate.Repair.Coded);
+                break;
             }
-            bool any = windowsWritten;
 
-            while (_ctrl.Count > 0)
+            if (!repair)
             {
-                int before = writer.Length;
-                _ctrl.Peek().EncodeTo(writer);
-                if (writer.Length > _options.MaxPacketSize)
+                if (_windowsDue)
                 {
-                    writer.Truncate(before);
-                    break;
+                    int before = body.Length;
+                    new WindowsFrame(_options.StreamWindow, _options.ConnectionWindow).EncodeTo(body);
+                    if (body.Length <= bodyLimit) windowsWritten = true;
+                    else body.Truncate(before);
                 }
-                _ctrl.Dequeue();
-                any = true;
-            }
-
-            int lastIndex = -1;
-            if (_channelList.Count > 0)
-            {
-                bool progress = true;
-                while (progress && writer.Length < _options.MaxPacketSize)
+                while (_ctrl.Count > 0)
                 {
-                    progress = false;
-                    int count = _channelList.Count;
-                    for (int step = 0; step < count; step++)
+                    int before = body.Length;
+                    _ctrl.Peek().EncodeTo(body);
+                    if (body.Length > bodyLimit)
                     {
-                        int index = (_cursor + step) % count;
-                        if (_channelList[index].TryFillPacketLocked(writer, _options.MaxPacketSize))
+                        body.Truncate(before);
+                        break;
+                    }
+                    _ctrl.Dequeue();
+                }
+                while (_datagrams.Count > 0)
+                {
+                    OutgoingDatagram datagram = _datagrams.Peek();
+                    if (now - datagram.QueuedAt > DatagramLifetimeMilliseconds || !_channels.ContainsKey(datagram.StreamId))
+                    {
+                        _datagrams.Dequeue();
+                        continue;
+                    }
+                    int before = body.Length;
+                    new DatagramFrame(datagram.StreamId, datagram.Data).EncodeTo(body);
+                    if (body.Length > bodyLimit)
+                    {
+                        body.Truncate(before);
+                        break;
+                    }
+                    _datagrams.Dequeue();
+                }
+                if (_channelList.Count > 0)
+                {
+                    bool progress = true;
+                    int lastIndex = -1;
+                    while (progress && body.Length < bodyLimit)
+                    {
+                        progress = false;
+                        int count = _channelList.Count;
+                        for (int step = 0; step < count; step++)
                         {
-                            progress = true;
-                            any = true;
-                            lastIndex = index;
-                            if (writer.Length >= _options.MaxPacketSize) break;
+                            int index = (_cursor + step) % count;
+                            if (_channelList[index].TryFillPacketLocked(body, bodyLimit))
+                            {
+                                progress = true;
+                                lastIndex = index;
+                                if (body.Length >= bodyLimit) break;
+                            }
                         }
                     }
+                    if (lastIndex >= 0 && _channelList.Count > 0) _cursor = (lastIndex + 1) % _channelList.Count;
                 }
+                if (body.Length == 0) break;
             }
 
-            if (!any) break;
-            if (windowsWritten) _windowsDue = false;
-            _nextPacketNumber = pn;
+            SendStripe? stripe = null;
+            int memberIndex = 0;
+            if (!repair)
+            {
+                if (_openStripe is { } full && (pn - full.First >= StripeSpanLimit || full.Members.Count >= StreamProtocol.StripeMax))
+                    CloseOpenStripeLocked();
+                if (_openStripe is null)
+                {
+                    _openStripe = new SendStripe { First = pn };
+                    _stripes.Add(_openStripe);
+                }
+                stripe = _openStripe;
+                memberIndex = stripe.Members.Count;
+                new MemberFrame((ulong)memberIndex, pn - stripe.First).EncodeTo(body);
+            }
+
+            WireWriter writer = new();
+            writer.WriteUvarint(pn);
+            writer.WriteUvarint(below);
+            writer.WriteBytes(body.WrittenSpan);
             byte[] bytes = writer.ToArray();
-            _unacked.Add(pn, new SentPacket(bytes, _now()));
+            if (repair)
+            {
+                SentPacket repairPacket = new(pn, bytes, now, pending.Stripe, -1);
+                _unacked.Add(pn, repairPacket);
+            }
+            else
+            {
+                SentPacket member = new(pn, bytes, now, stripe!, memberIndex);
+                stripe!.Members.Add(member);
+                stripe.LastPn = pn;
+                _unacked.Add(pn, member);
+            }
+            _nextPacketNumber = pn;
+            if (windowsWritten) _windowsDue = false;
+            if (paced) _pacingTokens -= bytes.Length + PacketOverhead;
             outbox.Add(bytes);
-            if (lastIndex >= 0 && _channelList.Count > 0) _cursor = (lastIndex + 1) % _channelList.Count;
         }
     }
 
