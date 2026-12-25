@@ -136,6 +136,8 @@ public enum GeoSiteMatchKind
     Domain,
     DomainSuffix,
     DomainKeyword,
+    /// <summary>A regular expression matched against the normalized domain without its trailing dot.</summary>
+    DomainRegex,
 }
 
 /// <summary>Which context materials are available, plus whether the address came from resolution.</summary>

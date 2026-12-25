@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace TsubasaSharp.Dns;
 
 /// <summary>What the DNS layer should do for a question. This is a DNS-only policy, separate from any routing decision.</summary>
@@ -19,11 +21,29 @@ public enum DnsPolicyMatch
     Exact,
     /// <summary>Matches exactly one label in front of the normalized pattern (e.g. a.test for *.example.test).</summary>
     Wildcard,
+
+    /// <summary>
+    /// Case-insensitive substring of the normalized domain without its trailing dot (the same semantics as
+    /// the routing language's DOMAIN-KEYWORD). The pattern is a keyword, not a DNS name, so it is not
+    /// validated as one; it must be non-empty, at most 253 characters and contain no whitespace, control
+    /// characters or commas.
+    /// </summary>
+    Keyword,
+
+    /// <summary>
+    /// A .NET regular expression evaluated (with <see cref="RegexOptions.IgnoreCase"/>,
+    /// <c>CultureInvariant</c> and <c>NonBacktracking</c>) against the normalized, lower-case domain
+    /// without its trailing dot. Patterns that the non-backtracking engine cannot compile are rejected
+    /// when the policy is constructed; there is no backtracking fallback.
+    /// </summary>
+    Regex,
 }
 
 /// <summary>
 /// One ordered DNS policy rule. Rules are evaluated first-match-wins. <see cref="Pattern"/> is a DNS
-/// suffix, exact name, or wildcard base (a leading "*." is accepted for <see cref="DnsPolicyMatch.Wildcard"/>).
+/// suffix, exact name, wildcard base (a leading "*." is accepted for <see cref="DnsPolicyMatch.Wildcard"/>),
+/// keyword or regular expression. Name-based patterns are canonicalized as DNS names; keyword and regex
+/// patterns are matched against the canonical name without its trailing dot.
 /// When <see cref="Type"/> is set the rule only applies to that QTYPE. A Block rule anywhere before
 /// the matching allow/direct/proxy rule blocks the question.
 /// </summary>
@@ -99,6 +119,40 @@ public sealed class DnsPolicy
             throw new ArgumentException("A DNS policy rule needs a non-empty Pattern.", nameof(rule));
         string pattern = rule.Pattern.Trim();
         DnsPolicyMatch match = rule.Match;
+
+        if (match == DnsPolicyMatch.Keyword)
+        {
+            if (pattern.Length > 253)
+                throw new ArgumentException("A keyword policy rule cannot be longer than 253 characters.", nameof(rule));
+            foreach (char c in pattern)
+            {
+                if (char.IsWhiteSpace(c) || char.IsControl(c) || c == ',')
+                    throw new ArgumentException("A keyword policy rule cannot contain whitespace, a control character, or a comma.", nameof(rule));
+            }
+
+            string keyword = pattern.ToLowerInvariant();
+            return new Rule(rule, keyword, keyword, null);
+        }
+
+        if (match == DnsPolicyMatch.Regex)
+        {
+            if (pattern.Length > 1024)
+                throw new ArgumentException("A regex policy rule cannot be longer than 1024 characters.", nameof(rule));
+            Regex regex;
+            try
+            {
+                regex = new Regex(
+                    pattern,
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+            {
+                throw new ArgumentException("The policy rule regex is invalid or not supported by the non-backtracking engine.", nameof(rule), ex);
+            }
+
+            return new Rule(rule, pattern, null, regex);
+        }
+
         if (match == DnsPolicyMatch.Wildcard && pattern.StartsWith("*.", StringComparison.Ordinal))
             pattern = pattern[2..];
         else if (match != DnsPolicyMatch.Wildcard && pattern.StartsWith("*.", StringComparison.Ordinal))
@@ -109,18 +163,22 @@ public sealed class DnsPolicy
             throw new ArgumentException("A wildcard rule needs a non-root base domain.", nameof(rule));
         if (match is not (DnsPolicyMatch.Suffix or DnsPolicyMatch.Exact or DnsPolicyMatch.Wildcard))
             throw new ArgumentOutOfRangeException(nameof(rule), "Unknown DNS policy match kind.");
-        return new Rule(rule, normalized);
+        return new Rule(rule, normalized, null, null);
     }
 
     private sealed class Rule
     {
         private readonly string _pattern;
+        private readonly string? _keyword;
+        private readonly Regex? _regex;
         private readonly DnsPolicyMatch _match;
 
-        public Rule(DnsPolicyRule source, string normalizedPattern)
+        public Rule(DnsPolicyRule source, string normalizedPattern, string? keyword, Regex? regex)
         {
             Source = source;
             _pattern = normalizedPattern;
+            _keyword = keyword;
+            _regex = regex;
             _match = source.Match;
             Type = source.Type;
         }
@@ -130,6 +188,14 @@ public sealed class DnsPolicy
 
         public bool Matches(string normalizedDomain)
         {
+            if (_match is DnsPolicyMatch.Keyword or DnsPolicyMatch.Regex)
+            {
+                string bare = normalizedDomain == "." ? string.Empty : normalizedDomain[..^1];
+                return _match == DnsPolicyMatch.Keyword
+                    ? bare.Contains(_keyword!, StringComparison.Ordinal)
+                    : _regex!.IsMatch(bare);
+            }
+
             switch (_match)
             {
                 case DnsPolicyMatch.Exact:

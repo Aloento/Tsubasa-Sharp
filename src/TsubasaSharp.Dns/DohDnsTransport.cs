@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Security;
 using System.Net.Sockets;
 
 namespace TsubasaSharp.Dns;
@@ -22,6 +23,21 @@ public sealed record DohDnsTransportOptions
     /// built in: without a pin the OS resolver is used for the DoH host.
     /// </summary>
     public IPAddress? PinnedAddress { get; init; }
+
+    /// <summary>
+    /// Optional DNS host name used for the request URI host, Host header, TLS SNI, certificate name
+    /// validation and HTTP/1.1 request routing. When set and different from the endpoint host, the
+    /// effective request URI host becomes this value (port, path and query are unchanged). Use
+    /// <see cref="PinnedAddress"/> to dial a fixed IP for that name. Defaults to the endpoint host.
+    /// </summary>
+    public string? ServerName { get; init; }
+
+    /// <summary>
+    /// Optional TLS trust options honoured by the built-in SocketsHttpHandler: custom roots replace the OS
+    /// trust store, SHA-256 leaf pins are additive, and host-name validation always runs. Validation cannot
+    /// be disabled. Ignored (and rejected) with an injected handler, which owns connection setup entirely.
+    /// </summary>
+    public DnsTlsOptions? Tls { get; init; }
 }
 
 /// <summary>
@@ -31,12 +47,16 @@ public sealed record DohDnsTransportOptions
 /// bounded by Timeout via a linked cancellation token; attempts are bounded by MaxAttempts. Only
 /// timeouts, connection errors, IO errors, HTTP 429 and 5xx responses are retried; HTTP 4xx/3xx,
 /// wrong content type, oversized bodies and malformed responses fail fast. Redirects are not
-/// followed. The response body is read with a hard MaxResponseBytes bound.
+/// followed. The response body is read with a hard MaxResponseBytes bound. Requests are sent over
+/// HTTP/1.1 only; HTTP/2 and HTTP/3 are not offered by the built-in handler. TLS trust can be
+/// augmented with <see cref="DohDnsTransportOptions.Tls"/> (custom roots, certificate pins); TLS
+/// authentication failures are never retried or downgraded to plaintext.
 /// </summary>
 public sealed class DohDnsTransport : IDnsTransport, IDisposable
 {
     private readonly DohDnsTransportOptions _options;
     private readonly HttpClient _httpClient;
+    private readonly Uri _requestUri;
 
     public DohDnsTransport(DohDnsTransportOptions options, HttpMessageHandler? handler = null)
     {
@@ -50,9 +70,17 @@ public sealed class DohDnsTransport : IDnsTransport, IDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "MaxResponseBytes must be between 12 and 65535.");
         if (string.IsNullOrWhiteSpace(options.Name))
             throw new ArgumentException("Transport Name is required.", nameof(options));
+        if (!string.IsNullOrEmpty(options.Endpoint.UserInfo) || !string.IsNullOrEmpty(options.Endpoint.Fragment))
+            throw new ArgumentException("The DoH endpoint must not contain user info or a fragment.", nameof(options));
+        if (options.ServerName is not null && !DnsTlsNames.IsValidDnsHostName(options.ServerName))
+            throw new ArgumentException("ServerName must be a DNS host name (without a trailing dot or port); use PinnedAddress to dial an IP.", nameof(options));
+        if (handler is not null && options.Tls is not null)
+            throw new ArgumentException("Tls trust options are only honoured by the built-in SocketsHttpHandler; an injected handler owns TLS configuration.", nameof(options));
+        DnsTlsTrust? trust = DnsTlsTrust.Create(options.Tls, nameof(options));
+        _requestUri = BuildRequestUri(options);
         _options = options;
         bool ownsHandler = handler is null;
-        HttpMessageHandler effectiveHandler = handler ?? CreateDefaultHandler(options);
+        HttpMessageHandler effectiveHandler = handler ?? CreateDefaultHandler(options, trust);
         _httpClient = new HttpClient(effectiveHandler, disposeHandler: ownsHandler)
         {
             Timeout = System.Threading.Timeout.InfiniteTimeSpan,
@@ -75,8 +103,10 @@ public sealed class DohDnsTransport : IDnsTransport, IDisposable
             timeoutCts.CancelAfter(_options.Timeout);
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, _options.Endpoint)
+                using var request = new HttpRequestMessage(HttpMethod.Post, _requestUri)
                 {
+                    Version = HttpVersion.Version11,
+                    VersionPolicy = HttpVersionPolicy.RequestVersionExact,
                     Content = new ByteArrayContent(payload),
                 };
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/dns-message");
@@ -104,6 +134,10 @@ public sealed class DohDnsTransport : IDnsTransport, IDisposable
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 last = new DnsTransportException(DnsTransportError.Timeout, "The DoH query timed out.");
+            }
+            catch (HttpRequestException ex) when (ex.HttpRequestError == HttpRequestError.SecureConnectionError)
+            {
+                throw new DnsTransportException(DnsTransportError.TlsAuthentication, "TLS authentication with the DoH server failed.", innerException: ex);
             }
             catch (HttpRequestException ex)
             {
@@ -144,7 +178,15 @@ public sealed class DohDnsTransport : IDnsTransport, IDisposable
         return collected.ToArray();
     }
 
-    private static HttpMessageHandler CreateDefaultHandler(DohDnsTransportOptions options)
+    private static Uri BuildRequestUri(DohDnsTransportOptions options)
+    {
+        if (options.ServerName is null || string.Equals(options.Endpoint.Host, options.ServerName, StringComparison.OrdinalIgnoreCase))
+            return options.Endpoint;
+        var builder = new UriBuilder(options.Endpoint) { Host = options.ServerName };
+        return builder.Uri;
+    }
+
+    private static HttpMessageHandler CreateDefaultHandler(DohDnsTransportOptions options, DnsTlsTrust? trust)
     {
         var handler = new SocketsHttpHandler
         {
@@ -154,6 +196,12 @@ public sealed class DohDnsTransport : IDnsTransport, IDisposable
             ConnectTimeout = options.Timeout,
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         };
+        handler.SslOptions.ApplicationProtocols = [SslApplicationProtocol.Http11];
+        if (trust is not null)
+        {
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                trust.Validate(certificate, chain, errors);
+        }
         if (options.PinnedAddress is IPAddress pinned)
         {
             handler.ConnectCallback = async (context, cancellationToken) =>

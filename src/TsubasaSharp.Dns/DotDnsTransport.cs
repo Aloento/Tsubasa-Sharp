@@ -14,6 +14,13 @@ public sealed record DotDnsTransportOptions
     public string? ServerName { get; init; }
     /// <summary>Optional fixed server address. When null the built-in connector delegates to the OS resolver (no bootstrap DNS is built in).</summary>
     public IPAddress? PinnedAddress { get; init; }
+    /// <summary>
+    /// Optional TLS trust options honoured by the built-in connector: custom roots replace the OS trust store,
+    /// SHA-256 certificate pins are additive, and host-name validation always runs against <see cref="ServerName"/> or
+    /// <see cref="Host"/>. Validation cannot be disabled. Ignored (and rejected) with an injected stream factory,
+    /// which owns TLS configuration.
+    /// </summary>
+    public DnsTlsOptions? Tls { get; init; }
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(5);
     public int MaxAttempts { get; init; } = 2;
     public DnsTransportTier Tier { get; init; } = DnsTransportTier.Proxy;
@@ -25,7 +32,9 @@ public sealed record DotDnsTransportOptions
 /// factory is injectable, so framing/timeout/error handling is unit-testable offline. The built-in
 /// factory opens TCP to <see cref="DotDnsTransportOptions.PinnedAddress"/> or the OS-resolved Host,
 /// then wraps it in SslStream with the default certificate chain + host-name validation (never
-/// disabled). ServerName defaults to Host. Each attempt uses a fresh stream; only timeouts,
+/// disabled). ServerName defaults to Host. Optionally, trusted roots can replace the OS roots and
+/// SHA-256 pins can be required on top of chain and host-name validation (see <see cref="DotDnsTransportOptions.Tls"/>).
+/// Each attempt uses a fresh stream; only timeouts,
 /// socket/IO errors and streams that close mid-frame are retried. TLS authentication failures,
 /// invalid frames and malformed or mismatched responses fail immediately. No DNS bootstrap
 /// resolver is included: without PinnedAddress the OS host resolver is used for the DoT host.
@@ -34,6 +43,7 @@ public sealed class DotDnsTransport : IDnsTransport
 {
     private readonly DotDnsTransportOptions _options;
     private readonly Func<DotDnsTransportOptions, CancellationToken, ValueTask<Stream>> _streamFactory;
+    private readonly DnsTlsTrust? _trust;
 
     public DotDnsTransport(
         DotDnsTransportOptions options,
@@ -49,6 +59,9 @@ public sealed class DotDnsTransport : IDnsTransport
             throw new ArgumentException("ServerName cannot be empty when specified.", nameof(options));
         if (string.IsNullOrWhiteSpace(options.Name))
             throw new ArgumentException("Transport Name is required.", nameof(options));
+        if (streamFactory is not null && options.Tls is not null)
+            throw new ArgumentException("Tls trust options are only honoured by the built-in connector; an injected stream factory owns TLS configuration.", nameof(options));
+        _trust = DnsTlsTrust.Create(options.Tls, nameof(options));
         _options = options;
         _streamFactory = streamFactory ?? ConnectTlsAsync;
     }
@@ -99,7 +112,7 @@ public sealed class DotDnsTransport : IDnsTransport
         throw last ?? new DnsTransportException(DnsTransportError.Timeout, "The DoT query timed out.");
     }
 
-    private static async ValueTask<Stream> ConnectTlsAsync(DotDnsTransportOptions options, CancellationToken cancellationToken)
+    private async ValueTask<Stream> ConnectTlsAsync(DotDnsTransportOptions options, CancellationToken cancellationToken)
     {
         TcpClient client;
         if (options.PinnedAddress is IPAddress pinned)
@@ -136,6 +149,11 @@ public sealed class DotDnsTransport : IDnsTransport
             {
                 TargetHost = options.ServerName ?? options.Host,
             };
+            if (_trust is { } trust)
+            {
+                authentication.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                    trust.Validate(certificate, chain, errors);
+            }
             await ssl.AuthenticateAsClientAsync(authentication, cancellationToken).ConfigureAwait(false);
             return ssl;
         }

@@ -262,7 +262,9 @@ internal static class RuleText
         for (int i = 1; i < value.Length; i++)
         {
             char c = value[i];
-            if (!(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+            // Upstream GEOSITE category names commonly use a negated-country suffix such as
+            // "category-ai-!cn" (v2fly domain-list-community); '!' is valid after the first character.
+            if (!(char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or '!'))
             {
                 error = "site name contains an invalid character '" + c + "'";
                 return false;

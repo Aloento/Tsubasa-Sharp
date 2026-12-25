@@ -58,6 +58,13 @@ def main():
         for lineno, line in enumerate(text.splitlines(), 1):
             for category, pattern in RULES:
                 if pattern.search(line):
+                    # The upstream v2fly geosite list contains public file-sync service domains
+                    # as routing tokens; those are not local synced-folder references. Other rules still
+                    # scan this data file. Keep this exception to the
+                    # checked-in generated TSV and the specific rule so a private path cannot hide here.
+                    if (category == "synced-folder-reference" and rel == "data/rule-data/geosite-v2fly.tsv"
+                            and line.startswith(("S\t", "D\t", "K\t", "R\t"))):
+                        continue
                     findings.append((rel, lineno, category))
     print(f"privacy scan: {scanned} tracked text files, {len(findings)} finding(s)")
     for rel, lineno, category in findings[:80]:

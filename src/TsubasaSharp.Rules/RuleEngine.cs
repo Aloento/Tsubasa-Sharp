@@ -15,6 +15,9 @@ public sealed class RuleEngine
     private readonly GeoIpDataset[] _geoIpDatasets;
     private readonly GeoSiteDataset[] _geoSiteDatasets;
     private readonly Dictionary<string, RuleSetDataset> _ruleSetsByName;
+    private readonly IReadOnlyList<GeoIpDataset> _geoIpDatasetView;
+    private readonly IReadOnlyList<GeoSiteDataset> _geoSiteDatasetView;
+    private readonly IReadOnlyList<RuleSetDataset> _ruleSetView;
 
     internal RuleEngine(
         IReadOnlyList<CompiledRule> rules,
@@ -33,6 +36,11 @@ public sealed class RuleEngine
 
         _geoIpDatasets = geoIpDatasets;
         _geoSiteDatasets = geoSiteDatasets;
+        _geoIpDatasetView = Array.AsReadOnly(geoIpDatasets);
+        _geoSiteDatasetView = Array.AsReadOnly(geoSiteDatasets);
+        var ruleSetsView = new RuleSetDataset[ruleSets.Length];
+        Array.Copy(ruleSets, ruleSetsView, ruleSets.Length);
+        _ruleSetView = Array.AsReadOnly(ruleSetsView);
         _ruleSetsByName = new Dictionary<string, RuleSetDataset>(StringComparer.OrdinalIgnoreCase);
         foreach (RuleSetDataset dataset in ruleSets)
         {
@@ -45,6 +53,22 @@ public sealed class RuleEngine
 
     /// <summary>Declared proxy groups in source order.</summary>
     public IReadOnlyList<ProxyGroup> Groups => _groups;
+
+    /// <summary>Compiled GEOIP datasets in option order (read-only view; entries are immutable).</summary>
+    public IReadOnlyList<GeoIpDataset> GeoIpDatasets => _geoIpDatasetView;
+
+    /// <summary>Compiled GEOSITE datasets in option order (read-only view; entries are immutable).</summary>
+    public IReadOnlyList<GeoSiteDataset> GeoSiteDatasets => _geoSiteDatasetView;
+
+    /// <summary>Compiled RULE-SET datasets in option order (read-only view; entries are immutable).</summary>
+    public IReadOnlyList<RuleSetDataset> RuleSets => _ruleSetView;
+
+    /// <summary>Looks up a compiled RULE-SET dataset by name (case-insensitive), matching rule evaluation.</summary>
+    public bool TryGetRuleSet(string name, out RuleSetDataset? dataset)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return _ruleSetsByName.TryGetValue(name, out dataset);
+    }
 
     /// <summary>Parses, validates and compiles in one all-or-nothing step. Never throws for malformed text.</summary>
     public static RuleCompileResult Compile(string? source, RuleEngineOptions? options = null) =>

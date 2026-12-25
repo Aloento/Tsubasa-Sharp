@@ -1,8 +1,13 @@
+using System.Text.RegularExpressions;
+
 namespace TsubasaSharp.Rules;
 
-/// <summary>One GEOSITE entry: a domain, suffix or keyword belonging to a named site.</summary>
+/// <summary>One GEOSITE entry: a domain, suffix, keyword or regular expression belonging to a named site.</summary>
 public sealed class GeoSiteEntry
 {
+    private const int MaxRegexLength = 1024;
+    private readonly Regex? _regex;
+
     public GeoSiteEntry(string site, GeoSiteMatchKind matchKind, string value)
     {
         if (!RuleText.TryNormalizeSiteName(site, out string normalizedSite, out string siteError))
@@ -17,6 +22,7 @@ public sealed class GeoSiteEntry
             GeoSiteMatchKind.Domain => RuleText.TryNormalizeDomain(value, allowLeadingDot: false, out normalizedValue, out error),
             GeoSiteMatchKind.DomainSuffix => RuleText.TryNormalizeDomain(value, allowLeadingDot: true, out normalizedValue, out error),
             GeoSiteMatchKind.DomainKeyword => RuleText.TryNormalizeKeyword(value, out normalizedValue, out error),
+            GeoSiteMatchKind.DomainRegex => TryNormalizeRegex(value, out normalizedValue, out error),
             _ => throw new RuleDatasetException("Unknown GEOSITE match kind."),
         };
 
@@ -28,13 +34,19 @@ public sealed class GeoSiteEntry
         Site = normalizedSite;
         MatchKind = matchKind;
         Value = normalizedValue;
+        if (matchKind == GeoSiteMatchKind.DomainRegex)
+        {
+            _regex = new Regex(
+                normalizedValue,
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        }
     }
 
     public string Site { get; }
 
     public GeoSiteMatchKind MatchKind { get; }
 
-    /// <summary>Normalized domain, suffix or keyword (lower-case, no trailing dot).</summary>
+    /// <summary>Normalized domain, suffix or keyword (lower-case, no trailing dot); the trimmed regex pattern for <see cref="GeoSiteMatchKind.DomainRegex"/>.</summary>
     public string Value { get; }
 
     internal string CanonicalLine => "GEOSITE:" + Site + ":" + MatchKind + ":" + Value;
@@ -45,8 +57,40 @@ public sealed class GeoSiteEntry
         GeoSiteMatchKind.Domain => normalizedDomain.Equals(Value, StringComparison.Ordinal),
         GeoSiteMatchKind.DomainSuffix => normalizedDomain.Equals(Value, StringComparison.Ordinal) || normalizedDomain.EndsWith("." + Value, StringComparison.Ordinal),
         GeoSiteMatchKind.DomainKeyword => normalizedDomain.Contains(Value, StringComparison.Ordinal),
+        GeoSiteMatchKind.DomainRegex => _regex is not null && _regex.IsMatch(normalizedDomain),
         _ => false,
     };
+
+    private static bool TryNormalizeRegex(string? raw, out string normalized, out string error)
+    {
+        normalized = (raw ?? string.Empty).Trim();
+        error = string.Empty;
+        if (normalized.Length == 0)
+        {
+            error = "regular expression is empty";
+            return false;
+        }
+
+        if (normalized.Length > MaxRegexLength)
+        {
+            error = "regular expression is longer than 1024 characters";
+            return false;
+        }
+
+        try
+        {
+            _ = new Regex(
+                normalized,
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            error = "regular expression is invalid or not supported by the non-backtracking engine";
+            return false;
+        }
+
+        return true;
+    }
 }
 
 /// <summary>Immutable GEOSITE dataset. Metadata.Sha256 must match the canonical hash of its entries.</summary>
