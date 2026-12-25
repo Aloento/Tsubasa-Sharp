@@ -13,6 +13,10 @@
     <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Share\TsubasaSharp.Share.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Qr\TsubasaSharp.Qr.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.TunnelHost\TsubasaSharp.TunnelHost.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Routing\TsubasaSharp.Routing.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Rules\TsubasaSharp.Rules.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Dns\TsubasaSharp.Dns.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.Protocol.Tests" />

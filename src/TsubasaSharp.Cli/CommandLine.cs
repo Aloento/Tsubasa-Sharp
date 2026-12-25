@@ -34,6 +34,8 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW");
         writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--control]");
         writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--control]");
+        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
+        writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("  tsubasa-sharp version [--json]");
         writer.WriteLine("  tsubasa-sharp --version [--json]                 (same as version --json)");
         writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]");
@@ -445,7 +447,7 @@ internal static class CommandLine
         if (IPAddress.TryParse(host, out var address)) return new IPEndPoint(address, port);
         try
         {
-            IPAddress[] addresses = Dns.GetHostAddresses(host);
+            IPAddress[] addresses = System.Net.Dns.GetHostAddresses(host);
             IPAddress? chosen = null;
             foreach (var candidate in addresses)
             {

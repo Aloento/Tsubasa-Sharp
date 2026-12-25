@@ -1,0 +1,385 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using TsubasaSharp.Client.Core;
+using TsubasaSharp.Client.Relay;
+using TsubasaSharp.Crypto;
+using TsubasaSharp.Dns;
+using TsubasaSharp.Obfs;
+using TsubasaSharp.Routing;
+using TsubasaSharp.Rules;
+using TsubasaSharp.Tun;
+using TsubasaSharp.TunnelHost;
+using TunnelHostClass = TsubasaSharp.TunnelHost.TunnelHost;
+
+namespace TsubasaSharp.Cli;
+
+internal sealed record TunCliOptions(
+    string ProfilePath,
+    string? PasswordOverride,
+    string? RulesPath,
+    IReadOnlyList<IPAddress> DnsServers,
+    IPAddress? RelayAddress,
+    string InterfaceName,
+    int Mtu,
+    string? JournalPath,
+    bool CreateAdapter,
+    string? WintunDllPath);
+
+internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs) : IDisposable
+{
+    public TunnelHostOptions Options { get; } = options;
+    public byte[] Psk { get; } = psk;
+    public ObfsCodec? Obfs { get; } = obfs;
+
+    public void Dispose()
+    {
+        Obfs?.Dispose();
+        CryptographicOperations.ZeroMemory(Psk);
+    }
+}
+
+/// <summary>
+/// Foreground desktop TUN command. It composes a real TUN device, OS routes/DNS ownership, the
+/// rule/DNS router and the authenticated relay; it refuses rule sets that the DNS bridge cannot
+/// represent safely. Requires OS privileges and an installed TUN driver (Wintun on Windows).
+/// </summary>
+internal static class TunCommand
+{
+    public const string DefaultRulesText = "GROUP g type=manual nodes=relay selected=relay\nRULE MATCH,PROXY(g)";
+    public const string DefaultDnsText = "1.1.1.1,9.9.9.9";
+    public const int DefaultMtu = TunnelHostOptions.DefaultMtu;
+    private const long MaxRulesBytes = 1_048_576;
+
+    public static void WriteHelp(TextWriter writer)
+    {
+        writer.WriteLine("Usage:");
+        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]]");
+        writer.WriteLine("      [--relay-ip IP] [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
+        writer.WriteLine("");
+        writer.WriteLine("Starts an elevated, foreground IPv4 TUN session from a version-1 client profile.");
+        writer.WriteLine("The default rules are GROUP g type=manual nodes=relay selected=relay + RULE MATCH,PROXY(g).");
+        writer.WriteLine("--rules reads a rule file (max 1 MiB); the current command accepts GROUP lines, DOMAIN and");
+        writer.WriteLine("DOMAIN-SUFFIX rules plus a final MATCH,PROXY(group) or MATCH,REJECT only, so every");
+        writer.WriteLine("DNS answer stays fail-closed through fake-IP / proxy policy. Other rule types are rejected.");
+        writer.WriteLine("Only TCP and explicitly allowed DIRECT UDP flows are possible; the relay proxy UDP transport is not");
+        writer.WriteLine("implemented yet. DNS defaults to 1.1.1.1,9.9.9.9 for direct rules; proxy DNS uses fake-IP and is");
+        writer.WriteLine("resolved at the relay. --relay-ip must be an IPv4 address used both for the relay connection and");
+        writer.WriteLine("its bypass route; when omitted it is resolved once from the profile server before routes change.");
+        writer.WriteLine("--interface defaults to tsubasa0 and --mtu to 1400. --journal overrides the recovery journal path.");
+        writer.WriteLine("`--password` overrides the profile's password environment variable (never printed).");
+        writer.WriteLine("Windows requires an existing Wintun adapter unless --create-adapter is passed, and wintun.dll must be");
+        writer.WriteLine("available in the application directory or via --wintun-dll PATH. Linux needs CAP_NET_ADMIN/root and");
+        writer.WriteLine("iproute2 + resolvectl. Cancel with Ctrl+C; Stop restores routes, DNS and the proxy journal state.");
+        writer.WriteLine("Errors: E_TUN_RULES_UNREADABLE, E_TUN_RULES_INVALID, E_TUN_RULES_UNSUPPORTED, E_TUN_RELAY_ADDRESS,");
+        writer.WriteLine("E_TUN_RUN_FAILED, E_TUN_STOP_FAILED, E_TUN_RESTORE_PENDING.");
+        writer.WriteLine("Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error. TUN is not wired into the desktop UI yet.");
+    }
+
+    internal static async Task<int> RunAsync(
+        string[] args,
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken cancellationToken,
+        Func<string, string?>? environment = null,
+        Func<string, IPAddress[]>? resolveHost = null)
+    {
+        environment ??= static name => Environment.GetEnvironmentVariable(name);
+        TunCliOptions parsed = Parse(args);
+        using TunPreparedHost prepared = await PrepareAsync(parsed, cancellationToken, resolveHost, environment).ConfigureAwait(false);
+        await using var host = new TunnelHostClass(prepared.Options);
+        int exitCode = 0;
+        try
+        {
+            await host.StartAsync(cancellationToken).ConfigureAwait(false);
+            stdout.WriteLine($"tun: running interface={prepared.Options.InterfaceName} state={host.State}");
+            await host.RunAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // RunAsync normally stops on cancellation; StopAsync is idempotent and also covers
+            // cancellation arriving between StartAsync and RunAsync.
+            try
+            {
+                await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (TunnelHostException ex)
+            {
+                stderr.WriteLine($"tsubasa-sharp: E_TUN_STOP_FAILED: {ex.Code}: {ex.Message}");
+                exitCode = 1;
+            }
+        }
+        catch (TunnelHostException ex)
+        {
+            stderr.WriteLine($"tsubasa-sharp: E_TUN_RUN_FAILED: {ex.Code}: {ex.Message}");
+            exitCode = 1;
+        }
+        catch (ArgumentException ex)
+        {
+            stderr.WriteLine($"tsubasa-sharp: E_TUN_OPTIONS_INVALID: {ex.Message}");
+            exitCode = 1;
+        }
+        TunnelHostSnapshot snapshot = host.GetSnapshot();
+        if (exitCode == 0 && snapshot.PendingRestore)
+        {
+            stderr.WriteLine($"tsubasa-sharp: E_TUN_RESTORE_PENDING: {snapshot.LastError ?? snapshot.LastErrorCode?.ToString() ?? "OS state restoration is pending."}");
+            exitCode = 1;
+        }
+        if (exitCode == 0)
+        {
+            stdout.WriteLine($"tun: stopped interface={parsed.InterfaceName}");
+        }
+        return exitCode;
+    }
+
+    internal static async Task<TunPreparedHost> PrepareAsync(
+        TunCliOptions parsed,
+        CancellationToken cancellationToken,
+        Func<string, IPAddress[]>? resolveHost = null,
+        Func<string, string?>? environment = null)
+    {
+        environment ??= static name => Environment.GetEnvironmentVariable(name);
+        ClientProfile profile;
+        try
+        {
+            profile = new ProfileStore(parsed.ProfilePath).Load();
+        }
+        catch (ProfileStoreException ex)
+        {
+            throw new CommandLineException($"--profile '{parsed.ProfilePath}': {ex.Message}");
+        }
+        catch (ArgumentException ex)
+        {
+            throw new CommandLineException($"--profile: {ex.Message}");
+        }
+
+        string? resolvedCredential = parsed.PasswordOverride;
+        if (resolvedCredential is null)
+        {
+            resolvedCredential = environment(profile.PasswordEnvironmentVariable);
+        }
+        if (string.IsNullOrEmpty(resolvedCredential))
+        {
+            throw new CommandLineException($"missing password: environment variable {profile.PasswordEnvironmentVariable} named by profile '{profile.Name}' is not set or empty (or pass --password PW)");
+        }
+
+        string rulesText = DefaultRulesText;
+        if (parsed.RulesPath is not null)
+        {
+            FileInfo info;
+            try
+            {
+                info = new FileInfo(parsed.RulesPath);
+                if (!info.Exists) throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rules file does not exist or is not a file: {parsed.RulesPath}");
+                if (info.Length > MaxRulesBytes) throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rules file is larger than {MaxRulesBytes} bytes.");
+                rulesText = await File.ReadAllTextAsync(parsed.RulesPath, cancellationToken).ConfigureAwait(false);
+            }
+            catch (CliOperationException)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rules file could not be read: {parsed.RulesPath}: {ex.Message}");
+            }
+        }
+
+        RuleCompileResult compiled = RuleEngine.Compile(rulesText);
+        if (!compiled.Success || compiled.Engine is null)
+        {
+            string detail = string.Join("; ", compiled.Diagnostics.Take(5).Select(static d => d.ToString()));
+            throw new CliOperationException("E_TUN_RULES_INVALID", "rules did not compile: " + detail);
+        }
+        RuleEngine engine = compiled.Engine;
+        foreach (CompiledRule rule in engine.Rules)
+        {
+            bool supported = rule.Type is RuleType.Domain or RuleType.DomainSuffix ||
+                (rule.Type == RuleType.Match && rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject);
+            if (!supported)
+            {
+                throw new CliOperationException(
+                    "E_TUN_RULES_UNSUPPORTED",
+                    $"rule {rule.Index} ({rule.Type},{rule.Action.Kind}) is not representable by the current DNS-policy bridge; tun accepts DOMAIN and DOMAIN-SUFFIX rules plus a final MATCH,PROXY or MATCH,REJECT. No tunnel was started.");
+            }
+        }
+        DnsPolicyBridgeResult bridge = DnsPolicyRoutingBridge.Build(engine);
+        // MATCH is never translated by the bridge (the DNS default stays Proxy), which is safe for
+        // the only catch-all actions accepted above: fake-IP answers are then proxied or rejected.
+        if (bridge.StopGap is { } gap &&
+            !(gap.RuleType == RuleType.Match && engine.Rules[gap.RuleIndex].Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject))
+        {
+            throw new CliOperationException("E_TUN_RULES_UNSUPPORTED", $"DNS policy translation stopped at rule {gap.RuleIndex} ({gap.RuleType}); no tunnel was started.");
+        }
+
+        IPAddress relayAddress = parsed.RelayAddress ?? await ResolveRelayAddressAsync(profile, cancellationToken, resolveHost).ConfigureAwait(false);
+        ObfsPrefixStyle? obfsStyle = profile.ObfsPrefix switch
+        {
+            ObfsPrefix.Tls => ObfsPrefixStyle.TlsRecord,
+            ObfsPrefix.Random => ObfsPrefixStyle.Random,
+            _ => null,
+        };
+        byte[] psk = PasswordKeyDerivation.DerivePsk(resolvedCredential);
+        ObfsCodec? obfs = null;
+        try
+        {
+            obfs = obfsStyle is { } style ? new ObfsCodec(psk, style) : null;
+            var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
+            ObfsCodec? capturedObfs = obfs;
+            var hostOptions = new TunnelHostOptions
+            {
+                InterfaceName = parsed.InterfaceName,
+                Mtu = parsed.Mtu,
+                DnsServers = parsed.DnsServers,
+                RelayBypassAddresses = [relayAddress],
+                RuleEngine = engine,
+                DnsPolicyRules = bridge.Rules,
+                EnableFakeIp = true,
+                RelayClientFactory = cancellationToken2 => RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: null, ct: cancellationToken2),
+                DeviceOptions = new TunDeviceOptions
+                {
+                    WintunMode = parsed.CreateAdapter ? WintunAdapterMode.Create : WintunAdapterMode.OpenExisting,
+                    WintunDllPath = parsed.WintunDllPath,
+                },
+                JournalPath = parsed.JournalPath,
+            };
+            try
+            {
+                hostOptions.Validate();
+            }
+            catch (ArgumentException ex)
+            {
+                throw new CommandLineException("invalid tun options: " + ex.Message);
+            }
+            return new TunPreparedHost(hostOptions, psk, obfs);
+        }
+        catch
+        {
+            obfs?.Dispose();
+            CryptographicOperations.ZeroMemory(psk);
+            throw;
+        }
+    }
+
+    private static async Task<IPAddress> ResolveRelayAddressAsync(
+        ClientProfile profile,
+        CancellationToken cancellationToken,
+        Func<string, IPAddress[]>? resolveHost)
+    {
+        string host = profile.ServerHost.Trim('[', ']');
+        if (IPAddress.TryParse(host, out IPAddress? literal))
+        {
+            if (literal.AddressFamily != AddressFamily.InterNetwork)
+                throw new CliOperationException("E_TUN_RELAY_ADDRESS", "tun requires an IPv4 relay address; pass --relay-ip IP or use an IPv4 profile server.");
+            return literal;
+        }
+        IPAddress[] addresses;
+        try
+        {
+            addresses = resolveHost is not null
+                ? resolveHost(host)
+                : await System.Net.Dns.GetHostAddressesAsync(host, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            throw new CliOperationException("E_TUN_RELAY_ADDRESS", $"profile server host could not be resolved to IPv4: {ex.Message}");
+        }
+        IPAddress? ipv4 = addresses.FirstOrDefault(static a => a.AddressFamily == AddressFamily.InterNetwork);
+        if (ipv4 is null)
+            throw new CliOperationException("E_TUN_RELAY_ADDRESS", "profile server host has no IPv4 address; pass --relay-ip IP.");
+        return ipv4;
+    }
+
+    internal static TunCliOptions Parse(string[] args)
+    {
+        string? profilePath = null;
+        string? password = null;
+        string? rulesPath = null;
+        string dnsText = DefaultDnsText;
+        string? relayIpText = null;
+        string interfaceName = "tsubasa0";
+        int mtu = DefaultMtu;
+        string? journalPath = null;
+        bool createAdapter = false;
+        string? wintunDll = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string raw = args[i];
+            int equals = raw.IndexOf('=');
+            string name = equals >= 0 ? raw[..equals] : raw;
+            string? inline = equals >= 0 ? raw[(equals + 1)..] : null;
+            string TakeValue()
+            {
+                if (inline is not null) return inline;
+                if (i + 1 >= args.Length) throw new CommandLineException($"option {name} requires a value");
+                return args[++i];
+            }
+            switch (name)
+            {
+                case "--profile":
+                    profilePath = TakeValue();
+                    break;
+                case "--password":
+                    password = TakeValue();
+                    break;
+                case "--rules":
+                    rulesPath = TakeValue();
+                    break;
+                case "--dns":
+                    dnsText = TakeValue();
+                    break;
+                case "--relay-ip":
+                    relayIpText = TakeValue();
+                    break;
+                case "--interface":
+                    interfaceName = TakeValue();
+                    break;
+                case "--mtu":
+                    string mtuText = TakeValue();
+                    if (!int.TryParse(mtuText, NumberStyles.None, CultureInfo.InvariantCulture, out mtu) || mtu < TunnelHostOptions.MinimumMtu || mtu > TunnelHostOptions.MaximumMtu)
+                        throw new CommandLineException($"--mtu: expected an integer in {TunnelHostOptions.MinimumMtu}..{TunnelHostOptions.MaximumMtu}, got '{mtuText}'");
+                    break;
+                case "--journal":
+                    journalPath = TakeValue();
+                    break;
+                case "--create-adapter":
+                    if (inline is not null) throw new CommandLineException("--create-adapter takes no value");
+                    createAdapter = true;
+                    break;
+                case "--wintun-dll":
+                    wintunDll = TakeValue();
+                    break;
+                default:
+                    throw new CommandLineException($"unknown option '{name}'");
+            }
+        }
+        if (string.IsNullOrEmpty(profilePath)) throw new CommandLineException("missing required option --profile PATH");
+        if (rulesPath is not null && rulesPath.Length == 0) throw new CommandLineException("--rules requires a non-empty path");
+        if (journalPath is not null && journalPath.Length == 0) throw new CommandLineException("--journal requires a non-empty path");
+        if (wintunDll is not null && wintunDll.Length == 0) throw new CommandLineException("--wintun-dll requires a non-empty path");
+        if (password is not null && password.Length == 0) throw new CommandLineException("--password: value must not be empty");
+        IReadOnlyList<IPAddress> dnsServers = ParseIPv4List(dnsText, "--dns");
+        IPAddress? relayAddress = null;
+        if (relayIpText is not null)
+        {
+            if (!IPAddress.TryParse(relayIpText, out IPAddress? parsedRelay) || parsedRelay.AddressFamily != AddressFamily.InterNetwork)
+                throw new CommandLineException($"--relay-ip: expected an IPv4 address, got '{relayIpText}'");
+            relayAddress = parsedRelay;
+        }
+        return new TunCliOptions(profilePath, password, rulesPath, dnsServers, relayAddress, interfaceName, mtu, journalPath, createAdapter, wintunDll);
+    }
+
+    private static IReadOnlyList<IPAddress> ParseIPv4List(string text, string optionName)
+    {
+        string[] parts = text.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length is 0 or > 4) throw new CommandLineException($"{optionName}: expected 1..4 comma-separated IPv4 addresses");
+        var result = new List<IPAddress>(parts.Length);
+        foreach (string part in parts)
+        {
+            if (!IPAddress.TryParse(part, out IPAddress? address) || address.AddressFamily != AddressFamily.InterNetwork)
+                throw new CommandLineException($"{optionName}: expected an IPv4 address, got '{part}'");
+            if (!result.Contains(address)) result.Add(address);
+        }
+        return result;
+    }
+}

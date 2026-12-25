@@ -121,6 +121,37 @@ internal static class Program
                     Console.CancelKeyPress -= serveHandler;
                 }
             }
+            if (args[0] == "tun")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    TunCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                using var tunCts = new CancellationTokenSource();
+                ConsoleCancelEventHandler tunHandler = (_, e) =>
+                {
+                    e.Cancel = true;
+                    tunCts.Cancel();
+                };
+                Console.CancelKeyPress += tunHandler;
+                try
+                {
+                    return await TunCommand.RunAsync(args[1..], Console.Out, Console.Error, tunCts.Token);
+                }
+                catch (CommandLineException ex)
+                {
+                    return WriteOperationalUsageError("tun", ex);
+                }
+                catch (CliOperationException ex)
+                {
+                    return WriteOperationFailure(ex);
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= tunHandler;
+                }
+            }
             if (args[0] == "share")
             {
                 if (CommandLine.HasHelpFlag(args.AsSpan(1)))
