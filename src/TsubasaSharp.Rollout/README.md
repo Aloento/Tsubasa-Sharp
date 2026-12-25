@@ -1,8 +1,9 @@
 # TsubasaSharp.Rollout
 
 Offline, AOT-friendly release verification and transactional upgrade/rollback orchestration for Tsubasa Sharp.
-The library is self-contained (BCL only, no extra NuGet packages) and does not depend on the CLI. It is **not wired into the
-CLI or systemd yet**; this document describes the contract the CLI/installer layer is expected to use.
+The library is self-contained (BCL only, no extra NuGet packages) and does not depend on the CLI. It is wired into the
+CLI (`upgrade`, `rollback` and `rollout` commands) and the shipped `SystemdRolloutPlatform`. All adapter checks use an
+injected runner or platform; no real systemd host was exercised in this round. This document describes the contract.
 
 ## What it does
 
@@ -405,7 +406,7 @@ var platform = new SystemdRolloutPlatform(
   `IRolloutCommandRunner` exists so tests and embedding code can inject a fake or restricted runner.
 - All adapter tests use an injected fake runner; nothing in the test suite calls real systemd.
 
-## Wiring sketch for the CLI (not yet implemented there)
+## CLI wiring sketch (implemented in `RolloutCommand.cs`; retained as an integration example)
 
 ```csharp
 var layout = new RolloutLayout(rootDirectory);

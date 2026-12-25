@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace TsubasaSharp.Rollout;
 
 /// <summary>Atomically points a stable active-release link at a payload directory. Internal so tests can observe the ordering without real links.</summary>
@@ -13,8 +15,21 @@ internal interface IActiveReleaseLinkSwitcher
 /// its temporary link on failure. The rollout lock is the serialization boundary; callers must hold it (the orchestrator does).
 /// Creating symbolic links may require privileges on platforms other than Linux; this adapter targets systemd hosts.
 /// </summary>
-internal sealed class SymbolicLinkActiveReleaseLinkSwitcher : IActiveReleaseLinkSwitcher
+internal sealed partial class SymbolicLinkActiveReleaseLinkSwitcher : IActiveReleaseLinkSwitcher
 {
+    private const uint MoveFileReplaceExisting = 0x00000001;
+    private const uint MoveFileWriteThrough = 0x00000008;
+
+    // File.Move does not reliably move directory symbolic links on every platform (.NET treats
+    // a directory link as a directory there). Call the OS rename primitive directly so the old
+    // link is replaced in one operation and readers never observe a missing active link.
+    [LibraryImport("libc", EntryPoint = "rename", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int UnixRename(string oldPath, string newPath);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool MoveFileEx(string existingFileName, string newFileName, uint flags);
+
     public void PointTo(string linkPath, string targetDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(linkPath);
@@ -60,11 +75,30 @@ internal sealed class SymbolicLinkActiveReleaseLinkSwitcher : IActiveReleaseLink
         try
         {
             Directory.CreateSymbolicLink(temporaryLink, target);
-            File.Move(temporaryLink, link, overwrite: true);
+            ReplaceLinkAtomically(temporaryLink, link);
         }
         finally
         {
             TryDeleteLink(temporaryLink);
+        }
+    }
+
+    private static void ReplaceLinkAtomically(string temporaryLink, string linkPath)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (!MoveFileEx(temporaryLink, linkPath, MoveFileReplaceExisting | MoveFileWriteThrough))
+            {
+                int error = Marshal.GetLastPInvokeError();
+                throw new IOException($"Could not atomically replace active release link '{linkPath}' (Win32 error {error}).");
+            }
+            return;
+        }
+
+        if (UnixRename(temporaryLink, linkPath) != 0)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            throw new IOException($"Could not atomically replace active release link '{linkPath}' (errno {error}).");
         }
     }
 
