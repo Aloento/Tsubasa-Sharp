@@ -411,11 +411,15 @@ public sealed class CliSocks5ControlTests
 
             long[] stamps = child.StatsTimestamps();
             Assert.True(stamps.Length >= 3, $"expected ready-time, active and closed stats events, saw {stamps.Length}");
-            for (int i = 1; i < stamps.Length; i++)
+            // The payload timestampMs is wall-clock time and can step when a CI VM adjusts its clock.
+            // Measure cadence with the monotonic Stopwatch time at which each stdout line was received.
+            double[] arrivalGapsMs = child.StatsArrivalGapsMilliseconds();
+            Assert.Equal(stamps.Length - 1, arrivalGapsMs.Length);
+            for (int i = 0; i < arrivalGapsMs.Length; i++)
             {
-                long gap = stamps[i] - stamps[i - 1];
-                Assert.True(gap >= 400, $"stats gap {i} was {gap} ms; the timer period is 500 ms");
-                Assert.True(gap < 10_000, $"stats gap {i} was {gap} ms; timer appears stalled");
+                double gap = arrivalGapsMs[i];
+                Assert.True(gap >= 400, $"stats arrival gap {i + 1} was {gap:F1} ms; the timer period is 500 ms");
+                Assert.True(gap < 10_000, $"stats arrival gap {i + 1} was {gap:F1} ms; timer appears stalled");
             }
 
             child.AssertOnlyDocumentedEvents();
@@ -869,6 +873,7 @@ public sealed class CliSocks5ControlTests
         private readonly Process _process;
         private readonly object _sync = new();
         private readonly List<string> _stdout = new();
+        private readonly List<long> _stdoutArrivalTimestamps = new();
         private readonly List<string> _stderr = new();
         private readonly Task _stdoutPump;
         private readonly Task _stderrPump;
@@ -876,7 +881,7 @@ public sealed class CliSocks5ControlTests
         private ChildCli(Process process)
         {
             _process = process;
-            _stdoutPump = PumpAsync(process.StandardOutput, _stdout);
+            _stdoutPump = PumpAsync(process.StandardOutput, _stdout, _stdoutArrivalTimestamps);
             _stderrPump = PumpAsync(process.StandardError, _stderr);
         }
 
@@ -905,13 +910,18 @@ public sealed class CliSocks5ControlTests
             return new ChildCli(process);
         }
 
-        private async Task PumpAsync(StreamReader reader, List<string> target)
+        private async Task PumpAsync(StreamReader reader, List<string> target, List<long>? arrivalTimestamps = null)
         {
             try
             {
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
                 {
-                    lock (_sync) target.Add(line);
+                    long receivedAt = Stopwatch.GetTimestamp();
+                    lock (_sync)
+                    {
+                        target.Add(line);
+                        arrivalTimestamps?.Add(receivedAt);
+                    }
                 }
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException)
@@ -1012,6 +1022,25 @@ public sealed class CliSocks5ControlTests
                 }
             }
             return stamps.ToArray();
+        }
+
+        public double[] StatsArrivalGapsMilliseconds()
+        {
+            var arrivals = new List<long>();
+            lock (_sync)
+            {
+                for (int i = 0; i < _stdout.Count; i++)
+                {
+                    using var doc = JsonDocument.Parse(_stdout[i]);
+                    JsonElement root = doc.RootElement;
+                    if (root.TryGetProperty("event", out JsonElement evt) && evt.GetString() == "stats")
+                        arrivals.Add(_stdoutArrivalTimestamps[i]);
+                }
+            }
+            var gaps = new double[Math.Max(0, arrivals.Count - 1)];
+            for (int i = 1; i < arrivals.Count; i++)
+                gaps[i - 1] = (arrivals[i] - arrivals[i - 1]) * 1000.0 / Stopwatch.Frequency;
+            return gaps;
         }
 
         public void AssertOnlyDocumentedEvents()
