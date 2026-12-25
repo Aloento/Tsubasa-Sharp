@@ -3,8 +3,8 @@ using Android.OS;
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
 /// <summary>
-/// Creates the data-plane engine for one VPN start attempt. This is the only seam a future engine host needs
-/// to implement; without a registered factory the service reports Blocked/EngineUnavailable and never Running.
+/// Creates the data-plane engine for one VPN start attempt. The app host registers the production Android
+/// factory; without a registered factory the service reports Blocked/EngineUnavailable and never Running.
 /// </summary>
 public interface ITsubasaVpnEngineFactory
 {
@@ -17,7 +17,7 @@ public interface ITsubasaVpnEngineFactory
     Task<ITsubasaVpnEngine?> CreateAsync(TsubasaVpnEngineContext context, CancellationToken cancellationToken);
 }
 
-/// <summary>The per-start data-plane instance; a future engine owns packet processing and DNS/rules wiring.</summary>
+/// <summary>The per-start data-plane instance; the engine owns packet processing and DNS/rules wiring.</summary>
 public interface ITsubasaVpnEngine : IDisposable
 {
     /// <summary>
@@ -38,11 +38,14 @@ public interface ITsubasaVpnEngine : IDisposable
 public sealed class TsubasaVpnEngineContext
 {
     private readonly TsubasaVpnService _service;
+    private readonly int _generation;
+    private int _faultReported;
 
-    internal TsubasaVpnEngineContext(TsubasaVpnService service, TsubasaVpnOptions options)
+    internal TsubasaVpnEngineContext(TsubasaVpnService service, TsubasaVpnOptions options, int generation)
     {
         _service = service;
         Options = options;
+        _generation = generation;
     }
 
     public TsubasaVpnOptions Options { get; }
@@ -53,6 +56,17 @@ public sealed class TsubasaVpnEngineContext
     public bool ProtectSocket(Java.Net.Socket socket) => _service.ProtectSocket(socket);
 
     public bool ProtectSocket(Java.Net.DatagramSocket socket) => _service.ProtectSocket(socket);
+
+    /// <summary>
+    /// Reports that this engine's data plane stopped unexpectedly after it was created. The service only
+    /// accepts a report for its current start attempt and moves Running to Blocked/EngineRuntimeFailed.
+    /// The report carries no exception text or payload. Repeated calls are ignored.
+    /// </summary>
+    public void ReportFault()
+    {
+        if (Interlocked.Exchange(ref _faultReported, 1) == 0)
+            _service.ReportEngineFault(_generation);
+    }
 }
 
 /// <summary>The established Android TUN descriptor offered to an engine; owned by the service.</summary>
@@ -67,7 +81,7 @@ public sealed class TsubasaVpnTunnel
     public ParcelFileDescriptor Descriptor { get; }
 }
 
-/// <summary>Process-wide registration point for the future data-plane engine factory.</summary>
+/// <summary>Process-wide registration point for the data-plane engine factory.</summary>
 public static class TsubasaVpnEngineRegistry
 {
     private static readonly object Gate = new();

@@ -10,9 +10,10 @@ using OperationCanceledException = System.OperationCanceledException;
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
 /// <summary>
-/// Android VPN host. It owns consent verification, the foreground notification and the platform TUN, but deliberately
-/// has no packet engine: without a ready <see cref="ITsubasaVpnEngine"/> the service reports Blocked/EngineUnavailable
-/// and never publishes Running. The Java name is pinned by [Register] to match the explicit manifest declaration.
+/// Android VPN host. It owns consent verification, the foreground notification and the platform TUN. Packet
+/// processing is delegated to the registered <see cref="ITsubasaVpnEngine"/> and Running is published only after
+/// that engine has attached to the TUN and reports ready. The Java name is pinned by [Register] to match the
+/// explicit manifest declaration.
 /// </summary>
 [Register("tsubasasharp.vpn.TsubasaVpnService")]
 public class TsubasaVpnService : VpnService
@@ -20,12 +21,18 @@ public class TsubasaVpnService : VpnService
     public const string JavaClassName = "tsubasasharp.vpn.TsubasaVpnService";
 
     private const string NotificationChannelId = "tsubasa_vpn_status";
+    private const string EnginePrepareFailedDetail = "The VPN data-plane engine could not be prepared.";
+    private const string EngineStartFailedDetail = "The VPN data-plane engine failed to start.";
+    private const string EngineRuntimeFailedDetail = "The VPN data-plane engine stopped unexpectedly.";
+    private const string TunnelFailedDetail = "Android could not establish the VPN tunnel.";
+    private const string UnexpectedErrorDetail = "The VPN service encountered an unexpected error.";
 
     private readonly object _gate = new();
     private ParcelFileDescriptor? _tunnel;
     private ITsubasaVpnEngine? _engine;
     private CancellationTokenSource? _startCancellation;
     private int _generation;
+    private bool _startFaultReported;
     private TsubasaVpnState _state = TsubasaVpnState.Stopped;
 
     public TsubasaVpnService()
@@ -56,6 +63,7 @@ public class TsubasaVpnService : VpnService
     public override void OnCreate()
     {
         base.OnCreate();
+        TsubasaVpnAndroidHost.EnsureInitialized();
         EnsureNotificationChannel();
     }
 
@@ -101,6 +109,7 @@ public class TsubasaVpnService : VpnService
             _startCancellation = new CancellationTokenSource();
             token = _startCancellation.Token;
             generation = ++_generation;
+            _startFaultReported = false;
             _state = TsubasaVpnState.Preparing;
         }
 
@@ -114,9 +123,9 @@ public class TsubasaVpnService : VpnService
             else
                 StartForeground(TsubasaVpnController.NotificationId, notification);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, ex.Message);
+            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, UnexpectedErrorDetail);
             return;
         }
 
@@ -133,9 +142,9 @@ public class TsubasaVpnService : VpnService
         {
             // StopTunnel/FailStart already own cleanup and the terminal status.
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, ex.Message);
+            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, UnexpectedErrorDetail);
         }
     }
 
@@ -173,15 +182,20 @@ public class TsubasaVpnService : VpnService
         ITsubasaVpnEngine? engine;
         try
         {
-            engine = await factory.CreateAsync(new TsubasaVpnEngineContext(this, options), cancellationToken).ConfigureAwait(false);
+            engine = await factory.CreateAsync(new TsubasaVpnEngineContext(this, options, generation), cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             return;
         }
-        catch (Exception ex)
+        catch (TsubasaVpnConfigurationException ex)
         {
-            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.EngineStartFailed, ex.Message);
+            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.InvalidConfiguration, ex.Message);
+            return;
+        }
+        catch (Exception)
+        {
+            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.EngineStartFailed, EnginePrepareFailedDetail);
             return;
         }
 
@@ -203,10 +217,10 @@ public class TsubasaVpnService : VpnService
         {
             tunnel = EstablishTunnel(options);
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             QuietDisposeEngine(engine);
-            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.TunnelEstablishFailed, ex.Message);
+            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.TunnelEstablishFailed, TunnelFailedDetail);
             return;
         }
 
@@ -227,10 +241,10 @@ public class TsubasaVpnService : VpnService
             DisposeEngineAndTunnel(engine, tunnel);
             return;
         }
-        catch (Exception ex)
+        catch (Exception)
         {
             DisposeEngineAndTunnel(engine, tunnel);
-            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.EngineStartFailed, ex.Message);
+            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.EngineStartFailed, EngineStartFailedDetail);
             return;
         }
 
@@ -248,9 +262,11 @@ public class TsubasaVpnService : VpnService
         }
 
         bool committed;
+        bool startFaulted;
         lock (_gate)
         {
-            committed = _generation == generation && !cancellationToken.IsCancellationRequested && _state == TsubasaVpnState.Preparing;
+            startFaulted = _startFaultReported;
+            committed = !startFaulted && _generation == generation && !cancellationToken.IsCancellationRequested && _state == TsubasaVpnState.Preparing;
             if (committed)
             {
                 _engine = engine;
@@ -263,6 +279,8 @@ public class TsubasaVpnService : VpnService
         {
             // Stop/revoke won the race after the readiness check: dispose this uncommitted attempt.
             DisposeEngineAndTunnel(engine, tunnel);
+            if (startFaulted)
+                FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.EngineRuntimeFailed, EngineRuntimeFailedDetail);
             return;
         }
 
@@ -280,15 +298,29 @@ public class TsubasaVpnService : VpnService
 
     private ParcelFileDescriptor? EstablishTunnel(TsubasaVpnOptions options)
     {
+        if (!options.TryGetTunnelPeerAddress(out var dnsSink) || dnsSink is null)
+            throw new TsubasaVpnConfigurationException("The tunnel IPv4 subnet has no peer address for the DNS sink.");
         using var builder = new Builder(this);
         builder.SetSession(options.SessionName);
         builder.SetMtu(options.Mtu);
         builder.SetBlocking(options.BlockingIo);
         builder.AddAddress(options.Ipv4Address.ToString(), options.Ipv4PrefixLength);
+        bool dnsSinkRouted = false;
         foreach (var route in options.Routes)
+        {
             builder.AddRoute(route.NetworkAddress.ToString(), route.PrefixLength);
-        foreach (var dns in options.DnsServers)
-            builder.AddDnsServer(dns.ToString());
+            if (route.Contains(dnsSink))
+                dnsSinkRouted = true;
+        }
+        if (!dnsSinkRouted)
+        {
+            // A split route list that omits the tunnel subnet would otherwise let Android send its
+            // configured DNS server queries outside this TUN. Route only the DNS sink host explicitly.
+            builder.AddRoute(dnsSink.ToString(), 32);
+        }
+        // Every app DNS query enters our TUN and is answered by the engine's resolver. Upstream DNS servers
+        // from the options are used only by protected direct transports, never handed to Android as resolvers.
+        builder.AddDnsServer(dnsSink.ToString());
 
         if (options.AllowedPackages.Count > 0)
         {
@@ -339,6 +371,55 @@ public class TsubasaVpnService : VpnService
         QuietCancel(cancellation);
         DisposeEngineAndTunnel(engine, tunnel);
         TsubasaVpnController.SetStatus(new TsubasaVpnStatus(terminalState, issue, detail));
+        StopForegroundAndSelf();
+    }
+
+    /// <summary>
+    /// A ready engine's data plane stopped unexpectedly. A report during Preparing is remembered so the
+    /// readiness commit fails; a report while Running tears the session down and publishes Blocked.
+    /// Reports for stale generations or a stopping/stopped session are ignored.
+    /// </summary>
+    internal void ReportEngineFault(int generation)
+    {
+        CancellationTokenSource? cancellation = null;
+        ITsubasaVpnEngine? engine = null;
+        ParcelFileDescriptor? tunnel = null;
+        lock (_gate)
+        {
+            if (_generation != generation)
+                return;
+            if (_state == TsubasaVpnState.Preparing)
+            {
+                _startFaultReported = true;
+                return;
+            }
+            if (_state != TsubasaVpnState.Running)
+                return;
+
+            _generation++;
+            cancellation = _startCancellation;
+            _startCancellation = null;
+            engine = _engine;
+            _engine = null;
+            tunnel = _tunnel;
+            _tunnel = null;
+            _state = TsubasaVpnState.Stopping;
+        }
+
+        QuietCancel(cancellation);
+        DisposeEngineAndTunnel(engine, tunnel);
+        lock (_gate)
+        {
+            // StopTunnel/OnDestroy may have won the race while cleanup ran; it owns the terminal status then.
+            if (_generation != generation + 1 || _state != TsubasaVpnState.Stopping)
+                return;
+            _state = TsubasaVpnState.Blocked;
+        }
+
+        TsubasaVpnController.SetStatus(new TsubasaVpnStatus(
+            TsubasaVpnState.Blocked,
+            TsubasaVpnIssue.EngineRuntimeFailed,
+            EngineRuntimeFailedDetail));
         StopForegroundAndSelf();
     }
 

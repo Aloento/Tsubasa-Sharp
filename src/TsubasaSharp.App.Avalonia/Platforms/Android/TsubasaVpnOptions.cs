@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Buffers.Binary;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
@@ -56,6 +57,22 @@ public readonly record struct TsubasaVpnRoute(IPAddress NetworkAddress, int Pref
     }
 
     public override string ToString() => $"{NetworkAddress}/{PrefixLength}";
+
+    /// <summary>Returns true when this IPv4 CIDR contains <paramref name="address"/>.</summary>
+    public bool Contains(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        if (address.AddressFamily != AddressFamily.InterNetwork ||
+            NetworkAddress is null || NetworkAddress.AddressFamily != AddressFamily.InterNetwork ||
+            PrefixLength is < 0 or > 32)
+            return false;
+        if (PrefixLength == 0)
+            return true;
+        uint network = BinaryPrimitives.ReadUInt32BigEndian(NetworkAddress.GetAddressBytes());
+        uint value = BinaryPrimitives.ReadUInt32BigEndian(address.GetAddressBytes());
+        uint mask = uint.MaxValue << (32 - PrefixLength);
+        return (network & mask) == (value & mask);
+    }
 }
 
 /// <summary>Raised when VPN options are structurally invalid; the service reports Blocked/InvalidConfiguration.</summary>
@@ -78,10 +95,13 @@ public sealed class TsubasaVpnOptions
     public const int MaximumRoutes = 64;
     public const int MaximumDnsServers = 4;
     public const int MaximumPerAppPackages = 256;
-    public const string DefaultIpv4Address = "10.111.222.2";
-    public const int DefaultIpv4PrefixLength = 32;
+    // A /30 leaves a peer address inside the tunnel subnet. Android's DNS server is that peer: queries enter
+    // the TUN and are answered by the in-process resolver instead of leaking to an OS-selected resolver.
+    public const string DefaultIpv4Address = "10.111.222.1";
+    public const int DefaultIpv4PrefixLength = 30;
     public const string DefaultRoutes = "0.0.0.0/0";
-    public const string DefaultDnsServers = "1.1.1.1,8.8.8.8";
+    public const string DefaultDnsServers = "1.1.1.1,9.9.9.9";
+    public const bool DefaultBlockingIo = false;
 
     public required string SessionName { get; init; }
 
@@ -101,8 +121,42 @@ public sealed class TsubasaVpnOptions
 
     public required int Mtu { get; init; }
 
-    /// <summary>Whether the TUN descriptor is handed to the engine in blocking mode.</summary>
+    /// <summary>
+    /// Whether the TUN descriptor is handed to the engine in blocking mode. The Android data plane polls the
+    /// descriptor through android.system.Os, so it requires false (non-blocking).
+    /// </summary>
     public required bool BlockingIo { get; init; }
+
+    /// <summary>
+    /// Computes the other usable IPv4 address in this narrow tunnel subnet. It is the DNS sink pushed to
+    /// VpnService.Builder; a /31 or /32 has no peer and is rejected by <see cref="Validate"/>.
+    /// </summary>
+    public bool TryGetTunnelPeerAddress(out IPAddress? peerAddress)
+    {
+        peerAddress = null;
+        if (Ipv4Address is null || Ipv4Address.AddressFamily != AddressFamily.InterNetwork ||
+            Ipv4PrefixLength is < 1 or > 32)
+            return false;
+
+        var bytes = Ipv4Address.GetAddressBytes();
+        var value = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(bytes);
+        var mask = uint.MaxValue << (32 - Ipv4PrefixLength);
+        var network = value & mask;
+        var broadcast = network | ~mask;
+        if (value == network || value == broadcast)
+            return false;
+
+        var candidate = value + 1;
+        if (candidate >= broadcast)
+            candidate = value - 1;
+        if (candidate <= network || candidate >= broadcast)
+            return false;
+
+        Span<byte> candidateBytes = stackalloc byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(candidateBytes, candidate);
+        peerAddress = new IPAddress(candidateBytes);
+        return true;
+    }
 
     /// <summary>Throws <see cref="TsubasaVpnConfigurationException"/> when the configuration is not safe to apply.</summary>
     public void Validate() => TsubasaVpnOptionsValidator.Validate(this);
@@ -168,6 +222,8 @@ internal static class TsubasaVpnOptionsValidator
             throw new TsubasaVpnConfigurationException("The VPN IPv4 address must be a usable unicast IPv4 address.");
         if (options.Ipv4PrefixLength is < 1 or > 32)
             throw new TsubasaVpnConfigurationException("The VPN IPv4 address prefix length must be between 1 and 32.");
+        if (!options.TryGetTunnelPeerAddress(out _))
+            throw new TsubasaVpnConfigurationException("The VPN IPv4 subnet must be at least /30 so a tunnel peer can be used as the DNS sink.");
 
         if (options.Routes is null || options.Routes.Count == 0)
             throw new TsubasaVpnConfigurationException("At least one IPv4 route must be configured.");
@@ -200,6 +256,9 @@ internal static class TsubasaVpnOptionsValidator
 
         if (options.Mtu is < TsubasaVpnOptions.MinimumMtu or > TsubasaVpnOptions.MaximumMtu)
             throw new TsubasaVpnConfigurationException($"The VPN MTU must be between {TsubasaVpnOptions.MinimumMtu} and {TsubasaVpnOptions.MaximumMtu}.");
+
+        if (options.BlockingIo)
+            throw new TsubasaVpnConfigurationException("The Android VPN engine requires non-blocking, poll-driven TUN I/O (blocking_io=false).");
 
         if (options.AllowedPackages is null || options.DisallowedPackages is null)
             throw new TsubasaVpnConfigurationException("The per-app VPN package lists must not be null.");

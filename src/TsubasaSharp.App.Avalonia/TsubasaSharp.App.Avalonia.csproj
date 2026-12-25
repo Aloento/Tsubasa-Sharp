@@ -34,6 +34,9 @@
     <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
     <ProjectReference Include="..\TsubasaSharp.Presentation\TsubasaSharp.Presentation.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
     <ProjectReference Include="..\TsubasaSharp.SystemProxy\TsubasaSharp.SystemProxy.csproj" Condition="'$(IsAndroidTarget)' != 'true'" />
+    <!-- Real Android data plane: shared TUN pipeline, DNS/rules/routing and relay client. Kept Android-only
+         so the desktop head keeps using its existing project references. -->
+    <ProjectReference Include="..\TsubasaSharp.Tun.Runtime\TsubasaSharp.Tun.Runtime.csproj" Condition="'$(IsAndroidTarget)' == 'true'" />
   </ItemGroup>
 
   <ItemGroup>

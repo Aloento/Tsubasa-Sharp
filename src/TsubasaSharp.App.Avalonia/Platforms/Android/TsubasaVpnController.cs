@@ -27,6 +27,7 @@ public enum TsubasaVpnIssue
     ConsentMissing,
     EngineUnavailable,
     EngineStartFailed,
+    EngineRuntimeFailed,
     InvalidConfiguration,
     TunnelEstablishFailed,
     UnexpectedError,
@@ -87,6 +88,7 @@ public static class TsubasaVpnController
     public static bool RequestStart(Activity activity)
     {
         ArgumentNullException.ThrowIfNull(activity);
+        TsubasaVpnAndroidHost.EnsureInitialized();
         var status = Status;
         if (status.State is TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping)
             return false;
@@ -103,10 +105,10 @@ public static class TsubasaVpnController
             {
                 activity.RequestPermissions(new[] { global::Android.Manifest.Permission.PostNotifications }, NotificationPermissionRequestCode);
             }
-            catch (Java.Lang.Exception ex)
+            catch (Java.Lang.Exception)
             {
                 Interlocked.Exchange(ref _notificationPermissionPending, 0);
-                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, ex.Message));
+                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, "Android could not request the notification permission."));
             }
             return false;
         }
@@ -139,6 +141,7 @@ public static class TsubasaVpnController
         ArgumentNullException.ThrowIfNull(activity);
         if (requestCode != ConsentRequestCode)
             return false;
+        TsubasaVpnAndroidHost.EnsureInitialized();
         if (Status.State is TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping)
         {
             // A stale dialog result must not overwrite a newer service-owned state.
@@ -157,6 +160,7 @@ public static class TsubasaVpnController
         ArgumentNullException.ThrowIfNull(activity);
         if (requestCode != NotificationPermissionRequestCode)
             return false;
+        TsubasaVpnAndroidHost.EnsureInitialized();
         Interlocked.Exchange(ref _notificationPermissionPending, 0);
         // A denied notification permission does not disable the VPN: foreground services still run without it.
         PrepareOrStart(activity);
@@ -170,9 +174,9 @@ public static class TsubasaVpnController
         {
             consent = VpnService.Prepare(activity);
         }
-        catch (Java.Lang.Exception ex)
+        catch (Java.Lang.Exception)
         {
-            SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, ex.Message));
+            SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, "Android could not prepare VPN consent."));
             return false;
         }
 
@@ -184,9 +188,9 @@ public static class TsubasaVpnController
                 activity.StartActivityForResult(consent, ConsentRequestCode);
                 return false;
             }
-            catch (ActivityNotFoundException ex)
+            catch (ActivityNotFoundException)
             {
-                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, ex.Message));
+                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, "No Android activity can display the VPN consent prompt."));
                 return false;
             }
         }
@@ -196,6 +200,7 @@ public static class TsubasaVpnController
 
     private static bool StartService(Context context)
     {
+        TsubasaVpnAndroidHost.EnsureInitialized();
         // Serialize the check-and-start so only one caller can request a start for an idle controller.
         lock (StartGate)
         {
@@ -208,9 +213,9 @@ public static class TsubasaVpnController
                 context.StartForegroundService(new Intent(context, typeof(TsubasaVpnService)).SetAction(ActionStart));
                 return true;
             }
-            catch (Java.Lang.Exception ex)
+            catch (Java.Lang.Exception)
             {
-                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, ex.Message));
+                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, "Android could not start the VPN service."));
                 return false;
             }
         }

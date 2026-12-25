@@ -48,7 +48,7 @@ public static class TsubasaVpnOptionsStore
             var allowedPackages = ReadPackageSet(preferences, AllowedPackagesKey);
             var disallowedPackages = ReadPackageSet(preferences, DisallowedPackagesKey);
             var mtu = preferences.GetInt(MtuKey, TsubasaVpnOptions.DefaultMtu);
-            var blockingIo = preferences.GetBoolean(BlockingIoKey, true);
+            var blockingIo = preferences.GetBoolean(BlockingIoKey, TsubasaVpnOptions.DefaultBlockingIo);
             var options = new TsubasaVpnOptions
             {
                 SessionName = sessionName.Trim(),
