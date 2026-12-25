@@ -314,6 +314,12 @@ jobs:
             -p:PublishAot=true -p:SelfContained=true \
             -p:Version="$VERSION" -p:SourceRevisionId="$COMMIT" \
             -o "$out" --nologo
+          helper="gvisor-helper"
+          case "$RID" in win-*) helper="gvisor-helper.exe" ;; esac
+          if [ ! -s "$out/$helper" ]; then
+            echo "Published CLI is missing $helper; TUN cannot ship without the gVisor helper" >&2
+            exit 1
+          fi
           extras=()
           case "$RID" in
             win-*)

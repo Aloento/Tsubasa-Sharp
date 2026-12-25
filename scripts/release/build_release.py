@@ -182,11 +182,11 @@ def _validate_cli_archive(rid: str, path: Path, version: str) -> None:
     names = _archive_members(path)
     required = {"VERSION", "SHA256SUMS"}
     if rid.startswith("win-"):
-        required |= {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
+        required |= {"tsubasa-sharp.exe", "gvisor-helper.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
     elif rid.startswith("linux-"):
-        required |= {"tsubasa-sharp", "install.sh", "uninstall.sh", "tsubasa-sharp.service"}
+        required |= {"tsubasa-sharp", "gvisor-helper", "install.sh", "uninstall.sh", "tsubasa-sharp.service"}
     else:
-        required |= {"tsubasa-sharp", "BUILD-INFO.txt"}
+        required |= {"tsubasa-sharp", "gvisor-helper", "BUILD-INFO.txt"}
     missing = required - names
     if missing:
         raise ReleaseError(f"server archive {path.name} is missing: " + ", ".join(sorted(missing)))
@@ -201,15 +201,16 @@ def _validate_client_archive(rid: str, path: Path, version: str) -> None:
     names = _archive_members(path)
     required = {"VERSION", "SHA256SUMS", "BUILD-INFO.txt", "README.txt"}
     if rid.startswith("win-"):
-        required |= {"app/TsubasaSharp.App.Avalonia.exe", "cli/tsubasa-sharp.exe", "install.ps1", "uninstall.ps1"}
+        required |= {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe", "install.ps1", "uninstall.ps1"}
     elif rid.startswith("osx-"):
         required |= {
             "TsubasaSharp.app/Contents/Info.plist",
             "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia",
-            "cli/tsubasa-sharp", "install.zsh", "uninstall.zsh",
+            "TsubasaSharp.app/Contents/MacOS/gvisor-helper",
+            "cli/tsubasa-sharp", "cli/gvisor-helper", "install.zsh", "uninstall.zsh",
         }
     else:
-        required |= {"TsubasaSharp.App.Avalonia", "install.sh", "uninstall.sh"}
+        required |= {"TsubasaSharp.App.Avalonia", "gvisor-helper", "cli/tsubasa-sharp", "cli/gvisor-helper", "install.sh", "uninstall.sh"}
     missing = required - names
     if missing:
         raise ReleaseError(f"client archive {path.name} is missing: " + ", ".join(sorted(missing)))
@@ -312,7 +313,11 @@ def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_s
         "  The IPA is code-signed with the ad-hoc identity (codesign --force --sign -).",
         "  There is no Apple Developer account, provisioning profile or notarization involved.",
         "  Stock devices may refuse the IPA; re-sign with your own identity or use a sideload tool.",
-        "  The iOS head is a UI preview without a packet-tunnel engine.",
+        "  The IPA embeds a Network Extension packet-tunnel provider and app-side profile bridge.",
+        "  Ad-hoc signing cannot activate that extension on a stock device. Tunnel use requires",
+        "  re-signing both the app and PlugIns/*.appex with an Apple Developer team, App IDs,",
+        "  provisioning profiles and entitlements for Network Extensions and the shared App Group.",
+        "  Without that paid signing setup the IPA is limited to profile management and inspection.",
         "",
     ]
     if mode == MODE_DEMO:
@@ -463,7 +468,7 @@ def _notes_markdown(*, version: str, commit: str, channel: str, mode: str, andro
         f"- Release signing key mode: `{mode}`. With `RELEASE_SIGNING_KEY_PEM`/`RELEASE_SIGNING_KEY_ID` set the signed documents use the provided key; otherwise an ephemeral demo key is only a consistency proof for this run.",
         f"- Android signing mode: `{android_mode}`. Without `ANDROID_KEYSTORE_*` secrets the APK uses an ephemeral self-signed demo key; later builds will not update it in place.",
         "- Windows executables are unsigned; SmartScreen may warn. The macOS app is ad-hoc signed only, not notarized; Gatekeeper may block it.",
-        "- The Android client includes a VPN-service tunnel engine but has not been validated on physical hardware here. The iOS head is a shared-UI preview without a Network Extension or packet-tunnel engine.",
+        "- The Android client includes a VPN-service tunnel engine but has not been validated on physical hardware here. The iOS app embeds a Network Extension packet-tunnel provider and app-side profile bridge, but the self-signed IPA cannot activate the extension on a stock device: tunnel use requires re-signing the app and extension with an Apple Developer team and provisioning profiles that carry Network Extensions and App Groups. Without that signing the iOS build is limited to profile management and inspection; the extension is not runtime-validated in this release.",
         "- The update feed and release manifest are informational; no app-side automatic installer is included.",
         "",
         "Full signing scope is in SIGNING.txt; installation details are in README.txt.",

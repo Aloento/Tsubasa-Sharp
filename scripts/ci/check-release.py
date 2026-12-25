@@ -767,7 +767,7 @@ def check_release_tooling(report: Report, root: Path) -> None:
         version="1.2.3", commit="0" * 40, channel="stable", mode=build_release.MODE_PROVIDED, android_mode=build_release.MODE_DEMO,
     )
     report.check(
-        "Android client includes a VPN-service tunnel engine" in notes and "no production tunnel engine" not in notes and "without a Network Extension or packet-tunnel engine" in notes,
+        "Android client includes a VPN-service tunnel engine" in notes and "no production tunnel engine" not in notes and "embeds a Network Extension packet-tunnel provider" in notes and "shared-UI preview" not in notes and "self-signed IPA cannot activate the extension" in notes,
         "release notes distinguish the Android VpnService client from the UI-only iOS build",
     )
     cli_help = package_cli.build_parser().format_help() if hasattr(package_cli, "build_parser") else ""

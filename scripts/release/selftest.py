@@ -378,6 +378,8 @@ def package_cli_builds_platform_archives():
             publish = root / f"publish-{rid}"
             publish.mkdir()
             (publish / source_name).write_bytes(magic)
+            helper = "gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper"
+            (publish / helper).write_bytes(magic)
             (publish / "extra.txt").write_text("extra", encoding="utf-8")
             out = root / f"out-{rid}"
             extra = {}
@@ -396,7 +398,7 @@ def package_cli_builds_platform_archives():
             assert (extracted / "VERSION").read_text(encoding="utf-8").strip() == VERSION
             info = (extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
             assert "kind=cli" in info and "runtime=NativeAOT" in info and f"rid={rid}" in info and f"commit={COMMIT}" in info
-            expected = {"extra.txt", executable, "VERSION", "BUILD-INFO.txt"} | set(extra)
+            expected = {"extra.txt", helper, executable, "VERSION", "BUILD-INFO.txt"} | set(extra)
             assert set(archive_utils.verify_sha256sums(extracted)) == expected
             if extra:
                 assert (extracted / "install-server.ps1").read_text(encoding="utf-8") == "# installer"
@@ -420,6 +422,7 @@ def package_desktop_builds_archives_and_plist():
         win_cli_publish = root / "win-cli-publish"
         win_cli_publish.mkdir()
         (win_cli_publish / "TsubasaSharp.Cli.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (win_cli_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         win_cli = package_cli.package_cli(rid="win-x64", version=VERSION, publish_dir=win_cli_publish, output_dir=root / "win-cli-out", commit=COMMIT)
         win_publish = root / "win-publish"
         win_publish.mkdir()
@@ -438,6 +441,8 @@ def package_desktop_builds_archives_and_plist():
         archive_utils.extract_archive(win_archive, win_extracted)
         assert (win_extracted / "app" / "TsubasaSharp.App.Avalonia.exe").is_file()
         assert (win_extracted / "cli" / "tsubasa-sharp.exe").is_file()
+        assert (win_extracted / "app" / "gvisor-helper.exe").is_file()
+        assert (win_extracted / "cli" / "gvisor-helper.exe").is_file()
         for required in ("install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt"):
             assert (win_extracted / required).is_file(), required
         info = (win_extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
@@ -467,6 +472,7 @@ def package_desktop_builds_archives_and_plist():
         linux_cli_publish = root / "linux-cli-publish"
         linux_cli_publish.mkdir()
         (linux_cli_publish / "TsubasaSharp.Cli").write_bytes(b"\x7fELF" + b"\x00" * 32)
+        (linux_cli_publish / "gvisor-helper").write_bytes(b"\x7fELF" + b"\x00" * 32)
         linux_cli = package_cli.package_cli(rid="linux-arm64", version=VERSION, publish_dir=linux_cli_publish, output_dir=root / "linux-cli-out", commit=COMMIT)
         # A Linux desktop bundle without its matching CLI archive cannot run the engine/TUN helper.
         assert_raises(
@@ -482,6 +488,8 @@ def package_desktop_builds_archives_and_plist():
         archive_utils.extract_archive(linux_archive, linux_extracted)
         assert (linux_extracted / "TsubasaSharp.App.Avalonia").is_file()
         assert (linux_extracted / "cli" / "tsubasa-sharp").is_file()
+        assert (linux_extracted / "gvisor-helper").is_file()
+        assert (linux_extracted / "cli" / "gvisor-helper").is_file()
         for required in ("install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt"):
             assert (linux_extracted / required).is_file(), required
         archive_utils.verify_sha256sums(linux_extracted)
@@ -599,6 +607,7 @@ def _make_fake_release_input(root: Path) -> Path:
             publish = staging / f"cli-publish-{rid}"
             publish.mkdir()
             (publish / name).write_bytes(magic)
+            (publish / ("gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper")).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
             out = inputs / f"release-cli-{rid}"
             extra = {}

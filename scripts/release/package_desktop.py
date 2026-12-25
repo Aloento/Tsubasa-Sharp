@@ -160,7 +160,7 @@ def _stage_client(
         extract_archive(cli_archive, stage / "cli")
         for source in _copy_installer(rid):
             shutil.copyfile(source, stage / Path(source).name)
-        required = ("app/" + APP_BINARY + ".exe", "cli/tsubasa-sharp.exe", "install.ps1", "uninstall.ps1", "README.txt")
+        required = ("app/" + APP_BINARY + ".exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe", "install.ps1", "uninstall.ps1", "README.txt")
     elif rid.startswith("linux-"):
         if cli_archive is None:
             raise PackagingError("a Linux client bundle needs --cli-archive (the matching server archive)")
@@ -175,7 +175,7 @@ def _stage_client(
             shutil.copyfile(source, stage / target_name)
             if target_name.endswith(".sh"):
                 (stage / target_name).chmod(0o755)
-        required = (APP_BINARY, "cli/tsubasa-sharp", "install.sh", "uninstall.sh", "README.txt")
+        required = (APP_BINARY, "gvisor-helper", "cli/tsubasa-sharp", "cli/gvisor-helper", "install.sh", "uninstall.sh", "README.txt")
     else:
         if cli_archive is None:
             raise PackagingError("a macOS client bundle needs --cli-archive (the matching server archive)")
@@ -191,7 +191,8 @@ def _stage_client(
         required = (
             "TsubasaSharp.app/Contents/Info.plist",
             "TsubasaSharp.app/Contents/MacOS/" + APP_BINARY,
-            "cli/tsubasa-sharp", "install.zsh", "uninstall.zsh", "README.txt",
+            "TsubasaSharp.app/Contents/MacOS/gvisor-helper",
+            "cli/tsubasa-sharp", "cli/gvisor-helper", "install.zsh", "uninstall.zsh", "README.txt",
         )
     for relative in required:
         if not (stage / relative).is_file():
