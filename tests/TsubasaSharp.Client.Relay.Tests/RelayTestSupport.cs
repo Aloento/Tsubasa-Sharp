@@ -89,6 +89,8 @@ internal sealed class LoopbackRelay : IAsyncDisposable
     private readonly Func<MuxStream, CancellationToken, Task> _handler;
     private readonly int _maxPacketBytes;
     private readonly bool _silent;
+    private readonly RelayDatagramServerOptions? _udpOptions;
+    private int _dropUdpOpensRemaining;
     private readonly CancellationTokenSource _cts = new();
     private readonly object _sendGate = new();
     private readonly object _peersGate = new();
@@ -111,7 +113,9 @@ internal sealed class LoopbackRelay : IAsyncDisposable
         Func<MuxStream, CancellationToken, Task>? handler = null,
         bool silent = false,
         int maxPacketBytes = StreamMux.DefaultMaxPacketBytes,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        RelayDatagramServerOptions? udpOptions = null,
+        int dropUdpOpens = 0)
     {
         _psk = (psk ?? RelayTestData.NewPsk()).ToArray();
         _responder = new HandshakeResponder(_psk, minVersion, maxVersion, capabilities, timeProvider);
@@ -119,6 +123,8 @@ internal sealed class LoopbackRelay : IAsyncDisposable
         _handler = handler ?? EchoAsync;
         _silent = silent;
         _maxPacketBytes = maxPacketBytes;
+        _udpOptions = udpOptions;
+        _dropUdpOpensRemaining = dropUdpOpens;
         _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         _socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
         EndPoint = (IPEndPoint)_socket.LocalEndPoint!;
@@ -130,6 +136,13 @@ internal sealed class LoopbackRelay : IAsyncDisposable
     public int HandshakeAttempts => Volatile.Read(ref _handshakeAttempts);
 
     public int ActiveHandlers => Volatile.Read(ref _activeHandlers);
+
+    public RelayDatagramServerSession? LastUdp => Volatile.Read(ref _lastPeer)?.Udp;
+
+    public RelayDatagramServerSnapshot LastUdpSnapshot => Volatile.Read(ref _lastPeer)?.Udp?.GetSnapshot() ?? default;
+
+    /// <summary>Consumes one configured UDP OPEN drop; false when drops are exhausted.</summary>
+    public bool TryDropUdpOpen() => Interlocked.Decrement(ref _dropUdpOpensRemaining) >= 0;
 
     public (string Host, int Port)[] AcceptedTargets => _acceptedTargets.ToArray();
 
@@ -321,6 +334,7 @@ internal sealed class LoopbackRelay : IAsyncDisposable
         private readonly Func<MuxStream, CancellationToken, Task> _handler;
         private readonly CancellationTokenSource _tokenSource;
         private readonly StreamMux _mux;
+        private readonly RelayDatagramServerSession? _udp;
         private readonly List<Task> _tasks = new();
         private readonly object _tasksGate = new();
 
@@ -336,9 +350,28 @@ internal sealed class LoopbackRelay : IAsyncDisposable
                 Role = StreamMuxRole.Server,
                 MaxPacketBytes = maxPacketBytes,
             });
+            if ((session.NegotiatedCapabilities & RelayDatagramProtocol.Capability) != 0)
+            {
+                RelayDatagramServerOptions source = relay._udpOptions ?? new RelayDatagramServerOptions();
+                var serverUdpOptions = new RelayDatagramServerOptions
+                {
+                    MaxFlows = source.MaxFlows,
+                    FlowIdleTimeout = source.FlowIdleTimeout,
+                    SweepInterval = source.SweepInterval,
+                    // The in-process relay runs on the same host as its real loopback echo targets.
+                    AllowLoopbackTargets = true,
+                };
+                _udp = new RelayDatagramServerSession(
+                    session,
+                    remote,
+                    (wire, destination) => _relay.TrySendWire(relay.Wrap(wire), destination),
+                    serverUdpOptions);
+            }
         }
 
         public Task RunTask { get; private set; } = Task.CompletedTask;
+
+        public RelayDatagramServerSession? Udp => _udp;
 
         public void Start() => RunTask = RunAsync(_tokenSource.Token);
 
@@ -374,6 +407,20 @@ internal sealed class LoopbackRelay : IAsyncDisposable
                 if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) return;
                 ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
                 if (!parsed.Success || parsed.Split is null) return;
+                if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
+                {
+                    if (_udp is not null)
+                    {
+                        if (RelayDatagramProtocol.TryParseFrame(parsed.Split.FrameBytes, out RelayDatagramPacket packet)
+                            && packet.Type == RelayDatagramPacketType.Open
+                            && _relay.TryDropUdpOpen())
+                        {
+                            return;
+                        }
+                        _udp.HandleFrame(parsed.Split.FrameBytes);
+                    }
+                    return;
+                }
                 if (RelayFrames.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
                     _mux.ReceivePacket(payload);
             }
@@ -433,6 +480,10 @@ internal sealed class LoopbackRelay : IAsyncDisposable
             }
             finally
             {
+                if (_udp is not null)
+                {
+                    try { await _udp.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+                }
                 try
                 {
                     await _mux.DisposeAsync().ConfigureAwait(false);

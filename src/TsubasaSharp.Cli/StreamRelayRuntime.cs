@@ -19,6 +19,7 @@ namespace TsubasaSharp.Cli;
 internal static class StreamRelayRuntime
 {
     private const ulong StreamCapabilities = ProtocolV2.CapStream;
+    private const ulong RelayCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
     private const int StreamHeaderSize = 7;
     private const int MaxStreamPacket = 1000;
     // Reserved .invalid name: the relay rejects this target without dialing anything. A rejection
@@ -185,12 +186,12 @@ internal static class StreamRelayRuntime
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var wire = UdpSupport.Bind(listen);
-        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, StreamCapabilities);
+        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities);
         var peers = new Dictionary<uint, RelayPeer>();
         var tasks = new List<Task>();
         var sendGate = new object();
         var buffer = new byte[65535];
-        CliLog.Info("relay", $"ready listen={wire.LocalEndPoint} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+        CliLog.Info("relay", $"ready listen={wire.LocalEndPoint} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 provisional udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
         try
         {
             while (!ct.IsCancellationRequested)
@@ -496,6 +497,7 @@ internal static class StreamRelayRuntime
         private readonly IPEndPoint _clientEndpoint;
         private readonly Action<byte[], IPEndPoint> _sendWire;
         private readonly StreamMux _mux;
+        private readonly RelayDatagramServerSession? _udp;
         private readonly HashSet<Task> _serves = new();
 
         public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire)
@@ -511,6 +513,15 @@ internal static class StreamRelayRuntime
                     sendWire(wire, clientEndpoint);
                 },
                 new StreamMuxOptions { Role = StreamMuxRole.Server, MaxPacketBytes = MaxStreamPacket });
+            if ((session.NegotiatedCapabilities & RelayDatagramProtocol.Capability) != 0)
+            {
+                uint sessionId = session.SessionId;
+                _udp = new RelayDatagramServerSession(
+                    session,
+                    clientEndpoint,
+                    sendWire,
+                    log: message => CliLog.Info("relay", $"session {sessionId:x8}: {message}"));
+            }
         }
 
         public Task Completion { get; private set; } = Task.CompletedTask;
@@ -531,7 +542,11 @@ internal static class StreamRelayRuntime
             if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) return;
             ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
             if (!parsed.Success || parsed.Split is null) return;
-            if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
+            if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
+            {
+                _udp?.HandleFrame(parsed.Split.FrameBytes);
+            }
+            else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
                 _mux.ReceivePacket(payload);
         }
 
@@ -561,6 +576,11 @@ internal static class StreamRelayRuntime
             finally
             {
                 pair.Cancel();
+                if (_udp is not null)
+                {
+                    try { await _udp.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: udp cleanup: {ex.Message}"); }
+                }
                 try { await _mux.DisposeAsync().ConfigureAwait(false); }
                 catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: mux disposal: {ex.Message}"); }
                 Task[] pending;

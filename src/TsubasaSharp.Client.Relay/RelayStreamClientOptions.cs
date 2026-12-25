@@ -25,4 +25,7 @@ public sealed class RelayStreamClientOptions
     /// <see cref="StreamMuxRole.Client"/> and <see cref="StreamMuxOptions.TimeProvider"/> to <see cref="TimeProvider"/>.
     /// </summary>
     public StreamMuxOptions? MuxOptions { get; init; }
+
+    /// <summary>Limits and timings for relay UDP datagram flows. Null uses the <see cref="RelayUdpOptions"/> defaults.</summary>
+    public RelayUdpOptions? UdpOptions { get; init; }
 }

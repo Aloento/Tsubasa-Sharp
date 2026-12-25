@@ -10,7 +10,9 @@ namespace TsubasaSharp.Client.Relay;
 
 /// <summary>
 /// Reusable relay stream client: v2 UDP handshake with the STREAM capability, provisional TSMS/1
-/// multiplexing over STREAM (0x0F) tunnel frames, and optional outer obfuscation.
+/// multiplexing over STREAM (0x0F) tunnel frames, optional outer obfuscation, and the negotiated
+/// relay UDP datagram extension (0x10 outer frames) when the peer advertises
+/// <see cref="RelayDatagramProtocol.Capability"/>.
 /// </summary>
 /// <remarks>
 /// The client owns the connected UDP socket, the <see cref="Session"/>, the <see cref="StreamMux"/>
@@ -22,12 +24,14 @@ public sealed class RelayStreamClient : IAsyncDisposable
 {
     private const int UdpBufferSize = 65535;
     private const ulong RequiredCapabilities = ProtocolV2.CapStream;
+    private const ulong OfferedCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
 
     private readonly Socket _socket;
     private readonly Session _session;
     private readonly IPEndPoint _remoteEndPoint;
     private readonly ObfsCodec? _obfs;
     private readonly StreamMux _mux;
+    private readonly RelayDatagramClient _udp;
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _sendGate = new();
@@ -39,7 +43,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private int _alive = 1;
     private int _disposed;
 
-    private RelayStreamClient(Socket socket, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint)
+    private RelayStreamClient(Socket socket, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider)
     {
         _socket = socket;
         _session = session;
@@ -48,6 +52,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         SessionId = session.SessionId;
         NegotiatedCapabilities = session.NegotiatedCapabilities;
         _mux = new StreamMux(SendMuxPacket, muxOptions);
+        _udp = new RelayDatagramClient(SendOuterFrame, udpOptions, timeProvider);
     }
 
     /// <summary>Session identifier assigned by the relay handshake.</summary>
@@ -55,6 +60,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     /// <summary>Capabilities negotiated by both peers. Always includes <see cref="ProtocolV2.CapStream"/> on a live client.</summary>
     public ulong NegotiatedCapabilities { get; }
+
+    /// <summary>True when both peers negotiated <see cref="RelayDatagramProtocol.Capability"/> (0x100, relay UDP datagram extension v1).</summary>
+    public bool SupportsRelayDatagram => (NegotiatedCapabilities & RelayDatagramProtocol.Capability) == RelayDatagramProtocol.Capability;
 
     /// <summary>The connected relay UDP endpoint. A copy is returned; mutating it does not affect the client.</summary>
     public IPEndPoint RemoteEndPoint => new(_remoteEndPoint.Address, _remoteEndPoint.Port);
@@ -128,7 +136,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 throw new InvalidOperationException($"relay did not negotiate the stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
 
             StreamMuxOptions muxOptions = BuildMuxOptions(options);
-            var client = new RelayStreamClient(wire, session, obfs, muxOptions, server);
+            var client = new RelayStreamClient(wire, session, obfs, muxOptions, server, options.UdpOptions ?? new RelayUdpOptions(), options.TimeProvider);
             socket = null;
             session = null;
             client.StartReceiving();
@@ -171,6 +179,31 @@ public sealed class RelayStreamClient : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Opens one associated UDP flow through the authenticated relay to <paramref name="host"/>:<paramref name="port"/>.
+    /// The relay resolves the target and only replies from that exact endpoint are returned. The returned
+    /// flow is owned by the caller and must be disposed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The client is unavailable, has no flow capacity, or the relay did not negotiate <see cref="RelayDatagramProtocol.Capability"/>.</exception>
+    /// <exception cref="RelayUdpOpenException">The relay explicitly rejected the target (for example not allowed, unreachable, or too many flows).</exception>
+    /// <exception cref="TimeoutException">No OPEN_ACK arrived before <see cref="RelayUdpOptions.OpenTimeout"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The client was disposed.</exception>
+    public async ValueTask<RelayUdpFlow> OpenUdpAsync(string host, int port, CancellationToken ct = default)
+    {
+        ValidateTarget(host, port);
+        ThrowIfUnavailable();
+        if (!SupportsRelayDatagram)
+            throw new InvalidOperationException($"relay did not negotiate the UDP datagram capability (negotiated=0x{NegotiatedCapabilities:x}, required=0x{RelayDatagramProtocol.Capability:x})");
+        try
+        {
+            return await _udp.OpenAsync(host, port, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && IsUnavailable())
+        {
+            throw CreateUnavailableException(ex);
+        }
+    }
+
     /// <summary>Stops the receive loop, fails live streams, and disposes the socket, session, and mux. Idempotent and safe to call concurrently.</summary>
     public ValueTask DisposeAsync()
     {
@@ -192,6 +225,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             // Local streams fail immediately and best-effort RESET frames notify the relay while the
             // receive loop and socket are still usable. Only then is the socket torn down.
             try { await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+            try { await _udp.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
             try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
             try { _socket.Dispose(); } catch (ObjectDisposedException) { }
             try { await _receiveTask.ConfigureAwait(false); } catch (Exception) { }
@@ -237,11 +271,15 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private void SendMuxPacket(ReadOnlyMemory<byte> packet)
     {
+        SendOuterFrame(RelayStreamFrameCodec.BuildStreamFrame(packet.Span));
+    }
+
+    private void SendOuterFrame(byte[] frame)
+    {
         // Sends are still allowed while DisposeAsync is stopping the mux (RESET frames), but not
         // after the receive loop has retired the state/socket.
         try
         {
-            byte[] frame = RelayStreamFrameCodec.BuildStreamFrame(packet.Span);
             lock (_sendGate)
             {
                 lock (_stateGate) { if (_alive == 0) return; }
@@ -317,7 +355,11 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) continue;
                 ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
                 if (!parsed.Success || parsed.Split is null) continue;
-                if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
+                if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
+                {
+                    if (SupportsRelayDatagram) _udp.HandleFrame(parsed.Split.FrameBytes);
+                }
+                else if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
                     _mux.ReceivePacket(payload);
             }
         }
@@ -338,6 +380,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             _alive = 0;
         }
 
+        try { _udp.FailAll(terminal); } catch (Exception) { }
         try { await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
         try { _socket.Dispose(); } catch (ObjectDisposedException) { }
         _session.Dispose();
@@ -392,6 +435,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         if (options.HandshakeMaxTimeout < options.HandshakeInitialTimeout) throw new ArgumentOutOfRangeException(nameof(options), "HandshakeMaxTimeout must be at least HandshakeInitialTimeout.");
         if (options.HandshakeTimeout != Timeout.InfiniteTimeSpan && options.HandshakeTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(options), "HandshakeTimeout must be positive or Timeout.InfiniteTimeSpan.");
+        options.UdpOptions?.Validate();
     }
 
     private static StreamMuxOptions BuildMuxOptions(RelayStreamClientOptions options)
@@ -429,7 +473,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 overallCts.Token.ThrowIfCancellationRequested();
-                var initiator = new HandshakeInitiator(psk, ProtocolConstants.Version, ProtocolConstants.Version, RequiredCapabilities, time);
+                var initiator = new HandshakeInitiator(psk, ProtocolConstants.Version, ProtocolConstants.Version, OfferedCapabilities, time);
                 byte[] init = initiator.CreateInit();
                 try
                 {
