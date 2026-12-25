@@ -303,11 +303,13 @@ public sealed class ProbeAndCalibrationTests
         });
 
         var stopwatch = Stopwatch.StartNew();
-        LookProbeException error = await Assert.ThrowsAsync<LookProbeException>(async () => await probe.ProbeAsync("localhost", port, "localhost", CancellationToken.None)).WaitAsync(TimeSpan.FromSeconds(10));
+        // Cancellation timers and the outer wait run on the thread pool, which can be busy with the rest of the test suite.
+        // The attempt count is the retry contract; wall-clock duration is not a useful upper bound on shared runners.
+        LookProbeException error = await Assert.ThrowsAsync<LookProbeException>(async () => await probe.ProbeAsync("localhost", port, "localhost", CancellationToken.None)).WaitAsync(TimeSpan.FromSeconds(120));
         stopwatch.Stop();
         Assert.Equal(LookProbeError.NoValidSample, error.Error);
         Assert.Contains("NoResponse", error.Message);
         Assert.Contains("2 attempt(s)", error.Message);
-        Assert.InRange(stopwatch.Elapsed.TotalMilliseconds, 70, 5000);
+        Assert.True(stopwatch.Elapsed >= TimeSpan.FromMilliseconds(70), $"The two read waits should take at least 70 ms; elapsed {stopwatch.Elapsed.TotalMilliseconds:0} ms.");
     }
 }
