@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text;
 using TsubasaSharp.FakeTcp;
 using Xunit;
 
@@ -13,28 +12,6 @@ internal static class TestHelpers
     public static byte[] Hex(string text) => Convert.FromHexString(text);
     public static string ToHex(ReadOnlySpan<byte> bytes) => Convert.ToHexString(bytes).ToLowerInvariant();
     public static string ToHex(byte[]? bytes) => bytes is null ? string.Empty : ToHex(bytes.AsSpan());
-
-    public static (Endpoint Client, Endpoint Server) NewPair(uint clientIsn = 1000, uint serverIsn = 5000)
-    {
-        Endpoint client = new(ClientIp, 40000, ServerIp, 443, clientIsn, isServer: false);
-        Endpoint server = new(ServerIp, 443, ClientIp, 40000, serverIsn, isServer: true);
-        return (client, server);
-    }
-
-    public static void Handshake(Endpoint client, Endpoint server)
-    {
-        byte[]? syn = client.Open();
-        Assert.NotNull(syn);
-        EndpointResult synAck = server.OnPacket(syn);
-        Assert.NotNull(synAck.Reply);
-        EndpointResult ack = client.OnPacket(synAck.Reply);
-        Assert.NotNull(ack.Reply);
-        EndpointResult done = server.OnPacket(ack.Reply);
-        Assert.Null(done.Reply);
-        Assert.Null(done.Payload);
-        Assert.True(client.Established);
-        Assert.True(server.Established);
-    }
 
     public static byte[] BuildPacket(
         TcpFlags flags,
@@ -70,31 +47,6 @@ internal static class TestHelpers
         };
         return Ipv4Tcp.Build(spec);
     }
-
-    public static byte[] Seal(Endpoint endpoint, string text)
-    {
-        byte[]? packet = endpoint.Seal(Encoding.UTF8.GetBytes(text));
-        Assert.NotNull(packet);
-        return packet;
-    }
-
-    public static ushort WindowOf(Endpoint sender)
-    {
-        byte[]? packet = sender.Seal(new byte[] { 0x78 });
-        Assert.NotNull(packet);
-        Assert.True(Ipv4Tcp.TryParse(packet, out ParsedTcpPacket segment, out FakeTcpParseError error), error.ToString());
-        return segment.Window;
-    }
-
-    public static string StateName(FakeTcpState state) => state switch
-    {
-        FakeTcpState.Init => "init",
-        FakeTcpState.SynSent => "synSent",
-        FakeTcpState.SynRcvd => "synRcvd",
-        FakeTcpState.Established => "estab",
-        FakeTcpState.Closed => "closed",
-        _ => "unknown",
-    };
 
     public static byte[] WithIpv4Options(ReadOnlySpan<byte> original)
     {
@@ -132,4 +84,3 @@ internal static class TestHelpers
         return data;
     }
 }
-

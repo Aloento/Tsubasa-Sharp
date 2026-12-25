@@ -104,35 +104,26 @@ public sealed class ReliableTcpTests
     }
 
     [Fact]
-    public void Handshake_MatchesLegacyEndpointWireBytes_AndEstablishes()
+    public void Handshake_MatchesPinnedUpstreamKatWireBytes_AndEstablishes()
     {
-        Endpoint legacyClient = new(TestHelpers.ClientIp, 40000, TestHelpers.ServerIp, 443, 1000, isServer: false);
-        Endpoint legacyServer = new(TestHelpers.ServerIp, 443, TestHelpers.ClientIp, 40000, 5000, isServer: true);
         (ReliableTcpEndpoint client, ReliableTcpEndpoint server) = NewPair(options: new ReliableTcpOptions());
         TimeSpan now = TimeSpan.Zero;
 
-        byte[]? legacySyn = legacyClient.Open();
         byte[]? syn = client.Open(now);
-        Assert.NotNull(syn);
-        Assert.Equal(legacySyn, syn);
+        Assert.Equal(TestHelpers.Hex("4500003403e940008006e2d80a0000010a0000029c4001bb000003e8000000008002faf0be390000020405b40103030801010402"), syn);
 
-        EndpointResult legacySynAck = legacyServer.OnPacket(legacySyn);
-        server.OnPacket(syn, now);
+        server.OnPacket(syn!, now);
         List<byte[]> serverOut = Drain(server);
         Assert.Single(serverOut);
-        Assert.Equal(legacySynAck.Reply, serverOut[0]);
+        Assert.Equal(TestHelpers.Hex("4500003400004000400626c20a0000020a00000101bb9c4000001388000003e98012faf0aaa10000020405b40101040201030307"), serverOut[0]);
 
-        EndpointResult legacyAck = legacyClient.OnPacket(legacySynAck.Reply);
         client.OnPacket(serverOut[0], now);
         List<byte[]> clientOut = Drain(client);
         Assert.Single(clientOut);
-        Assert.Equal(legacyAck.Reply, clientOut[0]);
+        Assert.Equal(TestHelpers.Hex("4500002803ea40008006e2e30a0000010a0000029c4001bb000003e90000138950100402e2620000"), clientOut[0]);
 
-        legacyServer.OnPacket(legacyAck.Reply);
         server.OnPacket(clientOut[0], now);
         Assert.Empty(Drain(server));
-        Assert.Equal(FakeTcpState.Established, legacyClient.State);
-        Assert.Equal(FakeTcpState.Established, legacyServer.State);
         Assert.Equal(ReliableTcpState.Established, client.State);
         Assert.Equal(ReliableTcpState.Established, server.State);
         Assert.Null(server.Open(now));
@@ -925,4 +916,3 @@ public sealed class ReliableTcpTests
         Assert.Equal(0, client.PendingSendBytes);
     }
 }
-

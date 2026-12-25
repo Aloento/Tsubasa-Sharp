@@ -310,7 +310,7 @@ public sealed class LinuxSupportTests
         Assert.Null(table.GetOrCreate(Parse(ack)));
         Assert.Equal(0, table.Count);
 
-        Endpoint? first = table.GetOrCreate(Parse(SynFrom(40000)));
+        ReliableTcpChannel? first = table.GetOrCreate(Parse(SynFrom(40000)));
         Assert.NotNull(first);
         Assert.Equal(1, table.Count);
         Assert.True(first!.IsServer);
@@ -322,15 +322,15 @@ public sealed class LinuxSupportTests
 
         Assert.Same(first, table.GetOrCreate(Parse(ack))); // existing peers are refreshed even without SYN
         Assert.Same(first, table.GetOrCreate(Parse(SynFrom(40000))));
-        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out Endpoint? lookedUp));
+        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out ReliableTcpChannel? lookedUp));
         Assert.Same(first, lookedUp);
 
-        Endpoint? second = table.GetOrCreate(Parse(SynFrom(40001)));
+        ReliableTcpChannel? second = table.GetOrCreate(Parse(SynFrom(40001)));
         Assert.NotNull(second);
         Assert.NotSame(first, second);
         Assert.Equal((uint)(0x1000 + 0x02000000), second!.InitialSequenceNumber);
         Assert.Equal(2, table.Count);
-        Assert.False(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40002), out Endpoint? _));
+        Assert.False(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40002), out ReliableTcpChannel? _));
 
         table.Clear();
         Assert.Equal(0, table.Count);
@@ -342,17 +342,17 @@ public sealed class LinuxSupportTests
     {
         ManualTimeProvider time = new();
         PeerTable table = new(0, maxPeers: 2, peerTtl: TimeSpan.FromMinutes(5), sweepInterval: TimeSpan.FromSeconds(30), time);
-        Endpoint? first = table.GetOrCreate(Parse(SynFrom(40000)));
-        Endpoint? second = table.GetOrCreate(Parse(SynFrom(40001)));
+        ReliableTcpChannel? first = table.GetOrCreate(Parse(SynFrom(40000)));
+        ReliableTcpChannel? second = table.GetOrCreate(Parse(SynFrom(40001)));
         Assert.NotNull(first);
         Assert.NotNull(second);
 
         Assert.Null(table.GetOrCreate(Parse(SynFrom(40002))));
         Assert.Null(table.GetOrCreate(Parse(SynFrom(40002)))); // retried SYN still dropped while full
         Assert.Equal(2, table.Count);
-        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out Endpoint? keptFirst));
+        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out ReliableTcpChannel? keptFirst));
         Assert.Same(first, keptFirst);
-        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40001), out Endpoint? keptSecond));
+        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40001), out ReliableTcpChannel? keptSecond));
         Assert.Same(second, keptSecond);
     }
 
@@ -368,7 +368,7 @@ public sealed class LinuxSupportTests
         Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out _));
 
         time.Advance(TimeSpan.FromSeconds(6)); // t=12: peer1 idle 12s > 10s TTL; peer2 idle 6s; sweep interval elapsed
-        Endpoint? third = table.GetOrCreate(Parse(SynFrom(40002)));
+        ReliableTcpChannel? third = table.GetOrCreate(Parse(SynFrom(40002)));
         Assert.NotNull(third);
         Assert.Equal(2, table.Count);
         Assert.False(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out _));
@@ -381,7 +381,7 @@ public sealed class LinuxSupportTests
     {
         ManualTimeProvider time = new();
         PeerTable table = new(0, maxPeers: 2, peerTtl: TimeSpan.FromSeconds(10), sweepInterval: TimeSpan.FromSeconds(5), time);
-        Endpoint? first = table.GetOrCreate(Parse(SynFrom(40000))); // t=0
+        ReliableTcpChannel? first = table.GetOrCreate(Parse(SynFrom(40000))); // t=0
         Assert.NotNull(first);
         time.Advance(TimeSpan.FromSeconds(6));
         byte[] data = TestHelpers.BuildPacket(TcpFlags.Ack | TcpFlags.Psh, 1001, 0, "x"u8, srcPort: 40000, dstPort: 443, fromClient: true);
@@ -390,7 +390,7 @@ public sealed class LinuxSupportTests
         time.Advance(TimeSpan.FromSeconds(6)); // t=12: peer1 idle only 6s since refresh
         Assert.NotNull(table.GetOrCreate(Parse(SynFrom(40001)))); // triggers sweep, peer1 must survive
         Assert.Equal(2, table.Count);
-        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out Endpoint? kept));
+        Assert.True(table.TryGet(new Ipv4EndPoint(TestHelpers.ClientIp, 40000), out ReliableTcpChannel? kept));
         Assert.Same(first, kept);
     }
 
@@ -411,9 +411,17 @@ public sealed class LinuxSupportTests
             FakeTcpConnection.Dial(Ipv4Address.Parse("127.0.0.1"), 40000, Ipv4EndPoint.Parse("127.0.0.1:4433"), 1000, TimeSpan.FromMilliseconds(100)));
         Assert.Contains("Linux x64", dial.Message);
 
-        // Portable codec + Endpoint remain usable on this host.
-        (Endpoint client, Endpoint server) = TestHelpers.NewPair();
-        TestHelpers.Handshake(client, server);
+        // Portable codec + reliable endpoint remain usable on this host.
+        ReliableTcpEndpoint client = new(TestHelpers.ClientIp, 40000, TestHelpers.ServerIp, 443, 1000, isServer: false);
+        ReliableTcpEndpoint server = new(TestHelpers.ServerIp, 443, TestHelpers.ClientIp, 40000, 5000, isServer: true);
+        TimeSpan now = TimeSpan.Zero;
+        byte[]? syn = client.Open(now);
+        Assert.NotNull(syn);
+        server.OnPacket(syn, now);
+        Assert.True(server.TryDequeueOutgoing(out byte[]? synAck) && synAck is not null);
+        client.OnPacket(synAck, now);
+        Assert.True(client.TryDequeueOutgoing(out byte[]? ack) && ack is not null);
+        server.OnPacket(ack, now);
         Assert.True(client.Established && server.Established);
     }
     [Fact]
@@ -435,4 +443,3 @@ public sealed class LinuxSupportTests
     }
 
 }
-
