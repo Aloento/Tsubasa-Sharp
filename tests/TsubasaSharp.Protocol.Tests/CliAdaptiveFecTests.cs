@@ -116,6 +116,41 @@ public sealed class CliAdaptiveFecTests
     }
 
     [Fact]
+    public void AdaptiveTriggeredFec_ShrinksProtectedFramesAndRoundTripsThroughFecPath()
+    {
+        var (client, server) = NewSessions();
+        using var _c = client; using var _s = server;
+        var wires = new List<byte[]>();
+        var sender = new TunnelDatagramSender(client, w => wires.Add(w), adaptive: true);
+        var clientReceiver = new TunnelDatagramReceiver();
+        var serverReceiver = new TunnelDatagramReceiver();
+        var monitor = new AdaptivePathMonitor(sender, clientReceiver, "client", TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(1));
+        monitor.Tick(TimeSpan.FromSeconds(1));
+        serverReceiver.Accept(server, Assert.Single(wires));
+        uint generation = Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
+        for (int i = 0; i < 12; i++)
+        {
+            byte[] probe = SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
+            clientReceiver.AcceptFast(client, server.Send(probe), _ => { });
+        }
+        monitor.Tick(TimeSpan.FromSeconds(2));
+        Assert.True(sender.FecEnabled);
+        wires.Clear();
+        byte[] payload = Payload(1100);
+        sender.Send(payload);
+        sender.Flush();
+        Assert.NotEmpty(wires);
+        // Default adaptive FEC payload cap is 1000 app bytes. A 1000-byte DATA
+        // or a smaller FRAG plus wrappers/fields/repairs must stay within a 1056 wire-byte budget.
+        Assert.All(wires, w => Assert.True(w.Length <= 1056, $"wire length {w.Length}"));
+        var received = new List<byte[]>();
+        foreach (byte[] wire in wires)
+            received.AddRange(serverReceiver.Accept(server, wire));
+        byte[] echoed = Assert.Single(received);
+        Assert.Equal(payload, echoed);
+    }
+
+    [Fact]
     public void AdaptiveMonitor_AfterTrigger_IsOneWayLatchedAndStopsOwnDetection()
     {
         var (client, server) = NewSessions();

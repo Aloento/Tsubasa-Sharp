@@ -21,6 +21,8 @@ internal sealed class AdaptivePathMonitor
     public const int ProbeCount = 16;
     public const int MinimumDeliveryPercent = 80;
     public const int MaxResponseProbes = 64;
+    /// <summary>Maximum application bytes per FEC-protected frame chosen on trigger.</summary>
+    public const int DefaultFecPayloadBytes = 1000;
     private static readonly TimeSpan DefaultProbeInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan DefaultResponseTimeout = TimeSpan.FromMilliseconds(750);
 
