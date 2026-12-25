@@ -1,0 +1,446 @@
+using TsubasaSharp.Client.Net;
+using TsubasaSharp.Client.Relay;
+using TsubasaSharp.Routing;
+using TsubasaSharp.TcpStack;
+using TsubasaSharp.Tun;
+
+namespace TsubasaSharp.Tun.Runtime;
+
+/// <summary>Point-in-time bounded snapshot of a <see cref="TunDataPlane"/> and its components.</summary>
+public readonly record struct TunDataPlaneSnapshot
+{
+    public PipelineSnapshot Pipeline { get; init; }
+    public TcpTerminatorStatistics TcpTerminator { get; init; }
+    public TunTcpFlowSnapshot TcpFlow { get; init; }
+    public DirectUdpTransportSnapshot DirectUdp { get; init; }
+    public bool Started { get; init; }
+    public bool Completed { get; init; }
+    public bool Disposed { get; init; }
+    public long CleanupFailures { get; init; }
+    public long RunFailures { get; init; }
+}
+
+/// <summary>
+/// Runs one composed TUN data plane: a platform device feeding the packet pipeline, UDP NAT and DNS
+/// interception, the in-process TCP terminator and the policy-driven direct/proxy stream handler.
+/// <para>
+/// Routing: every TCP flow is classified by the configured <see cref="IFlowRouter"/>. DIRECT only
+/// happens on an explicit DIRECT decision and only for a non-protected destination, through the
+/// direct connector (protected socket adapter by default). PROXY only happens through the proxy
+/// connector (an authenticated relay stream by default) and never resolves the original domain
+/// locally; fake-IP destination addresses are mapped back with <see cref="IFakeIpDomainLookup"/>.
+/// REJECT and every missing/failed proxy path throw instead of falling back to direct. Proxy UDP is
+/// not implemented by the relay and is fail-closed unless the caller injects a proxy UDP transport.
+/// </para>
+/// <para>
+/// Ownership: the data plane owns the device and direct/proxy UDP transports (released through the
+/// pipeline NAT) and the TCP connectors it was configured with (including caller-provided connectors,
+/// which are disposed after the terminator and pipeline). Shutdown order is: cancel run loop, dispose
+/// the TCP terminator first, dispose the pipeline (NAT transports, then device), then connectors.
+/// The caller keeps ownership of the router, resolver, DNS interceptor and lookup, which are not
+/// disposable through this type.
+/// </para>
+/// </summary>
+public sealed class TunDataPlane : IAsyncDisposable
+{
+    private readonly object _gate = new();
+    private readonly VpnHoodTcpTerminator _terminator;
+    private readonly IDirectTcpConnector? _directConnector;
+    private readonly IProxyTcpConnector? _proxyConnector;
+    private readonly DirectUdpDatagramTransport? _directUdp;
+    private CancellationTokenSource? _runCts;
+    private Task? _runTask;
+    private Task? _shutdownTask;
+    private int _started;
+    private int _completed;
+    private int _disposed;
+    private long _runFailures;
+    private long _cleanupFailures;
+
+    /// <summary>Creates and wires a data plane. No loop starts until <see cref="StartAsync"/> or <see cref="RunAsync"/>.</summary>
+    /// <exception cref="ArgumentException">Neither a router nor a rule engine was supplied, or both a proxy connector and relay factory were supplied.</exception>
+    public TunDataPlane(TunDataPlaneOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (options.ProxyTcpConnector is not null && options.RelayClientFactory is not null)
+            throw new ArgumentException("ProxyTcpConnector and RelayClientFactory are mutually exclusive.", nameof(options));
+
+        ITunDevice? device = null;
+        IDatagramTransport? directUdpTransport = null;
+        IDatagramTransport? proxyUdpTransport = null;
+        IDirectTcpConnector? directTcp = null;
+        IProxyTcpConnector? proxyTcp = null;
+        VpnHoodTcpTerminator? terminator = null;
+        TunPipeline? pipeline = null;
+        try
+        {
+            IDnsInterceptor? dnsInterceptor = options.DnsInterceptor;
+            if (dnsInterceptor is null && options.DnsResolver is not null)
+                dnsInterceptor = new ResolverDnsInterceptor(options.DnsResolver);
+
+            IFakeIpDomainLookup? fakeIpLookup = options.FakeIpLookup;
+            if (fakeIpLookup is null)
+            {
+                if (options.DnsResolver is not null)
+                    fakeIpLookup = new FakeIpDomainLookup(options.DnsResolver);
+                else if (dnsInterceptor is ResolverDnsInterceptor resolverInterceptor)
+                    fakeIpLookup = new FakeIpDomainLookup(resolverInterceptor.Resolver);
+            }
+
+            IFlowRouter router;
+            if (options.Router is not null)
+            {
+                router = options.Router;
+            }
+            else if (options.RuleEngine is not null)
+            {
+                router = options.RoutingStateProvider is not null
+                    ? new RuleFlowRouter(options.RuleEngine, fakeIpLookup, options.RoutingStateProvider)
+                    : new RuleFlowRouter(options.RuleEngine, options.RoutingMode, options.RuntimeState, fakeIpLookup);
+            }
+            else
+            {
+                throw new ArgumentException("Either Router or RuleEngine must be supplied.", nameof(options));
+            }
+
+            if (options.DirectTcpConnector is not null)
+            {
+                directTcp = options.DirectTcpConnector;
+            }
+            else if (options.EnableDirectTcp)
+            {
+                directTcp = new ProtectedDirectTcpConnector(options.SocketProtector);
+            }
+
+            if (options.ProxyTcpConnector is not null)
+            {
+                proxyTcp = options.ProxyTcpConnector;
+            }
+            else if (options.RelayClientFactory is not null)
+            {
+                Func<CancellationToken, ValueTask<RelayStreamClient>> clientFactory = options.RelayClientFactory;
+                proxyTcp = new RelayProxyTcpConnector(async cancellationToken =>
+                    (IRelayTcpSession)new RelayStreamClientSession(await clientFactory(cancellationToken).ConfigureAwait(false)));
+            }
+
+            directUdpTransport = options.DirectUdpTransport
+                ?? (options.EnableDirectUdpTransport
+                    ? new DirectUdpDatagramTransport(options.DirectUdpOptions, options.SocketProtector)
+                    : null);
+            proxyUdpTransport = options.ProxyUdpTransport;
+            device = options.Device ?? TunDeviceFactory.Create(options.DeviceOptions ?? new TunDeviceOptions());
+
+            var handler = new TunTcpFlowHandler(router, fakeIpLookup, directTcp, proxyTcp);
+            terminator = new VpnHoodTcpTerminator(handler, options.TcpTerminatorOptions);
+            pipeline = new TunPipeline(
+                device,
+                router,
+                options.PipelineOptions,
+                dnsInterceptor,
+                directUdpTransport,
+                proxyUdpTransport,
+                tcpTerminator: null,
+                options.Clock);
+            pipeline.TcpTerminator = terminator;
+            terminator.AttachSink(pipeline);
+
+            Router = router;
+            DnsInterceptor = dnsInterceptor;
+            TcpHandler = handler;
+            Pipeline = pipeline;
+            _terminator = terminator;
+            _directConnector = directTcp;
+            _proxyConnector = proxyTcp;
+            _directUdp = directUdpTransport as DirectUdpDatagramTransport;
+        }
+        catch
+        {
+            DisposeOnConstructorFailure(terminator, pipeline, device, directUdpTransport, proxyUdpTransport, directTcp, proxyTcp);
+            throw;
+        }
+    }
+
+    /// <summary>The composed packet pipeline (also the TCP terminator's packet sink).</summary>
+    public TunPipeline Pipeline { get; }
+
+    /// <summary>The policy-driven TCP connection handler used by the terminator.</summary>
+    public TunTcpFlowHandler TcpHandler { get; }
+
+    /// <summary>The flow router used for TCP and UDP policy decisions.</summary>
+    public IFlowRouter Router { get; }
+
+    /// <summary>The DNS interceptor wired into the pipeline, or null when DNS interception is not configured.</summary>
+    public IDnsInterceptor? DnsInterceptor { get; }
+
+    /// <summary>True once <see cref="TunDataPlane.DisposeAsync"/> has been entered.</summary>
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    /// <summary>The run task once started, otherwise an already-completed task.</summary>
+    public Task Completion
+    {
+        get
+        {
+            lock (_gate)
+                return _runTask ?? Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    /// Starts the receive loop in the background and returns once it has been started. Starting an
+    /// already-running plane is a no-op. A plane is one-shot: starting after the loop completed throws
+    /// <see cref="InvalidOperationException"/> and starting after disposal throws
+    /// <see cref="ObjectDisposedException"/>. The first start call's cancellation token controls the
+    /// run loop; completion (including teardown) is observed through <see cref="Completion"/> or a
+    /// previously obtained <see cref="RunAsync"/> task. Run failures and cleanup failures are counted,
+    /// never thrown from the run task.
+    /// </summary>
+    public Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureStarted(cancellationToken);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Starts the loop (idempotently, same rules as <see cref="StartAsync"/>) and returns a task that
+    /// completes after the loop has stopped, the terminator and pipeline were disposed in order, and
+    /// connectors were released. Failures are counted, so the returned task completes successfully.
+    /// </summary>
+    public ValueTask RunAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureStarted(cancellationToken);
+        Task run;
+        lock (_gate)
+            run = _runTask!;
+        return new ValueTask(run);
+    }
+
+    /// <summary>Thread-safe bounded counters for every layer of this data plane.</summary>
+    public TunDataPlaneSnapshot GetSnapshot()
+    {
+        bool started;
+        bool completed;
+        bool disposed;
+        lock (_gate)
+        {
+            started = Volatile.Read(ref _started) != 0;
+            completed = Volatile.Read(ref _completed) != 0;
+            disposed = Volatile.Read(ref _disposed) != 0;
+        }
+        return new TunDataPlaneSnapshot
+        {
+            Pipeline = Pipeline.Counters.GetSnapshot(),
+            TcpTerminator = _terminator.GetStatistics(),
+            TcpFlow = TcpHandler.Counters.GetSnapshot(),
+            DirectUdp = _directUdp?.GetSnapshot() ?? default,
+            Started = started,
+            Completed = completed,
+            Disposed = disposed,
+            CleanupFailures = Interlocked.Read(ref _cleanupFailures),
+            RunFailures = Interlocked.Read(ref _runFailures),
+        };
+    }
+
+    /// <summary>
+    /// Stops the plane and releases owned resources. Cancels the run loop and waits for it to finish
+    /// before running the teardown sequence (terminator, then pipeline/NAT/device, then connectors).
+    /// Never throws for cleanup failures (they are counted). Idempotent and safe concurrently with
+    /// itself or a running loop. If never started, teardown runs directly. A device that ignores its
+    /// cancellation token can delay cancellation until its pending read completes.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        Task? runTask;
+        CancellationTokenSource? cts;
+        lock (_gate)
+        {
+            Volatile.Write(ref _disposed, 1);
+            runTask = _runTask;
+            cts = _runCts;
+        }
+        CancelQuietly(cts);
+        if (runTask is not null)
+        {
+            try
+            {
+                await runTask.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                Interlocked.Increment(ref _cleanupFailures);
+            }
+        }
+        try
+        {
+            await ShutdownAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            Interlocked.Increment(ref _cleanupFailures);
+        }
+    }
+
+    private void EnsureStarted(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+                throw new ObjectDisposedException(nameof(TunDataPlane));
+            if (_runTask is not null)
+            {
+                if (Volatile.Read(ref _completed) == 0)
+                    return;
+                throw new InvalidOperationException("The TUN data plane has already completed.");
+            }
+            var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            _runCts = cts;
+            Volatile.Write(ref _started, 1);
+            _runTask = RunCoreAsync(cts.Token);
+        }
+    }
+
+    private async Task RunCoreAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            try
+            {
+                await Pipeline.RunAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception)
+            {
+                Interlocked.Increment(ref _runFailures);
+            }
+        }
+        finally
+        {
+            await ShutdownAsync().ConfigureAwait(false);
+            Volatile.Write(ref _completed, 1);
+        }
+    }
+
+    private Task ShutdownAsync()
+    {
+        lock (_gate)
+            return _shutdownTask ??= ShutdownCoreAsync();
+    }
+
+    private async Task ShutdownCoreAsync()
+    {
+        CancellationTokenSource? cts;
+        lock (_gate)
+            cts = _runCts;
+        CancelQuietly(cts);
+
+        try
+        {
+            await _terminator.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            Interlocked.Increment(ref _cleanupFailures);
+        }
+
+        try
+        {
+            await Pipeline.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            Interlocked.Increment(ref _cleanupFailures);
+        }
+
+        await DisposeConnectorAsync(_proxyConnector).ConfigureAwait(false);
+        if (!ReferenceEquals(_directConnector, _proxyConnector))
+            await DisposeConnectorAsync(_directConnector).ConfigureAwait(false);
+
+        try
+        {
+            cts?.Dispose();
+        }
+        catch (Exception)
+        {
+            Interlocked.Increment(ref _cleanupFailures);
+        }
+    }
+
+    private async Task DisposeConnectorAsync(object? connector)
+    {
+        if (connector is null)
+            return;
+        try
+        {
+            if (connector is IAsyncDisposable asyncDisposable)
+                await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+            else if (connector is IDisposable disposable)
+                disposable.Dispose();
+        }
+        catch (Exception)
+        {
+            Interlocked.Increment(ref _cleanupFailures);
+        }
+    }
+
+    private static void CancelQuietly(CancellationTokenSource? cts)
+    {
+        if (cts is null)
+            return;
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private static void DisposeOnConstructorFailure(
+        VpnHoodTcpTerminator? terminator,
+        TunPipeline? pipeline,
+        ITunDevice? device,
+        IDatagramTransport? directUdp,
+        IDatagramTransport? proxyUdp,
+        IDirectTcpConnector? directTcp,
+        IProxyTcpConnector? proxyTcp)
+    {
+        DisposeBlocking(terminator);
+        if (pipeline is not null)
+        {
+            DisposeBlocking(pipeline);
+        }
+        else
+        {
+            DisposeBlocking(directUdp);
+            if (!ReferenceEquals(directUdp, proxyUdp))
+                DisposeBlocking(proxyUdp);
+            DisposeBlocking(device);
+        }
+        DisposeBlocking(directTcp);
+        if (!ReferenceEquals(directTcp, proxyTcp))
+            DisposeBlocking(proxyTcp);
+    }
+
+    private static void DisposeBlocking(object? resource)
+    {
+        if (resource is null)
+            return;
+        try
+        {
+            if (resource is IAsyncDisposable asyncDisposable)
+            {
+                ValueTask task = asyncDisposable.DisposeAsync();
+                if (!task.IsCompletedSuccessfully)
+                    task.AsTask().GetAwaiter().GetResult();
+            }
+            else if (resource is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+}

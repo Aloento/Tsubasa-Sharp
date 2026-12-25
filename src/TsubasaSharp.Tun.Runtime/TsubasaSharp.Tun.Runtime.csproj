@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TsubasaSharp.Tun.Runtime</RootNamespace>
+    <AssemblyName>TsubasaSharp.Tun.Runtime</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Client.Net/TsubasaSharp.Client.Net.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Tun/TsubasaSharp.Tun.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Routing/TsubasaSharp.Routing.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Dns/TsubasaSharp.Dns.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Rules/TsubasaSharp.Rules.csproj" />
+    <ProjectReference Include="../TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
+  </ItemGroup>
+</Project>

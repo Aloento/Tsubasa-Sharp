@@ -48,4 +48,6 @@
   <Project Path="tests/TsubasaSharp.TcpStack.Tests/TsubasaSharp.TcpStack.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
   <Project Path="tests/TsubasaSharp.Client.Relay.Tests/TsubasaSharp.Client.Relay.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj" />
+  <Project Path="tests/TsubasaSharp.Tun.Runtime.Tests/TsubasaSharp.Tun.Runtime.Tests.csproj" />
 </Solution>
