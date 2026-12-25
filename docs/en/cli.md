@@ -110,7 +110,7 @@ These target the Linux packaged service layout. `upgrade --manifest PATH --artif
 
 ### `update check|download`
 
-`update check [--feed URL] [--channel NAME] [--asset-kind cli|desktop|installer|apk] [--json]` and `update download` verify an ECDSA P-256 signed `tsubasa.update-feed` v1 document before trusting any version or asset field. The feed URL comes from `--feed` or `TSUBASA_UPDATE_FEED`; no URL is built in and nothing is contacted at startup. `--channel` falls back to `TSUBASA_UPDATE_CHANNEL` (default `stable`). Downloads require HTTPS, reject downgrade redirects, check size and SHA-256 while streaming, and write only to a private staging directory (default under local application data in `TsubasaSharp/updates`; override with `--updates-dir`). They never execute or install the asset. Exit 0 means up to date, available, no release for the platform, or staged; 1 is an error or cancellation; 2 is usage. There is no automatic installer handoff, no production trust key pinned by default, and no update UI. To install, use a new release from GitHub Releases.
+`update check [--feed URL] [--channel NAME] [--asset-kind cli|desktop|installer|apk] [--public-key FILE --key-id ID] [--json]` and `update download` verify an ECDSA P-256 signed `tsubasa.update-feed` v1 document before trusting any version or asset field. The feed URL comes from `--feed` or `TSUBASA_UPDATE_FEED`; no URL is built in and nothing is contacted at startup. `--channel` falls back to `TSUBASA_UPDATE_CHANNEL` (default `stable`). By default verification uses only the embedded demo key (`tsubasa-demo-2026`); no production key is trusted automatically. To verify a release you obtained out of band, pass `--public-key FILE --key-id ID` or set both `TSUBASA_UPDATE_PUBLIC_KEY` (a file path) and `TSUBASA_UPDATE_KEY_ID`. `FILE` must be at most 16 KiB and contain exactly one ECDSA P-256 SubjectPublicKeyInfo public-key PEM; private keys, malformed or oversized files are rejected without printing file contents. The options override the environment, and supplying only one value is a usage error (exit 2). Downloads require HTTPS, follow policy-checked redirects (an HTTPS redirect may cross origins; a downgrade to HTTP is rejected), check size and SHA-256 while streaming, and write only to a private staging directory (default under local application data in `TsubasaSharp/updates`; override with `--updates-dir`). They never execute or install the asset. Exit 0 means up to date, available, no release for the platform, or staged; 1 is an error or cancellation; 2 is usage. There is no automatic installer handoff and no update UI. To install, use a new release from GitHub Releases.
 
 ## Examples
 
@@ -130,4 +130,7 @@ tsubasa-sharp share inspect --uri 'tsubasa-sharp://v1/share?...' --json
 
 # Verify a feed and stage a client build (never installs)
 tsubasa-sharp update download --feed https://example.invalid/update-feed.json --asset-kind cli --json
+# Verify with a public key you obtained out of band (no default feed URL)
+tsubasa-sharp update check --feed https://example.invalid/update-feed.json \
+  --public-key release-signing-public.pem --key-id stable-2026 --json
 ```

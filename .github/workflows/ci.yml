@@ -112,7 +112,7 @@ jobs:
         run: python scripts/ci/check-release.py
 
       - name: Release tooling self-test
-        run: python scripts/release/selftest.py
+        run: python scripts/release/selftest.py --require-complete
 
       - name: Change-detection self-test
         run: python scripts/ci/test-affected.py
@@ -201,6 +201,18 @@ jobs:
         env:
           TSUBASA_AEAD_REQUIRE_NATIVE: "1"
         run: dotnet test TsubasaSharp.Core.slnf -c Release --no-build --no-restore --nologo --logger "console;verbosity=normal"
+
+      - name: Setup Python (Windows release tooling self-test)
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Exercises the Windows PowerShell 5.1 installer/uninstaller paths on a
+      # real Windows host. Two POSIX-only tests are reported as SKIP on Windows.
+      - name: Release tooling self-test (Windows)
+        if: runner.os == 'Windows'
+        run: python scripts/release/selftest.py
 
   desktop-sanity:
     name: Desktop app sanity

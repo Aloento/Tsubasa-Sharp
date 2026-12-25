@@ -385,6 +385,38 @@ public sealed class UpdateCheckerTests
     }
 
     [Fact]
+    public async Task HttpsFeedRedirectMayUseDifferentOriginAndRebasesAssetUri()
+    {
+        using var key = TestSupport.NewKey();
+        string feedJson = TestSupport.CreateSignedFeed(key);
+        var finalUri = new Uri("https://cdn.example.test/releases/latest.json");
+        var handler = new TestSupport.StubHttpHandler((request, _) =>
+        {
+            if (request.RequestUri == TestSupport.DefaultFeedUri)
+                return Task.FromResult(TestSupport.Redirect(HttpStatusCode.Found, finalUri.AbsoluteUri));
+            if (request.RequestUri == finalUri)
+                return Task.FromResult(TestSupport.OkJson(feedJson));
+            return Task.FromResult(TestSupport.Status(HttpStatusCode.BadGateway));
+        });
+        using var http = new HttpClient(handler);
+        using var checker = new UpdateChecker(new UpdateCheckerOptions
+        {
+            FeedUri = TestSupport.DefaultFeedUri,
+            CurrentVersion = "1.3.0",
+            Platform = UpdatePlatform.Windows,
+            RuntimeIdentifier = "win-x64",
+            TrustStore = key.Trust,
+        }, http);
+
+        UpdateCheckResult result = await checker.CheckAsync();
+
+        Assert.Equal(UpdateCheckStatus.Available, result.Status);
+        Assert.Equal(2, handler.RequestCount);
+        Assert.Equal(finalUri, handler.Requests[1].Uri);
+        Assert.Equal("https://cdn.example.test/releases/TsubasaSharp-1.4.0-win-x64.zip", result.Asset?.DownloadUri.AbsoluteUri);
+    }
+
+    [Fact]
     public async Task FeedFetchDelegateReceivesOriginalUriAndIsStillVerified()
     {
         using var key = TestSupport.NewKey();

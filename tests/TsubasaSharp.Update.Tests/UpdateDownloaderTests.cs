@@ -305,4 +305,31 @@ public sealed class UpdateDownloaderTests
             Assert.Equal(1, handler.RequestCount);
         }
     }
+
+    [Fact]
+    public async Task HttpsAssetRedirectMayUseDifferentOrigin()
+    {
+        using var workspace = new TestSupport.TestWorkspace();
+        using var key = TestSupport.NewKey();
+        byte[] content = Encoding.UTF8.GetBytes("cross-origin redirected payload");
+        var (feed, asset) = CreateVerifiedFeed(key, content);
+        var finalUri = new Uri("https://cdn.example.test/objects/release.zip");
+        var handler = new TestSupport.StubHttpHandler((request, _) =>
+        {
+            if (request.RequestUri == asset.DownloadUri)
+                return Task.FromResult(TestSupport.Redirect(HttpStatusCode.Found, finalUri.AbsoluteUri));
+            if (request.RequestUri == finalUri)
+                return Task.FromResult(TestSupport.OkBytesWithLength(content));
+            return Task.FromResult(TestSupport.Status(HttpStatusCode.BadGateway));
+        });
+        using var http = new HttpClient(handler);
+        using var downloader = new UpdateDownloader(Path.Combine(workspace.Root, "cross-origin"), null, http);
+
+        StagedUpdate staged = await downloader.DownloadAsync(feed, asset);
+
+        Assert.Equal(content, await File.ReadAllBytesAsync(staged.AssetPath));
+        Assert.Equal(2, handler.RequestCount);
+        Assert.Equal(finalUri, handler.Requests[1].Uri);
+        Assert.StartsWith(workspace.Root, staged.AssetPath, StringComparison.Ordinal);
+    }
 }

@@ -6,15 +6,26 @@
   Removes the owned cli/app directories, shortcuts, HKCU uninstall entry and the
   cli entry in the user PATH. Refuses to delete a directory without the install
   marker unless -Force is passed; with -Force only known owned paths are removed.
+  -NoShortcuts, -NoRegistry and -NoPath skip those integration side effects
+  while still removing the owned installation files (safe for tests/partial uninstall).
 .PARAMETER InstallDir
   Install directory. Defaults to %LOCALAPPDATA%\Programs\Tsubasa-Sharp.
 .PARAMETER Force
   Allow removal of known owned files even when the install marker is missing.
+.PARAMETER NoShortcuts
+  Do not remove Desktop or Start Menu shortcuts.
+.PARAMETER NoRegistry
+  Do not remove the current-user uninstall registry entry.
+.PARAMETER NoPath
+  Do not edit the current-user PATH.
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir = '',
-    [switch]$Force
+    [switch]$Force,
+    [switch]$NoShortcuts,
+    [switch]$NoRegistry,
+    [switch]$NoPath
 )
 
 Set-StrictMode -Version Latest
@@ -49,36 +60,40 @@ if (-not $hasMarker -and -not $Force) {
 $cliDir = (Join-Path $target 'cli').TrimEnd('\')
 $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = [Environment]::GetFolderPath('Programs')
-foreach ($folder in @($desktop, $programs)) {
-    if ($folder.Length -eq 0) { continue }
-    $shortcutPath = Join-Path $folder $ShortcutName
-    if (-not (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) { continue }
-    $remove = $hasMarker
-    try {
-        $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut($shortcutPath)
-        if ($shortcut.TargetPath.StartsWith($target, [StringComparison]::OrdinalIgnoreCase)) { $remove = $true }
-    } catch {
+if (-not $NoShortcuts) {
+    foreach ($folder in @($desktop, $programs)) {
+        if ($folder.Length -eq 0) { continue }
+        $shortcutPath = Join-Path $folder $ShortcutName
+        if (-not (Test-Path -LiteralPath $shortcutPath -PathType Leaf)) { continue }
         $remove = $hasMarker
-    }
-    if ($remove) {
-        Remove-Item -LiteralPath $shortcutPath -Force
-        Write-Host "Removed shortcut $shortcutPath"
+        try {
+            $shell = New-Object -ComObject WScript.Shell
+            $shortcut = $shell.CreateShortcut($shortcutPath)
+            if ($shortcut.TargetPath.StartsWith($target, [StringComparison]::OrdinalIgnoreCase)) { $remove = $true }
+        } catch {
+            $remove = $hasMarker
+        }
+        if ($remove) {
+            Remove-Item -LiteralPath $shortcutPath -Force
+            Write-Host "Removed shortcut $shortcutPath"
+        }
     }
 }
 
-if (Test-Path -LiteralPath $RegistryKey) {
+if (-not $NoRegistry -and (Test-Path -LiteralPath $RegistryKey)) {
     Remove-Item -LiteralPath $RegistryKey -Recurse -Force
     Write-Host "Removed current-user uninstall entry Tsubasa-Sharp"
 }
 
-$current = [Environment]::GetEnvironmentVariable('Path', 'User')
-if ($null -ne $current -and $current.Length -gt 0) {
-    $entries = @($current -split ';' | Where-Object { $_.Length -gt 0 })
-    $kept = @($entries | Where-Object { -not $_.TrimEnd('\').Equals($cliDir, [StringComparison]::OrdinalIgnoreCase) })
-    if ($kept.Count -ne $entries.Count) {
-        [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
-        Write-Host "Removed $cliDir from the user PATH; open a new terminal to pick up the change"
+if (-not $NoPath) {
+    $current = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if ($null -ne $current -and $current.Length -gt 0) {
+        $entries = @($current -split ';' | Where-Object { $_.Length -gt 0 })
+        $kept = @($entries | Where-Object { -not $_.TrimEnd('\').Equals($cliDir, [StringComparison]::OrdinalIgnoreCase) })
+        if ($kept.Count -ne $entries.Count) {
+            [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
+            Write-Host "Removed $cliDir from the user PATH; open a new terminal to pick up the change"
+        }
     }
 }
 

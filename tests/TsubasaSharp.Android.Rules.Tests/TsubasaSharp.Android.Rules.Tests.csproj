@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/TsubasaSharp.Rules/TsubasaSharp.Rules.csproj" />
+    <ProjectReference Include="../../src/TsubasaSharp.Routing/TsubasaSharp.Routing.csproj" />
+  </ItemGroup>
+  <!-- The Android head compiles these two pure-.NET files only for an Android TFM. Link
+       them into a host test assembly so the VPN routing validation and options run in CI
+       on every desktop runner without an Android workload. -->
+  <ItemGroup>
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptions.cs" Link="Android/TsubasaVpnOptions.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnRoutingRules.cs" Link="Android/TsubasaVpnRoutingRules.cs" />
+  </ItemGroup>
+</Project>

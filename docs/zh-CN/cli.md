@@ -110,7 +110,7 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
 
 ### `update check|download`
 
-`update check [--feed URL] [--channel NAME] [--asset-kind cli|desktop|installer|apk] [--json]` 与 `update download` 在信任任何版本或资源字段之前校验 ECDSA P-256 签名的 `tsubasa.update-feed` v1 文档。更新源 URL 来自 `--feed` 或 `TSUBASA_UPDATE_FEED`；没有内置 URL，启动时也不会联系任何地址。`--channel` 回退到 `TSUBASA_UPDATE_CHANNEL`（默认 `stable`）。下载要求 HTTPS，拒绝降级重定向，在流式写入时检查大小与 SHA-256，并且只写入私有暂存目录（默认在本地应用数据下的 `TsubasaSharp/updates`；可用 `--updates-dir` 覆盖）。它们从不执行或安装资源。退出 0 表示已是最新、有可用更新、该平台无发布或已暂存；1 表示错误或取消；2 表示用法错误。没有自动的安装程序衔接，默认未固定任何生产信任密钥，也没有更新界面。要安装，请使用 GitHub Releases 中的新发布版本。
+`update check [--feed URL] [--channel NAME] [--asset-kind cli|desktop|installer|apk] [--public-key FILE --key-id ID] [--json]` 与 `update download` 在信任任何版本或资源字段之前校验 ECDSA P-256 签名的 `tsubasa.update-feed` v1 文档。更新源 URL 来自 `--feed` 或 `TSUBASA_UPDATE_FEED`；没有内置 URL，启动时也不会联系任何地址。`--channel` 回退到 `TSUBASA_UPDATE_CHANNEL`（默认 `stable`）。默认情况下只用内置演示密钥（`tsubasa-demo-2026`）校验，不会自动信任任何生产密钥。要校验通过带外渠道获得的发布版本，请传入 `--public-key FILE --key-id ID`，或同时设置 `TSUBASA_UPDATE_PUBLIC_KEY`（文件路径）与 `TSUBASA_UPDATE_KEY_ID`。`FILE` 上限为 16 KiB，必须恰好包含一个 ECDSA P-256 SubjectPublicKeyInfo 公钥 PEM；私钥、格式错误或过大的文件会被拒绝，且不会打印文件内容。选项优先于环境变量；只提供其中一项是用法错误（退出 2）。下载要求 HTTPS，遵循按策略检查的重定向（HTTPS 响应可以跨源跳转；降级到 HTTP 会被拒绝），在流式写入时检查大小与 SHA-256，并且只写入私有暂存目录（默认在本地应用数据下的 `TsubasaSharp/updates`；可用 `--updates-dir` 覆盖）。它们从不执行或安装资源。退出 0 表示已是最新、有可用更新、该平台无发布或已暂存；1 表示错误或取消；2 表示用法错误。没有自动的安装程序衔接，也没有更新界面。要安装，请使用 GitHub Releases 中的新发布版本。
 
 ## 示例
 
@@ -130,4 +130,7 @@ tsubasa-sharp share inspect --uri 'tsubasa-sharp://v1/share?...' --json
 
 # Verify a feed and stage a client build (never installs)
 tsubasa-sharp update download --feed https://example.invalid/update-feed.json --asset-kind cli --json
+# Verify with a public key you obtained out of band (no default feed URL)
+tsubasa-sharp update check --feed https://example.invalid/update-feed.json \
+  --public-key release-signing-public.pem --key-id stable-2026 --json
 ```
