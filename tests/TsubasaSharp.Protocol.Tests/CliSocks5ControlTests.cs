@@ -243,6 +243,11 @@ public sealed class CliSocks5ControlTests
         const int bytesPerIteration = 3;
         var counters = new Socks5Counters();
         using var start = new ManualResetEventSlim(false);
+        using var stopReaders = new CancellationTokenSource();
+        const int readerCount = 2;
+        var firstSamples = Enumerable.Range(0, readerCount)
+            .Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            .ToArray();
         Task[] writers = Enumerable.Range(0, workers).Select(_ => Task.Run(() =>
         {
             start.Wait();
@@ -254,24 +259,31 @@ public sealed class CliSocks5ControlTests
                 counters.ConnectionClosed();
             }
         })).ToArray();
-        Task<int>[] readers = Enumerable.Range(0, 2).Select(_ => Task.Run(() =>
+        Task<int>[] readers = Enumerable.Range(0, readerCount).Select(readerIndex => Task.Run(() =>
         {
             int samples = 0;
             start.Wait();
-            while (!writers.All(task => task.IsCompleted))
+            while (!stopReaders.IsCancellationRequested)
             {
                 Socks5Statistics snapshot = counters.Snapshot();
                 Assert.InRange(snapshot.ActiveConnections, 0, snapshot.TotalConnections);
                 Assert.True(snapshot.BytesUp >= snapshot.BytesDown, $"bytesUp={snapshot.BytesUp} bytesDown={snapshot.BytesDown}");
                 Assert.True(snapshot.BytesUp <= snapshot.TotalConnections * bytesPerIteration, $"bytesUp={snapshot.BytesUp} total={snapshot.TotalConnections}");
                 samples++;
+                // Signal only after a successful snapshot so the test never depends on the
+                // writers being slow enough for readers to get scheduled first.
+                if (samples == 1)
+                    firstSamples[readerIndex].TrySetResult();
+                Thread.SpinWait(64);
             }
             return samples;
         })).ToArray();
         start.Set();
+        await Task.WhenAll(firstSamples.Select(source => source.Task)).WaitAsync(TimeSpan.FromSeconds(30));
         await Task.WhenAll(writers);
+        stopReaders.Cancel();
         int[] samples = await Task.WhenAll(readers);
-        Assert.True(samples.Sum() > 0, "readers did not sample concurrently with writers");
+        Assert.All(samples, count => Assert.True(count > 0, "a reader did not sample"));
         Socks5Statistics final = counters.Snapshot();
         Assert.Equal(0, final.ActiveConnections);
         Assert.Equal(workers * iterations, final.TotalConnections);

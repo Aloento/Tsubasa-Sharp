@@ -47,8 +47,11 @@ public sealed class ObfsCodecTests
             Assert.False(
                 first.AsSpan(0, ObfsCodec.Overhead).SequenceEqual(second.AsSpan(0, ObfsCodec.Overhead)),
                 $"size={size} style={style}: prefix/nonce must be fresh per wrap");
-            if (size > 0)
+            if (size >= 16)
             {
+                // A fresh 96-bit nonce is asserted above. Ciphertext body equality for a
+                // one-byte payload is a legitimate 1/256 random-stream collision, so only
+                // assert body difference where the collision probability is negligible.
                 Assert.False(
                     first.AsSpan(ObfsCodec.Overhead).SequenceEqual(second.AsSpan(ObfsCodec.Overhead)),
                     $"size={size} style={style}: same payload must not produce the same body");
