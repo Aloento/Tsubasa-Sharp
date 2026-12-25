@@ -221,7 +221,7 @@ public static class ShareUriCodec
         }
 
         CarrierSelectionMode carrier = CarrierSelectionMode.Auto;
-        if (values.TryGetValue("carrier", out string? carrierText) && !TryParseCarrier(carrierText, out carrier))
+        if (values.TryGetValue("carrier", out string? carrierText) && !ShareRules.TryParseCarrier(carrierText, out carrier))
         {
             throw new ShareUriException(ShareUriError.InvalidCarrier, "carrier");
         }
@@ -290,7 +290,7 @@ public static class ShareUriCodec
         builder.Append("&reorder=").Append(profile.Reorder ? "true" : "false");
         builder.Append("&obfsPrefix=").Append(ShareRules.ToText(profile.ObfsPrefix));
         if (profile.Carrier != CarrierSelectionMode.Auto)
-            builder.Append("&carrier=").Append(CarrierToText(profile.Carrier));
+            builder.Append("&carrier=").Append(ShareRules.CarrierToText(profile.Carrier));
         builder.Append("&env=").Append(PercentEncode(profile.PasswordEnvironmentVariable));
         builder.Append("&secret=").Append(PercentEncode(profile.Password));
 
@@ -320,33 +320,6 @@ public static class ShareUriCodec
 
         return true;
     }
-
-    private static bool TryParseCarrier(string text, out CarrierSelectionMode value)
-    {
-        switch (text)
-        {
-            case "auto":
-                value = CarrierSelectionMode.Auto;
-                return true;
-            case "udp":
-                value = CarrierSelectionMode.Udp;
-                return true;
-            case "fake-tcp":
-                value = CarrierSelectionMode.FakeTcp;
-                return true;
-            default:
-                value = CarrierSelectionMode.Auto;
-                return false;
-        }
-    }
-
-    private static string CarrierToText(CarrierSelectionMode value) => value switch
-    {
-        CarrierSelectionMode.Auto => "auto",
-        CarrierSelectionMode.Udp => "udp",
-        CarrierSelectionMode.FakeTcp => "fake-tcp",
-        _ => throw new ShareUriException(ShareUriError.InvalidCarrier, "carrier"),
-    };
 
     private static bool TryParseBool(string text, out bool value)
     {

@@ -102,8 +102,9 @@ internal static class ShareCommand
         writer.WriteLine("");
         writer.WriteLine("Validates exactly one share URI using ShareImport/ShareUriCodec and prints a secret-free profile description.");
         writer.WriteLine("Text output comes from ShareExport.ToText (Password: <redacted>). --json outputs the secret-free");
-        writer.WriteLine("ShareExport JSON: schema tsubasa-sharp.share.export, schemaVersion 1, containsSecret=false, encrypted=false,");
-        writer.WriteLine("warning, profile, integritySha256. The password and share URI are never included in stdout or stderr.");
+        writer.WriteLine("ShareExport JSON: schema tsubasa-sharp.share.export, schemaVersion 2, containsSecret=false, encrypted=false,");
+        writer.WriteLine("warning, profile (including carrier), integritySha256. Legacy schemaVersion 1 exports without carrier remain valid and read as auto.");
+        writer.WriteLine("The password and share URI are never included in stdout or stderr.");
         writer.WriteLine("Input errors exit 1: non-JSON prints 'tsubasa-sharp: CODE: message' to stderr; --json prints");
         writer.WriteLine("schema tsubasa-sharp.share.error, v=1, ok=false, code, importError, uriError, message to stdout.");
         writer.WriteLine("Codes: E_SHARE_URI_<ShareUriError> or E_SHARE_IMPORT_<ImportError>. Usage errors exit 2.");

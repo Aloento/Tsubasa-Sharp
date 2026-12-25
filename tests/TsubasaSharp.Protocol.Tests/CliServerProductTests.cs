@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using TsubasaSharp.Cli;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.Share;
@@ -269,6 +270,7 @@ public sealed partial class CliServerProductTests
             Harq = false,
             Reorder = false,
             ObfsPrefix = ObfsPrefix.Off,
+            Carrier = CarrierSelectionMode.FakeTcp,
             Password = SharePassword.Generate(32),
         };
         string uri = ShareUriCodec.Encode(profile);
@@ -282,6 +284,7 @@ public sealed partial class CliServerProductTests
         Assert.Contains("Tsubasa-Sharp share profile (secret-free)", text.Stdout, StringComparison.Ordinal);
         Assert.Contains("Name: inspect-test", text.Stdout, StringComparison.Ordinal);
         Assert.Contains("Server: 127.0.0.1:443", text.Stdout, StringComparison.Ordinal);
+        Assert.Contains("Carrier: fake-tcp", text.Stdout, StringComparison.Ordinal);
         Assert.Contains("Password: <redacted>", text.Stdout, StringComparison.Ordinal);
         Assert.Contains("Notice: ", text.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain(secret, text.Stdout, StringComparison.Ordinal);
@@ -296,12 +299,13 @@ public sealed partial class CliServerProductTests
         Assert.DoesNotContain(uri, json.Stdout, StringComparison.Ordinal);
         JsonElement root = ParseJson(json.Stdout);
         Assert.Equal("tsubasa-sharp.share.export", root.GetProperty("schema").GetString());
-        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(ShareExport.SchemaVersion, root.GetProperty("schemaVersion").GetInt32());
         Assert.False(root.GetProperty("containsSecret").GetBoolean());
         Assert.False(root.GetProperty("encrypted").GetBoolean());
         Assert.Equal("inspect-test", root.GetProperty("profile").GetProperty("name").GetString());
         Assert.Equal("127.0.0.1", root.GetProperty("profile").GetProperty("host").GetString());
         Assert.Equal(443, root.GetProperty("profile").GetProperty("port").GetInt32());
+        Assert.Equal("fake-tcp", root.GetProperty("profile").GetProperty("carrier").GetString());
         Assert.True(ShareExport.TryVerifyJson(json.Stdout, out ShareExportError verifyError), verifyError.ToString());
 
         CliResult export = await RunCliAsync(new[] { "share", "export", "--uri", uri, "--json" });
