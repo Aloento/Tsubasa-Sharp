@@ -63,7 +63,7 @@ public sealed class CliAdaptiveFecTests
         monitor.Tick(TimeSpan.FromSeconds(2.2));
         serverReceiver.Accept(server, Assert.Single(wires));
         Assert.Equal(2u, Assert.Single(serverReceiver.TakeProbeRequests()).Generation);
-        for (int i = 0; i < 12; i++)
+        for (int i = 0; i < 8; i++)
         {
             byte[] probe = SizeProbeCodec.BuildProbe(2, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
             clientReceiver.AcceptFast(client, server.Send(probe), _ => { });
@@ -89,8 +89,8 @@ public sealed class CliAdaptiveFecTests
     }
 
     [Theory]
-    [InlineData(12, true)]
-    [InlineData(13, false)]
+    [InlineData(8, true)]
+    [InlineData(9, false)]
     public async Task AdaptiveMonitor_ReplyRatioControlsTrigger(int replyCount, bool expectTrigger)
     {
         var (client, server) = NewSessions();
@@ -128,8 +128,8 @@ public sealed class CliAdaptiveFecTests
         monitor.Tick(TimeSpan.FromSeconds(1));
         serverReceiver.Accept(server, Assert.Single(wires));
         uint generation = Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
-        // Trigger FEC/HARQ once with 12 of 16 replies (below the 80% threshold).
-        for (int i = 0; i < 12; i++)
+        // Trigger FEC/HARQ once with 8 of 16 replies (the 50% threshold is inclusive).
+        for (int i = 0; i < 8; i++)
         {
             byte[] probe = SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead);
             clientReceiver.AcceptFast(client, server.Send(probe), _ => { });
@@ -140,7 +140,7 @@ public sealed class CliAdaptiveFecTests
         Assert.True(sender.HarqEnabled);
         Assert.Equal(1, monitor.Triggers);
         Assert.Equal(1, monitor.CompletedRounds);
-        Assert.Equal(12, monitor.ProbeReplies);
+        Assert.Equal(8, monitor.ProbeReplies);
         uint latchedGeneration = monitor.CurrentGeneration;
         wires.Clear();
         // Even if the path becomes perfectly clean, the session stays latched.
@@ -161,7 +161,7 @@ public sealed class CliAdaptiveFecTests
         Assert.True(monitor.FecTriggered);
         Assert.Equal(1, monitor.Triggers);
         Assert.Equal(1, monitor.CompletedRounds);
-        Assert.Equal(12, monitor.ProbeReplies);
+        Assert.Equal(8, monitor.ProbeReplies);
         Assert.Equal(latchedGeneration, monitor.CurrentGeneration);
         Assert.Empty(wires); // no new PROBEREQ/PROBE control traffic from this latched monitor
         // Application egress still uses the latched FEC/HARQ pipeline after the long run.
@@ -262,7 +262,7 @@ public sealed class CliAdaptiveFecTests
         clientMonitor.Tick(TimeSpan.FromSeconds(1));
         serverReceiver.Accept(server, Assert.Single(clientWires));
         uint generation = Assert.Single(serverReceiver.TakeProbeRequests()).Generation;
-        for (int i = 0; i < 12; i++)
+        for (int i = 0; i < 8; i++)
             clientReceiver.AcceptFast(client, server.Send(SizeProbeCodec.BuildProbe(generation, AdaptivePathMonitor.ProbeWireSize, AdaptivePathMonitor.ProbeWireSize - ProtocolConstants.DataOverhead)), _ => { });
         clientMonitor.Tick(TimeSpan.FromSeconds(2));
         Assert.True(clientSender.FecEnabled);

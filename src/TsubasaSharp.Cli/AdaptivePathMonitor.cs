@@ -5,8 +5,8 @@ namespace TsubasaSharp.Cli;
 
 /// <summary>
 /// Default loss-adaptive controller for a plain v2 UDP tunnel. While the path
-/// delivers nearly all small encrypted probes it leaves application frames in
-/// the zero-allocation basic format. If probe replies fall below 80%, it enables
+/// delivers more than half of its small encrypted probes it leaves application
+/// frames in the zero-allocation basic format. If at most 50% of replies arrive, it enables
 /// outer FEC with HARQ on this sender for the rest of the session. Both peers
 /// run the same controller when adaptive mode is on, so each egress direction
 /// independently protects the loss it observes. Probe requests and replies are
@@ -22,7 +22,7 @@ internal sealed class AdaptivePathMonitor
     public const int DefaultGeneration = 16;
     public const int ProbeWireSize = 128;
     public const int ProbeCount = 16;
-    public const int MinimumDeliveryPercent = 80;
+    public const int TriggerDeliveryPercent = 50;
     public const int MaxResponseProbes = 64;
     public const int ResponseBurstSize = 4;
     private static readonly TimeSpan DefaultProbeInterval = TimeSpan.FromSeconds(1);
@@ -121,7 +121,10 @@ internal sealed class AdaptivePathMonitor
                 _nextRoundAt = now + TimeSpan.FromMilliseconds(200);
                 return;
             }
-            bool lossy = _replies * 100 < _expected * MinimumDeliveryPercent;
+            // Only switch on severe loss. Moderate 20–40% loss still moves useful
+            // data in basic mode; adding FEC/HARQ there raised wire load and hurt
+            // both delivery and latency in public CN–HK screening.
+            bool lossy = _replies * 100 <= _expected * TriggerDeliveryPercent;
             if (!lossy && !_loggedClean)
             {
                 _loggedClean = true;
