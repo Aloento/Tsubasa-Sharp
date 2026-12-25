@@ -15,12 +15,15 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parents[2]
 
 RIDS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")
+DESKTOP_APP_PROJECT = "src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj"
 INSTALLERS = (
     "install-server-en.ps1", "install-server-zh-CN.ps1",
     "install-server-en.sh", "install-server-zh-CN.sh",
@@ -28,6 +31,7 @@ INSTALLERS = (
 REQUIRED_FILES = (
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
+    "TsubasaSharp.Core.slnf",
     "packaging/README.md",
     "packaging/UPDATE-CONTRACT.md",
     "packaging/install-server/install-server-en.sh",
@@ -51,8 +55,11 @@ REQUIRED_FILES = (
     "packaging/windows/server/install-server.ps1",
     "packaging/windows/server/uninstall-server.ps1",
     "packaging/windows/server/README.txt",
+    "scripts/ci/affected.py",
+    "scripts/ci/check-mobile-metadata.py",
     "scripts/ci/check-package.py",
     "scripts/ci/check-release.py",
+    "scripts/ci/test-affected.py",
     "scripts/release/android_sign.py",
     "scripts/release/archive_utils.py",
     "scripts/release/build_release.py",
@@ -155,6 +162,30 @@ def download_names(value: Dict[str, Any]) -> List[str]:
                 if isinstance(name, str):
                     names.append(name)
     return names
+
+
+def upload_steps(value: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [step for step in steps_of(value) if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
+
+
+def step_uses(value: Dict[str, Any], action: str) -> List[Dict[str, Any]]:
+    return [step for step in steps_of(value) if str(step.get("uses", "")).startswith(action)]
+
+
+def step_index(value: Dict[str, Any], needle: str) -> int:
+    for index, step in enumerate(steps_of(value)):
+        if needle in json.dumps(step, ensure_ascii=False, sort_keys=True):
+            return index
+    return -1
+
+
+def needs_list(value: Dict[str, Any]) -> List[str]:
+    needs = value.get("needs")
+    if isinstance(needs, str):
+        return [needs]
+    if isinstance(needs, list):
+        return [str(item) for item in needs]
+    return []
 
 
 def matrix_includes(value: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -262,9 +293,10 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check(isinstance(wf.get("concurrency"), (dict, str)), "release workflow defines a concurrency group")
 
     jobs = wf.get("jobs") if isinstance(wf.get("jobs"), dict) else {}
-    wanted = ("meta", "cli", "desktop", "android", "ios", "assemble")
-    report.check(all(name in jobs for name in wanted), "release defines meta/cli/desktop/android/ios/assemble jobs", "found: " + ", ".join(sorted(jobs)))
+    wanted = ("meta", "gvisor", "cli", "desktop", "android", "ios", "assemble")
+    report.check(all(name in jobs for name in wanted), "release defines meta/gvisor/cli/desktop/android/ios/assemble jobs", "found: " + ", ".join(sorted(jobs)))
     meta = job(jobs, "meta")
+    gvisor = job(jobs, "gvisor")
     cli = job(jobs, "cli")
     desktop = job(jobs, "desktop")
     android = job(jobs, "android")
@@ -286,7 +318,25 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     check_matrix(report, "cli", cli)
     check_matrix(report, "desktop", desktop)
 
+    helper_rids = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64", "osx-x64")
+    gvisor_runs = run_text(gvisor)
+    gvisor_full = job_text(gvisor)
+    report.check("meta" in needs_list(gvisor), "gVisor helper job waits for release metadata")
+    report.check("native/gvisor-helper/go.mod" in gvisor_full and "actions/setup-go@" in gvisor_full, "gVisor helper job sets up Go from the helper module")
+    report.check("go vet ./..." in gvisor_runs, "gVisor helper job vets the Go module")
+    report.check("scripts/native/build-gvisor-helper.sh" in gvisor_runs and all(rid in gvisor_runs for rid in helper_rids), "gVisor helper job builds every shipped RID from source", "got %r" % (gvisor_runs,))
+    report.check("gvisor-helper -h" in gvisor_runs or "gvisor-helper\" -h" in gvisor_runs or "-h >/dev/null" in gvisor_runs, "gVisor helper job smoke-tests a built helper")
+    gvisor_uploads = upload_names(gvisor)
+    report.check(gvisor_uploads == ["gvisor-helper-" + rid for rid in helper_rids], "gVisor helper job uploads one helper artifact per shipped RID", "got %r" % (gvisor_uploads,))
+    report.check(not any(name.startswith("release-") for name in gvisor_uploads), "gVisor helper artifacts are not consumed by assemble release-input")
+    gvisor_paths = " ".join(str((step.get("with") or {}).get("path", "")) for step in upload_steps(gvisor))
+    report.check(all(("native/" + rid + "/gvisor-helper") in gvisor_paths for rid in helper_rids), "gVisor helper artifacts upload the native/<rid> binaries")
+
     cli_runs = run_text(cli)
+    cli_needs = needs_list(cli)
+    report.check({"meta", "gvisor"} <= set(cli_needs), "CLI job waits for metadata and the gVisor helper", "needs=%r" % (cli_needs,))
+    report.check("gvisor-helper-${{ matrix.rid }}" in download_names(cli), "CLI job downloads the gVisor helper for its RID", "got %r" % (download_names(cli),))
+    report.check(0 <= step_index(cli, "gvisor-helper-${{ matrix.rid }}") < step_index(cli, "dotnet publish"), "CLI job installs the gVisor helper before publishing")
     report.check("src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" in cli_runs, "CLI job publishes the real TsubasaSharp.Cli project")
     report.check("PublishAot=true" in cli_runs and "SelfContained=true" in cli_runs, "CLI job publishes a self-contained NativeAOT binary for every RID")
     report.check("scripts/release/package_cli.py" in cli_runs and "--smoke" in cli_runs, "CLI archives are packaged and smoke-checked by package_cli.py")
@@ -295,6 +345,10 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check("release-cli-${{ matrix.rid }}" in upload_names(cli), "CLI job uploads artifact release-cli-<rid>", "got %r" % upload_names(cli))
 
     desktop_runs = run_text(desktop)
+    desktop_needs = needs_list(desktop)
+    report.check({"meta", "gvisor", "cli"} <= set(desktop_needs), "desktop job waits for metadata, the gVisor helper and the server archive", "needs=%r" % (desktop_needs,))
+    report.check("gvisor-helper-${{ matrix.rid }}" in download_names(desktop), "desktop job downloads the gVisor helper for its RID", "got %r" % (download_names(desktop),))
+    report.check(0 <= step_index(desktop, "gvisor-helper-${{ matrix.rid }}") < step_index(desktop, "dotnet publish"), "desktop job installs the gVisor helper before publishing")
     report.check("src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj" in desktop_runs, "desktop job publishes the real Avalonia app project")
     report.check("dotnet publish" in desktop_runs and "--self-contained true" in desktop_runs, "desktop job publishes a self-contained Avalonia app")
     report.check("PublishReadyToRun=true" in desktop_runs, "desktop job enables ReadyToRun")
@@ -345,7 +399,7 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check("scripts/release/update_feed.py check" in assemble_runs, "assemble job independently checks the signed update feed")
     report.check("scripts/release/rollout_manifest.py verify" in assemble_runs, "assemble job independently verifies the signed Rollout manifest")
     report.check("sha256sum -c" in assemble_runs and "SHA256SUMS" in assemble_runs, "assemble job verifies SHA256SUMS")
-    report.check("tsubasa-sharp-release-${{ needs.meta.outputs.version }}" in upload_names(assemble), "assemble job uploads the combined release-<version> artifact", "got %r" % upload_names(assemble))
+    report.check(not upload_names(assemble) and not upload_steps(assemble), "assemble job attaches assets only to the GitHub Release (no Actions artifact upload)", "got %r" % (upload_names(assemble),))
     needs = assemble.get("needs")
     if isinstance(needs, str):
         needs = [needs]
@@ -358,6 +412,59 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
                  "non-stable releases are created and edited as GitHub prereleases")
     report.check(bool(re.search(r"GH_TOKEN.*github\.token", assemble_full)), "GitHub Release step authenticates with the workflow token")
     report.check("if ! gh release view" in assemble_runs, "GitHub Release creation is idempotent on re-run")
+
+    for label, value in (("cli", cli), ("desktop", desktop), ("android", android), ("ios", ios)):
+        cache_steps = step_uses(value, "actions/cache@")
+        cache_ok = any(
+            "~/.nuget/packages" in str((step.get("with") or {}).get("path", ""))
+            and "hashFiles(" in str((step.get("with") or {}).get("key", ""))
+            for step in cache_steps
+        )
+        report.check(cache_ok, label + " job caches NuGet packages keyed by project files")
+
+    for label, value in (("cli", cli), ("desktop", desktop)):
+        helper_download = step_index(value, "Install matching gVisor helper")
+        helper_chmod = step_index(value, "Restore gVisor helper executable permission")
+        publish_step = step_index(value, "dotnet publish")
+        report.check(
+            0 <= helper_download < helper_chmod < publish_step,
+            label + " job restores the helper executable bit after artifact download and before publish",
+            "download=%d chmod=%d publish=%d" % (helper_download, helper_chmod, publish_step),
+        )
+
+    expected_artifacts = {
+        "release-cli-" + rid for rid in RIDS
+    } | {
+        "release-desktop-" + rid for rid in RIDS
+    } | {"release-android", "release-ios"} | {
+        "gvisor-helper-" + rid for rid in helper_rids
+    }
+    all_upload_steps = []
+    for job_name, job_value in jobs.items():
+        if isinstance(job_value, dict):
+            for step in upload_steps(job_value):
+                all_upload_steps.append((job_name, step))
+    actual_artifacts: List[str] = []
+    for job_name, step in all_upload_steps:
+        name = str((step.get("with") or {}).get("name"))
+        job_value = jobs.get(job_name)
+        if "${{ matrix.rid }}" in name and isinstance(job_value, dict):
+            rids = [str(entry.get("rid")) for entry in matrix_includes(job_value)]
+            actual_artifacts.extend(name.replace("${{ matrix.rid }}", rid) for rid in rids)
+        else:
+            actual_artifacts.append(name)
+    report.check(
+        set(actual_artifacts) == expected_artifacts and len(actual_artifacts) == len(expected_artifacts),
+        "release uploads exactly the per-RID/component handoff artifacts (%d)" % len(expected_artifacts),
+        "got %r" % (sorted(actual_artifacts),),
+    )
+    bad_retention = []
+    for job_name, step in all_upload_steps:
+        with_block = step.get("with") or {}
+        retention = with_block.get("retention-days")
+        if not isinstance(retention, int) or isinstance(retention, bool) or not 1 <= retention <= 3:
+            bad_retention.append((job_name, with_block.get("name"), retention))
+    report.check(not bad_retention, "release handoff artifacts use 1-3 day retention-days", "got %r" % (bad_retention,))
 
     release_secrets = set(re.findall(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)", job_text(wf)))
     report.check(set(EXPECTED_SECRETS) <= release_secrets, "release workflow references the six documented secret names", "found: " + ", ".join(sorted(release_secrets)))
@@ -375,37 +482,248 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
 
 def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
     triggers = _triggers(ci)
-    report.check(isinstance(triggers, dict) and "push" in triggers and "pull_request" in triggers, "CI workflow runs on push and pull_request")
+    report.check(isinstance(triggers, dict) and {"push", "pull_request", "workflow_dispatch", "schedule"} <= set(triggers),
+                 "CI workflow runs on push, pull_request, workflow_dispatch and schedule",
+                 "got %r" % (sorted(triggers) if isinstance(triggers, dict) else triggers,))
+    if isinstance(triggers, dict):
+        push = triggers.get("push") if isinstance(triggers.get("push"), dict) else {}
+        pull_request = triggers.get("pull_request") if isinstance(triggers.get("pull_request"), dict) else {}
+        report.check(
+            not any(key in push for key in ("paths", "paths-ignore"))
+            and not any(key in pull_request for key in ("paths", "paths-ignore")),
+            "CI event filters never skip change detection for docs/tooling-only changes",
+        )
+        branches = push.get("branches")
+        report.check(branches == ["main"] or (isinstance(branches, list) and "main" in branches), "CI push events target main")
+        schedule = triggers.get("schedule")
+        report.check(isinstance(schedule, list) and any(isinstance(item, dict) and bool(str(item.get("cron", "")).strip()) for item in schedule),
+                     "CI defines a scheduled full-coverage run")
+    else:
+        report.check(False, "CI triggers are a mapping", "on=%r" % (triggers,))
     report.check(ci.get("permissions") == {"contents": "read"}, "CI workflow is read-only", "got permissions=%r" % (ci.get("permissions"),))
     report.check(isinstance(ci.get("concurrency"), (dict, str)), "CI workflow defines a concurrency group")
     jobs = ci.get("jobs") if isinstance(ci.get("jobs"), dict) else {}
-    for name in ("checks", "build-test", "project-sanity"):
+    expected_jobs = ("changes", "checks", "build-test", "desktop-sanity", "android-sanity", "ios-sanity", "gvisor", "docs", "ci")
+    for name in expected_jobs:
         report.check(name in jobs, "CI defines job " + name)
     steps: List[Dict[str, Any]] = []
     for value in jobs.values():
         if isinstance(value, dict):
             steps.extend(steps_of(value))
     runs = "\n".join(str(step.get("run", "")) for step in steps)
+    checks = job(jobs, "checks")
+    checks_runs = run_text(checks)
     report.check("scripts/ci/check-privacy.py" in runs, "CI runs the privacy regression scan")
-    report.check("scripts/ci/check-docs.py" in runs, "CI runs the documentation link check")
+    docs_job = job(jobs, "docs")
+    report.check("scripts/ci/check-docs.py" in run_text(docs_job), "CI docs job runs the documentation link check")
+    report.check("check-docs.py" not in checks_runs, "CI repository checks do not duplicate the documentation check")
     report.check("scripts/ci/check-package.py" in runs, "CI runs the packaging configuration check")
     report.check("scripts/ci/check-release.py" in runs, "CI runs the release configuration check")
     report.check("scripts/release/selftest.py" in runs, "CI runs the release tooling self-test")
+    report.check("scripts/ci/test-affected.py" in checks_runs, "CI repository checks run the change-detection self-test")
     report.check("yaml.safe_load" in runs, "CI validates workflow YAML syntax")
     report.check("bash -n" in runs and "ParseFile" in runs, "CI lints shell and PowerShell packaging scripts")
+    report.check("if" not in checks or not str(checks.get("if", "")).strip(), "CI repository checks always run")
+
+    changes = job(jobs, "changes")
+    changes_runs = run_text(changes)
+    outputs = changes.get("outputs") if isinstance(changes.get("outputs"), dict) else {}
+    for component in ("core", "desktop", "android", "ios", "gvisor", "docs", "checks"):
+        report.check("steps.affected.outputs." + component in str(outputs.get(component, "")),
+                     "CI changes job exports affected component " + component, "outputs=%r" % (outputs,))
+    report.check("fetch-depth\": 0" in job_text(changes), "CI change detection checks out full git history")
+    report.check("scripts/ci/affected.py" in changes_runs and "--github-output" in changes_runs and "--github-summary" in changes_runs,
+                 "CI change detection runs affected.py and publishes outputs and a summary")
+    report.check("github.event.pull_request.base.sha" in job_text(changes) and "github.event.pull_request.head.sha" in job_text(changes),
+                 "CI pull_request change detection uses the PR base and head commits")
+    report.check("github.event.before" in job_text(changes) and "0000000000000000000000000000000000000000" in changes_runs,
+                 "CI push change detection uses the previous commit and handles new branches")
+    report.check("args=(--full)" in changes_runs and "github.event_name" in job_text(changes),
+                 "CI manual, scheduled and missing-base runs request full coverage")
+
+    def assert_gate(job_name: str, output: str) -> None:
+        value = job(jobs, job_name)
+        condition = str(value.get("if", ""))
+        report.check("changes" in needs_list(value) and ("needs.changes.outputs." + output + " == 'true'") in condition,
+                     "CI %s runs only when changes.outputs.%s is true" % (job_name, output),
+                     "needs=%r if=%r" % (value.get("needs"), value.get("if")))
+
     build_test = job(jobs, "build-test")
+    assert_gate("build-test", "core")
     strategy = build_test.get("strategy") if isinstance(build_test.get("strategy"), dict) else {}
     matrix = strategy.get("matrix") if isinstance(strategy.get("matrix"), dict) else {}
     os_list = matrix.get("os") if isinstance(matrix.get("os"), list) else []
     report.check(set(os_list) == {"windows-latest", "ubuntu-latest"}, "CI build-test covers Windows and Ubuntu", "os=%r" % (os_list,))
     bt_runs = run_text(build_test)
-    report.check("TsubasaSharp.slnx" in bt_runs and "dotnet restore" in bt_runs and "dotnet build" in bt_runs and "dotnet test" in bt_runs, "CI build-test restores, builds and tests TsubasaSharp.slnx")
-    report.check("TSUBASA_AEAD_REQUIRE_NATIVE" in job_text(build_test), "CI tests require the native AEAD backend")
-    sanity_runs = run_text(job(jobs, "project-sanity"))
-    report.check("plistlib" in sanity_runs and "Platforms" in sanity_runs and "Avalonia.iOS" in sanity_runs, "CI project sanity validates iOS plists and the Avalonia.iOS target switch")
-    report.check("TsubasaSharp.App.Avalonia.csproj" in sanity_runs and "dotnet build" in sanity_runs, "CI project sanity builds the desktop head for the default TFM")
+    bt_full = job_text(build_test)
+    report.check(
+        "TsubasaSharp.Core.slnf" in bt_runs
+        and "dotnet restore" in bt_runs and "dotnet build" in bt_runs and "dotnet test" in bt_runs
+        and "TsubasaSharp.slnx" not in bt_runs,
+        "CI build-test restores, builds and tests the core solution filter without the desktop app",
+        "runs=%r" % (bt_runs,),
+    )
+    report.check("TSUBASA_AEAD_REQUIRE_NATIVE" in bt_full, "CI tests require the native AEAD backend")
+    report.check("actions/cache@" in bt_full and "~/.nuget/packages" in bt_full, "CI build-test caches NuGet packages")
+
+    desktop = job(jobs, "desktop-sanity")
+    assert_gate("desktop-sanity", "desktop")
+    desktop_runs = run_text(desktop)
+    report.check("TsubasaSharp.App.Avalonia.csproj" in desktop_runs and "dotnet build" in desktop_runs,
+                 "CI desktop sanity builds the desktop head for the default TFM")
+
+    android = job(jobs, "android-sanity")
+    assert_gate("android-sanity", "android")
+    report.check("scripts/ci/check-mobile-metadata.py android" in run_text(android), "CI android sanity validates the Android project metadata")
+
+    ios = job(jobs, "ios-sanity")
+    assert_gate("ios-sanity", "ios")
+    report.check("scripts/ci/check-mobile-metadata.py ios" in run_text(ios), "CI iOS sanity validates the iOS project metadata")
+
+    gvisor = job(jobs, "gvisor")
+    assert_gate("gvisor", "gvisor")
+    gvisor_runs = run_text(gvisor)
+    gvisor_full = job_text(gvisor)
+    report.check("actions/setup-go@" in gvisor_full and "native/gvisor-helper/go.mod" in gvisor_full, "CI gVisor helper job sets up Go from the helper module")
+    report.check("go vet ./..." in gvisor_runs and "scripts/native/build-gvisor-helper.sh" in gvisor_runs, "CI gVisor helper job vets and builds the Go helper")
+    report.check(all(rid in gvisor_runs for rid in ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64", "osx-x64")),
+                 "CI gVisor helper job checks every shipped helper RID")
+    report.check("-h >/dev/null" in gvisor_runs, "CI gVisor helper job smoke-tests the Linux x64 helper")
+
+    docs = job(jobs, "docs")
+    assert_gate("docs", "docs")
+    report.check("scripts/ci/check-docs.py" in run_text(docs), "CI docs job checks documentation links")
+
+    aggregate = job(jobs, "ci")
+    aggregate_needs = set(needs_list(aggregate))
+    required_needs = {"changes", "checks", "build-test", "desktop-sanity", "android-sanity", "ios-sanity", "gvisor", "docs"}
+    report.check(required_needs <= aggregate_needs, "CI aggregate job waits for every component job", "needs=%r" % (sorted(aggregate_needs),))
+    report.check(str(aggregate.get("if", "")).strip() == "always()", "CI aggregate job always reports a result")
+    aggregate_full = job_text(aggregate)
+    aggregate_runs = run_text(aggregate)
+    report.check("toJSON(needs)" in aggregate_full and "\"success\", \"skipped\"" in aggregate_runs,
+                 "CI aggregate job accepts only success or skipped dependencies")
+
+    report.check(all(not upload_steps(value) for value in jobs.values() if isinstance(value, dict)), "CI uploads no persistent Actions artifacts")
     all_ci_text = json.dumps(ci)
     report.check(not re.search(r"\bm[01]-[a-z]", all_ci_text, re.IGNORECASE), "CI workflow contains no obsolete milestone workflow references")
+
+
+def check_solution_filter(report: Report, root: Path) -> None:
+    solution = root / "TsubasaSharp.slnx"
+    filter_path = root / "TsubasaSharp.Core.slnf"
+    if not solution.is_file() or not filter_path.is_file():
+        report.check(False, "core solution filter exists alongside TsubasaSharp.slnx")
+        return
+    try:
+        data = json.loads(read_text(filter_path))
+        solution_projects: List[str] = []
+        for element in ET.parse(solution).getroot().iter():
+            if element.tag.rsplit("}", 1)[-1] == "Project":
+                path = element.attrib.get("Path")
+                if path:
+                    solution_projects.append(path.replace("\\", "/"))
+        filter_solution = data.get("solution") if isinstance(data, dict) else None
+        filter_projects = filter_solution.get("projects") if isinstance(filter_solution, dict) else None
+    except Exception as exc:
+        report.check(False, "core solution filter parses", "%s: %s" % (type(exc).__name__, exc))
+        return
+    expected = [path for path in solution_projects if path != DESKTOP_APP_PROJECT]
+    report.check(isinstance(filter_solution, dict) and filter_solution.get("path") == "TsubasaSharp.slnx",
+                 "core solution filter points at TsubasaSharp.slnx")
+    report.check(isinstance(filter_projects, list) and filter_projects == expected,
+                 "core solution filter contains every solution project except App.Avalonia",
+                 "filter=%r expected=%r" % (filter_projects, expected))
+    report.check(isinstance(filter_projects, list) and DESKTOP_APP_PROJECT not in filter_projects and len(filter_projects) == len(expected),
+                 "core solution filter excludes only the desktop app and keeps the test projects")
+
+
+def check_ci_change_detection(report: Report, root: Path) -> None:
+    path = root / "scripts" / "ci" / "affected.py"
+    try:
+        spec = importlib.util.spec_from_file_location("tsubasa_affected", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError("cannot load affected.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["tsubasa_affected"] = module
+        spec.loader.exec_module(module)
+        graph = module.load_graph(root)
+    except Exception as exc:
+        report.check(False, "affected.py imports and loads the project graph", "%s: %s" % (type(exc).__name__, exc))
+        return
+    all_components = {"core", "desktop", "android", "ios", "gvisor", "docs", "checks"}
+    report.check(set(module.COMPONENTS) == all_components, "affected.py exports every CI component", "got %r" % (module.COMPONENTS,))
+    scenarios = (
+        ("server-only change does not build clients", ("src/TsubasaSharp.Cli/Program.cs",), {"core", "checks"}),
+        ("iOS-only change does not trigger Android", ("src/TsubasaSharp.App.Avalonia/Platforms/iOS/AppDelegate.cs",), {"ios", "checks"}),
+        ("Android-only change does not trigger iOS", ("src/TsubasaSharp.App.Avalonia/Platforms/Android/AndroidManifest.xml",), {"android", "checks"}),
+        ("desktop-only app file triggers only desktop", ("src/TsubasaSharp.App.Avalonia/Program.cs",), {"desktop", "checks"}),
+        ("shared client core triggers every dependent", ("src/TsubasaSharp.Client.Core/ClientOptions.cs",), {"core", "desktop", "android", "ios", "checks"}),
+        ("shared app file triggers all app heads without core build", ("src/TsubasaSharp.App.Avalonia/MainWindow.axaml",), {"desktop", "android", "ios", "checks"}),
+        ("Android data-plane dependency triggers Android and core", ("src/TsubasaSharp.Dns/DnsClient.cs",), {"core", "android", "checks"}),
+        ("desktop-only dependency does not trigger mobile", ("src/TsubasaSharp.SystemProxy/WindowsProxy.cs",), {"core", "desktop", "checks"}),
+        ("docs-only change builds no code", ("docs/en/development.md", "README.md"), {"docs", "checks"}),
+        ("packaging change is documentation-only", ("packaging/linux/install.sh",), {"docs", "checks"}),
+        ("workflow tooling change only runs checks", (".github/workflows/ci.yml",), {"checks"}),
+        ("native Crypto input triggers core and Android", ("native/linux-x64/libtsubasa_awslc.so",), {"core", "android", "checks"}),
+        ("gVisor helper source and binaries trigger helper/core/desktop", ("native/gvisor-helper/main.go", "native/win-x64/gvisor-helper.exe"), {"core", "desktop", "gvisor", "checks"}),
+        ("gVisor build script triggers only helper checks", ("scripts/native/build-gvisor-helper.sh",), {"gvisor", "checks"}),
+        ("unknown path falls back to full coverage", ("benchmarks/oracle/go.mod",), all_components),
+    )
+    for label, files, expected in scenarios:
+        result = module.compute(list(files), root, graph)
+        actual = {name for name, enabled in result["components"].items() if enabled}
+        report.check(actual == expected, "affected components: " + label,
+                     "expected %r, got %r" % (sorted(expected), sorted(actual)))
+    full = module.full_result(mode="full")
+    report.check(all(full["components"].values()), "affected components: full mode enables every component")
+
+
+def check_workflow_bash_syntax(report: Report, root: Path) -> None:
+    bash = shutil.which("bash")
+    if not bash:
+        report.skip("embedded workflow bash syntax", "bash not found on PATH")
+        return
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        report.skip("embedded workflow bash syntax", "PyYAML is not installed")
+        return
+    workflows = sorted((root / ".github" / "workflows").glob("*.yml"))
+    checked = 0
+    failures: List[str] = []
+    for path in workflows:
+        try:
+            data = yaml.safe_load(read_text(path))
+        except Exception:
+            continue
+        jobs_block = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(jobs_block, dict):
+            continue
+        for job_id, value in jobs_block.items():
+            if not isinstance(value, dict):
+                continue
+            runs_on = str(value.get("runs-on", ""))
+            for index, step in enumerate(steps_of(value)):
+                script = step.get("run")
+                if not isinstance(script, str) or not script.strip():
+                    continue
+                shell = step.get("shell")
+                if shell is None and "windows" in runs_on:
+                    continue
+                if shell not in (None, "bash"):
+                    continue
+                with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, encoding="utf-8", newline="\n") as handle:
+                    handle.write(script)
+                    temp_path = handle.name
+                try:
+                    result = subprocess.run([bash, "-n", temp_path], capture_output=True, text=True)
+                finally:
+                    Path(temp_path).unlink(missing_ok=True)
+                checked += 1
+                if result.returncode != 0:
+                    failures.append("%s:%s:%s: %s" % (path.name, job_id, step.get("name", index), result.stderr.strip()))
+    report.check(checked > 0 and not failures, "embedded workflow bash syntax (%d steps)" % checked, "; ".join(failures[:8]))
 
 
 def check_release_tooling(report: Report, root: Path) -> None:
@@ -506,9 +824,10 @@ def check_powershell_syntax(report: Report, root: Path) -> None:
 
 def check_python_syntax(report: Report, root: Path) -> None:
     files = sorted((root / "scripts" / "release").glob("*.py"))
+    files += sorted((root / "scripts" / "ci").glob("*.py"))
     for rel in ("scripts/ci/check-release.py", "scripts/ci/check-package.py"):
         path = root / rel
-        if path.is_file():
+        if path.is_file() and path not in files:
             files.append(path)
     bad: List[str] = []
     for path in files:
@@ -547,7 +866,13 @@ def scope_files(root: Path) -> List[Path]:
             if path.suffix.lower() in (".pyc", ".pyo", ".zip", ".gz", ".tar", ".apk", ".png", ".ico", ".dll", ".exe", ".so", ".dylib"):
                 continue
             files.append(path)
-    for rel in ("scripts/ci/check-release.py", "scripts/ci/check-package.py"):
+    for rel in (
+        "scripts/ci/check-release.py",
+        "scripts/ci/check-package.py",
+        "scripts/ci/affected.py",
+        "scripts/ci/check-mobile-metadata.py",
+        "scripts/ci/test-affected.py",
+    ):
         path = root / rel
         if path.is_file():
             files.append(path)
@@ -600,6 +925,9 @@ def main() -> int:
         check_ci_workflow(report, ci)
     else:
         report.skip("CI workflow structure", "ci.yml YAML unavailable")
+    check_solution_filter(report, ROOT)
+    check_ci_change_detection(report, ROOT)
+    check_workflow_bash_syntax(report, ROOT)
     check_release_tooling(report, ROOT)
     check_shell_syntax(report, ROOT)
     check_powershell_syntax(report, ROOT)

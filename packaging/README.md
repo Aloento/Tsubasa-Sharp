@@ -7,15 +7,39 @@ publishes a single GitHub Release for the version tag.
 
 ## Workflows
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests:
+`.github/workflows/ci.yml` runs on pushes to `main`, pull requests, manual
+`workflow_dispatch` and a weekly schedule. Every event reaches the lightweight
+`changes` job: for pushes and pull requests it computes affected components from
+the solution/project graph and shared inputs using `scripts/ci/affected.py`;
+manual and scheduled runs request full coverage. Event-level `paths` filters are
+not used, so skipped jobs are reported as skipped and the aggregate `CI result`
+job can be the required branch-protection check.
 
-- `checks`: privacy scan, documentation link check, `scripts/ci/check-package.py`,
-  `scripts/ci/check-release.py`, `scripts/release/selftest.py`, workflow YAML
-  parsing and shell/PowerShell syntax checks.
+- `checks`: privacy scan, `scripts/ci/check-package.py`,
+  `scripts/ci/check-release.py`, `scripts/release/selftest.py`, the change-detection
+  self-test, workflow YAML parsing and shell/PowerShell syntax checks. Runs on
+  every event.
+- `docs`: `scripts/ci/check-docs.py`, only for documentation, packaging/data
+  inputs and the documentation checker itself.
 - `build-test`: Windows and Ubuntu matrix; restores, builds and tests
-  `TsubasaSharp.slnx` in Release with `TSUBASA_AEAD_REQUIRE_NATIVE=1`.
-- `project-sanity`: validates the iOS plists and project switches and builds the
-  Avalonia desktop head for the default TFM.
+  `TsubasaSharp.Core.slnf` (every solution project except the Avalonia desktop
+  head) in Release with `TSUBASA_AEAD_REQUIRE_NATIVE=1`. Runs when core code,
+  shared inputs or gVisor helper inputs affect it, so server-only changes never
+  compile the desktop app.
+- `desktop-sanity`: builds the Avalonia desktop head for the default TFM when
+  desktop or shared inputs change.
+- `android-sanity`, `ios-sanity`: validate the Android manifest and the iOS
+  project switches/plist without building mobile apps; each runs only for its
+  platform inputs or shared inputs.
+- `gvisor`: vets and builds `native/gvisor-helper` for the six helper RIDs,
+  verifies the outputs and smoke-tests the Linux x64 helper when the Go module,
+  helper binaries or build script change.
+
+Changes are mapped through project references in `TsubasaSharp.slnx`: shared
+projects and common app files select all dependents, Android-only or iOS-only
+paths select only that mobile target, and unknown or global build inputs fall
+back to full coverage. The final `CI result` job succeeds only when every job
+succeeded or was skipped as unaffected; require it in branch protection.
 
 `.github/workflows/release.yml` runs on a `v*` tag push or `workflow_dispatch`
 (optional `version` and `draft` inputs). `permissions.contents: write` allows the
@@ -24,16 +48,24 @@ final job to create the GitHub Release with the preinstalled `gh` CLI.
 | Job | Runner | Output artifact |
 | --- | --- | --- |
 | `meta` | ubuntu-latest | version, channel, commit, timestamp outputs |
+| `gvisor` | ubuntu-latest | `gvisor-helper-<rid>` Go helper binaries for the six helper RIDs |
 | `cli` | windows-latest, windows-11-arm, ubuntu-latest, ubuntu-24.04-arm, macos-latest | `release-cli-<rid>` NativeAOT server archive for each of the five RIDs |
 | `desktop` | same five runners | `release-desktop-<rid>` self-contained Avalonia client archive |
 | `android` | ubuntu-latest | `release-android` universal APK, certificate and signing evidence |
 | `ios` | macos-latest | `release-ios` ad-hoc signed IPA |
 | `assemble` | ubuntu-latest | signed manifests/feed, checksums, notes and the GitHub Release |
 
+`gvisor` provides the per-RID helper that the `cli` and `desktop` jobs download
+into `native/<rid>` before publishing. The runtime publish output carries the
+helper into each CLI archive; the Windows and macOS desktop bundles include that
+CLI bundle under `cli/`. All inter-job handoff artifacts are kept for three days.
+
 The assemble job downloads all `release-*` artifacts, calls
 `scripts/release/build_release.py`, independently verifies checksums, the update
 feed and the Rollout manifest, then creates the release if it does not exist and
-uploads every asset with `gh release upload --clobber`. Re-running the workflow
+uploads every asset with `gh release upload --clobber`. Release assets are
+published only on the GitHub Release; the assemble job does not upload a bundle
+to Actions artifacts. Re-running the workflow
 for the same version is therefore idempotent. A manual run creates the tag if it
 is missing; a manual run without a version uses `0.0.0-dev.<run_number>`.
 

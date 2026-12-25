@@ -79,9 +79,9 @@ python scripts/release/selftest.py
 
 ## 持续集成
 
-`ci.yml` 在推送到 `main` 以及触及构建输入、源码、测试、原生二进制文件、打包、发布工具或 CI 工作流的拉取请求上运行。它在 `windows-latest` 与 `ubuntu-latest` 上运行，使用只读仓库权限、按 ref 的并发组与十分钟作业超时。
+`ci.yml` 在推送到 `main`、拉取请求、手动 `workflow_dispatch` 以及每周计划任务上运行。它使用只读仓库权限与按 ref 的并发组。轻量的 `changes` 作业根据 `TsubasaSharp.slnx` 的项目引用与共享输入计算受影响组件：推送与拉取请求比较相应的提交范围，手动与计划任务则请求完整覆盖。工作流不使用事件级路径过滤，因此必需检查总能得到结果。
 
-Linux 在按 `global.json` 安装 .NET 之前，执行仓库静态卫生扫描、文档镜像/链接检查、打包与发布静态检查，以及发布工具自测。随后两个运行器都还原、以 Release 模式构建，并用 `--no-build --no-restore` 运行测试；Linux x64/Windows x64 要求使用原生加密后端。各操作系统的失败相互独立（`fail-fast: false`）。耗时更长的平台测试、需要特权的 TUN/FakeTcp 测试工具、基准测试、移动端构建、桌面归档包与签名发布属于单独的工作流或手动运行，而不是普通 CI 作业。
+各组件作业消费变更检测输出。`build-test`（Windows 与 Ubuntu 矩阵）在核心代码或共享输入受影响时还原、构建并测试 Release 配置的 `TsubasaSharp.Core.slnf`，因此仅服务端改动不会编译 Avalonia 桌面主程序；`desktop-sanity` 在桌面或共享输入变化时构建默认 TFM 的桌面主程序。`android-sanity` 与 `ios-sanity` 校验对应移动平台的项目元数据，`gvisor` 在 Go 模块、二进制文件或构建脚本变化时执行 vet 并为六个 RID 构建辅助程序。共享项目与公共应用文件会选中所有依赖方，平台专属路径只选中该平台。文档、打包与数据输入会触发 `docs` 链接检查。`checks` 作业始终运行隐私扫描、打包与发布静态检查、发布工具与变更检测自测、工作流 YAML 解析以及 shell/PowerShell 语法检查。各操作系统独立报告测试失败（`fail-fast: false`），NuGet 包会被缓存；最终的 `CI result` 作业仅在全部依赖成功或按影响范围跳过时通过，分支保护应要求 `CI result`。耗时更长的需要特权的 TUN/FakeTcp 测试工具、基准测试、移动端构建、桌面归档包与签名发布属于单独的工作流或手动运行，而不是普通 CI。
 
 ## 发布流程
 

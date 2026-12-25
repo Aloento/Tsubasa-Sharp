@@ -140,9 +140,88 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Resolved release version=$version channel=$channel commit=$COMMIT"
 
+  gvisor:
+    name: gVisor helper binaries
+    needs: meta
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Go (native/gvisor-helper/go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: native/gvisor-helper/go.mod
+          cache-dependency-path: native/gvisor-helper/go.sum
+
+      - name: Vet and build helper binaries for every helper RID
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd native/gvisor-helper && go vet ./...)
+          bash scripts/native/build-gvisor-helper.sh
+          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64; do
+            helper="native/$rid/gvisor-helper"
+            case "$rid" in win-*) helper="$helper.exe" ;; esac
+            test -s "$helper" || { echo "missing helper binary: $helper" >&2; exit 1; }
+          done
+          native/linux-x64/gvisor-helper -h >/dev/null
+
+      # Handoff only: cli and desktop jobs install their RID's helper before publish.
+      - name: Upload win-x64 helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: gvisor-helper-win-x64
+          path: native/win-x64/gvisor-helper.exe
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload win-arm64 helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: gvisor-helper-win-arm64
+          path: native/win-arm64/gvisor-helper.exe
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload linux-x64 helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: gvisor-helper-linux-x64
+          path: native/linux-x64/gvisor-helper
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload linux-arm64 helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: gvisor-helper-linux-arm64
+          path: native/linux-arm64/gvisor-helper
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload osx-arm64 helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: gvisor-helper-osx-arm64
+          path: native/osx-arm64/gvisor-helper
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload osx-x64 helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: gvisor-helper-osx-x64
+          path: native/osx-x64/gvisor-helper
+          if-no-files-found: error
+          retention-days: 3
+
   cli:
     name: Server CLI (${{ matrix.rid }})
-    needs: meta
+    needs: [meta, gvisor]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -175,6 +254,13 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Check runner matches RID
         shell: bash
         run: |
@@ -191,6 +277,17 @@ jobs:
             echo "runner ${RUNNER_OS}-${RUNNER_ARCH} does not match RID ${{ matrix.rid }}" >&2; exit 1
           fi
           dotnet --info
+
+      - name: Install matching gVisor helper
+        uses: actions/download-artifact@v4
+        with:
+          name: gvisor-helper-${{ matrix.rid }}
+          path: native/${{ matrix.rid }}
+
+      - name: Restore gVisor helper executable permission
+        if: runner.os != 'Windows'
+        shell: bash
+        run: chmod +x "native/${{ matrix.rid }}/gvisor-helper"
 
       - name: Install Linux NativeAOT prerequisites
         if: runner.os == 'Linux'
@@ -241,11 +338,11 @@ jobs:
           name: release-cli-${{ matrix.rid }}
           path: artifacts/release/cli-${{ matrix.rid }}/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   desktop:
     name: Desktop client (${{ matrix.rid }})
-    needs: [meta, cli]
+    needs: [meta, gvisor, cli]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -295,6 +392,24 @@ jobs:
           fi
           dotnet --info
 
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Install matching gVisor helper
+        uses: actions/download-artifact@v4
+        with:
+          name: gvisor-helper-${{ matrix.rid }}
+          path: native/${{ matrix.rid }}
+
+      - name: Restore gVisor helper executable permission
+        if: runner.os != 'Windows'
+        shell: bash
+        run: chmod +x "native/${{ matrix.rid }}/gvisor-helper"
+
       - name: Download matching server archive
         uses: actions/download-artifact@v4
         with:
@@ -333,7 +448,7 @@ jobs:
           name: release-desktop-${{ matrix.rid }}
           path: artifacts/release/desktop-${{ matrix.rid }}/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   android:
     name: Android universal APK
@@ -359,6 +474,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Setup JDK 21
         uses: actions/setup-java@v4
@@ -448,7 +570,7 @@ jobs:
           name: release-android
           path: artifacts/release/android/out/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   ios:
     name: iOS self-signed IPA
@@ -477,6 +599,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Show .NET information
         run: dotnet --info
@@ -553,7 +682,7 @@ jobs:
           name: release-ios
           path: artifacts/release/ios/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
 
   assemble:
     name: Assemble bundle and publish GitHub Release
@@ -618,14 +747,8 @@ jobs:
           echo "SHA256SUMS verified for $out"
           cat "$out/SIGNING.txt" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload release bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: tsubasa-sharp-release-${{ needs.meta.outputs.version }}
-          path: artifacts/release/tsubasa-sharp-release-${{ needs.meta.outputs.version }}/
-          if-no-files-found: error
-          retention-days: 30
-
+      # Release assets are attached to the GitHub Release below; the assembled bundle
+      # is not uploaded as a persistent Actions artifact.
       # Idempotent: a re-run reuses an existing release for this tag and replaces
       # assets with --clobber. A manual run creates the tag at this commit if the
       # tag does not exist yet.
