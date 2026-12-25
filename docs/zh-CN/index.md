@@ -1,54 +1,56 @@
 # Tsubasa-Sharp 用户文档（简体中文）
 
-> 最后更新：2026-12-25 · 状态：开发预览（pre-product，非可发布产品）
+> 最后更新：2026-12-25 · 状态：开发预览（非产品、非发布版）
 
 **简体中文** · [English](../en/index.md)
 
 ## 先读这一句
 
-Tsubasa-Sharp 是使用 C# 15 / .NET 11 编写的规划中跨平台隧道服务端与原生客户端，目标是兼容上游 tsubasa v2 协议并实现 UDP 与 fake-TCP 两条载体。本套文档以 **2026-12-25、提交 `c2801e4`（含）之前的已提交状态**为基线，并在涉及处单独标注这次快照之外的预览。（更晚的提交 `fe7104a` 提交了 `setup server`/`serve`/`share inspect/export` CLI 命令，不在本次文档更新和验证范围内。）已提交的切片包括 CLI 诊断与混合监听、分享 URI 与二维码渲染库、VpnService 宿主与引擎接缝、FakeTcp 可靠通道/Carrier 协调器库、Linux/Windows TUN 设备适配器库，以及会话生命周期与系统代理角色协调；这些大多只有库或单元测试，不等于产品验收，也仍需与 [PLAN](../PLAN.md) 中**尚未实现的完整目标**区分。1906 项 M6/M7 测试来自 `315c431` 快照，不包含较新提交。当前没有正式安装器、发布包或已验收的手机 VPN，[README](../../README.md)、[计划缺口审计](../dev/evidence/plan-gap-audit-zh.md) 与 [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md) 也保持了“部分完成、非产品”的口径。
+Tsubasa-Sharp 是使用 C# 15 / .NET 11 编写的规划中跨平台隧道服务端与原生客户端，目标是上游 tsubasa v2 协议及 UDP、fake-TCP 两条载体。本套文档描述 **2026-12-25、产品基线 `fac46c2` 的已提交预览**。当前 HEAD `2e0d50a` 只新增运行文档与打包静态检查的 CI 步骤，不改变下文能力；不把此后未提交的工作树内容默认算入。如实区分现在可用、仅库实现、未验证与路线目标。
+
+已提交预览现在包含真正的本地服务端配置生成、前台 `serve` 转发、分享 URI/二维码输出与导入、桌面分享导入/导出界面，以及初版 Linux 打包切片。但它仍不是 v1.0 发布版：没有已发布安装包、签名、升级/回滚、自动 look-site 探测，也没有已验收的系统 TUN 或手机 VPN。1906 通过 / 1 跳过的 M6/M7 数字属于较早的 `315c431` 快照；后续切片各有自身测试，详见[验证状态](verification.md)。完整目标仍在 [PLAN](../PLAN.md) 中；根 [README](../../README.md)、[计划缺口审计](../dev/evidence/plan-gap-audit-zh.md) 与 [M6/M7 证据](../dev/evidence/m6-m7-slices-zh.md) 保持同样的“非产品”口径。
 
 跳至[页面索引](#页面索引)。
 
 ## 当前状态一览
 
-| 范围 | 今天能做什么 | 不能据此推断什么 |
+| 领域 | `fac46c2` 已提交内容 | 边界 |
 |---|---|---|
-| 源码构建与单元测试 | 用固定版本的 .NET SDK 构建整个解决方案并运行本地测试；M6/M7 证据记录 16 个测试项目共 **1906 通过、1 跳过、0 失败** | 单元测试、假后端或临时文件测试不等于真实网络、TUN、系统代理或移动端验收 |
-| CLI 开发预览命令 | `client`、`server`、`relay`、`socks5` 四个实验命令，以及只读的 `version`、`doctor`、`status`；覆盖 UDP 转发、临时流复用、混合 SOCKS5/HTTP 监听、FEC/HARQ/重排、混淆和 JSON 控制事件 | 已提交面没有 `setup`、`upgrade`、`rollback` 或 `bench`；`doctor` 只是离线预检，基线 `status` 只读一个尚无服务生产者的状态文件；没有已安装到 PATH 的发行版命令或全局代理。工作树还有未提交的 CLI 预览（见下文），不属已交付命令 |
-| Avalonia 桌面外壳 | 可从源码启动五页预览：仪表盘、节点与档案、连接、日志、设置；Windows 上做过部分冒烟，可经 CLI 启动本地代理会话。`6c93eb5` 的协调器区分 `EngineReady`/`Running`/`Degraded`/`Blocked`，`48d7033` 修正混合监听的代理角色报告 | 没有真实 TUN、路由、DNS 接管或完整连接明细；“Running”只表示引擎就绪、系统代理覆盖 HTTP/HTTPS 角色且有近期健康证据，不是端到端验收；真实系统代理启用/恢复未实测，macOS/Linux、可访问性与 Android UI 未验收 |
-| 系统代理 | 管理器、恢复账本与设置页接线存在，含 Windows 注册表/WinINet、Linux gsettings、macOS networksetup 代码路径；`6c93eb5` 在会话就绪后应用并在停用/失败时协调恢复，`48d7033` 报告混合引擎实际服务的全部代理角色 | 真实操作系统上的启用/停用/恢复**未实测**，桌面联动只有假后端和 ViewModel 测试；旧审计的“只报 SOCKS 角色”已在源码修正，但不能当作真实系统代理验收；只影响遵守代理的应用，不覆盖全部流量或 DNS |
-| TUN、DNS、规则 | 只有库、抽象接缝与离线测试：IPv4 包管线、UDP NAT、DNS 缓存/fake-IP、规则编译器、可重载引擎等 | 未接入产品、未接管系统路由或 53 端口，G12/G13/G14 未通过；Linux/Windows TUN 设备适配器库已提交（`c2801e4`）但只有单元测试，未接入会话或产品；详见[专页](tun-dns-rules.md) |
-| Android | 源码有 Android 外壳和 CI 模拟器冒烟；`5fa8d0a` 提交了 VpnService 宿主、用户同意/前台通知/TUN 生命周期与引擎接缝 | 未注册数据面引擎：源码设计为没有引擎时报告 `Blocked`/`EngineUnavailable`、永不 `Running`；没有已验收手机 VPN、真机验证、签名发布或可侧载版本 |
-| 分享与二维码库 | `TsubasaSharp.Share` 提供版本化分享 URI、密码生成、严格导入与去密导出；`TsubasaSharp.Qr`（`068704c`）提供终端与 PNG 渲染库 | 已提交基线未接入 UI/CLI；没有扫码、自动保存档案或加密备份；URI 含明文密码。工作树中未提交的 `share inspect/export` CLI 仅是在研预览 |
-| 安装、升级与卸载 | 当前只能从源码构建；本地状态可在手工确认后清理 | 正式安装器、服务/Helper、自动升级、回滚命令与卸载程序**尚未发布** |
-| 发布门槛 | 文档如实记录未通过项，原门槛不降低；见[计划缺口审计](../dev/evidence/plan-gap-audit-zh.md) | 没有任何 v1.0 发布门禁被整体声明通过；性能/安全目标仍只是目标 |
+| CLI 诊断 | `version`、离线 `doctor`、`status` 及 `--json`；另有 `setup server`、`serve`、`share inspect/export/qr` | `doctor`/`status` 不是网络或服务探测器；没有 `upgrade`、`rollback`、`bench` 或产品 `tun` 命令 |
+| 服务端配置与运行 | `setup server` 生成严格 server config、随机 32 字节口令与分享 URI；文本输出 URI 和终端二维码，或 `--uri-file`/`--qr-png`；`serve --config` 运行真实 UDP 转发并每 5 秒心跳状态文件 | `setup` 不安装/启动服务、不探测 look-site；`serve` 只前台运行，不是 systemd 管理器；不改防火墙。Linux 打包脚本能安装单元/CLI，但仅静态检查、未在真实 OS 执行 |
+| 本地代理 | `socks5` 是无认证混合监听：同一端口提供 SOCKS5 CONNECT、HTTP CONNECT 与单个 absolute-form 明文 HTTP 请求；经临时 TSMS/1 到 `relay` | 不支持 BIND/UDP ASSOCIATE/keep-alive/协议升级；不是上游 streams 线兼容；无真实浏览器或 OS 端到端验收 |
+| 桌面界面 | 五页、中/英、浅/深/跟随系统；分享 URI/文件导入弹窗、首次导入 CTA；仅当活动档案口令在本进程内存时可复制其分享 URI；生命周期/系统代理协调 | 无 TUN、路由、DNS 接管、扫码或分享文件保存；真实 OS 系统代理应用/恢复未实测；仅 Windows 部分冒烟，G14 未通过 |
+| 分享与二维码 | 分享 URI 编解码、密码生成、去密 `inspect`/`export`、显式秘密输出 `share qr` 终端/PNG；界面导入（含覆盖确认）；`setup server` 终端/PNG 二维码 | URI 和二维码含明文口令；无加密、签名、扫描器、加密备份或自动扫码；`share qr --json` 不含秘密 |
+| TUN、DNS、规则 | Client.Net 包管线/UDP NAT、TUN 设备适配器（Linux TUN、Windows Wintun）、Dns/Rules 库、TcpStack 适配器、Routing/DNS 策略适配器、FakeTcp/Carrier 库；仅单元测试 | **没有真实产品 TUN 接线**，没有 `tun` CLI 命令、路由/DNS 接管或对端 TCP 栈会话；G12/G13 未通过 |
+| Android | 带同意、前台通知、TUN 生命周期与引擎接缝的 VpnService 宿主；有模拟器冒烟历史 | **没有已注册引擎工厂**：报告 `Blocked`/`EngineUnavailable`，永不 `Running`；无 UI 集成、真机验收或可安装签名发布 |
+| Linux 打包预览 | `packaging/linux/` 有 NativeAOT 构建脚本、归档安装器、强化 systemd 单元、卸载器、校验和与静态检查器 | 未在真实 OS 执行；本次文档未验证 NativeAOT 发布；校验和不是签名；归档未发布 |
+| 发布闸门 | 如实记录 M6/M7 切片证据及后续定向测试 | 没有 G0–G14 闸门被宣称通过；构建/测试不推出性能、安全或发布验收 |
 
 ## 页面索引
 
 | 页面 | 内容 |
 |---|---|
-| [快速开始与预览范围](quick-start.md) | 先构建、运行 `version`/`doctor` 等只读检查，并确认当前能做什么 |
-| [安装（当前仅从源码构建）](installation.md) | SDK 与平台前提、构建产物、没有安装器的含义 |
-| [客户端界面与当前可用操作](client-ui.md) | 五个页面、密码输入、状态与已知 UI 边界 |
-| [配置与本地数据](configuration.md) | v1 档案 JSON、存储路径、严格校验与未实现的配置能力 |
-| [代理模式与限制](proxy-modes.md) | 本地混合 SOCKS5/HTTP、UDP 转发、系统代理、TUN 的现状和缺失 |
-| [TUN、DNS 与分流规则：当前仅库/未接入](tun-dns-rules.md) | 库切片、离线测试与 PLAN 中尚未落地的目标行为 |
-| [CLI 命令参考](cli.md) | 已提交的七个命令、现有选项、范围/默认值、`version`/`doctor`/`status` 的 JSON、`--control` 与示例；另标明未提交预览的边界 |
-| [故障排查](troubleshooting.md) | 如何看帮助、退出码、离线 `doctor`、只读 `status`、日志、档案和系统代理问题 |
-| [卸载、清理与恢复](uninstall-recovery.md) | 停止进程、系统代理恢复账本、本地数据清理与回退边界 |
-| [安全与隐私](security-privacy.md) | 威胁模型、不做的承诺、密码与日志处理、本地数据 |
-| [协议概览：已实现切片与边界](protocol-preview.md) | v2 基础、自有 TSMS/1、混淆、FEC/HARQ/重排与未接线的实验库 |
-| [验证状态与证据阅读](verification.md) | 测试数字、证据能/不能证明什么、基线性能与文档检查器 |
-| [常见问题](faq.md) | 安装、TUN、`doctor`/`status`、分享库、移动端与性能等高频问题 |
-| [已知限制与路线说明](limitations-roadmap.md) | 未实现与在研清单、路线阶段与“为什么不做低速兜底” |
+| [快速开始与预览范围](quick-start.md) | 构建、诊断、生成一份本地服务端配置、试用界面，并了解当前可用范围 |
+| [安装（当前仅从源码构建）](installation.md) | SDK 前提、源码构建、Linux 打包预览与尚不能安装的内容 |
+| [客户端界面与当前可用操作](client-ui.md) | 五页、口令、分享导入/导出、生命周期与系统代理限制 |
+| [配置与本地数据](configuration.md) | 客户端档案 JSON、本地路径、服务端配置 v1、分享 URI/二维码、界面导入规则 |
+| [代理模式与限制](proxy-modes.md) | 本地混合 SOCKS5/HTTP、UDP 转发、显式系统代理、TUN 缺口 |
+| [TUN、DNS 与分流规则：当前仅库/未接入](tun-dns-rules.md) | 设备适配器、包管线、DNS/规则/路由/TcpStack 库及产品接线缺口 |
+| [CLI 命令参考](cli.md) | 所有命令、选项、JSON、退出码、`setup`、`serve`、`share` 与示例 |
+| [故障排查](troubleshooting.md) | 帮助、配置/分享校验、状态、日志、代理与打包问题 |
+| [卸载、清理与恢复](uninstall-recovery.md) | Linux 卸载器预览、手工清理、系统代理账本与数据备份 |
+| [安全与隐私](security-privacy.md) | 威胁模型、setup/share/QR 的秘密处理与边界 |
+| [协议概览：已实现切片与边界](protocol-preview.md) | UDP/TCP/TSMS/1、混淆、自适应丢包、载体、relay/路由库 |
+| [验证状态与证据阅读](verification.md) | 测试证据、快照边界、闸门、本地抽查与复跑 |
+| [常见问题](faq.md) | 安装、setup/serve、分享/二维码、Android、TUN、性能 |
+| [已知限制与路线说明](limitations-roadmap.md) | 剩余缺口、为何本地代理不是 VPN、路线阶段 |
 
 ## 文档约定
 
-- 示例只使用保留文档地址（`example.com`、`198.51.100.0/24`）、本机回环 `127.0.0.1` 与明示的测试口令 `doc-test-password`；它们不能用于真实部署。
-- 每页顶部有最后更新日期和状态，底部链接到 [README](../../README.md)、[PLAN](../PLAN.md) 与证据文档；英文页位于 [`docs/en`](../en/index.md)，与本目录逐文件镜像。
-- 文档中的“未实现”“未验证”“仅库”“在研”“目标”不是措辞保守，而是使用边界。不要把上游 tsubasa、PLAN 目标、M0–M5 报告里的实验能力、较新提交中尚未端到端验收的库，或工作树中尚未提交的预览当作已交付功能。测试与 CI 数字只对应所指的提交和场景；请到[验证状态](verification.md)核对快照日期。
-- 文档不声称“不可检测”或“任何网络都能用”；关于抗检测与移动端限制详见[安全与隐私](security-privacy.md)和[已知限制](limitations-roadmap.md)。
+- 示例只使用保留文档地址（`example.com`、`198.51.100.0/24`）、回环 `127.0.0.1`，或仅作为监听地址的通配 `0.0.0.0`，以及测试口令 `doc-test-password`；不对应真实部署。
+- 每页标注日期/状态、互链镜像页，并链回根 [README](../../README.md)、[PLAN](../PLAN.md) 与证据文档。可用[文档检查器](../../scripts/ci/check-docs.py)验证镜像页与仓库内相对链接。
+- “目标”“仅库”“未验证”“预览”“未接线”等是使用边界而非客套。升级/回滚、look-site 探测、自动防火墙改动、签名、产品 TUN、Android 数据面与 G0–G14 验收均未宣称通过。
+- 本文档不宣称“不可检测”或“任意网络都能用”；见[安全与隐私](security-privacy.md)与[已知限制](limitations-roadmap.md)。
 
 ---
 

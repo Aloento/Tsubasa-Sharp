@@ -1,12 +1,12 @@
 # 卸载、清理与恢复
 
-> 最后更新：2026-12-25 · 状态：没有卸载器、回滚或自动恢复；以下是源码预览的手工步骤
+> 最后更新：2026-12-25 · 状态：Linux 服务端打包现在带卸载脚本（本环境未执行 OS 验证）；没有 Windows/macOS 卸载器或 upgrade/rollback，源码预览仍需手工清理
 
 **简体中文** · [English](../en/uninstall-recovery.md)
 
-## 当前没有什么
+## 有什么、没有什么
 
-当前没有正式安装器，因此也没有对应的 Windows 卸载程序、macOS 帮助工具、Linux 卸载脚本或 Android 应用卸载流程。没有 `upgrade`/`rollback` 命令、自动更新、服务管理、系统 Helper 或 TUN 恢复服务。现有 `version`、离线 `doctor` 与只读 `status` 只是诊断基线，不检测系统代理残留、不自动回滚，也不替代卸载程序。不要等待一个不存在的卸载命令；按以下顺序停止进程、检查系统代理并手工清理本地数据。
+尚未发布正式桌面或移动安装器。`fac46c2` 的 `packaging/linux/` 切片包含服务端 `install.sh`、`uninstall.sh` 与 systemd unit，但本环境未在 Linux 上执行它们；没有对应的 Windows 卸载程序、macOS 帮助工具、Android 应用卸载流程或签名发行。没有 `upgrade`/`rollback`、自动更新、实时 look-site 检查、签名或产品 TUN 恢复。`version`、离线 `doctor` 与状态文件 `status` 只是诊断，不检测系统代理残留也不回滚。对纯源码预览，按以下顺序停止进程、检查系统代理并手工清理本地数据。
 
 ## 1. 先停止会话和进程
 
@@ -48,9 +48,18 @@ UI 输入的口令只在当前进程内存中，退出即丢失，**不在** `pr
 
 环境变量口令（如 `TSUBASA_PASSWORD`）独立于本应用数据目录：当前会话可用 `Remove-Item Env:TSUBASA_PASSWORD`（PowerShell）或 `unset TSUBASA_PASSWORD`（bash）清除；持久化到系统/Shell 配置的值必须在对应环境设置中单独移除。只删除数据目录不会删除这些环境变量。
 
-若要保留档案，可复制 `profiles/` 中有效的 JSON 和两个文本偏好文件作为手工备份。当前已提交 UI/CLI 没有自动导入/导出、去密导出、加密备份或云同步；`TsubasaSharp.Share` 库（`6aa92d5`）提供导入与 `containsSecret=false` 的脱敏导出，`TsubasaSharp.Qr`（`068704c`）提供二维码渲染，但两者**仅库**、未接线，不写这个档案目录，也不是加密备份，不能替代手工保留档案或恢复密码。工作树未提交的 `share` CLI 预览不是已验收的导入/导出流程。不要把系统代理账本、分享 URI 或导出文件当成用户备份，也不要把真实口令复制进去。
+若要保留档案，可复制 `profiles/` 中有效的 JSON（需要的话也复制偏好文件）。单有档案并不包含口令。口令选项：记住你设置的环境变量，或保留含口令的 share URI 以后在 UI 重新导入。UI 的分享复制与 `share qr`/`setup server` 输出包含明文口令；`share inspect`/`share export` 的脱敏导出（`containsSecret=false`）因不含口令，**不是可恢复备份**，只用于诊断。这些分享格式**不是加密备份**，也没有云同步。UI share 导入会写普通档案，并把口令放入内存；CLI `share inspect/export/qr` 本身不写档案。不要把系统代理账本、share URI 或导出文件当成安全的加密用户备份，也不要把真实口令放进 issue 或日志。
 
-## 4. 源码构建产物
+## 4. Linux 服务端包移除（脚本化切片，本环境未执行 OS 验证）
+
+由 `packaging/linux/install.sh` 安装的包会记录 `/usr/local/lib/tsubasa-sharp/tsubasa-sharp`、`/usr/local/bin/tsubasa-sharp` 符号链接、已安装的 `uninstall.sh` 副本与 `/etc/systemd/system/tsubasa-sharp.service`。根据已提交脚本与 `packaging/linux/INSTALL.txt`（没有真实 OS 验证）：
+
+- 运行 `sudo /usr/local/lib/tsubasa-sharp/uninstall.sh`（或解包归档里的 `uninstall.sh`）。有 `systemctl` 时它会停止/禁用 unit、移除 unit 并重载 systemd，移除符号链接、二进制和卸载器副本，目录为空时也移除安装目录。因为服务器密码在默认配置目录里，它默认保留 `/etc/tsubasa-sharp`；也不动 `setup server --config` 指定的自定义配置路径。
+- `sudo .../uninstall.sh --purge` 还会移除 `/etc/tsubasa-sharp`，有 `systemctl` 且服务仍激活时会拒绝执行。`/run/tsubasa-sharp` 下的运行态由 systemd 管理，干净停止服务会清除。`--root DIR` 只在测试前缀下做同样的移除，从不调用 `systemctl`。
+- 卸载器不会移除已生成的 `--uri-file`、`--qr-png` 或复制到上述目录之外的 share URI；这些是机密，需要你自行查找并删除/撤销。没有内置密钥轮换、升级或回滚。
+- 本检出的测试记录没有在真实 systemd 主机上安装或移除该包。运行 OS 命令前自行确认实际 unit、路径与配置；见[安装](installation.md)与[安装说明](../../packaging/linux/INSTALL.txt)。
+
+## 5. 源码构建产物
 
 预览是通过源码直接运行的，清理构建产物不会卸载任何系统服务：
 
@@ -60,18 +69,18 @@ dotnet clean TsubasaSharp.slnx -c Release
 
 仍想删除生成目录时，只手工处理你本人在本仓库构建产生的 `bin`/`obj` 及实验输出目录；不要删除源码、档案备份或其他人的文件。没有专门的清理脚本或卸载器。
 
-## 5. 回退与故障恢复边界
+## 6. 回退与故障恢复边界
 
 - 没有 `rollback` 命令，也没有自动把二进制、配置或系统代理恢复到旧版本的功能。若必须回退源码，可在独立目录中构建已知可用的源码版本；这是开发者的手工操作，不保证兼容或数据迁移。
 - 档案仅支持 v1；没有 v0/v2 迁移。损坏或字段无效的档案由 UI 报错/跳过，不会静默覆盖。恢复前先保留原文件，修正或从副本还原；没有内置档案历史版本。
 - 会话启动失败或残留子进程：先尝试 UI 停止、正常退出，再结束你启动的具体 CLI 进程；不要急删本地数据，否则会丢失排障线索与档案。
 - 系统代理残留：先按上一节尝试从设置页停用或重启触发恢复；如果仍不确定，按操作系统方式手工检查并恢复代理。`doctor` 是离线预检，不检查或修复系统代理残留。
-- Android/iOS：当前没有可安装的用户发布，因此没有 Android 卸载或 iOS 扩展移除步骤。`5fa8d0a` 已提交 VpnService 宿主，但没有注册引擎、没有 UI 集成；按源码会报告 Blocked/EngineUnavailable 且永不 Running。CI 模拟器冒烟不是用户安装包或真机验收。
+- Android/iOS：当前没有可安装的用户发布，因此没有 Android 卸载或 iOS 扩展移除步骤。`5fa8d0a` 已提交 VpnService 宿主但没有注册引擎；后续提交只保留宿主接缝与 OS 版本保护（`b0dcf22`），没有 UI 集成、引擎工厂或可安装包。按源码会报告 Blocked/EngineUnavailable 且永不 Running。CI 模拟器冒烟不是用户安装包或真机验收。
 
-## 6. 想保留哪些东西
+## 7. 想保留哪些东西
 
 若要继续参与预览或排查，保留 `profiles/` 备份、不要公开真实服务器/口令和未审查日志。文档本身和 [PLAN](../PLAN.md) 不包含任何真实用户地址或秘密；示例只用保留文档值。更多安全边界见[安全与隐私](security-privacy.md)。
 
 ---
 
-[简体中文](index.md) · [English](../en/index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](uninstall-recovery.md) · [English](../en/uninstall-recovery.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)

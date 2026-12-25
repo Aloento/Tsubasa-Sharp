@@ -29,8 +29,8 @@
 - 当前预览的档案、主题/语言偏好与系统代理账本保存在本机 `LocalApplicationData/TsubasaSharp`；没有默认云同步、遥测或自动崩溃上传。它们也没有被本实现加密：依赖操作系统账户/文件权限保护本机文件。
 - 档案只保存口令的**环境变量名**，不保存口令明文；不要把真实口令写进档案或示例。档案写入使用同目录临时文件和移动，但不保证父目录 `fsync`、跨进程写锁或网络文件系统语义。
 - UI 控制面日志最多保留 500 条、每条最长 1024 字符，并会按控制器已知模式脱敏；这不是对任意秘密、URL、域名或载荷的完全净化。CLI 日志写到 stderr，可能包含端点与错误说明。分享日志前请人工检查并删减真实地址、口令和个人信息。
-- 本地 HTTP 桥会解析单请求的请求行与头、改写转发并传递请求体与响应；这不是流量留存或 TLS MITM。`CONNECT` 隧道内的 TLS 内容不被解密，生产流仍走临时 TSMS/1。请不要在不可信网络或共享账户上依赖未经审计的预览处理敏感流量。
-- Share 库（`6aa92d5`）用于生成/解析的分享 URI 含明文口令，不要写入日志、截图或公开渠道。它只是库，已提交 UI/CLI 不会自动生成或保存分享文件。`TsubasaSharp.Qr`（`068704c`）可把 URI 渲染为终端/PNG，不加密 URI，也未接入已提交 UI/CLI；工作树有未提交的 `share` CLI 预览，但未验收。未提交的 `setup server`/`serve` 预览也未在本文验证，不改变本页安全声明。
+- 本地 HTTP 桥会解析单请求的请求行与头、改写转发并传递请求体与响应；这不是流量留存或 TLS MITM。`CONNECT` 隧道内的 TLS 内容不被解密，流仍走临时 TSMS/1。请不要在不可信网络或共享账户上依赖未经审计的预览处理敏感流量。
+- **Share/QR/服务端机密：** 分享 URI 含明文口令，不要写入日志、截图或发到公开渠道。UI 复制/导入与 `share qr` 会在内存/系统剪贴板或终端/PNG 输出中处理它们；UI share 导入校验后会写入一个派生 ID 的档案。`setup server` 写入仅所有者可读、含口令的服务端配置，以及终端/输出 URI 或仅所有者可读的 `--uri-file`/`--qr-png` 文件（Unix 0600；Windows 尽力应用仅当前用户的 ACL）。`serve` 读取该配置，日志不含口令/URI。setup/share 的 `--json` 有意省略 URI、口令与 QR 载荷。QR 与 URI 文件没有加密，不再需要时请删除。`share inspect/export` 脱敏，不含口令。
 
 ## 协议与依赖边界
 
@@ -40,8 +40,10 @@
 
 ## 分享与上报
 
-`TsubasaSharp.Share` 库（`6aa92d5`）已有版本化分享 URI、密码生成、严格导入和去密导出；`TsubasaSharp.Qr`（`068704c`）可把 UTF-8 分享 URI 渲染为终端/PNG，载荷上限 2331 字节。两者在已提交基线中**仅库**：没有接入 UI/CLI，也没有扫码、订阅导入或自动写入档案的流程。分享 URI 含 32..1024 UTF-8 字节的**明文口令**，不是加密链接，持有者即可读取秘密；口令生成使用加密随机数，但不会替你安全存储。去密导出标记 `containsSecret=false`、`encrypted=false`，`integritySha256` 只是无密钥校验和，**不是 MAC、签名或加密备份**，不能恢复口令。详见[配置页的 Share 说明](configuration.md#分享-uri-与去密导出仅库尚无-uicli)与 [Share 库 README](../../src/TsubasaSharp.Share/README.md)。项目没有发布一个与此库不同的“公开订阅格式”，不要根据规划文档编造。发现问题时不要在公开渠道粘贴分享 URI、真实口令、私有端点、未脱敏日志或完整档案；当前文档没有提供已发布的私密安全报告渠道或响应时限。
+Share URI 现已接入 UI 与 CLI。`TsubasaSharp.Share` 提供版本化 URI、密码生成、严格导入和脱敏导出；`TsubasaSharp.Qr` 渲染终端/PNG 二维码，载荷上限 2331 UTF-8 字节。UI 导入（文本或 UTF-8 文件）会校验、保存档案，并把口令放入本次运行的内存专用存储；只有该口令仍在内存中且可编码时 Dashboard 才能复制 URI。CLI `share inspect/export` 输出脱敏数据；`share qr` 与 `setup server` 有意输出完整 URI/QR（终端、PNG 或 URI 文件），而它们的 `--json` 模式永不含机密。仍没有二维码扫描、严格 URI 格式以外的订阅导入、加密链接或加密备份。
+
+分享 URI 含 32..1024 UTF-8 字节的**明文口令**，任何持有者都能读取秘密，它不是加密链接。口令生成使用加密随机数，但不会替你安全存储。脱敏导出标记 `containsSecret=false`、`encrypted=false`，`integritySha256` 只是无密钥校验和，**不是 MAC、签名或加密备份**，不能恢复口令。详见[配置页的 Share 说明](configuration.md#分享-uri导入导出与二维码)与 [Share 库 README](../../src/TsubasaSharp.Share/README.md)。项目没有发布此严格格式以外的订阅格式，不要根据规划文档编造。发现问题时不要在公开渠道粘贴分享 URI、真实口令、私有端点、未脱敏日志或完整档案；当前文档没有提供已发布的私密安全报告渠道或响应时限。
 
 ---
 
-[简体中文](index.md) · [English](../en/index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](security-privacy.md) · [English](../en/security-privacy.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)

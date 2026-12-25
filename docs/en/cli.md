@@ -1,31 +1,28 @@
 # CLI command reference
 
-> Last updated: 2026-12-25 · Status: development preview; in this page's committed baseline (`c2801e4` and earlier), `client`/`server`/`relay`/`socks5` and `version`/`doctor`/`status` exist; not installed on PATH; the formal installer `setup`, `upgrade`, and `rollback` are not delivered. A later commit (`fe7104a`) adds `setup server`, `serve`, and `share inspect/export`; it is outside this page's validated baseline — see the snapshot boundary below
+> Last updated: 2026-12-25 · Status: development preview at product baseline `fac46c2` (current HEAD `2e0d50a` adds CI static-check steps only); `setup server`/`serve`/`share` are committed but not a released installer or service manager
 
 [简体中文](../zh-CN/cli.md) · **English**
 
-> **Snapshot boundary:** This page documents the seven-command CLI committed through `c2801e4` and tested in this documentation round. At that snapshot, source for `setup server`, `serve`, and `share inspect/export` was still uncommitted and had not been validated here. The subsequent commit `fe7104a` commits those commands and their tests, but this page does not describe or claim verification for them; read their `--help` and the commit's own tests instead. Likewise, the committed TUN device adapter library (`c2801e4`) has tests only and is not a product TUN or wired into this CLI.
-
 ## Invocation
 
-The current build artifact is `TsubasaSharp.Cli.(dll|exe)`. `tsubasa-sharp` in help is the intended command name, but it is not packaged/installed on `PATH` yet. From the repository root:
+The build artifact is `TsubasaSharp.Cli.(dll|exe)`. The Linux packaging slice can install it as `tsubasa-sharp`, but a source checkout has no installed PATH entry. From the repository root:
 
 ```bash
 dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
-# after building:
 dotnet src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll --help
 ```
 
-In the syntax below, `tsubasa-sharp` means this same CLI. The committed baseline has seven commands: `client`, `server`, `relay`, `socks5`, plus read-only `version`, `doctor`, and `status`. `--version [--json]` is an alias of `version [--json]`. Subcommand help is available; the delivered surface has **no** `bench`, `setup`, `upgrade`, or `rollback` command (uncommitted working-tree previews may show development entry points, which are not promises).
+`tsubasa-sharp` below stands for that same CLI. Help lists: `client`, `server`, `relay`, `socks5`, `version` (and `--version`), `doctor`, `status`, `setup server`, `serve`, `share inspect`, `share export`, and `share qr`. There is no `upgrade`, `rollback`, `bench`, top-level `setup` installation flow, or `tun` command.
 
 ## Common behavior
 
-- Help exits **0**; no arguments, unknown commands, parse errors, or usage errors exit **2**; a fatal runtime error exits **1**. `doctor` is the exception: 0 when every executed check passes, 1 when any executed check fails, 2 for usage. `status` exits 0 whenever it produces a report, even for `unknown`.
-- `--password PW` or environment variable `TSUBASA_PASSWORD` provides the password. With `--profile`, the profile's named environment variable is the default and explicit `--password` wins. Prefer an environment variable so a real password does not remain in shell history or process arguments.
-- Runtime commands `client`/`server`/`relay`/`socks5` accept `--obfs` for PSK outer obfuscation on the wire: currently AES-256-CTR with a 17-byte outer header, not full TLS. `--obfs-prefix` selects `none`/`random` (default random 5-byte prefix) or `tls`. Using `--obfs-prefix` without `--obfs` is an error unless `socks5 --profile` enables it from the profile.
-- Current protocol slices stay on v2 UDP. `client`/`server` advertise capability bits `0`; `relay`/`socks5` use `0x8`. There is no PQ or accepted product-level carrier switching.
-- `version`, `doctor`, and `status` write only text or JSON to **stdout** and start no network service. Runtime commands write readiness and logs to **stderr**; the NDJSON from `socks5 --control` is the exception.
-- Do not treat example values `198.51.100.x`, `example.com`, or `doc-test-password` as a deployable endpoint/password.
+- Help exits **0**; missing arguments, unknown commands, and usage errors exit **2**; runtime/config failures exit **1**. `setup server`/`serve`/`share` follow 0 success, 1 operational or validation failure, 2 usage. `doctor` exits 0 only if all executed checks pass, 1 if any executed check fails. `status` exits 0 for any produced report, including `unknown`, and 2 for usage.
+- `--password PW` or `TSUBASA_PASSWORD` supplies a runtime password. With `socks5 --profile`, the profile's named environment variable is the default and an explicit `--password` wins. Prefer environment variables so real passwords do not remain in shell history or process lists.
+- Runtime commands accept `--obfs` (AES-256-CTR outer layer with 17-byte header, not full TLS) and `--obfs-prefix none|random|tls`. `--obfs-prefix` requires `--obfs` unless `socks5 --profile` enables it.
+- Capabilities stay on v2 UDP: `client`/`server` advertise `0`, `relay`/`socks5` use `0x8`. No PQ or accepted product carrier switching exists.
+- Runtime readiness/logs go to **stderr**; `socks5 --control` NDJSON is the stdout exception. `setup`/`share` secrets go to stdout only as documented below; `--json` intentionally omits them.
+- Example values `198.51.100.x`, `example.com`, and `doc-test-password` are reserved/test values, not deployable endpoints or passwords.
 
 ## Commands
 
@@ -35,7 +32,7 @@ In the syntax below, `tsubasa-sharp` means this same CLI. The committed baseline
 client --listen HOST:PORT --server HOST:PORT [--password PW] [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]] [--basic] [--obfs ...]
 ```
 
-Binds a local UDP app socket. Each app peer gets a v2 UDP session to `--server`; handshake retries double from 250 ms to 5 s, and replies go to the originating app address. `--server` is the server's UDP endpoint. This is a UDP datagram forwarding experiment, not a SOCKS/HTTP proxy.
+Binds a local UDP app socket and forwards each app peer's datagrams through a v2 UDP session to `--server`; replies return to the originating app address. It is a UDP datagram forwarder, not a SOCKS/HTTP proxy.
 
 ### server
 
@@ -43,7 +40,7 @@ Binds a local UDP app socket. Each app peer gets a v2 UDP session to `--server`;
 server --listen HOST:PORT --upstream HOST:PORT [--password PW] [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]] [--basic] [--obfs ...]
 ```
 
-Receives v2 handshakes and data sessions on UDP `--listen`. Each session gets a UDP socket connected to `--upstream`, and decrypted DATA/FRAG datagrams go to that single target. There is no TCP/HTTP listener, arbitrary-target proxy, or system route control.
+Receives v2 handshakes and data sessions on UDP `--listen`. Each session gets a UDP socket to the single `--upstream` target. This is not a general TCP proxy, service installer, or TUN.
 
 ### relay
 
@@ -51,7 +48,7 @@ Receives v2 handshakes and data sessions on UDP `--listen`. Each session gets a 
 relay --listen HOST:PORT --password PW [--obfs [--obfs-prefix STYLE]]
 ```
 
-Binds UDP `--listen`, terminates v2 sessions with `capabilities=0x8`, decodes the **in-house provisional TSMS/1** STREAM frames, and opens a TCP connection to the target for each stream. Domains are resolved on the relay. There is no outer FEC, reorder, or PQ. With `--obfs`, it speaks only to obfuscated clients.
+Binds UDP `--listen`, terminates v2 sessions with `capabilities=0x8`, decodes in-house provisional TSMS/1 STREAM frames, and opens a TCP connection to each requested target. Domains are resolved on the relay. There is no outer FEC, reorder, or PQ here.
 
 ### socks5 (SOCKS5 + HTTP mixed listener)
 
@@ -60,16 +57,13 @@ socks5 --listen HOST:PORT --server HOST:PORT --password PW [--obfs [--obfs-prefi
 socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--obfs [--obfs-prefix STYLE]] [--control]
 ```
 
-Binds one **no-auth mixed TCP port** that accepts both SOCKS5 CONNECT and HTTP proxy clients on the same `--listen` endpoint. With `--profile`, the default listener is `127.0.0.1:1080`; `--listen` may use port `0` for an OS-assigned port. A leading byte of `0x05` selects SOCKS5; otherwise the connection is parsed as an ASCII HTTP method token.
+Binds one **no-auth mixed TCP port** accepting both SOCKS5 CONNECT and HTTP proxy clients. `--profile` defaults the listener to `127.0.0.1:1080`; `--listen` may use port `0`. A first byte `0x05` selects SOCKS5; otherwise the stream is parsed as an ASCII HTTP method token.
 
-- **SOCKS5:** CONNECT only, for IPv4, IPv6, or domain targets; BIND and UDP ASSOCIATE are refused.
-- **HTTP:** `CONNECT host:port` authority-form tunnels (answers `200 Connection Established`), and absolute-form plain HTTP/1.x requests (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS`, `PATCH`). The proxy rewrites the request line to origin-form, replaces `Host` with the request-target authority, removes hop-by-hop proxy headers, adds `Connection: close`, forwards the request body, and relays the upstream response.
-- **HTTP limits:** a plain HTTP client connection carries one request only; persistent keep-alive, response reframing, and protocol upgrades (for example WebSocket Upgrade in a plain HTTP request) are not implemented. Applications that need an end-to-end TCP stream, including TLS, must use HTTP `CONNECT`; that is not the plain-HTTP rewriting path. Request heads are capped at 32 KiB. Malformed/oversized heads get 400, unsupported methods 405, a head-read timeout 408, and connector failures 502/504.
-- **Shared state:** both protocols share one `relay` UDP session, connector, and counter set. Target host names are resolved by the relay, never by the local `socks5` process. All streams still use the in-house TSMS/1, not upstream-streams wire compatibility.
-- **No auth or ACL:** any process that can reach the port can use it; bind loopback only. Logs do not include request lines, targets, header values, payloads, or credentials.
-- **Verification boundary:** the HTTP bridge and mixed listener first landed as a library plus unit tests in `caf2e57`; CLI wiring and mixed-listener tests were committed in `2956168`. There is no real-browser, real-network, or OS system-proxy end-to-end acceptance. Earlier builds may still be SOCKS5-only; trust `socks5 --help` for your build.
-
-`--profile` loads a strict v1 client profile; explicit options override it. The profile's FEC/HARQ/reorder fields are ignored in local stream mode with a stderr warning.
+- **SOCKS5:** CONNECT only for IPv4, IPv6, or domain targets; BIND and UDP ASSOCIATE are refused.
+- **HTTP:** `CONNECT host:port` tunnels (it answers `200 Connection Established`), and absolute-form plain HTTP/1.x requests (`GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS`, `PATCH`). It rewrites to origin-form, sets `Host` from the target authority, removes hop-by-hop proxy headers, adds `Connection: close`, forwards the body, and relays the response.
+- **HTTP limits:** one request per plain HTTP connection; no persistent keep-alive, response reframing, or protocol upgrades. TLS must use `CONNECT`. Request heads cap at 32 KiB; malformed/oversized heads get 400, unsupported methods 405, head timeout 408, connector failures 502/504.
+- **Shared state and auth:** both protocols share one relay UDP session, connector, and counters. The relay resolves target names. Any local process that can reach the port can use it; bind loopback only. It is not a system-wide secure proxy; no real-browser/OS E2E acceptance exists.
+- `--profile` loads a strict v1 client profile; explicit options override defaults. Profile FEC/HARQ/reorder fields are ignored in stream mode with a stderr warning.
 
 ### version
 
@@ -78,7 +72,7 @@ version [--json]
 --version [--json]
 ```
 
-Reads the current CLI assembly and prints its version, build commit, runtime form, runtime version, and RID; it makes no network access. Text output has one field per line. `--json` prints one UTF-8 JSON object with schema `tsubasa-sharp.version` and `v` equal to `1`; fields are `version`, `buildCommit`, `runtime` (`CoreCLR` or `NativeAOT`), `runtimeVersion`, and `runtimeIdentifier`. Build metadata may be `unknown`; this is not a claim that a release installer or upgrade is available. Exit codes: 0 success, 2 usage error.
+Reads the CLI assembly and prints version, build commit, runtime form, runtime version, and RID; no network access. `--json` uses schema `tsubasa-sharp.version`, `v=1`, fields `version`, `buildCommit`, `runtime` (`CoreCLR` or `NativeAOT`), `runtimeVersion`, `runtimeIdentifier`. Metadata may be `unknown`; this is not an update check. Exit 0 success, 2 usage.
 
 ### doctor (offline preflight)
 
@@ -86,16 +80,9 @@ Reads the current CLI assembly and prints its version, build commit, runtime for
 doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]
 ```
 
-Runs an **offline preflight only**. By default it checks runtime/platform (.NET 11 or newer, Windows/Linux/macOS, x64/arm64), executable readability, and embedded crypto self-tests (Argon2id RFC 9106 vector, X25519 agreement, AES-256-GCM seal/open). Optional checks: `--profile PATH` strictly loads and validates an existing v1 client profile via ProfileStore (**without reading or printing** the named password environment variable); `--listen HOST:PORT` validates a listen host (numeric IP, `*`, or `localhost` only; no DNS lookup; port 1..65535) and tries to bind it using `--transport` (default `udp`). A successful bind proves only availability at check time; the check does not start a long-running listener.
+Offline preflight only. Default checks: runtime/platform (.NET 11+, Windows/Linux/macOS, x64/arm64), executable readability, and embedded crypto self-tests (Argon2id RFC 9106 vector, X25519 agreement, AES-256-GCM seal/open). Optional `--profile PATH` validates a v1 client profile without reading/printing the named password environment variable. Optional `--listen HOST:PORT` validates a numeric IP, `*`, or `localhost` (no DNS) and tries a bind with `--transport` (default `udp`); success proves availability only at check time. `--check` is report-only automation: it sets `check=true` and never prompts or repairs.
 
-`--check` is a report-only automation flag: it sets JSON `check` to `true` and never prompts, repairs, or changes which checks run.
-
-Text and JSON expose the same fields. JSON has schema `tsubasa-sharp.doctor`, `v` equal to `1`, and fields `mode` (always `preflight`), `ok`, `complete` (always `false`), `check`, `checkedAt`, `summary` (`pass`/`fail`/`skipped`/`runtimeOnly`/`unavailable`), `checks[]` (`id`/`status`/`code`/`detail`/`data`), and `notRun[]`. Checks not executed are listed explicitly in `notRun` and never counted as passes:
-
-- **runtime-only (not executed):** `service`, `clock-skew`, `look-site`, `local-handshake`, `listener-health`.
-- **unavailable (not provided by this build):** `tun`, `route-dns-proxy-residue`, `install-permissions`.
-
-Thus `ok: true` means **only that executed checks did not fail**. It does not say that the system service, clock skew, real network handshake, listener health, TUN, route/DNS/proxy residue, or install permissions were checked, and it does not mean the product works. `doctor` performs no service checks, network access, privilege requests, or TUN checks. Exit codes: 0 all executed checks pass; 1 any executed check fails; 2 usage error. Without `--profile` or `--listen`, the corresponding checks are `skipped` (`E_DOCTOR_NOT_REQUESTED`).
+JSON schema `tsubasa-sharp.doctor`, `v=1`: `mode=preflight`, `ok`, `complete=false`, `check`, `checkedAt`, `summary`, `checks[]`, `notRun[]`. `notRun` items include runtime-only `service`, `clock-skew`, `look-site`, `local-handshake`, `listener-health` and unavailable `tun`, `route-dns-proxy-residue`, `install-permissions`. `ok: true` means only that executed checks did not fail; it does not verify systemd, network, look-site, TUN, or install. Exit 0 all executed checks pass, 1 any executed fails, 2 usage; unrequested `--profile`/`--listen` checks are `skipped` (`E_DOCTOR_NOT_REQUESTED`).
 
 ### status (read-only state file)
 
@@ -103,47 +90,87 @@ Thus `ok: true` means **only that executed checks did not fail**. It does not sa
 status [--json] [--state-file PATH]
 ```
 
-Reports `stopped`, `running`, or `unknown` from a **service-written state file**. It never asks systemd or another service manager and never probes a port or listener. At present no product service in this source writes that file (tests create sample files), so the default path normally does not exist: the result is `stopped`, `reason: state_file_missing`, and `health: unknown`. That means no running service is known, not a liveness probe of some external process.
+Reports `stopped`, `running`, or `unknown` from a service-written state file. It never asks systemd or another service manager and never probes a port. A foreground `serve` is the committed writer: running is written only after bind, refreshed every 5 seconds, and replaced by stopped on clean shutdown. If no writer exists the missing default file yields `stopped`, `reason=state_file_missing`, `health=unknown`; that is no known running service, not proof about other processes.
 
-Default state file: on Windows `CommonApplicationData/TsubasaSharp/status.json` (normally `C:\ProgramData\TsubasaSharp\status.json`); on macOS `/Library/Application Support/TsubasaSharp/status.json`; on Linux `/run/tsubasa-sharp/status.json`. `--state-file PATH` selects another file. No service in the committed baseline produces this file; the uncommitted `serve` preview claims to write it, but is unaccepted and is not a delivered service.
+Default state file: Windows `CommonApplicationData/TsubasaSharp/status.json` (normally `C:\ProgramData\TsubasaSharp\status.json`); macOS `/Library/Application Support/TsubasaSharp/status.json`; Linux `/run/tsubasa-sharp/status.json`. `--state-file PATH` overrides it.
 
-The state file is strict JSON: `schema` is `tsubasa-sharp.service-state`, `version` is `1`, and `state` (`running`/`stopped`/`unknown`) plus a UTC ISO-8601 `updatedAt` are required; `pid`, `processStartTimeUtc`, `listen`, and `health` are optional. Unknown, duplicate, or missing required fields are rejected. A file older than 30 seconds is stale and becomes `unknown` with `stale: true`; timestamps more than 5 seconds in the future, unreadable files, and invalid contents also become `unknown`. `running` requires `pid` and `processStartTimeUtc`; the process must be alive and its start time must match within 2 seconds, otherwise the result is `unknown`. Reported `health` is copied only after confirming `running`; otherwise it is `unknown`. `listen` is informational and never probed.
+The state file is strict JSON: schema `tsubasa-sharp.service-state`, version `1`, required `state` (`running`/`stopped`/`unknown`) and UTC ISO-8601 `updatedAt`; optional `pid`, `processStartTimeUtc`, `listen`, `health`. Unknown, duplicate, or missing fields are rejected. Older than 30 seconds is stale -> `unknown` with `stale: true`; timestamps more than 5 seconds in the future, unreadable files, or invalid content also become `unknown`. `running` requires a live `pid` with matching start time within 2 seconds; reported `health` is copied only after confirming running (currently `serve` writes `health=unknown`), and `listen` is informational, never probed.
 
-`--json` prints an object with schema `tsubasa-sharp.status` and `v` equal to `1`, containing `state`, `health`, `healthSource` (`state-file` or `none`), `stale`, `reason`, `detail`, `checkedAt`, `stateFile`, and `evidence[]`. Evidence for `listener` is always `not-checked`; `service-manager` evidence is always `unsupported`. Any produced report (including `stopped`/`unknown`) exits 0; usage errors exit 2. A state-file report does not prove listening, tunnel connectivity, or real health.
+`--json` uses schema `tsubasa-sharp.status`, `v=1`, fields `state`, `health`, `healthSource` (`state-file` or `none`), `stale`, `reason`, `detail`, `checkedAt`, `stateFile`, `evidence[]`. Listener evidence is always `not-checked`; service-manager evidence is always `unsupported`. Any report exits 0; usage exits 2. This is not end-to-end health.
+
+### setup server
+
+```text
+setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]
+             [--config PATH] [--uri-file PATH] [--qr-png PATH] [--force] [--json]
+```
+
+Generates a 32-byte random share password and a strict v1 server config (`tsubasa-sharp.server.config`, mode `relay`). Defaults: `--listen 0.0.0.0:PORT`; `--host` is the first usable advertised IPv4 address from an up, non-loopback, non-tunnel interface (excluding loopback and `169.254.0.0/16`), falling back to `127.0.0.1` with a local-only warning. Explicit `--host`/`--listen` are preserved. Other defaults: `--name basic-v1`, FEC generation 16/repairs 0, HARQ/reorder off, `obfsPrefix=off`; `--config` defaults to Linux `/etc/tsubasa-sharp/server.json` or a per-user directory on Windows/macOS. `--listen` accepts IP literal, `*`, or `localhost` plus port. Config fields are schema, version, mode, listen, advertise, name, password, fecGeneration, fecRepairs, harq, reorder, obfsPrefix.
+
+Existing config/URI/QR files are refused unless `--force`; config, URI, and PNG must be different paths. Files are written atomically with owner-only permissions (0600 on Unix; Windows attempts a best-effort current-user-only ACL). A share URI over QR's 2331 UTF-8 byte maximum fails with `E_SETUP_QR_TOO_LARGE` before any files are written. No firewall rules are changed.
+
+**Output contract:** text mode prints a warning, the secret share URI, and a terminal QR containing the same password. `--uri-file PATH` writes the URI to an owner-only file and suppresses both URI and terminal QR from text output. `--qr-png PATH` writes an owner-only secret PNG and suppresses terminal QR; text still prints the URI unless `--uri-file` is also given. Treat URI/QR files as secrets.
+
+**JSON contract:** success/error JSON NEVER contains the share URI, password, QR payload, or terminal QR. On success: schema `tsubasa-sharp.setup.server`, `v=1`, `shareUri=null`, `containsSecret=false`, `terminalQr=false`, `configContainsSecret=true`, `qrPngContainsSecret` true only when requested, plus `ok`, `started=false`, `serviceManaged=false`, `lookSiteChecked=false`, `configPath`, `uriFile`, `name`, `advertise`, `listen`, tuning fields, `qrPng`, `warning`, `nextSteps`. Errors use schema `tsubasa-sharp.setup.server.error`, `v=1`, `ok=false`, `started=false`, `code`, `message` (secret-free). Automation must use `--uri-file` to obtain the secret.
+
+`setup server` creates files only: it never installs or starts a service, changes firewall rules, or probes look-site connectivity. Exit 0 created, 1 operational/config failure, 2 usage.
+
+### serve
+
+```text
+serve --config PATH [--state-file PATH]
+```
+
+Loads the strict v1 server config, derives the PSK with Argon2id, configures optional OBFS, and runs the real UDP relay until Ctrl+C. It needs no GUI or administrator privileges. Running state is written only after the listener binds and is refreshed every 5 seconds; state schema is `tsubasa-sharp.service-state` v1, with `pid`, `processStartTimeUtc`, `listen`, `health=unknown`. A state-file write failure stops the relay and reports an error rather than claiming running. Ctrl+C replaces running with stopped; exit 0 normal shutdown, 1 config/listen/state/runtime failure, 2 usage. It does not install/start a system service, probe look-site, or manage TUN, and logs no password or share URI.
+
+### share inspect / export
+
+```text
+share inspect (--uri TEXT | --file PATH) [--json]
+share export  (--uri TEXT | --file PATH) [--json]   (same secret-free output)
+```
+
+Validates one share URI (inline text or UTF-8 file) and prints a secret-free profile description. Text output redacts the password. `--json` uses schema `tsubasa-sharp.share.export`, schemaVersion 1, `containsSecret=false`, `encrypted=false`, `warning`, `profile`, `integritySha256`. Neither stdout nor stderr contains the password/URI. Validation errors exit 1: non-JSON prints `tsubasa-sharp: CODE: message` to stderr; `--json` emits schema `tsubasa-sharp.share.error`, `v=1`, `ok=false`, `code`, `importError`, `uriError`, `message` to stdout. Codes start with `E_SHARE_URI_` or `E_SHARE_IMPORT_`. Usage errors exit 2. These commands do not generate QR codes, save profiles, mutate the environment, or access the network.
+
+### share qr (explicit secret output)
+
+```text
+share qr (--uri TEXT | --file PATH) [--png PATH] [--terminal] [--json] [--force]
+```
+
+Validates the same inputs and renders the FULL share URI as a QR code. Text mode prints a warning and, by default, a terminal QR containing the password; `--png PATH` writes an owner-only atomic PNG instead of the terminal QR, and `--terminal` prints both. Existing PNG is refused unless `--force`; `--png` must differ from `--file`. Failures such as `E_SHARE_QR_TOO_LARGE` (max 2331 UTF-8 bytes), `E_SHARE_QR_PNG_EXISTS`, and `E_SHARE_QR_PNG_WRITE_FAILED` do not echo the secret.
+
+`--json` never prints the terminal QR, share URI, password, or payload bytes; if combined with `--terminal`, JSON takes precedence. Success schema `tsubasa-sharp.share.qr`, `v=1`, `ok=true`, `containsSecret=true` (the operation handles a secret), `jsonContainsSecret=false`, `terminalQr=false`, `pngWritten`, `pngPath`, `pngContainsSecret`, `warning`. Errors use the `share.error` schema. This is deliberate secret output: do not screenshot, paste, or log it.
 
 ## Options
 
-| Option | Commands | Range and notes |
+| Option | Commands | Notes |
 |---|---|---|
-| `--listen HOST:PORT` | client/server/relay/socks5/doctor | Runtime local listener; only socks5 allows port `0`; `*` means `0.0.0.0`; IPv6 hosts need `[::1]:port`. For doctor this is a bind preflight only, ports 1..65535 |
-| `--server HOST:PORT` | client/socks5 | Server UDP endpoint (client) or relay UDP endpoint (socks5) |
-| `--upstream HOST:PORT` | server | One UDP target for decrypted datagrams |
-| `--password PW` | runtime commands | Explicit password; otherwise from the environment; with `--profile`, the named variable |
-| `--profile PATH` | socks5/doctor | socks5: strictly load a v1 profile for the connection; doctor: validate the profile only, without reading the password environment variable |
-| `--control` | socks5 | NDJSON ready/stats/stopped on stdout; logs remain on stderr |
-| `--json` | version/doctor/status | Print one UTF-8 JSON object instead of text |
-| `--check` | doctor | Report-only automation mode; sets `check=true`, never repairs |
-| `--transport udp|tcp` | doctor | Transport for the optional `--listen` bind preflight; default `udp` |
-| `--state-file PATH` | status | Override the default service state-file path; read-only |
-| `--basic` | client/server | Disable the default adaptive loss probe; fixed DATA/FRAG inside plaintext frames (no FEC) |
-| `--fec[=N]` | client/server | Fixed outer FEC with N repairs per generation; N defaults to 1, range 1..256 |
-| `--fec-repairs N` | client/server | Repairs per generation 0..256; `0` disables FEC and adaptive probing |
-| `--fec-gen N` | client/server | Source symbols per generation 1..256, default 16 |
-| `--harq` | client/server | NACK-driven repair with FEC; requires repairs greater than 0 |
-| `--reorder[=DEPTH|Nms]` | client/server | Enable receive reorder; a bare number is ring depth, an `ms` suffix is hold time; no value uses defaults |
-| `--reorder-depth N` | client/server | Enable reorder and set ring depth 1..1048576 (rounded up to power of two, minimum 8; default 256) |
-| `--reorder-hold MS` | client/server | Enable reorder and set hold time 1..60000 ms (default 40; optional `ms` suffix) |
-| `--reorder-late MS` | client/server | Enable reorder and late-accept window 0..600000 ms (default 1000; 0 drops late data) |
-| `--obfs` | runtime commands | Enable PSK outer obfuscation on every wire UDP datagram |
-| `--obfs-prefix STYLE` | runtime commands (requires `--obfs` or profile-enabled) | `none`/`random` (default random 5 bytes) or `tls` (17-byte header with TLS-record-like start) |
-| `-h`, `--help` | all and subcommands | Show help and exit 0 |
-| `--version [--json]` | top-level alias | Equivalent to `version [--json]` |
+| `--listen HOST:PORT` | client/server/relay/socks5/doctor | Runtime listener; only socks5 allows port 0; `*` means `0.0.0.0`; IPv6 as `[::1]:port`; doctor is a bind preflight only (ports 1..65535) |
+| `--server HOST:PORT` / `--upstream HOST:PORT` | client/socks5 / server | Server or relay UDP endpoint; server's one UDP upstream target |
+| `--password PW` | runtime commands | Explicit password; otherwise env; with `--profile`, the named variable |
+| `--profile PATH` | socks5/doctor | socks5 loads v1 profile; doctor validates without reading password env |
+| `--control` | socks5 | NDJSON ready/stats/stopped on stdout; logs on stderr |
+| `--json` | version/doctor/status/setup server/share inspect/export/qr | One UTF-8 JSON object; never carries setup/share secret material except reporting booleans |
+| `--check` / `--transport udp|tcp` | doctor | Report-only automation; transport for optional bind preflight |
+| `--state-file PATH` | status/serve | status reads it; serve writes/heartbeats it |
+| `--port PORT` / `--host HOST` / `--name NAME` | setup server | Listen port; advertised host; server config name (default `basic-v1`) |
+| `--config PATH` | setup server/serve | Output config path for setup; input strict v1 config for serve |
+| `--uri-file PATH` / `--qr-png PATH` / `--force` | setup server | Owner-only secret URI/PNG files; suppress text secret output as described; overwrite existing files |
+| `--png PATH` / `--terminal` / `--force` | share qr | Owner-only PNG; also print terminal QR; overwrite existing PNG |
+| `--basic` | client/server | Disable adaptive loss probe; fixed DATA/FRAG |
+| `--fec[=N]` | client/server | Fixed outer FEC, N repairs/generation default 1, range 1..256 |
+| `--fec-repairs N` / `--fec-gen N` | client/server | Repairs 0..256 (0 disables FEC/adaptive probing); sources 1..256 default 16 |
+| `--harq` | client/server | NACK-driven repair with FEC; requires repairs > 0 |
+| `--reorder[=DEPTH|Nms]` / `--reorder-depth N` / `--reorder-hold MS` / `--reorder-late MS` | client/server | Receive reorder: depth 1..1048576 (power-of-two min 8, default 256), hold 1..60000 ms (default 40), late window 0..600000 ms (default 1000) |
+| `--obfs` / `--obfs-prefix STYLE` | runtime commands | PSK outer obfuscation; prefix `none`/`random` default or `tls`; `--obfs-prefix` needs `--obfs` unless profile enables it |
+| `-h`, `--help` | all and subcommands | Show help, exit 0 |
 
-Without `--basic` and without explicit FEC options, `client`/`server` default to an adaptive loss probe: small encrypted PROBEREQ/PROBE probes are sent periodically, and if fewer than 80% of a round's replies return, that sender enables outer FEC (`gen=16, repairs=8`) and HARQ. A lossless path stays on basic DATA/FRAG. `--fec` sends FECREPAIR every `--fec-gen` source blocks or 20 ms; `--harq` retains recent sealed generations and answers authenticated NACKs. Reorder applies to decrypted and reassembled inner DATA/FRAG sequence numbers, not the wire frame counter. Capabilities remain `0`.
+Without `--basic` or explicit FEC, `client`/`server` adaptively probe loss: if fewer than 80% of a round's replies return, that sender enables outer FEC (gen=16, repairs=8) + HARQ. Lossless paths stay basic. `--fec` flushes a partial generation every 20 ms; `--harq` retains recent sealed generations and answers authenticated NACKs. Reorder applies to reassembled inner DATA/FRAG sequence numbers. Capabilities remain `0`.
 
 ## Control events
 
-With `socks5 --control`, after the listener is bound, stdout emits one UTF-8 JSON object per line (flushed immediately); normal logs remain on stderr:
+With `socks5 --control`, after bind stdout emits one JSON object per line (flushed):
 
 ```json
 {"v":1,"event":"ready","command":"socks5","listen":"127.0.0.1:1080","server":"198.51.100.20:8443"}
@@ -151,32 +178,25 @@ With `socks5 --control`, after the listener is bound, stdout emits one UTF-8 JSO
 {"v":1,"event":"stopped"}
 ```
 
-- `ready`: `listen` is the actual bound endpoint (important with port 0); `server` is the resolved relay endpoint. Current help also marks `proxy=socks5+http` in the ready log.
-- `stats`: emitted immediately after ready, then about every 500 ms. `timestampMs` is Unix milliseconds. The fields cover SOCKS5 and HTTP clients on the shared mixed listener. `activeConnections` is the number of accepted client connections still open; `totalConnections` counts accepted connections since start. `bytesUp`/`bytesDown` are shared counters: SOCKS5 CONNECT and HTTP CONNECT count tunnel payload bytes after setup; for plain HTTP, `bytesUp` counts rewritten request-head bytes and forwarded client bytes, while `bytesDown` counts response bytes written to the client. These are totals, not per-connection detail.
-- `stopped` is a best-effort shutdown event (after the final stats), not a success guarantee. No other event types exist. Without `--control`, stdout is unused.
+- `ready`: actual bound `listen` (important with port 0), resolved relay `server`; ready logs also mark `proxy=socks5+http`.
+- `stats`: immediately after ready, then about every 500 ms. `timestampMs` is Unix ms. Fields cover all clients on the shared listener; `activeConnections` counts still-open accepted client connections, `totalConnections` accepted since start. `bytesUp`/`bytesDown` are shared totals: tunnel payload bytes for SOCKS5/HTTP CONNECT; for plain HTTP, rewritten request-head plus forwarded client bytes versus response bytes written. Totals only, no per-connection detail.
+- `stopped`: best-effort shutdown after final stats, not a success guarantee. No other events; without `--control`, stdout is unused.
 
-## Local loopback example (topology only)
+## Examples (reserved documentation values only)
 
-Set the same **test** environment password in both terminals first:
-
-```bash
-# bash: export TSUBASA_PASSWORD='doc-test-password'
-# PowerShell: $env:TSUBASA_PASSWORD = 'doc-test-password'
-```
-
-Start relay in terminal 1 and the local mixed-proxy preview in terminal 2:
+Local relay + mixed proxy: set `TSUBASA_PASSWORD=doc-test-password` in both terminals, then:
 
 ```bash
 dotnet run --project src/TsubasaSharp.Cli -c Release -- relay --listen 127.0.0.1:8443
 dotnet run --project src/TsubasaSharp.Cli -c Release -- socks5 --listen 127.0.0.1:1080 --server 127.0.0.1:8443 --control
 ```
 
-Then configure one local app's SOCKS5 or HTTP proxy explicitly to `127.0.0.1:1080` (whether that app supports the chosen protocol is up to the app). This is only a local topology example, not an end-to-end connectivity check on this page; ports may be in use, the app must support the chosen proxy protocol, and no traffic or DNS is captured system-wide. Bind this no-auth mixed listener to loopback only. See [Proxy modes and limits](proxy-modes.md) for the full boundaries.
+Configure one app's SOCKS5 or HTTP proxy explicitly to `127.0.0.1:1080`; this is a topology example, not an end-to-end test. Bind loopback only; there is no authentication. For setup, serve, and share examples see [Quick start](quick-start.md); file formats and UI behavior are in [Configuration](configuration.md).
 
-## Commands and capabilities that do not exist yet
+## Not available
 
-Formal `setup`, `upgrade`, and `rollback` in [PLAN](../PLAN.md) chapter 8 and M8 remain undelivered: there is no formal installer, system service, automatic upgrade, product-grade rollback, signed release, privileged helper, or service-manager integration. `version`, `doctor`, and `status` are limited read-only/offline baselines and do not replace those flows: `doctor` is offline preflight only, `status` only reads a state file, and `version` is not an upgrade-availability check. The [Share library](../../src/TsubasaSharp.Share/README.md) now has versioned URI and import/export code, and `TsubasaSharp.Qr` (`068704c`) has terminal/PNG rendering libraries, but the committed CLI/UI has no share, QR-code, scan, or import entry point; the uncommitted `share` CLI is only a working-tree preview. Uncommitted `setup server` source only generates config/share URIs (it installs or starts no service), and `serve` is a preview background process; they are not validated by this page and are neither a usable installer nor service management.
+No `upgrade`, `rollback`, `bench`, top-level install command, `tun`, or `setup` service installation exists. `doctor` is offline preflight; `status` only reads a state file; `version` does not check updates. The Linux `packaging/linux/install.sh` installs a binary/unit statically checked by `scripts/ci/check-package.py`, not executed here; signing and published archives are absent. Share/QR are implemented, but there is no encrypted backup, QR scanner, or automatic import outside the desktop UI. See [Known limitations](limitations-roadmap.md).
 
 ---
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/cli.md) · [English](cli.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)

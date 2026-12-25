@@ -1,12 +1,12 @@
 # Uninstall, cleanup, and recovery
 
-> Last updated: 2026-12-25 · Status: no uninstaller, rollback, or automatic recovery; manual source-preview steps below
+> Last updated: 2026-12-25 · Status: Linux server packaging now includes an uninstall script (not OS-executed here); no Windows/macOS uninstaller, no upgrade/rollback, manual source-preview cleanup below
 
 [简体中文](../zh-CN/uninstall-recovery.md) · **English**
 
-## What does not exist yet
+## What exists and what does not
 
-There is no formal installer, so there is no matching Windows uninstaller, macOS helper tool, Linux uninstall script, or Android app-uninstall flow. There is no `upgrade`/`rollback` command, automatic update, service manager, system helper, or TUN recovery service. Existing `version`, offline `doctor`, and read-only `status` are diagnostic baselines only: they detect no system-proxy residue, perform no automatic rollback, and do not replace an uninstaller. Do not wait for a nonexistent uninstall command; stop processes, check the system proxy, and clean local data manually in this order.
+No formal desktop or mobile installer has been published. The committed `packaging/linux/` slice at `fac46c2` contains a server `install.sh` and `uninstall.sh` plus a systemd unit, but this environment has not executed them on Linux; there is no matching Windows uninstaller, macOS helper, Android app-uninstall flow, or signed release. `upgrade`/`rollback`, automatic update, live look-site checks, signing, and product TUN recovery do not exist. `version`, offline `doctor`, and state-file `status` are diagnostics only: they detect no system-proxy residue and perform no rollback. For a source-only preview, stop processes, check the system proxy, and clean local data manually in this order.
 
 ## 1. Stop the session and processes first
 
@@ -48,9 +48,18 @@ A password typed into the UI exists only in process memory and disappears on exi
 
 An environment password such as `TSUBASA_PASSWORD` is independent of app data: clear it for the current session with `Remove-Item Env:TSUBASA_PASSWORD` (PowerShell) or `unset TSUBASA_PASSWORD` (bash). Values persisted in system/shell configuration must be removed separately there. Deleting the data folder does not delete those variables.
 
-To keep a profile, copy valid JSON files from `profiles/` and the two text preference files as a manual backup. The current UI/CLI has no automatic import/export, secret-free export, encrypted backup, or cloud sync. The `TsubasaSharp.Share` library (`6aa92d5`) offers import and redacted export with `containsSecret=false`, and `TsubasaSharp.Qr` (`068704c`) renders QR codes; they are **library-only** in the committed baseline, not wired up, do not write this profile folder, and are not an encrypted backup; they cannot replace keeping a profile or recovering a password. An uncommitted `share` CLI preview is not an accepted import/export workflow. Do not treat the system-proxy ledger, share URIs, or export files as a user backup, and do not put real passwords into them.
+To keep a profile, copy valid JSON files from `profiles/` (and preference files if wanted). A profile alone does not contain the password. Password options: remember the environment variable you set, or keep a share URI that contains the password and re-import it later in the UI. Share copy in the UI and `share qr`/`setup server` output contain a plaintext password; a `share inspect`/`share export` redacted export (`containsSecret=false`) is **not** a restore backup because it has no password. Redacted CLI export is for diagnosis, not restore. These share formats are **not encrypted backups** and there is no cloud sync. The share-UI import writes a normal profile plus an in-memory password; the CLI `share inspect/export/qr` writes no profile itself. Do not treat the system-proxy ledger, share URIs, or export files as safe encrypted user backups, and do not put real passwords into tickets or logs.
 
-## 4. Source build outputs
+## 4. Linux server package removal (scripted slice, not OS-executed here)
+
+A package installed by `packaging/linux/install.sh` records `/usr/local/lib/tsubasa-sharp/tsubasa-sharp`, a `/usr/local/bin/tsubasa-sharp` symlink, an installed `uninstall.sh` copy, and `/etc/systemd/system/tsubasa-sharp.service`. According to the committed scripts and `packaging/linux/INSTALL.txt` (without live OS verification):
+
+- Run `sudo /usr/local/lib/tsubasa-sharp/uninstall.sh` (or the `uninstall.sh` from the unpacked archive). It stops/disables the unit when `systemctl` is available, removes the unit and reloads systemd, removes the symlink, binary, and uninstaller copy, and removes the install directory if empty. It keeps `/etc/tsubasa-sharp` by default because the server password lives there; it does not touch custom config paths given to `setup server --config`.
+- `sudo .../uninstall.sh --purge` also removes `/etc/tsubasa-sharp`, refusing while the service is still active when `systemctl` is available. Run-time state under `/run/tsubasa-sharp` is managed by systemd and discarded by a clean service stop. `--root DIR` performs the same removals under a test prefix and never calls `systemctl`.
+- The uninstaller does not remove an already generated `--uri-file`, `--qr-png`, or copied share URI outside those directories; those are secrets you must find and delete/revoke yourself. There is no built-in key rotation, upgrade, or rollback.
+- This package slice has not been installed or removed on a live systemd host in this checkout's test record. Verify the actual unit, paths, and config before running OS commands; see [Installation](installation.md) and the [install notes](../../packaging/linux/INSTALL.txt).
+
+## 5. Source build outputs
 
 The preview runs directly from source; cleaning build outputs installs no system changes:
 
@@ -60,18 +69,18 @@ dotnet clean TsubasaSharp.slnx -c Release
 
 If you also want to remove generated folders, manually handle only `bin`/`obj` and experiment output folders you created in this repository. Do not delete source, profile backups, or other people's files. There is no dedicated cleanup script or uninstaller.
 
-## 5. Rollback and recovery boundaries
+## 6. Rollback and recovery boundaries
 
 - There is no `rollback` command and no automatic restoration of old binaries, configuration, or the OS proxy. If a source rollback is necessary, build a known-good source version in a separate directory; this is a developer manual operation with no compatibility or migration guarantee.
 - Profiles support v1 only; no v0/v2 migration. The UI reports/skips corrupt or invalid files and does not overwrite them silently. Keep the original before restoring/fixing from a copy; there is no built-in profile version history.
 - Session-start failure or a leftover child: try UI Stop and normal exit first, then end the specific CLI process you started. Do not rush to delete local data; you would lose profile and diagnostic clues.
 - System-proxy residue: first try Disable in Settings or relaunch to trigger recovery. If still uncertain, inspect and restore the proxy manually using OS facilities. `doctor` is offline preflight and does not inspect or repair system-proxy residue.
-- Android/iOS: there is no installable user release today, so there is no Android uninstall or iOS extension-removal procedure. `5fa8d0a` commits a VpnService host with no registered engine and no UI integration; by source it reports Blocked/EngineUnavailable and never Running. CI emulator smoke is not a user package or device acceptance.
+- Android/iOS: there is no installable user release today, so there is no Android uninstall or iOS extension-removal procedure. `5fa8d0a` commits a VpnService host with no registered engine, and later commits keep only the host seam and OS-version guards (`b0dcf22`); no UI integration, engine factory, or installable package exists. By source it reports Blocked/EngineUnavailable and never Running. CI emulator smoke is not a user package or device acceptance.
 
-## 6. What to keep
+## 7. What to keep
 
 To keep participating in the preview or diagnosing issues, keep a copy of `profiles/` and avoid publishing real servers/passwords or unreviewed logs. The docs and [PLAN](../PLAN.md) contain no real user addresses or secrets; examples use reserved documentation values only. See [Security and privacy](security-privacy.md) for more boundaries.
 
 ---
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/uninstall-recovery.md) · [English](uninstall-recovery.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)

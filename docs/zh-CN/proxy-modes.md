@@ -11,7 +11,7 @@
 | 本地混合代理（`socks5` 命令） | 命令存在并服务 SOCKS5 + HTTP；`2956168` 接入 CLI，开发预览，桌面 UI 经它启动会话 | 只有显式配置使用该本地端点的 TCP 应用 | SOCKS5 仅无认证 CONNECT；HTTP 仅 CONNECT 或单请求 absolute-form 明文 HTTP；不支持 BIND/UDP ASSOCIATE、keep-alive/升级；经临时 TSMS/1 到 `relay`，不是上游 streams 兼容，也不是全局代理 |
 | UDP 数据报转发（`client` + `server`） | M1/M2 切片命令存在 | 本地 UDP 应用套接字中的一个对端数据报，经服务端转发到固定 UDP `--upstream` | 不是 HTTP/TCP 代理，不做系统接管；没有 DNS 代理、规则分流或自动载体 |
 | 系统代理（桌面设置页） | 有管理器、恢复账本、Windows/Linux/macOS 后端代码与设置页接线；已提交的 `6c93eb5` 让捕获与引擎就绪协调，`48d7033` 报告混合监听实际提供的角色 | 只有遵守系统代理设置的应用；不覆盖 DNS 或全部流量 | **真实 OS 启用、停用、恢复未实测**，仅有假后端/ViewModel 测试。`Running` 需捕获激活、覆盖 HTTP/HTTPS 且收到近期 stats 健康证据；这是本地状态，不是真实网络验收 |
-| TUN | **未实现为产品能力**；无 UI 开关或 CLI 参数 | 无 | 没有产品 TUN 接线、系统路由、DNS 劫持、回环保护或特权 Helper。`c2801e4` 已提交 Linux/Windows TUN 设备适配器库，`5fa8d0a` 已提交带引擎接缝的 Android VpnService 宿主，但未注册数据面引擎且永不进入 `Running`。见[专页](tun-dns-rules.md) |
+| TUN | **未实现为产品能力**；无 UI 开关或 CLI 参数 | 无 | 没有产品 TUN 接线、系统路由、DNS 劫持、回环保护或特权 Helper。`c2801e4` 已提交 Linux/Windows TUN 设备适配器库，`9b6dff8`/`294c6c0` 增加 TcpStack 与 Routing 适配器，`5fa8d0a` 已提交带引擎接缝的 Android VpnService 宿主，但都未接入运行时会话，宿主也未注册引擎且永不进入 `Running`。见[专页](tun-dns-rules.md) |
 | Rule / Global / Direct 模式 | 只在规则库中实现/测试 | 无（未接产品） | 当前 CLI/UI 不能切换这些模式；没有规则命中解释或代理组 UI |
 
 没有一个模式会在今天自动接管所有应用。`socks5` 提供的是需要应用显式配置的本地混合代理监听，不是透明代理；没有全局 TUN、按应用分流或已交付的自动载体切换、系统级“断线阻断”。OS 的代理设置或应用自己的直连行为可能绕过当前预览。
@@ -54,4 +54,4 @@ CLI 命令名仍是 `socks5`，但它在同一个本地 TCP 端口上接受两�
 
 ---
 
-[简体中文](index.md) · [English](../en/index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](proxy-modes.md) · [English](../en/proxy-modes.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)

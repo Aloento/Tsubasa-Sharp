@@ -1,30 +1,33 @@
 # 故障排查
 
-> 最后更新：2026-12-25 · 状态：预览版手工排查；有离线 `doctor` 与只读 `status` 基线，**没有自动诊断或自动修复**
+> 最后更新：2026-12-25 · 状态：手动预览排障；`doctor` 是离线预检，`status` 只读 `serve` 写的状态文件，**没有自动诊断或自动修复**
 
 **简体中文** · [English](../en/troubleshooting.md)
 
-## 先分清症状属于哪一层
+## 先判断在哪一层
 
-当前没有安装后的服务、TUN 或系统 Helper；`doctor` 只做离线预检，`status` 只读状态文件，都不能检查这些项。先确认问题发生在：SDK 构建、CLI 参数、档案校验、UI 启动子进程、本地 SOCKS5/HTTP/relay 网络，还是系统代理管理。按下面的步骤检查；不要为了“让预览像产品一样工作”去手工创建 TUN、路由或防火墙规则。
+这个预览不安装系统服务、TUN 或系统 helper；Linux 打包脚本没有在本环境执行。`doctor` 只做离线预检，`status` 只读 `serve` 写的状态文件，都不检查服务或实时网络。先判断问题在 SDK 构建、CLI 参数、档案校验、UI 子进程启动、本地 SOCKS5/HTTP/relay 网络、系统代理管理器，还是 setup/serve/状态文件。用下面的检查；不要手建 TUN 路由或防火墙规则让预览假装是成品。
 
-## 常见症状速查
+## 常见症状
 
-| 症状 | 先检查什么 | 处理/边界 |
+| 症状 | 先检查 | 行动/边界 |
 |---|---|---|
-| `unknown command '…'` 或记错命令 | 已提交命令为 `client`/`server`/`relay`/`socks5` 与 `version`/`doctor`/`status`（以及顶层 `--version`） | `--help` 查看真实命令；已交付面没有 `setup`/`upgrade`/`rollback`。工作树未提交预览可能出现在帮助中，但未验收，也不当作可用命令 |
-| 退出码 `2` | 缺少必需选项、未知选项、无效端口/数值、缺少口令或参数格式 | 看 stderr 的首行错误和通用帮助；IPv6 地址要写 `[host]:port` |
-| 退出码 `1` | 运行时致命错误（端口占用、口令缺失、档案无效、网络/监听失败），或 `doctor` 任一已执行检查失败 | 查看 stderr 与 doctor 报告；仅诊断时可设 `TSUBASA_DEBUG=1` 打印异常堆栈；不要把未审查日志公开 |
-| 构建失败 | `dotnet --version` 是否为 [global.json](../../global.json) 中的 11.0.101 系列 | 用匹配的 SDK；若 `dotnet` 不在 PATH，使用实际 SDK 路径 |
-| UI 提示找不到 CLI | 是否已构建 CLI、`TSUBASA_CLI_PATH` 是否指向真实文件 | 构建后重启 UI，或指向 `src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll`（或 `.exe`） |
-| UI 启动时提示需要口令 | 仪表盘内存口令或档案指定环境变量是否为空 | 在掩码输入框保存，或设置正确的环境变量；改口令后先停止再启动 |
-| 档案列表出现“无效/已跳过” | JSON 字段、版本、枚举大小写、重复键、字节大小 | 依据错误修正或从备份恢复；不要把有效档案覆盖成无效内容 |
-| 会话一直 Connecting 或报超时 | UI 日志中 CLI 启动失败/端口占用/就绪事件；默认 ready 超时 10 秒 | 查 CLI 是否能直接 `--help`；查端口与档案端点；停止后重试，见[客户端界面](client-ui.md) |
-| 本地 SOCKS5/HTTP 客户端连上却无法访问网站 | relay 是否启动、UDP 是否可达、口令/混淆是否一致、应用是否真的使用代理、目标端口/类型 | SOCKS5 仅 CONNECT，HTTP 仅 CONNECT 或单请求 absolute-form 明文 HTTP；不支持 keep-alive/升级。DNS 不接管；UDP 被阻断时此载体可能不可用；见[代理模式](proxy-modes.md) |
-| 设置页系统代理出错或状态异常 | 后端是否支持、恢复账本是否损坏、系统代理是否被其他程序改了、捕获是否已武装但等待引擎就绪 | 不要手工删账本；先读[恢复说明](uninstall-recovery.md)，检查系统代理实际设置。真实 OS 行为未实测 |
-| 找不到 TUN/DNS/规则开关 | 当前没有产品接线 | 见 [TUN、DNS 与规则](tun-dns-rules.md)；没有可修复的“隐藏选项” |
+| `unknown command '…'` 或记错命令 | 已提交：`client`、`server`、`relay`、`socks5`、`version`（或 `--version`）、`doctor`、`status`、`setup server`、`serve`、`share inspect`、`share export`、`share qr` | 运行 `--help`。没有顶层安装命令、`upgrade`、`rollback`、`bench` 或 `tun`；`setup server` 只写文件 |
+| 退出码 `2` | 缺必填选项、未知选项、端口/数字无效、缺密码、参数格式错误 | 先读第一条 stderr 错误与通用帮助；IPv6 写 `[host]:port` |
+| 退出码 `1` | 运行期致命错误（端口占用、缺密码、档案无效、网络/监听失败），或任一已执行的 `doctor` 检查失败；`setup` 创建失败；`share` 校验失败；`serve` 配置/监听/状态/运行失败 | 读 stderr；`--json` 模式查看 error schema/code。只诊断时短暂设 `TSUBASA_DEBUG=1` 打印异常栈；不要发布未经审查的日志或机密 |
+| 构建失败 | `dotnet --version` 是否在 [global.json](../../global.json) 选择的 11.0.101 特性带？ | 用匹配 SDK；`dotnet` 不在 PATH 时调用实际路径。Linux 打包还需 clang/zlib 头文件 |
+| UI 说找不到 CLI | CLI 构建了吗？`TSUBASA_CLI_PATH` 指向真实文件吗？ | 构建并重启 UI，或指向 `src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll`（或 `.exe`） |
+| UI 要求密码 | Dashboard 内存密码或档案环境变量缺失？ | 在掩码字段输入，或设置正确环境变量；更改前先停止 |
+| 档案列表显示无效/跳过文件 | JSON 字段、版本、枚举大小写、重复键、文档大小 | 按报告错误修复或恢复备份；不要用无效内容替换有效档案 |
+| 会话停在 `Starting` 或超时 | UI 日志中的 CLI 启动失败/端口占用/ready 事件；默认就绪超时 10 秒 | 检查 CLI 自己能否打印 `--help`；检查端点与端口；停止重试。`EngineReady` 不等于已捕获；见[客户端界面](client-ui.md) |
+| `setup` 拒绝写入，或 JSON 没有 share URI | 已有配置/URI/PNG 需 `--force`；路径冲突；URI 超 2331 字节；`--json` 有意省略机密 | 用新路径或显式 `--force`；自动化用 `--uri-file` 取得机密 URI。配置/URI/PNG 都按凭据处理；见 [setup 约定](cli.md) |
+| `serve` 退出 1 或 `status` 说 `unknown` | 配置严格性、端口权限/占用、状态文件路径可写性、PID 新鲜度 | 前台运行 `serve` 并读 stderr；检查状态文件与 `status --json`；`running` 需要新鲜心跳且 PID 存活匹配。`unknown`/`stopped` 是状态文件报告，不是网络探测 |
+| share 导入/QR 失败 | URI 完整性/版本/标志、文件 UTF-8 与大小、输出冲突、QR 2331 字节上限 | UI 只接受粘贴文本或单 URI UTF-8 文件（64 KiB）；仅对命名的 ID 确认覆盖。CLI `--json` 省略机密；`share qr --png` 除非 `--force` 拒绝已有文件。不要把真实 URI 粘贴进报告 |
+| 本地 SOCKS5/HTTP 客户端连上但站点失败 | relay 在运行吗？UDP 可达吗？密码/混淆一致吗？app 真在用代理吗？目标类型/端口？ | SOCKS5 只支持 CONNECT；HTTP 支持 CONNECT 或单个 absolute-form 明文 HTTP 请求，无 keep-alive/升级。DNS 不被接管；UDP 被阻断的路径可能不可用。见[代理模式](proxy-modes.md) |
+| 设置页系统代理报错或状态异常 | 后端受支持吗？账本损坏吗？其他程序改过 OS 代理吗？捕获已武装但等待引擎就绪吗？ | 不要手删账本；按[恢复说明](uninstall-recovery.md)操作，检查 OS 实际设置。真实 OS 行为未实测 |
+| 没有 TUN/DNS/规则开关 | 没有产品接线 | 见 [TUN、DNS 与规则](tun-dns-rules.md)；没有隐藏选项可开启 |
 
-## 定位步骤
+## 诊断步骤
 
 ### 1. 用帮助与退出码确认命令面
 
@@ -33,56 +36,62 @@ dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
 dotnet run --project src/TsubasaSharp.Cli -c Release -- socks5 --help
 ```
 
-帮助返回 0，列出当前可用选项。无参数、未知命令或解析错误返回 2，stderr 会先给出具体原因；致命错误返回 1。顶层 `--version`（等同 `version` 命令）现在可用，只报告版本信息，不检查更新。若退出码与帮助提示都正常，再排查运行时监听与网络。
+帮助退出 0 并列出当前选项。无参数、未知命令或解析错误退出 2，先在 stderr 给出具体原因；致命错误退出 1。顶层 `--version` 等价于 `version` 命令，它只报告版本信息，不检查更新。帮助与退出码正常后，再检查监听与网络。
 
-### 2. 用 `version`/`doctor`/`status` 缩小范围
+### 2. 用 `version`/`doctor`/`status` 缩小问题
 
-- `version` 查看版本、构建提交与运行时；`doctor --check` 是命令执行入口（也可先用 `doctor --help` 查看参数）。`doctor` 默认做运行时/可执行文件/密码学等离线自测；显式提供 `--profile PATH` 可做严格档案只读校验，提供 `--listen ADDR` 可做默认 UDP 或指定协议的本机绑定预检。`--check` 只输出报告而不执行修复。退出码 0 表示已执行检查通过，1 表示任一失败，2 是用法错误。它不会访问网络、读取档案命名的口令环境变量、检查系统服务或证明安装完整。
-- `status` 只读状态文件：默认文件缺失时输出 `stopped`/`state_file_missing`，**不是**对真实进程、端口或 systemd 的探测；已提交基线没有服务写入该文件。工作树未提交的 `serve` 预览自称会写它，但尚未验收、不是已交付服务管理。只有其他程序用该约定写入状态时，它才报告文件内容。
-- 如果 `doctor` 的某项为 `skipped`/`notRun`，表示未请求或当前运行时无法检查，不等于通过。完整字段与退出码见 [CLI 的 doctor](cli.md#doctor离线预检)与 [status](cli.md#status只读状态文件)。
+- `version` 报告程序版本、构建提交与运行时。默认 `doctor` 运行离线运行时/可执行文件/密码学自测；显式 `--profile PATH` 做严格只读档案校验，`--listen ADDR` 按默认 UDP 或指定协议做本地绑定预检。`--check` 是只报告自动化模式，不修复。退出 0 表示已执行检查通过，1 任一失败，2 用法错误。它不访问网络、不读取档案命名的密码环境变量、不检查系统服务，也不证明安装完整。
+- `status` 只读状态文件。已提交 `serve` 是写入者：仅绑定后写 `running`，每 5 秒刷新，干净 Ctrl+C 写 `stopped`。默认文件缺失得到 `stopped`/`state_file_missing`（不是对进程、端口或 systemd 的探测）。超过 30 秒为 `unknown`/陈旧；`running` 还要求存活 PID 与记录的启动时间匹配。`health=unknown` 从 serve 复制，不是 look-site 探测。监听器证据始终 `not-checked`；服务管理器证据为 `unsupported`。
+- `doctor` 的 `skipped`/`notRun` 表示未请求或当前运行时不可用，不是通过。完整字段与退出码见 [CLI 参考](cli.md)。
 
-### 3. 处理档案与密码
+### 3. 修复档案与密码问题
 
-档案文件有效期会被严格检查：`schema` 必须是 `tsubasa-sharp.client-profile`，`version` 必须是 1，字段为 camelCase 且不可多、不可重、不可缺，上限 16 KiB；`harq: true` 时 `fecRepairs` 必须大于 0；口令环境变量名必须匹配 `[A-Z][A-Z0-9_]{0,127}`。完整约束见[配置与本地数据](configuration.md)。
+档案校验严格：`schema` 必须是 `tsubasa-sharp.client-profile`、`version` 为 1，camelCase 字段不允许额外/重复/缺失，限制 16 KiB。`harq: true` 要求 `fecRepairs` 大于 0。密码环境变量名必须匹配 `[A-Z][A-Z0-9_]{0,127}`。完整规则见[配置与本地数据](configuration.md)。
 
-如果 `socks5 --profile PATH` 报口令缺失，它只会读取档案指定的环境变量（或在显式 `--password` 时使用该值），不会自动回退到 `TSUBASA_PASSWORD`。检查当前终端/应用进程的环境变量是否已设置且非空。任务级的临时变量在新终端中通常不存在，需要在启动 UI 的环境中重新设置。
+若 `socks5 --profile PATH` 报缺密码，它只读档案命名环境变量（或显式 `--password`），不会回退 `TSUBASA_PASSWORD`。确认该终端/UI 进程中变量存在且非空。只在某个终端临时设置的变量，新启动的 UI 通常看不到。
 
-UI 目录中损坏的档案会被显示并跳过，其他有效档案仍可用；应用不会静默覆盖。若必须手工修复，先保留原文件副本，并不要写入真实口令。
+UI 目录里的无效文件会显示并跳过，有效档案仍能加载；app 不静默覆盖它们。若必须修复，先备份原文件，绝不在其中存真实密码。UI 的 share 导入若发现派生 ID 冲突，会先请求覆盖确认；失败信息在页面显示，不写入内存密码。
 
 ### 4. 检查会话启动
 
-UI 的“启动”会经 CLI 定位顺序启动本地 `socks5 --profile … --control` 子进程。确认：
+UI 的启动命令通过 CLI 发现机制启动本地 `socks5 --profile … --control` 子进程。确认：
 
-- 当前有活动档案且档案有效；
-- CLI 可被发现（构建后在仓库的 `src/TsubasaSharp.Cli/bin/Release/net11.0` 中，或设置 `TSUBASA_CLI_PATH`）；
-- 档案监听端口未被其他程序占用，默认本地监听为 `127.0.0.1:1080`；
-- UI 日志里有 `ready` 与端点；若 10 秒内没有 ready，会失败并显示错误；
-- 连接建立后修改口令或档案不会自动重启，需要先停止再启动。
+- 存在活动、有效档案（或先导入 share URI/文件）；
+- CLI 可发现（构建后在仓库 `src/TsubasaSharp.Cli/bin/Release/net11.0`，或设 `TSUBASA_CLI_PATH`）；
+- 档案监听端口空闲；默认本地监听 `127.0.0.1:1080`；
+- UI 日志有 `ready` 和端点；10 秒内没有 ready 则启动失败并报错；
+- 连接中改密码/档案不会自动重启；先停止再启动。
 
-命令行运行时，结构化的 `ready`/`stats`/`stopped` 只在 `socks5 --control` 的 stdout 出现；普通日志总在 stderr。不要依赖 stdout 抓日志。
+直接运行 CLI 时，结构化 `ready`/`stats`/`stopped` 只在 `socks5 --control` 的 stdout 出现；普通日志始终走 stderr。不要从 stdout 解析日志。
 
-### 5. 检查混合代理与 relay 实验链路
+### 5. 检查混合代理/relay 实验
 
-- 两个进程使用同一口令与同样的混淆设置；一边 `--obfs` 一边未开、或 `--obfs-prefix` 不同都会失败。
-- `socks5` 用 UDP 连接 `--server` 指定的 relay；检查地址/端口、UDP 防火墙与是否被网络阻断。`relay` 用 TCP 向目标发起连接。
-- 客户端要配置为显式使用该本地代理地址；例如 HTTP 代理的 HTTPS 流量应走 `CONNECT`，普通 HTTP 只能是单请求 absolute-form。许多应用会默认本地解析域名；当前没有 TUN/DNS 接管，无法强制应用把域名交给代理。真实浏览器、系统代理与 HTTP 桥的端到端兼容尚未验收。
-- SOCKS5 只支持 TCP CONNECT，HTTP 支持 CONNECT 与单请求明文 HTTP；两者都没有客户端认证，BIND/UDP ASSOCIATE、keep-alive 与协议升级会被拒绝/不支持。不要把无认证监听绑定到非回环地址。
-- 如果 `--profile` 的 FEC/HARQ/重排设置没有加速，这是预期：这些字段在本地 SOCKS5/HTTP 代理流模式下被忽略并在 stderr 警告。当前也没有已交付的自动载体切换或产品级性能保证。
+- 两端需要相同密码与混淆设置；只在一端开 `--obfs` 或 `--obfs-prefix` 不同会失败。
+- `socks5` 向 `--server` 的 relay 发 UDP；检查地址/端口、UDP 防火墙和阻断。`relay` 向目标开 TCP。
+- 在客户端 app 里显式使用这个本地代理地址；HTTP 代理下 HTTPS 应使用 `CONNECT`，明文 HTTP 只支持一个 absolute-form 请求。许多 app 默认本地解析域名；没有 TUN/DNS 捕获时，预览不能强迫 app 把主机名交给代理。真实浏览器、OS 代理与 HTTP 桥端到端兼容性尚未验收。
+- SOCKS5 仅 TCP CONNECT；HTTP 仅 CONNECT 与单请求明文 HTTP。两者都没有客户端鉴权，BIND/UDP ASSOCIATE、keep-alive 与协议升级被拒绝或不支持。不要把无鉴权监听绑到回环之外。
+- 如果档案的 FEC/HARQ/reorder 没有提速，是预期：本地 SOCKS5/HTTP 代理流模式忽略它们并给 stderr 警告。也没有已交付的自动 carrier 切换或产品级性能保证。
 
-本地双进程拓扑示例见 [CLI 命令参考](cli.md)；未通过真实端到端网络验收时，不要把“本机端口在监听”当作互联网可用。
+两进程回环拓扑见 [CLI 命令参考](cli.md)。在真实端到端网络验收前，本地端口开放不是互联网可用的证明。
 
-### 6. 系统代理异常与恢复
+### 6. 检查 setup、serve 与 share 状态
 
-已提交协调器在停止时开启只会武装下一次会话的捕获，引擎就绪后才应用，并在停止/失败/释放时尝试恢复。若状态为“不支持”，该构建/环境没有可用后端；若出现恢复提示或错误，按[卸载、清理与恢复](uninstall-recovery.md)处理：**不要直接删除 `system-proxy-ledger.json`**。账本损坏时管理器会保留文件并报错；原始设置被其他程序改过时，恢复会跳过并保留用户设置。真实 OS 启用/停用/恢复未实测，只有假后端/ViewModel 测试；不能用当前预览证明系统代理一定还原。`48d7033` 与 `6c93eb5` 修正了源码层代理角色报告和生命周期协调，但看到“支持”仍不代表真实系统代理经过实测。`Running` 要求捕获已激活、覆盖 HTTP/HTTPS 且收到近期 stats 健康证据，不只是本地端点就绪。
+- `setup server` 在严格服务端配置（`tsubasa-sharp.server.config` v1）里生成随机 32 字节密码，文本模式还会显示 share URI 和终端 QR。已有配置/URI/PNG 路径除非 `--force` 否则拒绝；config、URI、PNG 必须是三个不同路径；URI 超过 2331 字节会在写入前失败。`--json` 永不含 URI、密码、QR 或载荷，因此自动化需要机密时用 `--uri-file PATH`。`setup` 不安装/启动服务、不改防火墙、不探测 look-site。如果通告主机回退到 `127.0.0.1`，文本警告会说明仅本机；远端可达需显式 `--host`/`--listen`。见 [CLI 参考](cli.md)。
+- `serve --config PATH [--state-file PATH]` 载入严格配置 v1，用 Argon2id 派生 PSK，并在前台运行 UDP relay 直到 Ctrl+C。退出 1 可能表示配置无效、绑定/权限失败、状态文件写入失败或运行失败。状态文件写入失败会停止 relay，不会继续声称 running。Linux 默认状态路径 `/run/tsubasa-sharp/status.json` 通常需要打包 systemd unit 的 `RuntimeDirectory`；源码运行可用自己有权限的 `--state-file`。没有运行中心跳或 PID/启动时间不匹配时，`status` 报告 `unknown`/`stopped`，不是实时探测。本检出的测试记录没有真实 systemd 执行或 look-site 验证。
+- `share inspect`/`share export` 无机密，校验失败退出 1（JSON 错误用 `tsubasa-sharp.share.error`）。`share qr` 有意在终端 QR 和/或 PNG 里打印完整 URI。非 JSON 错误可能给出 `E_SHARE_QR_TOO_LARGE`、`E_SHARE_QR_PNG_EXISTS`、`E_SHARE_QR_PNG_WRITE_FAILED` 等代码；只对准备替换的 PNG 使用 `--force`。`setup --json` 输出里没有 share URI 是预期；从显式文本输出或 `--uri-file` 取得，绝不要从日志找。
 
-### 7. 日志与隐私
+### 7. 系统代理错误与恢复
 
-CLI 日志写到 stderr，UI 最多保留 500 条、每条最长 1024 字符的控制面日志，已由控制器按已认识的秘密模式脱敏，但不保证识别任意格式的秘密。不要在公开 issue/聊天中粘贴含真实服务器、环境变量、口令或私人网络信息的原始日志；先按[安全与隐私](security-privacy.md)检查并删减。`TSUBASA_DEBUG=1` 只应在本机排查时短时开启。
+在已提交协调器中，停止时启用只是为下一会话武装捕获；本地引擎就绪后应用，停止/失败/释放时尝试恢复。状态 Unsupported 表示此构建/环境没有可用后端。遇到恢复通知或错误，按[卸载、清理与恢复](uninstall-recovery.md)处理：**不要直接删除 `system-proxy-ledger.json`**。损坏账本会被保留并报错；若其他程序改过原设置，恢复会跳过并保留用户设置。真实 OS 启用/禁用/恢复尚未实测，只有假后端/ViewModel 测试；预览不能证明 OS 代理总会恢复。`48d7033` 与 `6c93eb5` 修正源码层角色报告与生命周期协调，但“supported”状态仍不等于真实系统代理已验收。`Running` 要求活动捕获覆盖 HTTP/HTTPS 且有近期 stats 健康，不只是本地端点。
 
-## 如果问题仍存在
+### 8. 日志与隐私
 
-确认你使用的是[验证状态](verification.md)中记录的切片，而不是期待完整 v1.0。当前没有官方发布支持渠道或自动回滚；若验证显示某项能力仅为规划或库切片，正确结论是该能力尚不可用，而不是通过非文档参数强行启用。
+CLI 日志走 stderr。UI 最多保留 500 条、每条最多 1024 字符的控制面日志，控制器会遮盖已知机密模式，但不保证识别所有形式的机密。不要把含真实服务器、环境变量、密码或私有网络细节的原始日志发到公开 issue/聊天；按[安全与隐私](security-privacy.md)审查删减。`TSUBASA_DEBUG=1` 只短暂本地使用。
+
+## 问题仍未解决
+
+检查是否按[验证状态](verification.md)使用切片，而不是期待完整 v1.0。还没有官方发布支持渠道或自动回滚。如果验证说某能力只是规划或库切片，正确结论是不可用，而不是某个未记录参数能强制开启。
 
 ---
 
-[简体中文](index.md) · [English](../en/index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](troubleshooting.md) · [English](../en/troubleshooting.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)

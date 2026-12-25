@@ -48,9 +48,19 @@
 - `6c93eb5` 与 `48d7033`：诚实的客户端生命周期/系统代理捕获协调及混合监听实际角色报告；
 - `068704c`：分享 URI 的终端/PNG 二维码渲染库；
 - `c2801e4`：Linux TUN 与 Windows Wintun 设备适配器库及单元测试。
-- `fe7104a`（晚于本轮测试基线）：CLI 的 `setup server`、`serve`、`share inspect/export`，提交自带测试；本次文档更新未运行、未验证这些命令。
+- `fe7104a`：CLI 的 `setup server`、`serve`、`share inspect/export`；
+- `07c7488`：UI 的 share URI/文件导入、首次运行入口，以及仅在密码位于内存中时的仪表盘复制；
+- `c8668f7`：setup 选择可达主机、默认监听 `0.0.0.0`、终端 QR 与仅所有者可读的 `--uri-file`/`--qr-png`，JSON 不含机密；
+- `294c6c0`：连接 Rules/Dns/Client.Net 的 Routing 适配器（库；提交说明称 56 个离线测试）；
+- `9b6dff8`：位于 `Client.Net` 终止器边界之后的 VpnHoodTcpTerminator 适配器（库/测试）；
+- `1bd98fd`：基于 UDP relay 的 Client.Relay 已认证 TCP 流客户端（库/测试）；
+- `fac46c2`：Linux 服务器打包脚本、加固的 systemd 单元、卸载器与静态包检查器（本次文档环境未在 OS 上执行；NativeAOT 发布未在此验证）；
+- `b0dcf22` 与 `14d2db3`：Android 前台通知 API 守卫与 CLI AOT 混合代理冒烟测试调整，不是产品验收。
+- `2e0d50a`（本次同步时的当前 HEAD）：CI workflow 新增运行双语文档与 Linux 打包静态检查的步骤；无产品能力变更，本次文档环境未验证该 CI 运行结果。
 
-这些提交不在上表的 1906 次通过里，也没有因此新增任何 v1.0 闸门通过结论。后续库有各自的单元测试，虽已提交但未完成端到端验收：Android 宿主没有已注册数据面引擎，按源码永不进入 `Running`；生命周期/系统代理协调只有假后端/ViewModel 测试，真实 OS 未验证。TUN 设备适配器库（`c2801e4`）已提交并有库级测试，但未接入会话。更晚的 CLI 提交 `fe7104a` 不在本轮基线和测试抽查范围内，本页不对这些命令作已验证声明。除 M6/M7 快照外，本次文档更新还对已提交项目另行运行了定向本地 Release 测试：Client.Core **275**、Presentation **170**、SystemProxy **201 通过 / 1 跳过**、Carrier **82**、FakeTcp **84**、Share **338**、Tun **86** 通过，全部 0 失败（SystemProxy 的唯一跳过受环境开关控制）。这些是独立的本地抽查，不是 1906 的集成记录，也不关闭闸门。真实 OS 代理、Android 真机和其他边界见下文“闸门和未验证范围”。
+这些提交不在上表的 1906 次通过里，也没有因此新增任何 v1.0 闸门通过结论。后续库有各自已提交的单元测试，但未完成端到端验收：Android 宿主没有已注册数据面引擎，按源码永不进入 `Running`；生命周期/系统代理协调只有假后端/ViewModel 测试，真实 OS 未验证。TUN 设备适配器、TcpStack 适配器、Routing 桥和 Client.Relay 都停留在库级，未接入产品会话。Linux 打包切片在这里只有静态检查，安装与 systemd 未在真实 OS 上执行。本次同步只更新文档并运行文档检查器，不声称对这些更晚提交做了新的 .NET 测试运行。
+
+本次同步之前的文档抽查（在 `c2801e4` 基线上、`fac46c2` 同步之前）曾对已提交项目运行定向 Release 测试：Client.Core **275**、Presentation **170**、SystemProxy **201 通过 / 1 跳过**、Carrier **82**、FakeTcp **84**、Share **338**、Tun **86** 通过，0 失败（SystemProxy 的唯一跳过受环境开关控制）。这些是独立的本地抽查，不是 1906 的集成记录，不覆盖后续提交，也不关闭闸门。真实 OS 代理、Android 真机和其他边界见下文“闸门和未验证范围”。
 
 `315c431` 的[PLAN 缺口审计](../dev/evidence/plan-gap-audit-zh.md)记录了当时的 G0–G14 缺口；上述后续提交没有关闭这些闸门。判断某份工作树结果能否代表当前状态时，请同时核对提交号、测试范围与日期。
 
@@ -88,7 +98,7 @@ PLAN 与 [README](../../README.md) 要求相对上游代理的吞吐、CPU、尾
 
 没有把任一 v1.0 闸门标为全部完成；G12（真实 TUN/DNS/规则/系统代理集成）、G13（TUN 性能）与 G14（UI/UX 与移动生命周期）**未通过**，G0–G11 中仍开放的 M0–M5 证据项也保持开放。证据页列出的限制包括：
 
-- 没有已接入产品的 TUN 适配器、真实 VpnHood/用户态 TCP 终止栈或真实系统路由/helper 端到端链路；TUN 设备适配器只是带单元测试的库。
+- 没有已接入产品的 TUN 适配器、产品级 VpnHood/用户态 TCP 终止或真实系统路由/helper 端到端链路。TUN 设备适配器（`c2801e4`）、VpnHoodTcpTerminator 适配器（`9b6dff8`）、Routing 桥（`294c6c0`）、TcpStack 以及 FakeTcp/Carrier 仍是带测试的库，不是已接线会话。
 - 没有真实 OS 系统代理启用/关闭/恢复实测；没有真实 DoH/DoT TLS 网络测试、完整 DNS 泄漏测试或 53 端口接管。
 - 仅做过 Windows 桌面部分冒烟；没有三桌面壳交付验收、Android 真机或 iOS 实现。
 - 没有完整引擎端到端、吞吐/丢包/延迟验证，也没有安全审计或反审查保证。
@@ -98,4 +108,4 @@ PLAN 与 [README](../../README.md) 要求相对上游代理的吞吐、CPU、尾
 
 ---
 
-[简体中文](index.md) · [English](../en/index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](verification.md) · [English](../en/verification.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)

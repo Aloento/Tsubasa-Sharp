@@ -1,28 +1,27 @@
 # Installation (source build only)
 
-> Last updated: 2026-12-25 · Status: development preview; no formal installer or release package
+> Last updated: 2026-12-25 · Status: development preview; no formal installer or release package has been published
 
 [简体中文](../zh-CN/installation.md) · **English**
 
-## What cannot be installed today
+## Current status
 
-There is currently **no** released Windows/macOS/Linux installer, `.deb`, `.dmg`, `.pkg`, signed APK, offline release zip, Linux service script, or system helper installer. CI build logs and temporary artifacts are verification records, not supported download channels. Do not treat the target UX in [PLAN](../PLAN.md) chapter 8 (packages, `setup`, system services, upgrade/rollback, uninstallers, and complete install diagnostics) as installation steps available today. The CLI now has limited offline `doctor` and read-only `status` baselines, but `doctor` installs or repairs nothing, `status` has no service producer, and neither is an installation flow or a `setup` command.
+There is **no published** Windows/macOS installer, `.deb`, `.dmg`, `.pkg`, signed APK, release zip, or supported download channel. CI build logs are verification records, not downloads. The target installation UX in [PLAN](../PLAN.md) chapter 8 is not a claim of availability.
 
-The supported preview route is to build from this repository with the .NET SDK and run the outputs directly. These commands install no system service or driver and register no login/startup item.
+Two packaging improvements are committed at `fac46c2`:
 
-## Prerequisites
+- `packaging/linux/` contains a Linux **server** packaging slice: `build-release.sh` (NativeAOT publish to a tar archive), `install.sh`, a hardened `tsubasa-sharp.service`, `uninstall.sh`, and `INSTALL.txt`. `scripts/ci/check-package.py` statically checks the package. This environment has not executed the packaging scripts or a NativeAOT publish on Linux; no archive is published, and checksums are not signatures. The service install has not been run on a real systemd host.
+- The CLI has `setup server`, `serve`, `share inspect/export/qr`, `version`, offline `doctor`, and file-based `status`; the UI can import a share URI and copy one when the password is still in memory. These do not constitute an installer, look-site probe, firewall setup, or service manager integration. See the [CLI reference](cli.md) and [Client UI](client-ui.md).
 
-- **.NET SDK**: use the version selected by [global.json](../../global.json), currently **11.0.101** (`rollForward` allows the latest feature band). Building the preview needs the SDK; it is not bundled by an installer.
-- **Source**: obtain this repository and run commands from its root.
-- **PowerShell 7 / bash**: to enter commands; both are not required at once.
-- **Python 3**: only needed for the docs checker, which uses only the standard library.
-- **Platform validation status**: the Release solution build and slice tests have local Windows validation. CLI NativeAOT smoke runs have Windows/Linux CI records, but the complete desktop has only partial Windows smoke coverage. Linux, macOS desktop, and Android must not be described as accepted platforms. The 1906 M6/M7 passes are a `315c431` snapshot and omit later commits such as mixed-listener, CLI diagnostics, Share/QR libraries, FakeTcp/Carrier, VpnService host, lifecycle coordination, and TUN adapters; see [Verification status](verification.md).
+## Source prerequisites
 
-Go, Node.js, Visual Studio, Xcode, the Android SDK, and WSL are normally not needed for `dotnet build`. They are additional toolchains for historical interop scripts, NativeAOT publishing, or the Android target, not part of this installation page.
+- **.NET SDK**: the version in [global.json](../../global.json), currently **11.0.101** (`rollForward` allows the latest feature band).
+- **Source**: this repository; run commands from its root.
+- **PowerShell 7 or bash** to enter commands; **Python 3** for the documentation checker.
+- Go, Node.js, Android SDK, clang, and zlib headers are only needed for specific experiments, the Android target, or Linux NativeAOT packaging. The packaging archive build requires .NET SDK, clang, and zlib development headers.
+- **Platform validation**: local Release build/tests are on Windows; CI has Windows/Linux CLI NativeAOT smoke records and Android emulator smoke records. Those do not accept Android device behavior, real TUN, or real-OS system proxy. The 1906 M6/M7 slice passes are a `315c431` snapshot and do not include later commits; see [Verification status](verification.md).
 
 ## Build from source
-
-From the repository root:
 
 ```bash
 dotnet build TsubasaSharp.slnx -c Release
@@ -30,27 +29,27 @@ dotnet test TsubasaSharp.slnx -c Release --no-build
 dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
 ```
 
-If `dotnet` is not on `PATH`, use the path where you installed the SDK (for example `%USERPROFILE%\.dotnet\dotnet.exe` on Windows or `~/.dotnet/dotnet.exe` on Unix-like systems). After a successful build, the main outputs are:
+If `dotnet` is not on `PATH`, use the installed SDK path (for example `%USERPROFILE%\.dotnet\dotnet.exe` on Windows or `~/.dotnet/dotnet.exe`). Outputs:
 
-| Artifact | Path (relative to repository root) | Purpose |
+| Artifact | Path relative to repository root | Purpose |
 |---|---|---|
-| CLI assembly | `src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll` | Run with `dotnet <dll>` on any platform; a Windows `.exe` is beside it |
-| Desktop preview | `src/TsubasaSharp.App.Avalonia/bin/Release/net11.0/TsubasaSharp.App.Avalonia.dll` | Launch the Avalonia shell with `dotnet <dll>` |
-| Android target | Built separately with the Android toolchain | Not a supported user installation in this page |
+| CLI | `src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll` | `dotnet <dll>`; a Windows `.exe` sits beside it |
+| Desktop preview | `src/TsubasaSharp.App.Avalonia/bin/Release/net11.0/TsubasaSharp.App.Avalonia.dll` | Launch the Avalonia UI with `dotnet <dll>` |
+| Android | Android toolchain build | Host VpnService code exists but no engine factory is registered; not a usable phone VPN or installable supported package |
 
-The name in CLI help is `tsubasa-sharp`, but the current build artifact is `TsubasaSharp.Cli` and is **not installed as a command on PATH**. Use `dotnet run --project src/TsubasaSharp.Cli -c Release -- …` or invoke the DLL above.
+Help uses the name `tsubasa-sharp`, but a source build is `TsubasaSharp.Cli` and is **not installed on PATH**. Invoke it with `dotnet run --project src/TsubasaSharp.Cli -c Release -- …` or the DLL above.
 
-## Start the preview
+## Start a preview
 
 ### Command line
 
 ```bash
 dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
-# or, after building:
+# or with the built assembly:
 dotnet src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll --help
 ```
 
-This only checks help. Read the [CLI command reference](cli.md) before starting a network command; today there are the experimental `client`, `server`, `relay`, and `socks5` commands plus read-only diagnostic baselines `version`, `doctor`, and `status`, with no `setup`, `upgrade`, `rollback`, or `bench`. The `socks5` local listener provides a mixed SOCKS5+HTTP proxy, but no accepted global TUN or system service.
+Help lists `client`, `server`, `relay`, `socks5`, `version`, `doctor`, `status`, `setup server`, `serve`, `share inspect`, `share export`, and `share qr`. Read the [CLI reference](cli.md) before running a network command. The committed CLI has no `upgrade`, `rollback`, `bench`, or `tun` command, and no top-level installation command. A `setup server` example is in the [Quick start](quick-start.md); it creates configuration and secrets, not a running service.
 
 ### Desktop shell
 
@@ -58,23 +57,30 @@ This only checks help. Read the [CLI command reference](cli.md) before starting 
 dotnet src/TsubasaSharp.App.Avalonia/bin/Release/net11.0/TsubasaSharp.App.Avalonia.dll
 ```
 
-This is a preview shell, not an installed client. It defaults to Simplified Chinese and the Light theme, has five pages, and can start a local `socks5` CLI session (the CLI listener is a mixed SOCKS5+HTTP listener). Committed lifecycle/system-proxy coordination is covered by unit/ViewModel tests, but real-OS proxy behavior is untested and unaccepted. If the UI cannot find the CLI, build the CLI as above, set `TSUBASA_CLI_PATH` to the actual file, and restart the app. It has no TUN toggle and installs no system proxy, driver, or service. See [Client UI](client-ui.md).
+The Avalonia preview defaults to Simplified Chinese and Light, has five pages, can import a share URI/file, and can start a local mixed SOCKS5+HTTP `socks5 --profile … --control` session. It requires a CLI it can discover; set `TSUBASA_CLI_PATH` to the built CLI file if needed and restart. System proxy is an explicit capture choice, not automatic; real-OS enable/restore and Android device behavior are not accepted. See [Client UI](client-ui.md).
 
-## Platform and mobile notes
+## Linux server packaging slice (not OS-validated here)
 
-- **Linux server/desktop**: the CLI and desktop projects can be built from source, but there is no `install.sh`, systemd unit, or release package. LAN/WAN deployment and live OS system-proxy acceptance remain incomplete.
-- **macOS desktop**: no signed `.app`/`.pkg`/`.dmg`; the desktop shell's source path has not been accepted on a Mac, and no UDP-only build is released.
-- **Android**: source has an `net11.0-android37.0` shell target and CI emulator smoke records. `5fa8d0a` commits a VpnService host, but no data-plane engine is registered: by source design it reports `Blocked`/`EngineUnavailable` and never `Running`. There is no accepted phone VPN, real-device acceptance, signed release, or user-installable package. Do not give users "sideload the APK and browse" instructions yet.
-- **iOS**: conditional v1.1 delivery in PLAN, outside v1.0; nothing is installable today.
+`packaging/linux/INSTALL.txt` describes the intended archive workflow. Summarized from the committed scripts and installer notes, **not verified by running them**:
+
+- `build-release.sh` builds a self-contained NativeAOT server CLI archive for a Linux RID. It needs a Linux build host with .NET SDK, clang, and zlib development headers. `install.sh` verifies `SHA256SUMS` by default, installs `/usr/local/lib/tsubasa-sharp/tsubasa-sharp` with a `/usr/local/bin/tsubasa-sharp` symlink, copies `uninstall.sh`, installs `/etc/systemd/system/tsubasa-sharp.service`, creates root-owned `/etc/tsubasa-sharp` (0700), and runs `systemctl daemon-reload`. It does not enable/start the service, change firewall rules, or overwrite an existing config.
+- The unit runs `serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json` as root with a restricted capability set (`CAP_NET_BIND_SERVICE`), `NoNewPrivileges`, `ProtectSystem=strict`, and `MemoryDenyWriteExecute` (so it targets NativeAOT, not a CoreCLR/JIT development build). It restarts on failure every 5 seconds. After installing, an operator would run `setup server` to create the config and then enable/start the unit manually; see `INSTALL.txt`.
+- The installed `uninstall.sh` stops/disables the unit and removes installed files but keeps `/etc/tsubasa-sharp` by default; `--purge` removes the default config directory when the service is not active. `--root DIR` is a test prefix. No OS execution, install permissions acceptance, look-site probe, live health, upgrade, or rollback is included. No signed or published archive exists.
+
+## Mobile and macOS
+
+- **macOS desktop**: source-build shell only here; no signed app bundle, no Mac acceptance, no published build.
+- **Android**: source has a VpnService host with consent/notification/TUN lifecycle and an engine seam (`5fa8d0a`), guarded foreground operations (`b0dcf22`), but no data-plane engine factory is registered. By source it reports `Blocked`/`EngineUnavailable` and never `Running`. There is no installable accepted VPN, real-device TUN acceptance, or signed release. Do not instruct users to sideload an APK and browse.
+- **iOS**: conditional v1.1 scope; nothing is installable.
 
 ## Updating and removal
 
-There is no auto-updater or `upgrade`/`rollback` command; refreshing a source preview means obtaining the newer source and rebuilding. For removal, see [Uninstall, cleanup, and recovery](uninstall-recovery.md): there is no uninstaller; stop processes, check the system proxy and local data, then handle them manually.
+There is no auto-updater or `upgrade`/`rollback` command. To refresh a source preview, obtain newer source and rebuild. The Linux unit install has its scripted uninstaller described above; source checkouts and desktop data are cleaned manually. See [Uninstall, cleanup, and recovery](uninstall-recovery.md).
 
-## When the build fails
+## Build failures
 
-Check the SDK version against [global.json](../../global.json), then inspect the complete error output. For slice build evidence and test status, see [Verification status](verification.md). Common failures, a missing CLI, profile errors, and proxy issues are covered in [Troubleshooting](troubleshooting.md).
+Compare the SDK with [global.json](../../global.json) and read the full error. Packaging failures on non-Linux hosts or without clang/zlib are expected. See [Verification status](verification.md) and [Troubleshooting](troubleshooting.md).
 
 ---
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/installation.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)

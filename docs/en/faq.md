@@ -8,19 +8,23 @@
 
 ### Is there a formal installer, app-store package, or one-click script?
 
-No. Currently you can only [build from source](installation.md); no formal installer has been released. The CLI has read-only `version`, offline `doctor`, and read-only `status` baselines (see the [CLI command reference](cli.md)), but `doctor` does no network probe or automatic repair, and baseline `status` only reads a state file that no committed service writes yet. There is still no delivered `setup`, `upgrade`, or product-grade `rollback`; the diagnostic baselines are not an install or repair flow. Uncommitted working-tree `setup server`/`serve`/`share` previews are not accepted commands and install no service.
+No published installer or signed release archive exists; the verified route to try the current preview is still to [build from source](installation.md). Commit `fac46c2` adds a Linux server packaging slice (`packaging/linux`: build, checksum-checking `install.sh`, hardened systemd unit, `uninstall.sh`); it has static checks only and was not executed on a live OS here, and it does not bundle a client installer. The CLI exposes `setup server` and `serve` in committed code: `setup server` writes an owner-only strict server config plus a share URI/QR (or `--uri-file`/`--qr-png`), and `serve` runs a foreground relay from that config and writes a service-state file. Neither installs, enables, starts, or manages a system service, changes the firewall, or checks whether the server is reachable from the internet. There is no top-level `setup`, `upgrade`, or product rollback flow (see the [CLI command reference](cli.md)).
 
 ### Can I import a Clash/Mihomo/sing-box configuration or subscription directly?
 
-No Clash/Mihomo/sing-box, subscription, YAML, or QR-code import is available. The strict Tsubasa client profile (`tsubasa-sharp.client-profile` v1; see [Configuration](configuration.md)) is the only committed profile format. The `TsubasaSharp.Share` library has versioned share URIs containing a plaintext password, strict import, and redacted export; `TsubasaSharp.Qr` renders terminal/PNG QR codes. Both are **library-only** in the committed baseline and not wired into UI/CLI. There is no paste-URI import, scanning, or automatic profile write yet (see [the Share explanation in Configuration](configuration.md#share-uris-and-redacted-export-library-only-no-uicli-yet)). An uncommitted `share` CLI preview exists but is not a delivered import flow.
+No Clash/Mihomo/sing-box, subscription, YAML, or QR-code import is available. The strict Tsubasa client profile (`tsubasa-sharp.client-profile` v1; see [Configuration](configuration.md)) is the only committed client profile format. Tsubasa share URIs are a separate versioned format containing a plaintext password: the UI can import one pasted URI or UTF-8 file through its share dialog, and the CLI can validate/inspect them (see [the Share section in Configuration](configuration.md#share-uris-importexport-and-qr)). There is no QR scanner, subscription converter, or encrypted backup.
+
+### How do I share a profile or server setup, and can I scan a QR code?
+
+A Tsubasa share URI contains the connection settings and a plaintext password. Use the UI's share dialog to import a pasted URI or UTF-8 URI file into a strict client profile; the dashboard can copy a share URI only when the active profile's password is in memory for this run. On the CLI, `setup server` writes the owner-only server config and prints the URI plus a terminal QR (or writes `--uri-file`/`--qr-png`), `share inspect` and `share export` validate while keeping the password out of their output, and `share qr` renders the full URI to the terminal or a PNG. There is no QR scanner, UI QR rendering, or UI file export yet, and these files are not encrypted. See [Share in Configuration](configuration.md#share-uris-importexport-and-qr) and [Security and privacy](security-privacy.md).
 
 ### Can I turn on TUN or take over system DNS now?
 
-No. The TUN packet pipeline, DNS library, and rule engine are testable libraries not yet wired to a session (see [TUN/DNS/rules](tun-dns-rules.md)). `c2801e4` commits Linux TUN and Windows Wintun device adapter libraries, but there is no product TUN, OS route, or DNS takeover. `5fa8d0a` commits an Android VpnService host with no registered engine: by source it reports Blocked/EngineUnavailable and never Running; it is not a working phone VPN. iOS is unimplemented.
+No. The TUN packet pipeline, DNS library, and rule engine are testable libraries not yet wired to a session, and there is no `tun` CLI command (see [TUN/DNS/rules](tun-dns-rules.md)). `c2801e4` commits Linux TUN and Windows Wintun device adapters, `9b6dff8` a VpnHoodTcpTerminator adapter, and `294c6c0` Routing bridges; all remain library-level with tests, not a product TUN, OS route, or DNS takeover. `5fa8d0a` commits an Android VpnService host with no registered engine: by source it reports Blocked/EngineUnavailable and never Running; it is not a working phone VPN. iOS is unimplemented.
 
 ### Does the system-proxy settings page work?
 
-The wiring exists, but enabling/disabling/restoring a real OS system proxy is **not validated**. An earlier audit found a proxy-role mismatch; `48d7033` fixes source-level role reporting and `6c93eb5` adds coordinated capture: enabling while stopped arms, a ready engine applies, and stop/failure/dispose attempts restore. `Running` needs capture active, HTTP/HTTPS covered, and fresh stats health; these are local/fake-backend tests, not real-OS acceptance. You can manually configure a local SOCKS5/HTTP proxy as on the [Proxy modes page](proxy-modes.md). If software has already changed its own system settings, restore-ledger handling does not force an overwrite. Do not treat this as a stable system-wide VPN.
+The wiring exists, but enabling/disabling/restoring a real OS system proxy is **not validated**. An earlier audit found a proxy-role mismatch; `48d7033` reports the HTTP/HTTPS/SOCKS roles the mixed listener actually serves, and `6c93eb5` adds coordinated capture: enabling while stopped arms, a ready engine applies only when you explicitly enable capture, and stop/failure/dispose attempts restore. `Running` needs capture active, HTTP/HTTPS covered, and fresh stats health; these are local/fake-backend/ViewModel tests, not real-OS acceptance. You can manually configure a local SOCKS5/HTTP proxy as on the [Proxy modes page](proxy-modes.md). If software has already changed its own system settings, restore-ledger handling does not force an overwrite. Do not treat this as a stable system-wide VPN.
 
 ## Connections, configuration, and performance
 
@@ -52,7 +56,7 @@ No. Android has build/emulator-smoke slices, and `5fa8d0a` commits a VpnService 
 
 ### Can `version`, `doctor`, or `status` replace a pre-install check or system-service status?
 
-No. `version` only reports the program's own version and checks no updates. `doctor` is offline preflight limited to the executed runtime/executable/crypto self-checks plus explicitly requested profile or listen-address checks; it does not read the password environment variable by default. `status` only reads a state file that no committed service writes; a missing file yields `stopped`, and it probes no real process or port. The uncommitted `serve` preview claims to write that file but is unaccepted. None proves system proxy, TUN, network, or installation completeness; see the [CLI command reference](cli.md).
+No. `version` only reports the program's own version and checks no updates. `doctor` is offline preflight limited to the executed runtime/executable/crypto self-checks plus explicitly requested profile or listen-address checks; it does not read the password environment variable by default. `status` now reads the `tsubasa-sharp.service-state` v1 file that `serve` writes; a missing file yields `stopped` with `state_file_missing`. A fresh heartbeat and a matching live PID/start time are needed for `running`; `health` stays `unknown`, and it does not probe the listening service, system service manager, or user traffic. `setup server` creates files only and never starts `serve`. None proves system proxy, TUN, network reachability, or installation completeness; see the [CLI command reference](cli.md).
 
 ### Why can't the UI show per-connection rows or real tunnel latency?
 
@@ -60,7 +64,7 @@ Control events from the mixed listener currently provide aggregate totals across
 
 ### How do I uninstall and clean up?
 
-After stopping the program, delete the source/build outputs you produced and the profiles/preferences created in your local data directory. If you experimentally enabled the system proxy, restore it first. See [Uninstall, cleanup, and recovery](uninstall-recovery.md) for full steps. Do not remove other people's configuration or system-proxy settings.
+If you used the Linux packaging slice, stop the service and run `uninstall.sh`; it keeps `/etc/tsubasa-sharp` by default, while `--purge` removes the default config when the service is inactive. For source builds, stop the program and delete only outputs you produced and profiles/preferences created in your local data directory. If you experimentally enabled the system proxy, restore it first. See [Uninstall, cleanup, and recovery](uninstall-recovery.md) for full steps. Do not remove other people's configuration or system-proxy settings.
 
 ### What should I include when reporting a privacy issue or severe connection failure?
 
@@ -74,4 +78,4 @@ No. `scripts/ci/check-docs.py` checks only the zh/en mirror, headings, relative 
 
 ---
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/faq.md) · [English](faq.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)

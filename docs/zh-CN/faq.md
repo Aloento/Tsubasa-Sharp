@@ -8,19 +8,23 @@
 
 ### 有正式安装器、应用商店包或一键脚本吗？
 
-没有。当前只能[从源码构建](installation.md)，没有已发布的正式安装器。CLI 有只读的 `version`、离线 `doctor` 与只读 `status` 基线（见 [CLI 命令参考](cli.md)），但 `doctor` 不做网络探测或自动修复，基线 `status` 只读尚无已提交服务写入的状态文件；仍没有已交付的 `setup`、`upgrade` 或产品级 `rollback`，不能把诊断基线当成安装或修复流程。工作树未提交的 `setup server`/`serve`/`share` 预览未验收，也不安装服务。
+没有已发布的安装器或签名发布归档；验证当前预览的路径仍是[从源码构建](installation.md)。提交 `fac46c2` 新增 Linux 服务器打包切片（`packaging/linux`：构建脚本、校验 SHA256SUMS 的 `install.sh`、加固 systemd 单元、`uninstall.sh`）；这里只做了静态检查，未在真实 OS 上执行，也不包含客户端安装器。CLI 的已提交代码提供 `setup server` 与 `serve`：`setup server` 写入仅所有者可读的严格服务器配置并输出分享 URI/QR（或 `--uri-file`/`--qr-png`），`serve` 按该配置在前台运行转发并写服务状态文件。它们都不安装、启用、启动或管理系统服务，不改防火墙，也不检查公网可达性。没有顶层 `setup`、`upgrade` 或产品回滚流程（见 [CLI 命令参考](cli.md)）。
 
 ### 我能直接导入 Clash/Mihomo/sing-box 配置或订阅吗？
 
-不能导入 Clash/Mihomo/sing-box、订阅、YAML 或二维码。已提交的档案格式只有严格的 Tsubasa 客户端档案（`tsubasa-sharp.client-profile` v1，见[配置页](configuration.md)）。`TsubasaSharp.Share` 库已有带明文密码的版本化分享 URI、严格导入与去密导出；`TsubasaSharp.Qr` 提供终端/PNG 二维码渲染。两者在已提交基线中**仅库**、未接入 UI/CLI，没有粘贴 URI 导入、扫码或自动写入档案的入口（见[配置页的 Share 说明](configuration.md#分享-uri-与去密导出仅库尚无-uicli)）。工作树有未提交的 `share` CLI 预览，但不是已交付导入流程。
+不能导入 Clash/Mihomo/sing-box、订阅、YAML 或二维码。已提交的客户端档案格式只有严格的 Tsubasa 客户端档案（`tsubasa-sharp.client-profile` v1，见[配置页](configuration.md)）。Tsubasa 分享 URI 是另一种带明文密码的版本化格式：UI 的分享对话框可导入粘贴的 URI 或 UTF-8 文件，CLI 可校验并查看描述（见[配置页的 Share](configuration.md#分享-uri导入导出与二维码)）。没有 QR 扫描器、订阅转换器或加密备份。
+
+### 如何分享档案或服务器配置？能扫二维码吗？
+
+Tsubasa 的分享 URI 含连接设置和明文密码。UI 的分享对话框可把粘贴的 URI 或 UTF-8 URI 文件导入成严格的客户端档案；仅当活动档案的密码在本次运行的进程内存中时，仪表盘才能复制分享 URI。CLI 的 `setup server` 写入仅所有者可读的服务器配置，并打印 URI 和终端 QR（也可写 `--uri-file`/`--qr-png`）；`share inspect`、`share export` 校验并输出不含密码的描述；`share qr` 把完整 URI 输出到终端或 PNG。目前没有 QR 扫描器、UI 二维码渲染或 UI 文件导出，这些文件也不加密。见[配置中的 Share](configuration.md#分享-uri导入导出与二维码)和[安全与隐私](security-privacy.md)。
 
 ### 现在能开启 TUN 或接管系统 DNS 吗？
 
-不能。TUN 数据包管线、DNS 库和规则引擎是可测试的库，尚未接入会话（见 [TUN/DNS/规则页](tun-dns-rules.md)）。`c2801e4` 已提交 Linux TUN 与 Windows Wintun 设备适配器库，但没有产品 TUN、系统路由或 DNS 接管。`5fa8d0a` 已提交 Android VpnService 宿主，但没有注册引擎：按源码报告 Blocked/EngineUnavailable 且永不 Running，不能当作可用手机 VPN。iOS 未实现。
+不能。TUN 数据包管线、DNS 库和规则引擎是可测试的库，尚未接入会话，也没有 `tun` CLI 命令（见 [TUN/DNS/规则页](tun-dns-rules.md)）。`c2801e4` 已提交 Linux TUN 与 Windows Wintun 设备适配器，`9b6dff8` 提交 VpnHoodTcpTerminator 适配器，`294c6c0` 提交 Routing 桥；它们仍是带测试的库，不是产品 TUN、系统路由或 DNS 接管。`5fa8d0a` 已提交 Android VpnService 宿主，但没有注册引擎：按源码报告 Blocked/EngineUnavailable 且永不 Running，不能当作可用手机 VPN。iOS 未实现。
 
 ### 系统代理设置页能用吗？
 
-接线存在，但真实 OS 的系统代理启用/关闭/恢复**尚未验证**。旧审计发现代理角色不匹配；`48d7033` 修正源码层角色报告，`6c93eb5` 新增协调捕获：停止时开启只是武装，引擎就绪后应用，停止/失败/释放时尝试恢复。`Running` 需捕获激活、覆盖 HTTP/HTTPS 且收到近期 stats 健康证据；这些是本地/假后端测试，不是真实 OS 验收。可以按[代理模式页](proxy-modes.md)手工配置本地 SOCKS5/HTTP 代理；若软件已手工改过系统设置，恢复账本不会强行覆盖。不要把它当成稳定的系统级 VPN。
+接线存在，但真实 OS 的系统代理启用/关闭/恢复**尚未验证**。旧审计发现代理角色不匹配；`48d7033` 改为报告混合监听实际提供的 HTTP/HTTPS/SOCKS 角色，`6c93eb5` 新增协调捕获：停止时开启只是武装，只有显式启用捕获且引擎就绪后才应用，停止/失败/释放时尝试恢复。`Running` 需捕获激活、覆盖 HTTP/HTTPS 且收到近期 stats 健康证据；这些是本地/假后端/ViewModel 测试，不是真实 OS 验收。可以按[代理模式页](proxy-modes.md)手工配置本地 SOCKS5/HTTP 代理；若软件已手工改过系统设置，恢复账本不会强行覆盖。不要把它当成稳定的系统级 VPN。
 
 ## 连接、配置与性能
 
@@ -52,7 +56,7 @@ SOCKS5 CONNECT 的命令行解析接受 IPv4、IPv6 字面量与域名；这不�
 
 ### `version`、`doctor`、`status` 能替代安装前检查或系统服务状态吗？
 
-不能。`version` 只报告程序自身版本，不查询更新；`doctor` 是离线预检，只覆盖已执行的运行时/可执行文件/密码学自测与显式请求的档案、监听地址等检查，默认不读取密码环境变量；`status` 只读一个尚无已提交服务写入的状态文件，默认缺失，所以通常是 `stopped`，不探测真实进程或端口。工作树未提交的 `serve` 预览自称会写该文件，但未验收。它们不能证明系统代理、TUN、网络或安装完整，详见 [CLI 命令参考](cli.md)。
+不能。`version` 只报告程序自身版本，不查询更新；`doctor` 是离线预检，只覆盖已执行的运行时/可执行文件/密码学自测与显式请求的档案、监听地址等检查，默认不读取密码环境变量。`status` 现在读取 `serve` 写入的 `tsubasa-sharp.service-state` v1 文件；缺失时为 `stopped` 和 `state_file_missing`。要显示 `running` 需要新鲜心跳及匹配的存活 PID/启动时间；`health` 保持 `unknown`，不探测监听服务、系统服务管理器或用户流量。`setup server` 只创建文件，从不启动 `serve`。它们不能证明系统代理、TUN、网络可达性或安装完整，详见 [CLI 命令参考](cli.md)。
 
 ### UI 为什么看不到每条连接或真实隧道延迟？
 
@@ -60,7 +64,7 @@ SOCKS5 CONNECT 的命令行解析接受 IPv4、IPv6 字面量与域名；这不�
 
 ### 如何卸载并清理？
 
-停止程序后删除自己构建的源码/产物、本地数据目录中创建的档案与偏好即可；如果曾实验性启用系统代理，先恢复代理。完整步骤见[卸载、清理与恢复](uninstall-recovery.md)。不要把别人的配置或系统代理设置一并删除。
+如果用过 Linux 打包切片，先停止服务再运行 `uninstall.sh`；它默认保留 `/etc/tsubasa-sharp`，`--purge` 会在服务不活跃时删除默认配置。源码构建则停止程序，仅删除自己构建的产物、本地数据目录中创建的档案与偏好即可；如果曾实验性启用系统代理，先恢复代理。完整步骤见[卸载、清理与恢复](uninstall-recovery.md)。不要把别人的配置或系统代理设置一并删除。
 
 ### 有隐私问题或严重连接失败时，应该附什么信息？
 
@@ -74,4 +78,4 @@ SOCKS5 CONNECT 的命令行解析接受 IPv4、IPv6 字面量与域名；这不�
 
 ---
 
-[简体中文](index.md) · [English](../en/index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](faq.md) · [English](../en/faq.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 切片证据](../dev/evidence/m6-m7-slices-zh.md)

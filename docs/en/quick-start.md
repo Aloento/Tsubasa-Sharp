@@ -1,22 +1,21 @@
 # Quick start and preview scope
 
-> Last updated: 2026-12-25 · Status: development preview (not a release; no formal installer; some features are still in development)
+> Last updated: 2026-12-25 · Status: development preview at product baseline `fac46c2` (current HEAD `2e0d50a` adds CI static-check steps only); not a release, no published installer, no accepted TUN/VPN product
 
 [简体中文](../zh-CN/quick-start.md) · **English**
 
 ## Where this quick start can take you
 
-You can build the solution from source, run local tests, read CLI help, use `version`/`doctor`/`status` for limited read-only checks, and try launching a partially smoke-tested desktop shell or local mixed proxy. You cannot get from this page to “install the finished client and take over all traffic”: there is no release package, no accepted TUN product or phone VPN, and no usable `upgrade` or rollback flow. The committed surface has only limited offline/read-only diagnostics; uncommitted CLI previews in the working tree are not usable commands described here. `doctor` is offline preflight only and `status` only reads a state file; neither repairs anything. For why, see [Status at a glance](index.md#status-at-a-glance) and [Known limitations](limitations-roadmap.md).
+You can build from source, run local tests, use `version`/`doctor`/`status`, generate a server config and share URI/QR with `setup server`, run a foreground UDP relay with `serve`, try the mixed local proxy, inspect/export share text, and launch the desktop preview with its share-import/export UI. You cannot yet install a signed release, enable an accepted system TUN, or run a working Android VPN. `setup server` creates configuration only; it does not install a service, start it, or probe whether clients can reach it. Linux package scripts exist in `packaging/linux/` but have not been executed on a real OS in this repository's acceptance. See [Status at a glance](index.md#status-at-a-glance) and [Known limitations](limitations-roadmap.md).
 
-## 1. Prepare the environment
+## 1. Prepare
 
-- Install .NET SDK **11.0.101** as selected by [global.json](../../global.json) (rolling forward to the latest feature band is allowed); the commands below use the .NET 11 SDK. If `dotnet` is not on `PATH`, use the actual SDK path instead.
-- Obtain this repository and start at its root. You do not need Go, Node.js, Visual Studio, or the Android SDK for this page. Those are only needed for specific experiments or later platform targets (see [Installation](installation.md)).
-- The docs checker requires Python 3 and uses only the standard library.
+- Use .NET SDK **11.0.101** selected by [global.json](../../global.json) (roll-forward to the latest feature band). If `dotnet` is not on `PATH`, substitute your SDK path.
+- Obtain this repository and start at its root. Python 3 (standard library only) runs the docs checker; the Linux package checker also uses Python 3. Go, Node.js, Android SDK, clang, and zlib headers are only needed for specific experiments, Android, or NativeAOT packaging.
 
-## 2. Build and check first
+## 2. Build and run read-only checks
 
-From the repository root (PowerShell or bash):
+From the repository root (bash or PowerShell):
 
 ```bash
 dotnet build TsubasaSharp.slnx -c Release
@@ -24,46 +23,64 @@ dotnet test TsubasaSharp.slnx -c Release --no-build
 dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
 dotnet run --project src/TsubasaSharp.Cli -c Release -- version
 dotnet run --project src/TsubasaSharp.Cli -c Release -- doctor
-dotnet run --project src/TsubasaSharp.Cli -c Release -- status
+dotnet run --project src/TsubasaSharp.Cli -c Release -- status --json
 ```
 
-The first two commands are the solution-level build and tests; the others are help and read-only baselines that start no long-running network service. Committed help lists `client`, `server`, `relay`, `socks5`, `version`, `doctor`, and `status`. If your working tree contains uncommitted changes, help may show additional commands under development; their appearance does not mean acceptance. If the SDK version does not match, fix it according to [global.json](../../global.json); do not substitute results from an older SDK.
+These commands do not start a long-running service. The committed help lists `client`, `server`, `relay`, `socks5`, `version`, `doctor`, `status`, `setup server`, `serve`, `share inspect`, `share export`, and `share qr`. `--version [--json]` aliases `version [--json]`.
 
-- `version`: prints build version, commit, runtime, and RID; accepts `--json`.
-- `doctor`: offline preflight only (runtime, executable readability, embedded crypto self-tests). Optional `--profile PATH` only validates a profile; `--listen HOST:PORT` only tries a bind at check time. Exit 0 means executed checks passed, 1 means an executed check failed, and 2 is a usage error. Even when `ok: true`, `complete` remains `false`; unexecuted service, clock, handshake, listener-health, TUN, route/DNS/proxy-residue, and install-permission checks are listed under `notRun` and are not passes. See [CLI doctor](cli.md#doctor-offline-preflight) and [Troubleshooting](troubleshooting.md) for what this means.
-- `status`: reads a service state file only. No service in the committed baseline writes that file, so the usual result is `stopped` (`state_file_missing`), not a real runtime status. It does not query systemd or probe ports; see [CLI status](cli.md#status-read-only-state-file). The uncommitted `serve` preview in the working tree says it writes this file, but it is unaccepted and not a delivered service.
+- `version [--json]`: build version, commit, runtime form/version, RID; no network or update check.
+- `doctor`: offline preflight only (runtime/platform, executable readability, embedded crypto self-tests; optional `--profile` validation and `--listen` time-of-check bind). Exit 0 means executed checks passed, 1 an executed check failed, 2 usage. `complete` stays false; service, look-site, handshake, listener-health, TUN, route/DNS/proxy residue, install permissions are in `notRun`. See [CLI doctor](cli.md#doctor-offline-preflight).
+- `status [--json]`: reads a service state file (default Linux `/run/tsubasa-sharp/status.json`). A running foreground `serve` writes and heartbeats it; otherwise a missing file normally yields `stopped`/`state_file_missing`. It does not query systemd or probe sockets. See [CLI status](cli.md#status-read-only-state-file).
 
-Evidence reference: the M6/M7 slice record (baseline `315c431`) reports **1906 passed, 1 skipped, 0 failed** in the local Release suite (16 test projects); see the [evidence](../dev/evidence/m6-m7-slices-zh.md). Later commits added the HTTP bridge/mixed listener (`caf2e57`, CLI `2956168`), `version`/`doctor`/`status` (`a1e69ed`), the share library (`6aa92d5`), the FakeTcp reliable-channel refactor (`fa9739a`), the Carrier coordinator (`0b76dc1`), the Android VpnService host and engine seam (`5fa8d0a`), session lifecycle/system-proxy coordination (`6c93eb5`, `48d7033`), the QR rendering library (`068704c`), and Linux/Windows TUN device adapter libraries (`c2801e4`). These commits have their own library/unit tests but are **not counted** in 1906 and have not completed real-network, real-OS, or device acceptance; see [Verification status](verification.md). Uncommitted CLI changes in the working tree are even less a delivered surface. Counts may change as the shared tree advances; trust your actual output. Tests still do not equal end-to-end product validation.
+Evidence: the M6/M7 record (snapshot `315c431`) reports **1906 passed, 1 skipped, 0 failed** across 16 projects ([evidence](../dev/evidence/m6-m7-slices-zh.md)). Later commits added mixed HTTP, diagnostics, Share/QR, FakeTcp/Carrier, Android VpnService host, lifecycle/system-proxy coordination, TUN adapters, CLI setup/serve/share, UI share import/export, TcpStack/Routing/Client.Relay libraries, and Linux packaging; their tests are not part of 1906, and none closes a gate. See [Verification status](verification.md).
 
-## 3. Optional: start the desktop preview
+## 3. Generate a local server config (no install, no start)
 
-After building the CLI and Avalonia app, run:
+Use a scratch directory for this example (paths are illustrative). `--host example.com` is a reserved documentation name; `--listen 127.0.0.1:8443` is local-only and produces a warning:
+
+```bash
+dotnet run --project src/TsubasaSharp.Cli -c Release -- setup server --port 8443 --host example.com --listen 127.0.0.1:8443 --config ./server.json --uri-file ./share.uri
+dotnet run --project src/TsubasaSharp.Cli -c Release -- share inspect --file ./share.uri --json
+```
+
+`setup server` generates a 32-byte random share password, writes a strict `tsubasa-sharp.server.config` v1 config and an owner-only URI file, and reports `started=false`, `serviceManaged=false`, `lookSiteChecked=false`. Without `--uri-file`, text mode prints the secret share URI and a terminal QR; `--qr-png PATH` writes an owner-only secret PNG; `--json` never includes the URI/password/payload and requires `--uri-file` for automation to obtain the secret. Existing files are refused unless `--force`. The URI file contains the password: do not log or commit it. `share qr` intentionally emits a secret QR and is documented below in the CLI reference; `share inspect`/`export` are secret-free.
+
+To run that config as a foreground relay (Ctrl+C to stop; writes state consumed by `status`):
+
+```bash
+dotnet run --project src/TsubasaSharp.Cli -c Release -- serve --config ./server.json --state-file ./service-state.json
+# in another terminal:
+dotnet run --project src/TsubasaSharp.Cli -c Release -- status --state-file ./service-state.json --json
+```
+
+`serve` does not install a daemon, require admin, probe look-site, or manage TUN; `status` reports the file plus process-liveness checks, not end-to-end connectivity. `setup server` defaults to listening on `0.0.0.0:PORT` and advertising the first usable non-loopback IPv4 host, falling back to `127.0.0.1` with a local-only warning when none is available.
+
+## 4. Optional: desktop preview and share import
 
 ```bash
 dotnet src/TsubasaSharp.App.Avalonia/bin/Release/net11.0/TsubasaSharp.App.Avalonia.dll
 ```
 
-This is the Avalonia 12 preview shell, defaulting to Simplified Chinese and the Light theme. It has partial launch/page smoke coverage on Windows; macOS/Linux desktop is not accepted. It has no TUN takeover and no complete engine or per-connection data. A UI session depends on the local `socks5` CLI. Create or choose a profile on Nodes & profiles, then enter the in-memory password on the Dashboard or set the profile's environment variable ahead of time. The committed coordinator applies system-proxy capture after local engine readiness and marks a session `Running` only when capture covers HTTP/HTTPS and fresh health evidence exists; the real OS proxy is untested and this state is not proof of end-to-end protection. See [Client UI](client-ui.md) and [Configuration](configuration.md).
+Avalonia 12 shell, Simplified Chinese + Light by default, five pages, partial Windows smoke only. On first run without an active profile it offers a share-import CTA. **Share** opens a modal to paste a share URI or choose a UTF-8 file; a decoded profile is validated and saved, with overwrite confirmation for an existing ID; its password is kept only in this process's memory. Nodes & profiles and the Dashboard also expose share actions. On the Dashboard, export copies the active profile's share URI to the clipboard only when that profile's password is currently in memory; there is no UI QR display or file save. A UI session launches the local `socks5` CLI mixed listener. `EngineReady` only means the local engine is ready; `Running` requires explicit system-proxy capture covering HTTP/HTTPS plus recent stats. Real-OS system proxy is not live-tested, and there is no TUN. See [Client UI](client-ui.md) and [Configuration](configuration.md).
 
-## 4. Preview scope today
+## 5. Preview scope today
 
-| Area | Available now | Not available now |
+| Area | Available at `fac46c2` | Not available / not accepted |
 |---|---|---|
-| Solution build and tests | Reproducible Release build and slice tests; the recorded numbers are a snapshot older than some new commits | No claim that full M6/M7, G12/G13/G14, or v1.0 passed |
-| CLI commands | Committed: `client`/`server`/`relay`/`socks5` and read-only `version`/`doctor`/`status` | No installer, system service, delivered `setup`, upgrade, or rollback; `doctor` is limited to offline preflight and baseline `status` has no service producer; uncommitted setup/serve/share previews are unaccepted and not usable commands; not a global proxy |
-| Shared client core | Strict version-1 local profiles, in-memory password, bounded logs; the `6c93eb5` coordinated lifecycle separates engine readiness from protected capture, and `48d7033` corrects proxy-role reporting | No real TUN, DNS, or rule wiring; no complete per-connection view; the coordinator is tested only with fake backends/ViewModels, and real-OS capture/restore is unverified |
-| Local proxy preview | `socks5` to `relay` over provisional TSMS/1 multiplexed streams, exposing one no-auth mixed port: SOCKS5 CONNECT plus HTTP CONNECT/absolute-form plain HTTP | The HTTP bridge lacks real-browser or system-proxy end-to-end acceptance; not wire-compatible with upstream streams; no BIND/UDP ASSOCIATE or plain HTTP keep-alive/upgrades; not a system-wide secure proxy |
-| Share and QR libraries | `TsubasaSharp.Share` has versioned share URIs, password generation, and redacted import/export library code and tests; `TsubasaSharp.Qr` (`068704c`) renders terminal and PNG QR codes | No UI/CLI wiring, scanning, or automatic saving in the committed baseline; the URI contains a plaintext password, and redacted export is not an encrypted backup; the uncommitted `share` CLI is only a working-tree preview |
-| System proxy | Settings and session-coordinator wiring with restore ledger; `48d7033` reports all roles served by the mixed engine, and `6c93eb5` applies capture after engine readiness and restores on stop/failure | Real OS behavior is unverified, with fake-backend and ViewModel tests only; it does not cover all apps or DNS |
-| Mobile | The source Android head has a CI emulator smoke record; `5fa8d0a` commits a VpnService host with consent, foreground notification, and an engine seam | No data-plane engine is registered: by source design it reports `Blocked`/`EngineUnavailable` and never `Running`. No accepted phone VPN, physical device, signed release, or installable APK |
+| CLI | `client`, `server`, `relay`, `socks5`, `version`, `doctor`, `status`, `setup server`, `serve`, `share inspect`, `share export`, `share qr` | No `upgrade`, `rollback`, `bench`, formal install command, product `tun`, look-site probe, or automatic firewall changes |
+| Server | Strict v1 server config, generated password/share URI, owner-only files, foreground `serve` with state heartbeat | No service install/start by `setup`; no systemctl orchestration inside CLI; Linux package scripts only static-checked; no signing |
+| Local proxy | One no-auth mixed port: SOCKS5 CONNECT + HTTP CONNECT + one absolute-form plain HTTP request; provisional TSMS/1 relay | No BIND/UDP ASSOCIATE/keep-alive/upgrades; no real browser/OS E2E; not upstream streams compatibility |
+| UI and Share | Share URI/file import, overwrite confirm, first-run CTA, export-to-clipboard when password in memory; redacted CLI export; `share qr` terminal/PNG | No UI QR render/scan, no share-file save, no encrypted backup; URIs/QR contain plaintext password; real-OS proxy and real-device UI untested |
+| TUN/DNS/rules | Libraries + adapters only: TUN devices, packet pipeline, Dns, Rules, Routing bridge, TcpStack terminator, FakeTcp/Carrier | No product TUN wiring or `tun` command, no routes/DNS takeover, no end-to-end TCP session; G12/G13/G14 not passed |
+| Android | VpnService host/engine seam in source | No engine factory registered; `Blocked`/`EngineUnavailable`, never `Running`; no UI integration/device acceptance/signed APK |
 
-## 5. Next steps
+## Next steps
 
-- Want to know what can be installed: read [Installation (source build only)](installation.md).
-- Running commands or diagnosing failures: read the [CLI command reference](cli.md) and [Troubleshooting](troubleshooting.md).
-- Concerned about privacy or whether traffic is really taken over: read [Security and privacy](security-privacy.md) and [TUN, DNS, and rules](tun-dns-rules.md).
-- Checking test or performance numbers or docs-check results: read [Verification status](verification.md).
+- Installation and Linux package preview: [Installation (source build only)](installation.md).
+- Commands and formats: [CLI command reference](cli.md), [Configuration and local data](configuration.md).
+- Safety and failures: [Troubleshooting](troubleshooting.md), [Security and privacy](security-privacy.md), [Uninstall, cleanup, and recovery](uninstall-recovery.md).
+- Evidence: [Verification status](verification.md).
 
 ---
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/quick-start.md) · [English](quick-start.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)

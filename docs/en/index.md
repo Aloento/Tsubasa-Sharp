@@ -6,49 +6,51 @@
 
 ## Read this first
 
-Tsubasa-Sharp is a planned cross-platform tunnel server and native client written in C# 15 / .NET 11. It targets interoperability with upstream tsubasa wire protocol v2 and two carriers, UDP and fake-TCP. These pages take the **committed state as of 2026-12-25, at `c2801e4` and earlier**, as their baseline, while marking **previews outside that snapshot** separately wherever they are relevant. (The later commit `fe7104a`, which commits `setup server`/`serve`/`share inspect/export` CLI commands, is outside this documentation round and is not validated here.) Committed slices include CLI diagnostics and the mixed listener, share-URI and QR-renderer libraries, the VpnService host and engine seam, the FakeTcp reliable-channel and Carrier-coordinator libraries, Linux/Windows TUN device adapter libraries, and client lifecycle/system-proxy role coordination. Most have library or unit tests only, not product acceptance, and remain distinct from the **not-yet-implemented full targets** in the [PLAN](../PLAN.md). The 1906 M6/M7 tests belong to the `315c431` snapshot and exclude newer commits. There is still no formal installer, release package, or accepted phone VPN; the root [README](../../README.md), [plan gap audit](../dev/evidence/plan-gap-audit-zh.md), and [M6/M7 slice evidence](../dev/evidence/m6-m7-slices-zh.md) use the same "partial, pre-product" status.
+Tsubasa-Sharp is a planned cross-platform tunnel server and native client written in C# 15 / .NET 11. It targets upstream tsubasa wire protocol v2 and two carriers, UDP and fake-TCP. These pages describe the **committed preview at product baseline `fac46c2` (2026-12-25)**. Current HEAD `2e0d50a` only adds CI steps for the docs and packaging static checks; it does not change the capabilities below. Later uncommitted work is not silently assumed.
+
+The committed preview now has a real local-server setup path, a foreground `serve` relay, share URI/QR output and import, a desktop share-import/export UI, and an initial Linux packaging slice. None of this is a v1.0 release: there is no published package, signing, upgrade/rollback, automatic look-site probe, or accepted system TUN/phone VPN. The M6/M7 count of 1906 passed / 1 skipped belongs to the older `315c431` snapshot, and later slices have their own tests; see [Verification status](verification.md). Full targets remain in [PLAN](../PLAN.md), and the root [README](../../README.md), [plan gap audit](../dev/evidence/plan-gap-audit-zh.md), and [M6/M7 evidence](../dev/evidence/m6-m7-slices-zh.md) keep the same pre-product status.
 
 Jump to the [page index](#page-index).
 
 ## Status at a glance
 
-| Area | What you can do today | What it does not prove |
+| Area | What is committed at `fac46c2` | Boundary |
 |---|---|---|
-| Source build and unit tests | Build the solution with the pinned .NET SDK and run local tests; the M6/M7 evidence records **1906 passed, 1 skipped, 0 failed** across 16 test projects | Unit, fake-backend, and temporary-file tests are not real-network, TUN, OS system-proxy, or mobile acceptance |
-| Experimental CLI commands | Four experimental commands (`client`, `server`, `relay`, `socks5`) plus read-only `version`, `doctor`, and `status`; help, UDP forwarding, provisional stream multiplexing, a mixed SOCKS5/HTTP listener, FEC/HARQ/reorder, obfuscation, and JSON control events | No committed `setup`, `upgrade`, `rollback`, or `bench`; `doctor` is offline preflight only and baseline `status` reads a state file with no service producer; no packaged command on PATH or system-wide proxy. Uncommitted CLI previews in the working tree are not shipped commands |
-| Avalonia desktop shell | A five-page preview can be started from source: Dashboard, Nodes & profiles, Connections, Logs, and Settings. It has partial Windows smoke coverage and can launch a local proxy session through the CLI. The `6c93eb5` coordinator distinguishes `EngineReady`/`Running`/`Degraded`/`Blocked`; `48d7033` corrects mixed-listener proxy role reporting | No real TUN, routes, DNS takeover, or complete per-connection data; `Running` requires engine readiness, system-proxy capture covering HTTP/HTTPS, and recent health evidence, not end-to-end acceptance. Real system-proxy apply/restore is untested; macOS/Linux, accessibility, and Android UI are not accepted |
-| System proxy | Manager, durable restore ledger, and Settings wiring exist for Windows registry/WinINet, Linux gsettings, and macOS networksetup. `6c93eb5` applies after engine readiness and coordinates restore on stop/failure; `48d7033` reports all proxy roles actually served by the mixed listener | Real-OS enable/disable/restore is **not live-tested**; desktop coordination has fake-backend and ViewModel tests only. The source-level role mismatch is fixed, but that does not accept real system-proxy behavior; it affects only apps honoring proxy settings, not all traffic or DNS |
-| TUN, DNS, rules | Libraries, seams, and offline tests only: IPv4 packet pipeline, UDP NAT, DNS cache/fake-IP, rule compiler, reloadable engine, and more | Not wired into the product and not taking over routes or port 53. G12/G13/G14 have not passed; Linux/Windows TUN device adapter libraries are committed (`c2801e4`) with unit tests only, not wired into a session or product; see the [dedicated page](tun-dns-rules.md) |
-| Android | An Android head exists in source; CI has smoke-tested a debug-signed APK and emulator cold start. `5fa8d0a` commits a VpnService host with user consent, foreground notification, TUN lifecycle, and an engine seam | No data-plane engine is registered: by source design, without one the host reports `Blocked`/`EngineUnavailable` and never `Running`. No accepted phone VPN, real-device validation, signed release, or sideloadable build |
-| Share and QR libraries | `TsubasaSharp.Share` provides versioned share URIs, password generation, strict import, and redacted export; `TsubasaSharp.Qr` (`068704c`) provides terminal and PNG renderers | Not wired into UI/CLI in the committed baseline; no scanning, automatic profile saving, or encrypted backup; URIs contain a plaintext password. The uncommitted `share inspect/export` CLI is a working-tree preview only |
-| Install, upgrade, uninstall | Source builds only; local state can be cleaned up manually after checking what it is | Formal installers, services/helpers, automatic upgrades, rollback commands, and uninstallers are **not released** |
-| Release gates | These docs record unmet items honestly, without lowering the gates; see the [plan gap audit](../dev/evidence/plan-gap-audit-zh.md) | No v1.0 release gate is claimed complete; performance and security goals remain goals |
+| CLI diagnostics | `version`, offline `doctor`, `status` + `--json`, plus `setup server`, `serve`, `share inspect/export/qr` | `doctor`/`status` are not network or service probes; no `upgrade`, `rollback`, `bench`, or product `tun` command |
+| Server setup and serve | `setup server` generates a strict server config, a generated 32-byte password, and a share URI; text prints URI + terminal QR, or `--uri-file`/`--qr-png`; `serve --config` runs a real UDP relay and heartbeats a state file | `setup` never installs/starts a service or probes look-site; `serve` is foreground only, not a systemd manager. No firewall change. The Linux package scripts install a unit/CLI, but are statically checked only, not live-OS tested |
+| Local proxy | `socks5` is a mixed no-auth listener: SOCKS5 CONNECT, HTTP CONNECT, and one absolute-form plain HTTP request on one port; relay uses provisional TSMS/1 | No BIND/UDP ASSOCIATE/keep-alive/upgrades; not upstream-streams wire compatible; no real-browser or OS E2E acceptance |
+| Desktop UI | Five pages, zh-Hans/en-US, Light/Dark/System; share URI/file import modal, first-run import CTA, export active profile share URI to clipboard only when its password is in memory; lifecycle/system-proxy coordination | No TUN, routes, DNS takeover, QR scan, or share file save; real-OS system-proxy apply/restore untested; Windows smoke only, G14 not passed |
+| Share and QR | Share URI codec, generated passwords, redacted `inspect`/`export`, explicit-secret `share qr` terminal/PNG; UI import with overwrite confirmation; `setup server` terminal/PNG QR | URIs and QR contain the plaintext password; no encryption, signing, scanner, encrypted backup, or automatic scan; `share qr --json` omits the secret |
+| TUN, DNS, rules | Client.Net packet pipeline/UDP NAT, TUN device adapters (Linux TUN, Windows Wintun), Dns/Rules libraries, TcpStack adapter, Routing/DNS-policy adapters, FakeTcp/Carrier libraries; unit tests only | **No real TUN product wiring**, no `tun` CLI command, routes, DNS takeover, or peer TCP stack session; G12/G13 not passed |
+| Android | VpnService host with consent, foreground notification, TUN lifecycle and engine seam; emulator smoke history | **No registered engine factory**: reports `Blocked`/`EngineUnavailable` and never `Running`; no UI integration, device acceptance, or installable signed release |
+| Linux packaging preview | `packaging/linux/` has NativeAOT build script, archive installer, hardened systemd unit, uninstaller, checksums and static checker | Not OS-executed; NativeAOT publish is not verified by this docs round; checksums are not signatures; archive not published |
+| Release gates | M6/M7 slice evidence and later targeted tests are recorded honestly | No G0–G14 gate is claimed passed. No performance, security, or release acceptance follows from build/tests |
 
 ## Page index
 
 | Page | Contents |
 |---|---|
-| [Quick start and preview scope](quick-start.md) | Build first, run read-only checks such as `version`/`doctor`, and see what is actually available |
-| [Installation (source build only)](installation.md) | SDK/platform prerequisites, build outputs, and what the missing installer means |
-| [Client UI and current actions](client-ui.md) | The five pages, password entry, states, and known UI boundaries |
-| [Configuration and local data](configuration.md) | Version-1 profile JSON, storage paths, strict validation, and missing configuration features |
-| [Proxy modes and limits](proxy-modes.md) | Status and gaps for local mixed SOCKS5/HTTP, UDP forwarding, system proxy, and TUN |
-| [TUN, DNS, and rules: libraries only, not wired](tun-dns-rules.md) | Library slices, offline tests, and target behavior in PLAN that is not implemented |
-| [CLI command reference](cli.md) | Seven committed commands, existing options, scopes/defaults, `version`/`doctor`/`status` JSON, `--control`, and examples; uncommitted previews are marked as out of scope |
-| [Troubleshooting](troubleshooting.md) | Help, exit codes, offline `doctor`, read-only `status`, logs, profiles, and system-proxy issues |
-| [Uninstall, cleanup, and recovery](uninstall-recovery.md) | Stopping processes, system-proxy restore ledger, local data cleanup, and rollback limits |
-| [Security and privacy](security-privacy.md) | Threat model, non-claims, password/log handling, and local data |
-| [Protocol overview: implemented slices and boundaries](protocol-preview.md) | v2 baseline, own TSMS/1, obfuscation, FEC/HARQ/reorder, and unwired experimental libraries |
-| [Verification status and reading the evidence](verification.md) | Test counts, what evidence does and does not prove, baseline performance, and the docs checker |
-| [Frequently asked questions](faq.md) | Installer, TUN, `doctor`/`status`, the share library, mobile, and performance questions |
-| [Known limitations and roadmap](limitations-roadmap.md) | Unimplemented and in-progress items, roadmap stages, and why there is no slow fallback |
+| [Quick start and preview scope](quick-start.md) | Build, run diagnostics, generate a local server config, try the UI, and see what works now |
+| [Installation (source build only)](installation.md) | SDK prerequisites, source build, Linux package preview, and what is not installable |
+| [Client UI and current actions](client-ui.md) | Five pages, password handling, share import/export, lifecycle states, system proxy limits |
+| [Configuration and local data](configuration.md) | Client profile JSON, local paths, server config v1, share URI/QR, UI import rules |
+| [Proxy modes and limits](proxy-modes.md) | Local mixed SOCKS5/HTTP, UDP forwarding, explicit system proxy, TUN gaps |
+| [TUN, DNS, and rules: libraries only, not wired](tun-dns-rules.md) | Device adapters, packet pipeline, DNS/rule/routing/TcpStack libraries and missing product wiring |
+| [CLI command reference](cli.md) | All commands and options, JSON schemas, exit codes, `setup`, `serve`, `share`, examples |
+| [Troubleshooting](troubleshooting.md) | Help, config/share validation, status, logs, proxy and packaging diagnostics |
+| [Uninstall, cleanup, and recovery](uninstall-recovery.md) | Linux uninstaller preview, manual cleanup, system-proxy ledger, data backup |
+| [Security and privacy](security-privacy.md) | Threat model, secret handling for setup/share/QR, threat boundaries |
+| [Protocol overview: implemented slices and boundaries](protocol-preview.md) | UDP/TCP/TSMS/1, obfuscation, adaptive loss, carriers, relay/routing libraries |
+| [Verification status and reading the evidence](verification.md) | Test evidence, snapshot caveats, gates, local checks and reproduction |
+| [Frequently asked questions](faq.md) | Installer, setup/serve, share/QR, Android, TUN, performance questions |
+| [Known limitations and roadmap](limitations-roadmap.md) | Remaining gaps, why local proxy is not VPN, roadmap stages |
 
 ## Documentation conventions
 
-- Examples use only reserved documentation addresses (`example.com`, `198.51.100.0/24`), loopback `127.0.0.1`, and the explicit test password `doc-test-password`. None of them is a real deployment.
-- Each page starts with a last-updated date and status, and ends with links to the root [README](../../README.md), [PLAN](../PLAN.md), and evidence. The Simplified Chinese pages live in [`docs/zh-CN`](../zh-CN/index.md) and mirror this directory file by file.
-- Words such as "unimplemented", "unverified", "library only", "in progress", and "target" describe real usage boundaries, not cautious wording. Do not treat upstream tsubasa, PLAN targets, M0–M5 experiments, newer committed libraries not yet accepted end to end, or uncommitted working-tree previews as shipped product features. Test and CI numbers apply only to the referenced commit and scenario; check the snapshot date in [Verification status](verification.md).
-- These docs do not claim "undetectable" or "works on any network". See [Security and privacy](security-privacy.md) and [Known limitations](limitations-roadmap.md).
+- Examples use only reserved documentation addresses (`example.com`, `198.51.100.0/24`), loopback `127.0.0.1`, or wildcard `0.0.0.0` as a listen address, with test password `doc-test-password`. None is a real deployment.
+- Each page states its date/status, links to its mirror, and ends with root [README](../../README.md), [PLAN](../PLAN.md), and evidence links. Use the [docs checker](../../scripts/ci/check-docs.py) to validate mirror pages and relative links.
+- Words such as target, library-only, untested, preview, and not wired are usage boundaries, not hedging. Upgrade/rollback, look-site probing, automatic firewall changes, signing, product TUN, Android data plane, and G0–G14 acceptance are not claimed.
+- These docs do not claim undetectable operation or universal bypass. See [Security and privacy](security-privacy.md) and [Known limitations](limitations-roadmap.md).
 
 ---
 

@@ -1,14 +1,16 @@
 # Configuration and local data
 
-> Last updated: 2026-12-25 · Status: client preview profile v1; not the complete client configuration model
+> Last updated: 2026-12-25 · Status: client preview profile v1 plus a separate server config v1; not the complete client configuration model
 
 [简体中文](../zh-CN/configuration.md) · **English**
 
-## Two different things called "configuration"
+## Several different configuration objects
 
-The configuration actually persisted and used by the preview UI is a **client preview profile v1**: a server endpoint, port, password environment-variable name, and FEC/HARQ/reorder/obfuscation options. It does **not** contain rules, DNS, TUN, proxy groups, or other complete client settings. The full Profile described in [PLAN](../PLAN.md) section 6.2 (nodes, groups, rules, DNS, TUN preferences, and so on) is a target design. There is currently no Clash YAML/Mihomo/sing-box import, subscription, cloud sync, or WebDAV backup. Share URIs and redacted import/export exist as a library (below), but are not wired into the UI/CLI.
+The client profile persisted and used by the preview UI is **client preview profile v1**: a server endpoint, port, password environment-variable name, and FEC/HARQ/reorder/obfuscation options. It does **not** contain rules, DNS, TUN, proxy groups, or other complete client settings. The full Profile in [PLAN](../PLAN.md) section 6.2 is a target design. There is no Clash YAML/Mihomo/sing-box import, subscription, cloud sync, or WebDAV backup.
 
-## Profile JSON format
+Share URIs are now wired into the UI (import and conditional copy) and the CLI (`share inspect|export|qr`, `setup server`); a generated server config is a separate **`tsubasa-sharp.server.config` v1** documented below. See the [CLI reference](cli.md) for exact commands.
+
+## Client profile JSON format
 
 UI profiles use a strict outer envelope with camelCase fields:
 
@@ -30,7 +32,7 @@ UI profiles use a strict outer envelope with camelCase fields:
 }
 ```
 
-The example is syntax-only, using a reserved documentation address and test values; it is **not a working connection**. A real password is not stored here, only the environment-variable name. Do not put real passwords or private server addresses in examples, docs, or commits.
+Syntax only: a reserved documentation address and test values, **not a working connection**. No real password is stored here, only the environment-variable name. Do not put real passwords or private server addresses in examples, docs, or commits.
 
 | Field | Constraint |
 |---|---|
@@ -38,13 +40,13 @@ The example is syntax-only, using a reserved documentation address and test valu
 | `name` | Non-empty, trimmed, at most 64 characters, no control characters |
 | `serverHost` | Non-empty host name or IP, no whitespace or control characters |
 | `serverPort` | `1..65535` |
-| `passwordEnvironmentVariable` | Stores only the variable name; matches `[A-Z][A-Z0-9_]{0,127}` |
+| `passwordEnvironmentVariable` | Stores only the variable name; `[A-Z][A-Z0-9_]{0,127}` |
 | `fecGeneration` | `1..256` |
 | `fecRepairs` | `0..256`; must be greater than 0 when `harq: true` |
 | `harq` / `reorder` | Booleans; preview engine options, not proof of real network behavior |
 | `obfsPrefix` | Lowercase `off`, `tls`, or `random`; `tls`/`random` implicitly enables obfuscation in `socks5 --profile` |
 
-Unknown fields, duplicate fields, missing required fields, wrong types, invalid enum values, a non-object root, or a document over **16 KiB** are rejected. A preview profile is UTF-8 JSON with no executable scripts or environment-variable expansion.
+Unknown fields, duplicate fields, missing required fields, wrong types, invalid enum values, a non-object root, or a document over **16 KiB** are rejected. A profile is UTF-8 JSON with no executable scripts or environment-variable expansion. A share URI is decoded into this profile in memory; a share password is not written into the profile.
 
 ## Local storage and the profile folder
 
@@ -56,19 +58,19 @@ The UI data root is `TsubasaSharp` under the OS `LocalApplicationData`: normally
 | `profiles/active-profile` | Text pointer containing one active profile ID (plus newline) |
 | `shell-theme.txt` | `Light`, `Dark`, or `System` |
 | `shell-language.txt` | `zh-Hans` (default) or `en-US` |
-| `system-proxy-ledger.json` | System-proxy restore ledger; appears only when the manager uses it; do not edit it as an ordinary setting |
+| `system-proxy-ledger.json` | System-proxy restore ledger; appears only when the manager uses it; do not edit as an ordinary setting |
 
-UI details: a profile ID must match `[a-z0-9][a-z0-9-]{0,39}` and must not be a reserved Windows device name. The folder holds at most **64** top-level `*.profile.json` files (corrupt files count). Saves use a same-directory temporary file then a move; by default existing files are not overwritten, while UI editing explicitly overwrites. There is no cross-process write lock or parent-directory `fsync` guarantee, and corrupt files are not silently replaced. CLI `--profile PATH` reads one profile from any path, without requiring this folder or the ID rule.
+A profile ID must match `[a-z0-9][a-z0-9-]{0,39}` and must not be a reserved Windows device name. The folder holds at most **64** top-level `*.profile.json` files (corrupt files count). Saves use a same-directory temporary file then a move; by default existing files are not overwritten, while UI editing or confirmed share import explicitly overwrites. UI share import derives a slug-style ID and asks before replacing that ID. There is no cross-process write lock or parent-directory `fsync` guarantee, and corrupt files are not silently replaced. CLI `--profile PATH` reads one profile from any path, without requiring this folder or the ID rule.
 
 ## Presets are not defaults
 
-- The CLI engine keeps conservative defaults: FEC, HARQ, reorder, and obfuscation are off by default (see the adaptive default for `client`/`server` in the [CLI reference](cli.md)). `socks5` never applies a profile's FEC/HARQ/reorder fields and prints a warning that they are ignored.
-- The new-profile form uses candidate preset `china-lossy-v1` defaults: `fecGeneration=16`, `fecRepairs=8`, `harq=false`, `reorder=false`, `obfsPrefix=off`. It comes from the only positive-goodput configuration on the CN–NL path in the v19 public benchmark. It is **not** a global optimum, lossless solution, automatic policy, or new performance acceptance. See the [v19 report](../dev/benchmarks/public-links-v19-zh.md) for data.
-- The preset does not take over a session automatically. You still create/select an active profile, provide a password, and explicitly start. There is no automatic carrier switching or default TUN.
+- `client`/`server` without `--basic` or explicit FEC use adaptive loss probing: a sender enables outer FEC (generation 16, repairs 8) + HARQ if fewer than 80% of a probe round's replies return. Lossless paths stay basic. `socks5` ignores a profile's FEC/HARQ/reorder fields with a warning.
+- The new-profile form uses candidate preset `china-lossy-v1` defaults: `fecGeneration=16`, `fecRepairs=8`, `harq=false`, `reorder=false`, `obfsPrefix=off`. It comes from the only positive-goodput configuration on the CN–NL path in the v19 public benchmark; it is **not** a global optimum, lossless solution, automatic policy, or performance acceptance. See the [v19 report](../dev/benchmarks/public-links-v19-zh.md).
+- A preset does not take over a session automatically. You still create/select an active profile, provide a password, and explicitly start. There is no automatic carrier switching or default TUN.
 
 ## How the UI finds the CLI
 
-The desktop preview must locate the CLI before it can start a local SOCKS5 session. Search order:
+The desktop preview must locate the CLI before it can start a local mixed-proxy session. Search order:
 
 1. An explicit session option override (embedding/tests only);
 2. Environment variable `TSUBASA_CLI_PATH`;
@@ -79,27 +81,37 @@ For a `.dll`, the host locates `dotnet` via `DOTNET_HOST_PATH`, `DOTNET_ROOT`, t
 
 ## Precedence when the CLI uses a profile
 
-`socks5 --profile PATH` takes default server host/port, obfuscation prefix, and password environment-variable name from the profile. Explicit `--server`, `--listen`, `--password`, `--obfs`, and `--obfs-prefix` override the corresponding profile values. Without `--listen`, the default is `127.0.0.1:1080`; `--listen` accepts port 0 for an OS-assigned port. The profile is still fully validated, but its FEC, HARQ, and reorder fields are **ignored** in SOCKS5 stream mode with one stderr warning. For all options and examples, see the [CLI command reference](cli.md).
+`socks5 --profile PATH` takes default server host/port, obfuscation prefix, and password environment-variable name from the profile. Explicit `--server`, `--listen`, `--password`, `--obfs`, and `--obfs-prefix` override the corresponding profile values. Without `--listen`, the default is `127.0.0.1:1080`; `--listen` accepts port 0. The profile is fully validated, but its FEC, HARQ, and reorder fields are **ignored** in stream mode with one stderr warning. For all options see the [CLI command reference](cli.md).
 
-`doctor --profile PATH` reuses the same strict profile validation but only checks the file: it does not connect, read or print the profile's named password environment variable, or inspect system services; see [doctor](cli.md#doctor-offline-preflight).
+`doctor --profile PATH` reuses strict profile validation but only checks the file: no connect, no reading/printing the named password environment variable, no service inspection. See [doctor](cli.md#doctor-offline-preflight).
 
-## Share URIs and redacted export (library only, no UI/CLI yet)
+## Share URIs, import/export, and QR
 
-The `TsubasaSharp.Share` library (`6aa92d5`) implements versioned share URIs, password generation, and redacted import/export; `TsubasaSharp.Qr` (`068704c`) provides terminal and PNG QR rendering libraries. They are **not wired into the UI or CLI in the committed baseline**: there is no share/import entry point, scanning, remote subscription, Clash/YAML import, or automatic profile-folder write. The libraries write no files, change no environment variables, and do not put the password into `ClientProfile`. The committed UI cannot paste a share URI to import a connection; the API below is the library boundary for integrators and tests. At the time of writing (2026-12-25), the working tree contains an uncommitted `share inspect/export` CLI preview, but it is not validated by this page and is not a delivered command; it is not documented below as usable.
+**Committed wiring (`07c7488`, `c8668f7`, `fac46c2`):**
 
-- **URI shape:** `tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs=...&harq=...&reorder=...&obfsPrefix=...&env=...&secret=...`. `env` may be omitted (default `TSUBASA_PASSWORD`); `secret` is required and is the **plaintext password as 32..1024 UTF-8 bytes**. The whole URI is capped at 8192 UTF-16 units. Field order, strict percent-encoding, unknown/duplicate keys, and field ranges are validated. The URI contains a secret and must not be logged, screenshotted, or posted publicly.
-- **Password generation:** `SharePassword.Generate(byteCount = 32)` uses cryptographic randomness; the default 32 bytes become 43 unpadded base64url characters, with 32..1024 bytes allowed. This does not store the password securely.
-- **URI codec:** `ShareUriCodec.Encode` / `Decode` / `TryDecode` / `EncodeDocument`; `ShareProfile` provides `Validate()` and `ToClientProfile()`, the latter only maps in memory and neither sets environment variables nor writes files.
+- **UI import:** a Share button opens a modal for pasted text or a UTF-8 file containing one URI (file cap 64 KiB, text cap 8192 after trim). Import validates locally, derives a profile ID, asks to overwrite if it exists, saves the profile, and stores the password in the run's memory-only store. With no active profile it becomes active. Imported passwords are not persisted.
+- **UI export:** Dashboard can copy a share URI only when an active profile's password is currently in memory and encodable (32–1024 UTF-8 bytes). The full URI, including plaintext password, goes to the OS clipboard; success/failure is reported. There is no UI QR rendering, scanning, or share-file save.
+- **CLI:** `share inspect`/`share export` validate one URI and print redacted, secret-free text or JSON (`containsSecret=false`, `encrypted=false`); `share qr` renders the full URI to the terminal and/or an owner-only PNG (explicit secret output; `--json` never contains secret material). `setup server` creates the separate server config and a share URI/terminal QR, with `--uri-file`/`--qr-png` options. See the [CLI reference](cli.md).
+
+**Share format and library boundaries:**
+
+- **URI shape:** `tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs=...&harq=...&reorder=...&obfsPrefix=...&env=...&secret=...`. `env` may be omitted (default `TSUBASA_PASSWORD`); `secret` is required and is the **plaintext password as 32..1024 UTF-8 bytes**. The whole URI is capped at 8192 UTF-16 units. Field order, strict percent-encoding, unknown/duplicate keys, and field ranges are validated. Treat the URI as a credential; never log, screenshot, or post it publicly.
+- **Password generation:** `SharePassword.Generate(byteCount = 32)` uses cryptographic randomness; default 32 bytes become 43 unpadded base64url characters, with 32..1024 bytes allowed. This does not store the password securely.
+- **URI codec:** `ShareUriCodec.Encode` / `Decode` / `TryDecode` / `EncodeDocument`; `ShareProfile` provides `Validate()` and `ToClientProfile()`, mapping only in memory without setting environment variables or writing files.
 - **Import:** `ShareImport.ImportText` / `ImportFile` return result objects rather than throwing validation exceptions. `ImportFile` reads strict UTF-8 with a default 64 KiB file cap; text is capped at 8192 after trimming. One leading BOM and ASCII whitespace at both ends are removed.
-- **Redacted export:** `ShareExport.ToJson` / `ToText` produce redacted diagnostic/export text with schema `tsubasa-sharp.share.export` v1, `containsSecret=false`, and `encrypted=false`. `integritySha256` is an unkeyed checksum that only detects accidental changes; it is **not a MAC, signature, or encrypted backup** and cannot recover the password.
-- **QR rendering library:** `TsubasaSharp.Qr.QrCodeRenderer` can render UTF-8 text (including a share URI) to terminal characters or PNG bytes and save it; the maximum payload is 2331 UTF-8 bytes, and validation/error messages do not echo the payload. It neither encrypts the URI nor scans QR codes. The committed CLI/UI does not call it; the uncommitted `setup server`/`share` previews do not generate QR codes either.
+- **Redacted export:** `ShareExport.ToJson` / `ToText` produce schema `tsubasa-sharp.share.export` v1 with `containsSecret=false`, `encrypted=false`. `integritySha256` is an unkeyed checksum for accidental changes; it is **not a MAC, signature, or encrypted backup** and cannot recover the password.
+- **QR rendering:** `TsubasaSharp.Qr.QrCodeRenderer` renders UTF-8 text (including a share URI) to terminal characters or PNG bytes and saves it; maximum payload 2331 UTF-8 bytes; validation/error messages do not echo the payload. It neither encrypts nor scans QR codes. It is wired into `share qr` and `setup server`; the UI does not call it.
 
-For implementation details, safe-error rules, and wiring guidance, see the [Share library README](../../src/TsubasaSharp.Share/README.md).
+For details see the [Share library README](../../src/TsubasaSharp.Share/README.md) and the `src/TsubasaSharp.Qr` project.
+
+## Server configuration (generated by `setup server`)
+
+Server config is **not** the client profile and is not consumed by the UI. `setup server` creates strict UTF-8 JSON schema `tsubasa-sharp.server.config`, version `1`, mode `relay`, with fields `schema`, `version`, `mode`, `listen`, `advertise`, `name`, `password`, `fecGeneration`, `fecRepairs`, `harq`, `reorder`, `obfsPrefix`. Unknown/duplicate/missing fields are rejected by `serve`; the file contains the server password and is written owner-only. Default Linux path `/etc/tsubasa-sharp/server.json`; Windows/macOS use a per-user directory. `serve --config PATH` is the committed reader. See [CLI reference](cli.md) and the [Linux packaging slice](installation.md#linux-server-packaging-slice-not-os-validated-here).
 
 ## Configuration features not implemented
 
-There is no graphical rule/DNS editor, TUN routing, node groups, latency groups, process rules, rule-set download, delivered UI/CLI share URI/QR/scanning, automatic import of a share URI into a profile, encrypted backup, proxy groups, remote subscriptions, or multi-config generation. The `Share` and `Qr` library APIs do not write the profile folder, and the committed UI/CLI does not call them. The uncommitted `share` CLI preview in the working tree only describes/exports redacted data; it saves no profile and renders no QR code. The uncommitted `setup server` preview uses a new server-config schema, not the client v1 profile described here, and is not a formal install flow. Target behavior in PLAN cannot be enabled by hand-editing the current client v1 profile. See [Security and privacy](security-privacy.md) for boundaries.
+There is no graphical rule/DNS editor, TUN routing, node groups, latency groups, process rules, rule-set download, QR scanning, Clash/subscription import, encrypted backup, cloud sync, or multi-config generation. UI QR rendering and share-file save do not exist. Target behavior in PLAN cannot be enabled by hand-editing the current v1 profile. See [Security and privacy](security-privacy.md).
 
 ---
 
-[简体中文](../zh-CN/index.md) · [English](index.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
+[简体中文](../zh-CN/configuration.md) · [English](configuration.md) · [README](../../README.md) · [PLAN](../PLAN.md) · [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md)
