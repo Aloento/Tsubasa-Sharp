@@ -680,6 +680,17 @@
                             <TextBlock Classes="label" Grid.Row="1" Text="{ui:Loc Settings.Update.LatestVersion}" IsVisible="{Binding HasUpdateLatestVersion}" />
                             <TextBlock Classes="mono" Grid.Row="1" Grid.Column="1" Text="{Binding UpdateLatestVersionText}" IsVisible="{Binding HasUpdateLatestVersion}" />
                         </Grid>
+                        <StackPanel Spacing="6" IsVisible="{Binding HasUpdateStagedPath}">
+                            <TextBlock Classes="label" Text="{ui:Loc Settings.Update.StagedPath}" />
+                            <SelectableTextBlock Classes="mono" TextWrapping="Wrap" Text="{Binding UpdateStagedPath}" />
+                            <Button Classes="primary" Margin="0,0,8,4" HorizontalAlignment="Left"
+                                    Content="{ui:Loc Settings.Update.OpenFolder}"
+                                    Command="{Binding OpenUpdateFolderCommand}" IsEnabled="{Binding CanOpenUpdateFolder}" />
+                            <Border Classes="error" IsVisible="{Binding HasUpdateFolderOpenError}">
+                                <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"
+                                           Text="{Binding UpdateFolderOpenErrorText}" />
+                            </Border>
+                        </StackPanel>
                         <WrapPanel Orientation="Horizontal">
                             <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Settings.Update.Check}"
                                     Command="{Binding CheckForUpdatesCommand}" IsEnabled="{Binding CanCheckForUpdates}" />

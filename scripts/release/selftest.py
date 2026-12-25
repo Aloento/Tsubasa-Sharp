@@ -51,6 +51,7 @@ import update_feed
 TESTS = []
 _UNSET = object()
 _WINDOWS_EXPECTED_POSIX_SKIPS = frozenset({
+    "server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_rollout",
     "linux_desktop_installer_roundtrip_manifest_and_quoting",
     "macos_installer_validates_stages_and_rolls_back",
 })
@@ -884,103 +885,121 @@ def build_release_provided_key_and_env_validation():
 
 
 @test
-def install_server_wrappers_forward_skip_verify():
+def server_installer_powershell_wrappers_forward_skip_verify():
     packaging = package_desktop.PACKAGING_DIR
     for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
         text = (packaging / "install-server" / name).read_text(encoding="utf-8")
         assert "if ($SkipVerify) { $installArgs['SkipVerify'] = $true }" in text, name
+    powershell = _powershell_prefix()
+    if not powershell:
+        raise _SkipTest("PowerShell is unavailable")
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+
+        for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
+            case_dir = root / ("ps-" + name)
+            case_dir.mkdir()
+            archive_name = "tsubasa-sharp-9.9.9-win-x64.zip"
+            archive = case_dir / archive_name
+            inner = "\n".join([
+                "param([string]$InstallDir = '', [int]$Port = 443, [switch]$NoTask, [switch]$NoStart, [string]$Listen = '', [string]$HostName = '', [switch]$SkipVerify)",
+                "$value = [ordered]@{ SkipVerify = [bool]$SkipVerify; Port = $Port }",
+                "if ($env:TSB_TEST_RECORD) { $value | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:TSB_TEST_RECORD -Encoding UTF8 }",
+            ])
+            with zipfile.ZipFile(archive, "w") as client:
+                client.writestr("install-server.ps1", inner)
+            sums_path = case_dir / "SHA256SUMS"
+            sums_path.write_text(archive_utils.sha256_file(archive) + "  " + archive_name + "\n", encoding="utf-8")
+            record = case_dir / "record.json"
+            env = os.environ.copy()
+            env["TSB_TEST_RECORD"] = str(record)
+            base = powershell + [
+                "-File", str(packaging / "install-server" / name),
+                "-ArchivePath", str(archive), "-Rid", "win-x64",
+                "-InstallDir", str(case_dir / "installed"), "-NoTask", "-NoStart",
+            ]
+            good = _run_command(base, env=env)
+            assert good.returncode == 0, f"{name}: {good.stdout}\n{good.stderr}"
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen["SkipVerify"] is False and seen["Port"] == 443, (name, seen)
+            sums_path.unlink()
+            record.unlink()
+            bad = _run_command(base, env=env)
+            assert bad.returncode != 0, f"{name}: missing SHA256SUMS must fail by default"
+            assert not record.exists(), f"{name}: inner installer ran without verification"
+            skipped = _run_command(base + ["-SkipVerify"], env=env)
+            assert skipped.returncode == 0, f"{name}: {skipped.stdout}\n{skipped.stderr}"
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen["SkipVerify"] is True, (name, seen)
+
+@test
+def server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_rollout():
+    packaging = package_desktop.PACKAGING_DIR
     for name in ("install-server-en.sh", "install-server-zh-CN.sh"):
         text = (packaging / "install-server" / name).read_text(encoding="utf-8")
         assert 'if [ "$SKIP_VERIFY" -eq 1 ]; then' in text, name
         assert "bash ./install.sh --skip-verify" in text, name
         assert "&& $SUDO bash ./install.sh )" in text, name
-
-    powershell = _powershell_prefix()
-    posix_bash = shutil.which("bash") if os.name == "posix" else None
-    if not powershell:
-        raise _SkipTest("PowerShell (pwsh) is unavailable")
-    if os.name == "posix" and not posix_bash:
+        assert 'if $SUDO test -e "$ROLLOUT_STATE"; then' in text, name
+        assert "upgrade --manifest" in text, name
+    if os.name != "posix":
+        raise _SkipTest("requires a POSIX host with bash")
+    bash = shutil.which("bash")
+    if not bash:
         raise _SkipTest("POSIX bash is unavailable")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
-        if powershell:
-            for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
-                case_dir = root / ("ps-" + name)
-                case_dir.mkdir()
-                archive_name = "tsubasa-sharp-9.9.9-win-x64.zip"
+
+        bash = shutil.which("bash")
+        if bash:
+            for name in ("install-server-en.sh", "install-server-zh-CN.sh"):
+                case_dir = root / ("sh-" + name)
+                fake_bin = case_dir / "fakebin"
+                fake_bin.mkdir(parents=True)
+                for stub, body in (
+                    ("uname", "#!/bin/sh\nif [ \"$1\" = \"-s\" ]; then echo Linux; else echo x86_64; fi\n"),
+                    ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
+                ):
+                    path = fake_bin / stub
+                    path.write_text(body, encoding="utf-8")
+                    path.chmod(0o755)
+                archive_name = "tsubasa-sharp-9.9.9-linux-x64.tar.gz"
                 archive = case_dir / archive_name
-                inner = "\n".join([
-                    "param([string]$InstallDir = '', [int]$Port = 443, [switch]$NoTask, [switch]$NoStart, [string]$Listen = '', [string]$HostName = '', [switch]$SkipVerify)",
-                    "$value = [ordered]@{ SkipVerify = [bool]$SkipVerify; Port = $Port }",
-                    "if ($env:TSB_TEST_RECORD) { $value | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:TSB_TEST_RECORD -Encoding UTF8 }",
-                ])
-                with zipfile.ZipFile(archive, "w") as client:
-                    client.writestr("install-server.ps1", inner)
+                fake_install = case_dir / "fake-install.sh"
+                fake_install.write_text("#!/bin/sh\nprintf '%s' \"$*\" > \"$TSB_TEST_RECORD\"\n", encoding="utf-8")
+                with tarfile.open(archive, "w:gz") as server:
+                    server.add(fake_install, arcname="install.sh")
                 sums_path = case_dir / "SHA256SUMS"
                 sums_path.write_text(archive_utils.sha256_file(archive) + "  " + archive_name + "\n", encoding="utf-8")
-                record = case_dir / "record.json"
+                record = case_dir / "record.txt"
                 env = os.environ.copy()
+                env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
                 env["TSB_TEST_RECORD"] = str(record)
-                base = powershell + [
-                    "-File", str(packaging / "install-server" / name),
-                    "-ArchivePath", str(archive), "-Rid", "win-x64",
-                    "-InstallDir", str(case_dir / "installed"), "-NoTask", "-NoStart",
+                rollout_state = case_dir / "rollout-state.json"
+                env["TSB_TEST_ROLLOUT_STATE"] = str(rollout_state)
+                base = [
+                    bash, str(packaging / "install-server" / name),
+                    "--version", "9.9.9", "--rid", "linux-x64", "--archive", str(archive), "--no-service",
                 ]
                 good = _run_command(base, env=env)
                 assert good.returncode == 0, f"{name}: {good.stdout}\n{good.stderr}"
-                seen = json.loads(record.read_text(encoding="utf-8-sig"))
-                assert seen["SkipVerify"] is False and seen["Port"] == 443, (name, seen)
+                assert record.read_text(encoding="utf-8") == "", name
                 sums_path.unlink()
                 record.unlink()
                 bad = _run_command(base, env=env)
                 assert bad.returncode != 0, f"{name}: missing SHA256SUMS must fail by default"
                 assert not record.exists(), f"{name}: inner installer ran without verification"
-                skipped = _run_command(base + ["-SkipVerify"], env=env)
+                skipped = _run_command(base + ["--skip-verify"], env=env)
                 assert skipped.returncode == 0, f"{name}: {skipped.stdout}\n{skipped.stderr}"
-                seen = json.loads(record.read_text(encoding="utf-8-sig"))
-                assert seen["SkipVerify"] is True, (name, seen)
+                assert record.read_text(encoding="utf-8") == "--skip-verify", name
+                # A second one-click install must not report success while the recorded release stays active.
+                record.unlink()
+                rollout_state.write_text("{}\n", encoding="utf-8")
+                existing = _run_command(base + ["--skip-verify"], env=env)
+                assert existing.returncode != 0, f"{name}: existing rollout ledger was not rejected: {existing.stdout}"
+                assert not record.exists(), f"{name}: inner installer ran despite an existing rollout ledger"
+                assert "upgrade" in existing.stderr and "rollout" in existing.stderr, (name, existing.stderr)
 
-        if os.name == "posix":
-            bash = shutil.which("bash")
-            if bash:
-                for name in ("install-server-en.sh", "install-server-zh-CN.sh"):
-                    case_dir = root / ("sh-" + name)
-                    fake_bin = case_dir / "fakebin"
-                    fake_bin.mkdir(parents=True)
-                    for stub, body in (
-                        ("uname", "#!/bin/sh\nif [ \"$1\" = \"-s\" ]; then echo Linux; else echo x86_64; fi\n"),
-                        ("sudo", "#!/bin/sh\nexec \"$@\"\n"),
-                    ):
-                        path = fake_bin / stub
-                        path.write_text(body, encoding="utf-8")
-                        path.chmod(0o755)
-                    archive_name = "tsubasa-sharp-9.9.9-linux-x64.tar.gz"
-                    archive = case_dir / archive_name
-                    fake_install = case_dir / "fake-install.sh"
-                    fake_install.write_text("#!/bin/sh\nprintf '%s' \"$*\" > \"$TSB_TEST_RECORD\"\n", encoding="utf-8")
-                    with tarfile.open(archive, "w:gz") as server:
-                        server.add(fake_install, arcname="install.sh")
-                    sums_path = case_dir / "SHA256SUMS"
-                    sums_path.write_text(archive_utils.sha256_file(archive) + "  " + archive_name + "\n", encoding="utf-8")
-                    record = case_dir / "record.txt"
-                    env = os.environ.copy()
-                    env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
-                    env["TSB_TEST_RECORD"] = str(record)
-                    base = [
-                        bash, str(packaging / "install-server" / name),
-                        "--version", "9.9.9", "--rid", "linux-x64", "--archive", str(archive), "--no-service",
-                    ]
-                    good = _run_command(base, env=env)
-                    assert good.returncode == 0, f"{name}: {good.stdout}\n{good.stderr}"
-                    assert record.read_text(encoding="utf-8") == "", name
-                    sums_path.unlink()
-                    record.unlink()
-                    bad = _run_command(base, env=env)
-                    assert bad.returncode != 0, f"{name}: missing SHA256SUMS must fail by default"
-                    assert not record.exists(), f"{name}: inner installer ran without verification"
-                    skipped = _run_command(base + ["--skip-verify"], env=env)
-                    assert skipped.returncode == 0, f"{name}: {skipped.stdout}\n{skipped.stderr}"
-                    assert record.read_text(encoding="utf-8") == "--skip-verify", name
 
 
 @test

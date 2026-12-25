@@ -12,6 +12,7 @@ umask 022
 SELF=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 REPO=Aloento/Tsubasa-Sharp
+ROLLOUT_STATE=${TSB_TEST_ROLLOUT_STATE:-/var/lib/tsubasa-sharp/rollout/state.json}
 REQUESTED_VERSION=latest
 RID=""
 ARCHIVE=""
@@ -165,6 +166,12 @@ tar -xzf "$ARCHIVE" -C "$WORK/payload"
 [ -f "$WORK/payload/install.sh" ] || die "压缩包中没有 install.sh：$base"
 
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif command -v sudo >/dev/null 2>&1; then SUDO=sudo; else die "需要 root 权限，但找不到 sudo"; fi
+
+# install.sh 只写入新的 seed payload，不会接管已有 rollout ledger；此时 bootstrap 只会重启已记录的发布。
+# 在改动任何文件之前拒绝，避免旧版本仍在运行时却提示新版本已安装。
+if $SUDO test -e "$ROLLOUT_STATE"; then
+  die "检测到已有 rollout ledger：$ROLLOUT_STATE。此安装脚本只用于首次安装启动；没有修改任何文件或服务。已安装的服务器请使用签名的 rollout 升级流程（sudo tsubasa-sharp upgrade --manifest 路径 --artifact-dir 目录），不要重复运行此安装脚本。"
+fi
 
 say "正在安装 $VERSION 的文件（install.sh 不会启动服务）... "
 if [ "$SKIP_VERIFY" -eq 1 ]; then

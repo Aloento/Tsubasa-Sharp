@@ -69,7 +69,6 @@ public sealed class UpdateChecker : IDisposable
             return Failure(UpdateCheckError.InsecureUri, currentVersionText, platform, "The update feed URI must use HTTPS. Plain HTTP is allowed only for loopback tests when explicitly enabled.");
 
         byte[] feedBytes;
-        Uri resolvedFeedUri = options.FeedUri;
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(options.RequestTimeout);
         try
@@ -81,7 +80,7 @@ public sealed class UpdateChecker : IDisposable
             }
             else
             {
-                (HttpResponseMessage response, Uri finalUri) = await UpdateHttpFetcher.SendAsync(
+                (HttpResponseMessage response, _) = await UpdateHttpFetcher.SendAsync(
                     _httpClient,
                     options.FeedUri,
                     options.AllowInsecureLoopbackForTests,
@@ -90,7 +89,6 @@ public sealed class UpdateChecker : IDisposable
                     timeoutCts.Token).ConfigureAwait(false);
                 using (response)
                 {
-                    resolvedFeedUri = finalUri;
                     feedBytes = await UpdateHttpFetcher.ReadBoundedBytesAsync(response, options.MaxFeedBytes, timeoutCts.Token).ConfigureAwait(false);
                 }
             }
@@ -118,7 +116,11 @@ public sealed class UpdateChecker : IDisposable
         VerifiedUpdateFeed feed;
         try
         {
-            feed = UpdateFeedVerifier.Verify(feedBytes, options.TrustStore, resolvedFeedUri, options.AllowInsecureLoopbackForTests);
+            // A feed redirect can land on a short-lived signed CDN object URL. Relative asset files
+            // are part of the signed feed directory contract, so resolve them against the logical
+            // configured feed URI instead of that final transport URL. Asset downloads then follow
+            // (and validate) their own redirects from the stable logical location.
+            feed = UpdateFeedVerifier.Verify(feedBytes, options.TrustStore, options.FeedUri, options.AllowInsecureLoopbackForTests);
         }
         catch (UpdateFeedException ex)
         {

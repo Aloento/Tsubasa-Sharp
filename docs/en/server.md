@@ -19,6 +19,7 @@ The generated `server.json` lives with the server installation by default and co
 ### Linux: systemd service
 
 Run `sudo ./install-server-en.sh` (or the Simplified Chinese script) from the extracted server archive. The script verifies the archive, installs the versioned payload under `/usr/local/lib/tsubasa-sharp`, links `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`, installs `/etc/systemd/system/tsubasa-sharp.service`, and seeds `/etc/tsubasa-sharp/server.json` as an owner-only file (0600). The unit runs:
+The one-click Linux script is for a fresh installation. It refuses before changing files or services when `/var/lib/tsubasa-sharp/rollout/state.json` already exists, because the existing rollout stays active. Use the signed `sudo tsubasa-sharp upgrade --manifest <manifest> --artifact-dir <dir>` workflow for an installed server.
 
 ```text
 ExecStart=/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json

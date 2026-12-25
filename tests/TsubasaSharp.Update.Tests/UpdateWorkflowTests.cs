@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using Xunit;
@@ -107,6 +108,49 @@ public sealed class UpdateWorkflowTests
         Assert.DoesNotContain("SECRET", result.Message!, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Stage_FeedAndAssetRedirectChains_ResolveAssetFromConfiguredLogicalFeedUri()
+    {
+        using var workspace = new TestSupport.TestWorkspace();
+        using var key = TestSupport.NewKey();
+        byte[] content = Encoding.UTF8.GetBytes("verified payload behind signed CDN redirects");
+        TestSupport.AssetSpec spec = TestSupport.Asset("windows", "desktop", "tsubasa-sharp-client-1.4.0-win-x64.zip", content, "win-x64");
+        string feedJson = TestSupport.CreateSignedFeed(key, version: "1.4.0", assets: [spec]);
+        var logicalFeed = new Uri("https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/update-feed.json");
+        var versionedFeed = new Uri("https://github.com/Aloento/Tsubasa-Sharp/releases/download/v1.4.0/update-feed.json");
+        var cdnFeed = new Uri("https://release-assets.githubusercontent.com/signed/feed-object?sig=test-feed-query");
+        var logicalAsset = new Uri(logicalFeed, spec.File);
+        var cdnAsset = new Uri("https://release-assets.githubusercontent.com/signed/asset-object?sig=test-asset-query");
+        var handler = new TestSupport.StubHttpHandler((request, _) =>
+        {
+            Uri uri = request.RequestUri!;
+            if (uri == logicalFeed) return Task.FromResult(TestSupport.Redirect(HttpStatusCode.TemporaryRedirect, versionedFeed.AbsoluteUri));
+            if (uri == versionedFeed) return Task.FromResult(TestSupport.Redirect(HttpStatusCode.Found, cdnFeed.AbsoluteUri));
+            if (uri == cdnFeed) return Task.FromResult(TestSupport.OkJson(feedJson));
+            if (uri == logicalAsset) return Task.FromResult(TestSupport.Redirect(HttpStatusCode.Found, cdnAsset.AbsoluteUri));
+            if (uri == cdnAsset) return Task.FromResult(TestSupport.OkChunkedBytes(content));
+            return Task.FromResult(TestSupport.Status(HttpStatusCode.NotFound, "SECRET-BODY"));
+        });
+        using var http = new HttpClient(handler);
+        string updatesRoot = Path.Combine(workspace.Root, "updates");
+        UpdateWorkflowOptions options = Options(key, currentVersion: "1.0.0", updatesRoot: updatesRoot, assetKind: UpdateAssetKind.Desktop) with
+        {
+            FeedUrl = logicalFeed.AbsoluteUri,
+        };
+        using var workflow = new UpdateWorkflow(options, http);
+
+        UpdateStageResult result = await workflow.StageAsync();
+
+        Assert.Equal(UpdateStageOutcome.Staged, result.Outcome);
+        Assert.Equal(UpdateCheckStatus.Available, result.Check.Status);
+        Assert.Equal(logicalFeed, result.Check.Feed?.FeedUri);
+        Assert.Equal(logicalAsset, result.Check.Asset?.DownloadUri);
+        StagedUpdate staged = Assert.IsType<StagedUpdate>(result.StagedUpdate);
+        Assert.Equal(logicalAsset, staged.DownloadUri);
+        Assert.Equal(spec.Sha256, staged.Sha256);
+        Assert.Equal(content, await File.ReadAllBytesAsync(staged.AssetPath));
+        Assert.Equal([logicalFeed, versionedFeed, cdnFeed, logicalAsset, cdnAsset], handler.Requests.Select(request => request.Uri));
+    }
     [Fact]
     public async Task Stage_Available_DownloadsVerifiesAndStagesWithoutExecuting()
     {

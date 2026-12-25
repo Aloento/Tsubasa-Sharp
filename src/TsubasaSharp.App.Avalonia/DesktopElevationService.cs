@@ -19,6 +19,10 @@ internal sealed class DesktopElevationService : ICaptureElevationService
     private const string CancelledMessage =
         "Elevation was cancelled or denied. TUN mode needs administrator/root privileges; restart the app as administrator or run it with sudo.";
 
+    // Captured from the invoking (non-elevated) process so every privilege prompt forwards the same
+    // data directory, independent of the elevated account's profile.
+    private readonly string _dataDirectory = AppPaths.DataDirectory;
+
     public bool IsElevated
     {
         get
@@ -60,11 +64,11 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         try
         {
             if (OperatingSystem.IsWindows())
-                return RequestWindows(executable, arguments);
+                return RequestWindows(executable, arguments, _dataDirectory);
             if (OperatingSystem.IsLinux())
-                return await RequestLinuxAsync(executable, arguments, cancellationToken).ConfigureAwait(false);
+                return await RequestLinuxAsync(executable, arguments, _dataDirectory, cancellationToken).ConfigureAwait(false);
             if (OperatingSystem.IsMacOS())
-                return await RequestMacOsAsync(executable, arguments, cancellationToken).ConfigureAwait(false);
+                return await RequestMacOsAsync(executable, arguments, _dataDirectory, cancellationToken).ConfigureAwait(false);
             return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
         }
         catch (OperationCanceledException)
@@ -77,14 +81,14 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         }
     }
 
-    private static ElevationRequestResult RequestWindows(string executable, string[] arguments)
+    private static ElevationRequestResult RequestWindows(string executable, string[] arguments, string dataDirectory)
     {
         try
         {
             var startInfo = new ProcessStartInfo
             {
                 FileName = executable,
-                Arguments = WindowsArguments(arguments),
+                Arguments = DesktopElevationDataPath.BuildWindowsElevationArguments(arguments, dataDirectory),
                 UseShellExecute = true,
                 Verb = "runas",
                 WorkingDirectory = AppContext.BaseDirectory,
@@ -100,7 +104,7 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         }
     }
 
-    private static async Task<ElevationRequestResult> RequestLinuxAsync(string executable, string[] arguments, CancellationToken cancellationToken)
+    private static async Task<ElevationRequestResult> RequestLinuxAsync(string executable, string[] arguments, string dataDirectory, CancellationToken cancellationToken)
     {
         string? pkexec = FindOnPath("pkexec");
         if (pkexec is null)
@@ -118,24 +122,22 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         };
         startInfo.ArgumentList.Add("env");
         // pkexec starts with a sanitized environment; forward only the desktop-session variables the
-        // elevated GUI must keep in order to talk to the user's display server.
-        foreach (string name in new[] { "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS" })
-        {
-            string? value = Environment.GetEnvironmentVariable(name);
-            if (!string.IsNullOrEmpty(value))
-                startInfo.ArgumentList.Add(name + "=" + value);
-        }
+        // elevated GUI must keep in order to talk to the user's display server, plus the invoking
+        // user's data directory so the child does not create root-owned state under /root.
+        foreach (string entry in DesktopElevationDataPath.BuildLinuxElevationEnvironment(Environment.GetEnvironmentVariable, dataDirectory))
+            startInfo.ArgumentList.Add(entry);
         startInfo.ArgumentList.Add(executable);
-        foreach (string argument in arguments)
+        foreach (string argument in DesktopElevationDataPath.StripDataDirectoryArguments(arguments))
             startInfo.ArgumentList.Add(argument);
         return await RunPromptAsync(startInfo, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<ElevationRequestResult> RequestMacOsAsync(string executable, string[] arguments, CancellationToken cancellationToken)
+    private static async Task<ElevationRequestResult> RequestMacOsAsync(string executable, string[] arguments, string dataDirectory, CancellationToken cancellationToken)
     {
         if (!File.Exists("/usr/bin/osascript"))
             return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
-        string command = "do shell script " + AppleScriptQuote(ShellJoin(executable, arguments) + " >/dev/null 2>&1 &") + " with administrator privileges";
+        string[] launchArguments = DesktopElevationDataPath.WithDataDirectoryArgument(arguments, dataDirectory);
+        string command = "do shell script " + AppleScriptQuote(ShellJoin(executable, launchArguments) + " >/dev/null 2>&1 &") + " with administrator privileges";
         var startInfo = new ProcessStartInfo
         {
             FileName = "/usr/bin/osascript",
@@ -181,28 +183,7 @@ internal sealed class DesktopElevationService : ICaptureElevationService
     }
 
     internal static string WindowsArguments(IEnumerable<string> arguments)
-    {
-        var builder = new System.Text.StringBuilder();
-        foreach (string argument in arguments)
-        {
-            if (builder.Length > 0) builder.Append(' ');
-            if (argument.Length == 0) { builder.Append("\"\""); continue; }
-            bool needsQuotes = argument.Any(char.IsWhiteSpace) || argument.Contains('"');
-            if (!needsQuotes) { builder.Append(argument); continue; }
-            builder.Append('"');
-            int backslashes = 0;
-            foreach (char c in argument)
-            {
-                if (c == '\\') { backslashes++; continue; }
-                if (c == '"') { builder.Append('\\', backslashes * 2 + 1); builder.Append('"'); backslashes = 0; continue; }
-                if (backslashes > 0) { builder.Append('\\', backslashes); backslashes = 0; }
-                builder.Append(c);
-            }
-            if (backslashes > 0) builder.Append('\\', backslashes * 2);
-            builder.Append('"');
-        }
-        return builder.ToString();
-    }
+        => DesktopElevationDataPath.BuildWindowsArguments(arguments);
 
     internal static string ShellQuote(string value) =>
         value.Length > 0 && value.All(c => char.IsLetterOrDigit(c) || "-_./:=@,+%".Contains(c))

@@ -13,6 +13,7 @@ umask 022
 SELF=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 REPO=Aloento/Tsubasa-Sharp
+ROLLOUT_STATE=${TSB_TEST_ROLLOUT_STATE:-/var/lib/tsubasa-sharp/rollout/state.json}
 REQUESTED_VERSION=latest
 RID=""
 ARCHIVE=""
@@ -166,6 +167,13 @@ tar -xzf "$ARCHIVE" -C "$WORK/payload"
 [ -f "$WORK/payload/install.sh" ] || die "the archive does not contain install.sh: $base"
 
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif command -v sudo >/dev/null 2>&1; then SUDO=sudo; else die "root privileges are required and sudo was not found"; fi
+
+# install.sh seeds a new payload without taking over an existing rollout ledger, and bootstrap would
+# only restart the recorded release. Refuse before touching anything rather than report the new
+# version as installed while the old release stays active.
+if $SUDO test -e "$ROLLOUT_STATE"; then
+  die "an existing rollout ledger was found at $ROLLOUT_STATE. This installer only starts a fresh installation; no files or services were changed. Update an installed server with the signed rollout workflow (sudo tsubasa-sharp upgrade --manifest PATH --artifact-dir DIR) instead of re-running this installer."
+fi
 
 say "Installing files for version $VERSION (install.sh does not start the service)... "
 if [ "$SKIP_VERIFY" -eq 1 ]; then

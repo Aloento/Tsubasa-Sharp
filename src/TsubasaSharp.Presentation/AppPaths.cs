@@ -8,10 +8,16 @@ public static class AppPaths
     public const string LanguageFileName = "shell-language.txt";
     public const string ProfilesDirectoryName = "profiles";
 
+    private static string? s_dataDirectoryOverride;
+
     public static string DataDirectory
     {
         get
         {
+            string? overridden = Volatile.Read(ref s_dataDirectoryOverride);
+            if (overridden is not null)
+                return overridden;
+
             string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(root))
                 root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -20,6 +26,25 @@ public static class AppPaths
             return Path.Combine(root, DirectoryName);
         }
     }
+
+    /// <summary>
+    /// Applies an explicit, absolute data directory for this process; used before composition when an
+    /// elevated child is asked to operate on the invoking user's directory. Returns false and restores
+    /// the default location when <paramref name="path"/> is null, relative or otherwise invalid.
+    /// </summary>
+    public static bool SetDataDirectoryOverride(string? path)
+    {
+        if (DesktopElevationDataPath.TryNormalizeDataDirectory(path, out string normalized))
+        {
+            Volatile.Write(ref s_dataDirectoryOverride, normalized);
+            return true;
+        }
+        Volatile.Write(ref s_dataDirectoryOverride, null);
+        return false;
+    }
+
+    /// <summary>Removes any process-wide override so the default location is used.</summary>
+    public static void ClearDataDirectoryOverride() => Volatile.Write(ref s_dataDirectoryOverride, null);
 
     /// <summary>Kept under the historical name and format so existing theme choices keep working.</summary>
     public static string ThemeFile => Path.Combine(DataDirectory, ThemeFileName);

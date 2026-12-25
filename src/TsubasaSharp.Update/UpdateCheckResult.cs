@@ -52,7 +52,7 @@ public sealed record UpdateCheckResult
 /// <summary>Inputs for <see cref="UpdateChecker"/>. All compatibility inputs can be overridden for tests or non-default channels.</summary>
 public sealed record UpdateCheckerOptions
 {
-    /// <summary>Absolute feed location the document is/could be fetched from. Relative assets resolve against the final feed URL.</summary>
+    /// <summary>Absolute logical feed location requested by the client. Relative assets resolve against this location, not a redirect target.</summary>
     public required Uri FeedUri { get; init; }
 
     /// <summary>Current version override. When null the version is read from ProductAssembly or the entry assembly.</summary>

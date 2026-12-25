@@ -25,6 +25,7 @@ public enum UpdateServiceError
     NotConfigured,
     InvalidConfiguration,
     ChannelMismatch,
+    ChannelRequiresFeed,
     InvalidFeed,
     SignatureRejected,
     InsecureTransport,
@@ -47,13 +48,19 @@ public sealed record UpdateCheckInfo
     public UpdateServiceError Error { get; init; } = UpdateServiceError.None;
 }
 
-/// <summary>Verified staging result. The UI shows status and versions only; staging paths stay out of localized errors.</summary>
+/// <summary>Verified staging result. The UI shows status and versions, and a local path only for a staged archive.</summary>
 public sealed record UpdateStageInfo
 {
     public required UpdateUiStageStatus Status { get; init; }
     public string? CurrentVersion { get; init; }
     public string? LatestVersion { get; init; }
     public UpdateServiceError Error { get; init; } = UpdateServiceError.None;
+
+    /// <summary>
+    /// Absolute path to the verified staged archive when Status is Staged. This is a user-local display value:
+    /// never log it or put it into localized error text. Null when no staged asset is available.
+    /// </summary>
+    public string? StagedPath { get; init; }
 }
 
 /// <summary>Bounded progress from the downloader. Percent is clamped to 0..100.</summary>
@@ -73,6 +80,50 @@ public sealed record UpdateDownloadProgressInfo(long BytesReceived, long TotalBy
 }
 
 /// <summary>
+/// Effective desktop feed configuration. Non-default channels have no built-in feed URL: they require an explicit
+/// configured URL so a beta/nightly channel can never silently point at the stable release feed.
+/// </summary>
+public sealed record UpdateFeedConfiguration
+{
+    public const string DefaultChannel = "stable";
+
+    public required string FeedUrl { get; init; }
+    public required string Channel { get; init; }
+    public UpdateServiceError Error { get; init; } = UpdateServiceError.None;
+
+    public bool IsValid => Error == UpdateServiceError.None;
+
+    /// <summary>Resolves a feed URL and channel before any service or network request is created.</summary>
+    public static UpdateFeedConfiguration Resolve(
+        string? configuredFeedUrl,
+        string? configuredChannel,
+        string defaultFeedUrl)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(defaultFeedUrl);
+        string feedUrl = string.IsNullOrWhiteSpace(configuredFeedUrl) ? string.Empty : configuredFeedUrl.Trim();
+        string channel = string.IsNullOrWhiteSpace(configuredChannel)
+            ? DefaultChannel
+            : configuredChannel.Trim();
+        if (feedUrl.Length == 0 && !string.Equals(channel, DefaultChannel, StringComparison.Ordinal))
+        {
+            return new UpdateFeedConfiguration
+            {
+                FeedUrl = string.Empty,
+                Channel = channel,
+                Error = UpdateServiceError.ChannelRequiresFeed,
+            };
+        }
+
+        return new UpdateFeedConfiguration
+        {
+            FeedUrl = feedUrl.Length == 0 ? defaultFeedUrl : feedUrl,
+            Channel = channel,
+            Error = UpdateServiceError.None,
+        };
+    }
+}
+
+/// <summary>
 /// UI-facing update boundary. Desktop composes an implementation backed by TsubasaSharp.Update; mobile heads
 /// compile the shared presentation sources without that project and supply no service. The settings view model
 /// owns and disposes the service instance and cancels in-flight work before disposing it.
@@ -84,4 +135,10 @@ public interface IUpdateService : IDisposable
 
     /// <summary>Checks again, downloads only after a verified Available result, and stages with hash verification.</summary>
     Task<UpdateStageInfo> StageAsync(IProgress<UpdateDownloadProgressInfo>? progress, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Opens only the folder containing the exact verified staged asset path returned by StageAsync; never executes
+    /// the asset. Returns false (or throws) if the path is not the currently verified staged path or cannot be opened.
+    /// </summary>
+    bool OpenStagedUpdateFolder(string stagedAssetPath);
 }

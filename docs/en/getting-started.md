@@ -17,6 +17,8 @@ This walkthrough runs a relay server, connects a client, and verifies the path. 
 
 Use the release installer script for your platform. The Windows script creates a per-user Scheduled Task that starts the server at sign-in; it is not a Windows SCM service. The Linux script creates a systemd unit. Both verify the archive when checksums are available and then run the bundled setup/install flow.
 
+The Linux one-click script bootstraps a fresh installation only. If an existing rollout ledger is present, it refuses before changing files or services and exits nonzero; update an installed server with the signed `tsubasa-sharp upgrade --manifest <manifest> --artifact-dir <dir>` workflow instead of re-running the installer.
+
 - Windows: `install-server-en.ps1` (or `install-server-zh-CN.ps1`) from a release.
 - Linux: `install-server-en.sh` (or `install-server-zh-CN.sh`) from a release; run it with `sudo` as the script requires.
 - macOS: use the `tsubasa-sharp-<version>-osx-arm64.tar.gz` CLI archive and run `serve` under a supervisor of your choice. No launchd service installer is provided.
