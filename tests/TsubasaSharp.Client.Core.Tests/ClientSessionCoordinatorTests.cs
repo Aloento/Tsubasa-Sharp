@@ -292,6 +292,55 @@ public sealed class ClientSessionCoordinatorTests
     }
 
     [Fact]
+    public async Task DisableRestoreFailure_DoesNotRearmSystemProxy_AfterRecoveryAndNextStart()
+    {
+        using var temp = new TempTestDirectory();
+        var host = new FakeEngineHost();
+        var time = new ManualTimeProvider();
+        var proxy = new FakeSystemProxyCapture { SupportedRoles = SystemProxyEndpointRole.All };
+        string cliPath = temp.CreateFakeCli();
+        await using var coordinator = new ClientSessionCoordinator(
+            MakeOptions(host, temp, cliPath, time),
+            proxy,
+            ClientCaptureMode.SystemProxy);
+
+        Task<ClientSessionSnapshot> start = coordinator.StartAsync(MakeProfile());
+        FakeEngineProcess firstProcess = await host.NextProcessAsync();
+        firstProcess.EmitReady("127.0.0.1:43130");
+        await start;
+        firstProcess.EmitStats(0, 1, 10, 20);
+        await ClientSessionTestKit.WaitUntilAsync(() => coordinator.Snapshot.IsProtected);
+
+        proxy.RestoreHandler = () => Task.FromResult(SystemProxyCaptureResult.Fail(SystemProxyCaptureFailure.RestoreFailed, "registry busy"));
+        ClientCaptureControlResult disable = await coordinator.SetSystemProxyEnabledAsync(false);
+        Assert.False(disable.Succeeded);
+        ClientSessionSnapshot failed = coordinator.Snapshot;
+        Assert.Equal(ClientCaptureMode.None, failed.CaptureMode);
+        Assert.Equal(ClientCaptureState.Failed, failed.CaptureState);
+        Assert.Equal(ClientLifecycleState.Error, failed.Lifecycle);
+        Assert.True(firstProcess.StopCallCount >= 1);
+
+        proxy.RestoreHandler = null;
+        ClientSessionSnapshot stopped = await coordinator.StopAsync();
+        Assert.Equal(ClientLifecycleState.Stopped, stopped.Lifecycle);
+        Assert.Equal(ClientCaptureState.Inactive, stopped.CaptureState);
+        Assert.Equal(ClientCaptureMode.None, stopped.CaptureMode);
+
+        Task<ClientSessionSnapshot> secondStart = coordinator.StartAsync(MakeProfile());
+        FakeEngineProcess secondProcess = await host.NextProcessAsync();
+        secondProcess.EmitReady("127.0.0.1:43131");
+        ClientSessionSnapshot started = await secondStart;
+        Assert.Equal(ClientConnectionState.Connected, started.State);
+        Assert.Equal(ClientLifecycleState.EngineReady, started.Lifecycle);
+        Assert.Equal(ClientCaptureMode.None, started.CaptureMode);
+        Assert.Equal(ClientCaptureState.Inactive, started.CaptureState);
+        Assert.Equal(1, proxy.ApplyCount);
+        Assert.True(proxy.RestoreCount >= 2);
+        Assert.Equal(0, proxy.ActiveOperations);
+        Assert.False(started.IsProtected);
+    }
+
+    [Fact]
     public async Task Dispose_RestoresProxyStopsEngine_AndRejectsFurtherStarts()
     {
         using var temp = new TempTestDirectory();

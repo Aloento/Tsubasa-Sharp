@@ -12,13 +12,15 @@ namespace TsubasaSharp.Client.Core;
 /// traffic capture. Running requires active capture, HTTP+HTTPS role coverage, and fresh engine health
 /// evidence (a recent stats event after ready). Incomplete roles or missing health evidence yields
 /// Degraded; stale health with active capture yields Blocked. A local SOCKS-only endpoint is never
-/// protected. The current desktop capture adapter reports only the SOCKS role, so full protection is
-/// intentionally not claimed until the HTTP/HTTPS bridge and role wiring land.
+/// protected. The desktop capture adapter advertises HTTP, HTTPS and SOCKS roles for the mixed
+/// listener; any third-party adapter must still report roles that actually match its endpoint.
 /// </para>
 /// <para>
 /// Capture mode is explicit opt-in: <see cref="SetSystemProxyEnabledAsync"/> while stopped arms system
 /// proxy capture for the next start; while the engine is ready it applies capture immediately. Stop
-/// restores the OS proxy and keeps the armed preference; error, unexpected engine exit, and dispose
+/// restores the OS proxy and keeps the armed preference. Explicit disable clears the preference before
+/// restoring, so a failed restore retains the ledger for retry but never re-arms capture on the next
+/// start. Error, unexpected engine exit, and dispose
 /// restore it as well and retain the backend restore ledger when restoration cannot be confirmed.
 /// </para>
 /// </remarks>
@@ -181,6 +183,16 @@ public sealed class ClientSessionCoordinator : IAsyncDisposable
         try
         {
             ThrowIfDisposed();
+            if (!enabled)
+            {
+                // Disabling is an explicit user intent. Clear the armed preference before
+                // attempting restoration so a failed restore cannot re-enable capture on a
+                // later Start. The backend ledger still drives Stop/Dispose recovery.
+                lock (_stateLock)
+                {
+                    _preferredCaptureMode = ClientCaptureMode.None;
+                }
+            }
             if (enabled && (_proxy is null || !_proxy.IsSupported))
             {
                 return new ClientCaptureControlResult(

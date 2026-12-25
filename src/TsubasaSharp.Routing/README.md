@@ -56,14 +56,14 @@ The default is always `DnsPolicyAction.Proxy`, even if the routing catch-all is 
 - `ResolverDnsInterceptor` has no mutable state. `FakeIpDomainLookup` only forwards to the allocator's lock-protected read-only reverse lookup. `DnsPolicyRoutingBridge` is stateless and returns a fresh immutable result.
 - If the state provider and lookup are updated independently, a single decision may observe the state provider's snapshot before the lookup runs. Use one coordinator if those facts must change atomically.
 
-## Not wired yet
+## Runtime integration and remaining limits
 
-- No TUN, packet pipeline, sockets, DNS server, proxy dialer, helper/service, data plane or metrics. The real integration must supply transports, runtime health snapshots, policy application and packet processing.
-- No automatic policy bridge or resolver wiring: callers opt in by passing `bridge.Rules` and `bridge.DefaultAction` to `DnsResolverOptions`. Reloads and new runtime snapshots are not observed; publish a new snapshot or rebuild the resolver/policy explicitly.
+- `TsubasaSharp.Tun.Runtime` now composes `RuleFlowRouter`, `ResolverDnsInterceptor` and `FakeIpDomainLookup` into `TunDataPlane` (registered in `TsubasaSharp.slnx`). Routing tests also run as part of the full solution.
+- That data plane is still a library: no CLI/UI entry point, real OS route/DNS ownership, helper or production carrier wiring exists, so this is not a G12/G13 acceptance claim.
+- The policy bridge is opt-in: callers pass `bridge.Rules` and `bridge.DefaultAction` to `DnsResolverOptions`. Reloads and new runtime snapshots are not observed; publish a new snapshot or rebuild the resolver/policy explicitly.
 - Real-IP direct resolutions are not mapped back to domains. Domain-aware routing after direct DNS requires a caller-supplied domain; only fake-IP mappings have an automatic reverse lookup.
-- There are no runtime health probes. `NodeState` values must be supplied; latency/fallback groups treat missing nodes as unhealthy and the adapter returns Proxy on an unavailable outcome.
+- The runtime supplies no upstream health probes. `NodeState` values must be supplied; latency/fallback groups treat missing nodes as unhealthy and the adapter returns Proxy on an unavailable outcome.
 - `PROCESS-NAME` routing rules cannot match through this adapter because `FlowKey` carries no process fact. The DNS bridge ignores process rules as documented.
-- This slice is not added to `TsubasaSharp.slnx` or any other project by its author. It makes no claim about G12/G13 completion.
 
 ## Verification
 
