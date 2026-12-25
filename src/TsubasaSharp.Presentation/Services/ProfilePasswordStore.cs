@@ -115,7 +115,18 @@ public sealed class ProfilePasswordStore
     public string? ResolveFor(ClientProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        string? stored = Get(FindProfileId(profile));
+        return GetAvailablePassword(FindProfileId(profile), profile);
+    }
+
+    /// <summary>
+    /// Returns the password that would be handed to the controller: an in-memory value for
+    /// <paramref name="profileId"/> wins; otherwise the profile's configured environment variable is read.
+    /// Returns null when neither source is available. The result is a secret and is never logged.
+    /// </summary>
+    public string? GetAvailablePassword(string? profileId, ClientProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        string? stored = Get(string.IsNullOrEmpty(profileId) ? FindProfileId(profile) : profileId);
         return stored ?? ReadEnvironmentPassword(profile);
     }
 

@@ -1,3 +1,4 @@
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 using TsubasaSharp.Share;
@@ -589,7 +590,7 @@ public sealed class ShareUiTests : IDisposable
     private static ClientProfile SetActive(ExportFixture f, string id = "home")
     {
         ClientProfile profile = TestData.Profile(name: "Home", host: "home.example.com", port: 443,
-            generation: 16, repairs: 8, harq: true, reorder: true, obfs: ObfsPrefix.Random);
+            generation: 16, repairs: 8, harq: true, reorder: true, obfs: ObfsPrefix.Random, carrier: CarrierSelectionMode.FakeTcp);
         f.Profiles.Set(profile, id);
         return profile;
     }
@@ -660,6 +661,8 @@ public sealed class ShareUiTests : IDisposable
         Assert.Equal(profile.Harq, decoded.Harq);
         Assert.Equal(profile.Reorder, decoded.Reorder);
         Assert.Equal(profile.ObfsPrefix, decoded.ObfsPrefix);
+        Assert.Equal(CarrierSelectionMode.FakeTcp, decoded.Carrier);
+        Assert.Equal(profile.Carrier, decoded.Carrier);
         Assert.Equal(profile.PasswordEnvironmentVariable, decoded.PasswordEnvironmentVariable);
         Assert.Equal(FixtureValue, decoded.Password);
 

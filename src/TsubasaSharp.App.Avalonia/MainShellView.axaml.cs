@@ -54,6 +54,7 @@ public partial class MainShellView : UserControl
             _shell.Logs.FilteredLogs.CollectionChanged -= OnLogsCollectionChanged;
             _shell.Logs.PropertyChanged -= OnLogsPropertyChanged;
             _shell.ShareImport.PropertyChanged -= OnShareImportPropertyChanged;
+            _shell.Nodes.Export.PropertyChanged -= OnProfileExportPropertyChanged;
         }
 
         _shell = shell;
@@ -65,6 +66,7 @@ public partial class MainShellView : UserControl
         shell.Logs.FilteredLogs.CollectionChanged += OnLogsCollectionChanged;
         shell.Logs.PropertyChanged += OnLogsPropertyChanged;
         shell.ShareImport.PropertyChanged += OnShareImportPropertyChanged;
+        shell.Nodes.Export.PropertyChanged += OnProfileExportPropertyChanged;
         if (IsLoaded || VisualRoot is not null)
             _ = EnsureInitializedAsync();
     }
@@ -72,7 +74,14 @@ public partial class MainShellView : UserControl
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Key == Key.Escape && _shell?.ShareImport.IsOpen == true)
+        if (e.Key != Key.Escape)
+            return;
+        if (_shell?.Nodes.Export.IsOpen == true)
+        {
+            e.Handled = true;
+            _shell.Nodes.Export.Close();
+        }
+        else if (_shell?.ShareImport.IsOpen == true)
         {
             e.Handled = true;
             _shell.ShareImport.Close();
@@ -83,6 +92,22 @@ public partial class MainShellView : UserControl
     {
         if (e.PropertyName == nameof(ShareImportViewModel.IsOpen) && _shell?.ShareImport.IsOpen == true)
             Dispatcher.UIThread.Post(FocusShareImportInput, DispatcherPriority.ContextIdle);
+    }
+
+    private void OnProfileExportPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ProfileExportViewModel.IsOpen) && _shell?.Nodes.Export.IsOpen == true)
+            Dispatcher.UIThread.Post(FocusProfileExportDialog, DispatcherPriority.ContextIdle);
+    }
+
+    private void FocusProfileExportDialog()
+    {
+        if (_shell?.Nodes.Export.IsOpen != true)
+            return;
+        TextBox? box = this.GetVisualDescendants()
+            .OfType<TextBox>()
+            .FirstOrDefault(control => string.Equals(control.Name, "ProfileExportPreviewTextBox", StringComparison.Ordinal));
+        box?.Focus();
     }
 
     private void FocusShareImportInput()
@@ -174,6 +199,106 @@ public partial class MainShellView : UserControl
         {
             // A newer copy result replaces this one.
         }
+    }
+
+    private async void OnCopySecretFreeExportClick(object? sender, RoutedEventArgs e)
+    {
+        ProfileExportViewModel? export = _shell?.Nodes.Export;
+        if (export is null)
+            return;
+        string text = export.SecretFreeOutput;
+        bool copied = await TryCopyToClipboardAsync(text);
+        export.ReportSecretFreeCopyResult(copied);
+    }
+
+    private async void OnCopyProfileShareUriClick(object? sender, RoutedEventArgs e)
+    {
+        ProfileExportViewModel? export = _shell?.Nodes.Export;
+        if (export is null)
+            return;
+        string text = export.ShareUriOutput;
+        bool copied = await TryCopyToClipboardAsync(text);
+        export.ReportShareUriCopyResult(copied);
+    }
+
+    private async void OnSaveSecretFreeExportClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell?.Nodes.Export is { } export)
+            await PickAndSaveProfileExportAsync(export, shareUri: false);
+    }
+
+    private async void OnSaveProfileShareUriClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell?.Nodes.Export is { } export)
+            await PickAndSaveProfileExportAsync(export, shareUri: true);
+    }
+
+    private async Task<bool> TryCopyToClipboardAsync(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return false;
+        try
+        {
+            IClipboard? clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is null)
+                return false;
+            await clipboard.SetTextAsync(text);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private async Task PickAndSaveProfileExportAsync(ProfileExportViewModel export, bool shareUri)
+    {
+        if (_shell is null || export.IsBusy)
+            return;
+        bool json = !shareUri && export.SelectedFormat.Value == ProfileExportFormat.Json;
+        string extension = json ? ".json" : ".txt";
+        IStorageFile? file;
+        try
+        {
+            IStorageProvider? storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage is null)
+            {
+                export.ReportFilePickerUnavailable();
+                return;
+            }
+            string filterName = _shell.Localization[json ? LocKeys.ProfileExportFormatJson : LocKeys.ProfileExportFormatText];
+            file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = _shell.Localization[shareUri ? LocKeys.ProfileExportShareTitle : LocKeys.ProfileExportTitle],
+                SuggestedFileName = shareUri ? export.SuggestedShareUriFileName : export.SuggestedSecretFreeFileName,
+                DefaultExtension = extension.TrimStart('.'),
+                FileTypeChoices = new[]
+                {
+                    new FilePickerFileType(filterName)
+                    {
+                        Patterns = new[] { "*" + extension },
+                        MimeTypes = new[] { json ? "application/json" : "text/plain" },
+                    },
+                },
+            });
+        }
+        catch (Exception)
+        {
+            export.ReportFilePickerUnavailable();
+            return;
+        }
+        if (file is null)
+            return;
+        string? path = file.TryGetLocalPath();
+        if (string.IsNullOrEmpty(path))
+        {
+            export.ReportFilePickerUnavailable();
+            return;
+        }
+        if (shareUri)
+            await export.SaveShareUriAsync(path);
+        else
+            await export.SaveSecretFreeAsync(path);
     }
 
     private async Task EnsureInitializedAsync()
