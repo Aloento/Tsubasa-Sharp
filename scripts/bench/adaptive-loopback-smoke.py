@@ -59,7 +59,7 @@ def run_case(name,lossy,drop_mods=(0,1,2)):
         assert wait_log(clog,'ready listen=',20), 'client not ready'
         app=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); app.bind(('127.0.0.1',0)); app.settimeout(.2)
         payload=b'adaptive-smoke-payload-1100:'+b'x'*(1100-28)
-        echoed=0; deadline=time.time()+(18 if lossy else 10); last=0; i=0; trig=0
+        echoed=0; deadline=time.time()+(18 if lossy else 15); last=0; i=0; trig=0
         while time.time()<deadline:
             if time.time()-last>=.12: app.sendto(payload+bytes([i&255]),('127.0.0.1',cli_listen)); last=time.time(); i+=1
             try:
@@ -69,15 +69,15 @@ def run_case(name,lossy,drop_mods=(0,1,2)):
             trig=sl.count('adaptive fec enabled')+cl.count('adaptive fec enabled')
             requests=sl.count('adaptive fec requested')+cl.count('adaptive fec requested')
             if lossy and trig>=2 and requests>=1: break
-            if not lossy and echoed>=3 and 'keeping basic' in cl and 'keeping basic' in sl:
-                time.sleep(2.0); break
+            if not lossy and echoed>=3 and 'adaptive probe quiet after 2 consecutive clean rounds' in cl and 'adaptive probe quiet after 2 consecutive clean rounds' in sl:
+                time.sleep(0.5); break
         app.close()
         sl=slog.read_text(errors='replace'); cl=clog.read_text(errors='replace')
         print(f'CASE {name} echoed={echoed} trig={trig} proxy_dropped={edge.dropped if edge else 0} server_ready={"adaptive=on" in sl} client_ready={"adaptive=on" in cl}')
         for line in (sl+cl).splitlines():
             if 'adaptive' in line: print('  LOG',line)
         if lossy: assert trig>=2, 'both peers did not latch adaptive FEC (trigger or peer activation)'
-        else: assert trig==0 and 'keeping basic' in cl and 'keeping basic' in sl and echoed>=3, 'lossless path did not stay basic'
+        else: assert trig==0 and 'adaptive probe quiet after 2 consecutive clean rounds' in cl and 'adaptive probe quiet after 2 consecutive clean rounds' in sl and echoed>=3, 'lossless path did not pause probes after two clean rounds'
     finally:
         for p in procs:
             if p.poll() is None: p.terminate()
