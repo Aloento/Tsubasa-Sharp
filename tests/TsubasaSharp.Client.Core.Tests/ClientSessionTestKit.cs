@@ -1,0 +1,47 @@
+using System.Diagnostics;
+
+namespace TsubasaSharp.Client.Core.Tests;
+
+internal static class ClientSessionTestKit
+{
+    internal static readonly TimeSpan DefaultReadyTimeout = TimeSpan.FromSeconds(5);
+
+    internal static ClientProfile MakeProfile(string name = "unit-profile") => ClientProfile.Basic with
+    {
+        Name = name,
+        ServerHost = "127.0.0.1",
+        ServerPort = 443,
+        PasswordEnvironmentVariable = "TSUBASA_TEST_PASSWORD",
+    };
+
+    internal static ClientSessionOptions MakeOptions(
+        FakeEngineHost host,
+        TempTestDirectory temp,
+        string cliPath,
+        TimeSpan? readyTimeout = null,
+        int logCapacity = ClientSessionOptions.DefaultLogCapacity,
+        int maxLogLength = ClientSessionOptions.DefaultMaxLogMessageLength) => new()
+        {
+            EngineHost = host,
+            CliPath = cliPath,
+            TempDirectoryRoot = SessionsRoot(temp),
+            ReadyTimeout = readyTimeout ?? DefaultReadyTimeout,
+            StopTimeout = TimeSpan.FromMilliseconds(600),
+            LogCapacity = logCapacity,
+            MaxLogMessageLength = maxLogLength,
+        };
+
+    internal static string SessionsRoot(TempTestDirectory temp) => Path.Combine(temp.Root, "session temp folder");
+
+    internal static async Task WaitUntilAsync(Func<bool> condition, string? because = null, int timeoutMs = 5000)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Assert.True(
+                stopwatch.ElapsedMilliseconds <= timeoutMs,
+                because ?? "Timed out waiting for the client session condition.");
+            await Task.Delay(10);
+        }
+    }
+}

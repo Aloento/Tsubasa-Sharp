@@ -1,0 +1,47 @@
+namespace TsubasaSharp.Client.Core;
+
+/// <summary>Configuration for a <see cref="ClientSessionController"/>. The defaults target production use.</summary>
+public sealed class ClientSessionOptions
+{
+    /// <summary>Default maximum number of log entries retained by the controller.</summary>
+    public const int DefaultLogCapacity = 500;
+
+    /// <summary>Default maximum length of a single redacted log message.</summary>
+    public const int DefaultMaxLogMessageLength = 1024;
+
+    /// <summary>Default time to wait for the engine ready event before failing the session.</summary>
+    public static readonly TimeSpan DefaultReadyTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>Default grace period the process host allows before killing the engine process tree.</summary>
+    public static readonly TimeSpan DefaultStopTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>Time to wait for the engine ready event. Must be positive. Defaults to 10 seconds.</summary>
+    public TimeSpan ReadyTimeout { get; init; } = DefaultReadyTimeout;
+
+    /// <summary>
+    /// Grace period passed to the engine process before it is forcibly killed. Must not be negative.
+    /// Defaults to 2 seconds.
+    /// </summary>
+    public TimeSpan StopTimeout { get; init; } = DefaultStopTimeout;
+
+    /// <summary>Maximum number of retained log entries. Must be positive. Defaults to 500.</summary>
+    public int LogCapacity { get; init; } = DefaultLogCapacity;
+
+    /// <summary>Maximum length of one redacted log message. Must be positive. Defaults to 1024.</summary>
+    public int MaxLogMessageLength { get; init; } = DefaultMaxLogMessageLength;
+
+    /// <summary>Engine process host. Defaults to <see cref="ProcessClientEngineHost.Instance"/>.</summary>
+    public IClientEngineHost EngineHost { get; init; } = ProcessClientEngineHost.Instance;
+
+    /// <summary>
+    /// Optional CLI executable or .dll override. When set it takes precedence over
+    /// <c>TSUBASA_CLI_PATH</c> and the production search order. Intended for tests and embedding.
+    /// </summary>
+    public string? CliPath { get; init; }
+
+    /// <summary>
+    /// Optional parent directory for per-session temporary profile directories. Defaults to the
+    /// platform temporary directory. Tests can point it at a path containing spaces.
+    /// </summary>
+    public string? TempDirectoryRoot { get; init; }
+}
