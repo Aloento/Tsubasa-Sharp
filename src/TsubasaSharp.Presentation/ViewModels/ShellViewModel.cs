@@ -76,6 +76,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
 
         Settings = new SettingsViewModel(loc, preferences, systemProxy, session, appInfo);
         Nodes = new ProfilesViewModel(catalog, loc, probe, latencyTimeout, Passwords);
+        ShareImport = new ShareImportViewModel(catalog, loc, Passwords, OnShareImportedAsync);
         Dashboard = new DashboardViewModel(session, loc, Nodes, Passwords);
         Connections = new ConnectionsViewModel(session, loc);
         Logs = new LogsViewModel(session, loc);
@@ -97,6 +98,8 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
     public LocalizationService Localization => _loc;
     /// <summary>Process-local password cache shared by the dashboard, profiles page, and controller.</summary>
     public ProfilePasswordStore Passwords { get; }
+    /// <summary>Share URI/file import state and the latest localized import outcome.</summary>
+    public ShareImportViewModel ShareImport { get; }
     public DashboardViewModel Dashboard { get; }
     public ProfilesViewModel Nodes { get; }
     public ConnectionsViewModel Connections { get; }
@@ -158,6 +161,12 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
             item.IsSelected = item.Page == _currentPage;
     }
 
+    private async Task OnShareImportedAsync(string id)
+    {
+        await Nodes.LoadAsync().ConfigureAwait(true);
+        Nodes.SelectProfileById(id);
+    }
+
     private void OnLanguageChanged(object? sender, EventArgs e)
     {
         foreach (NavigationItemViewModel item in NavigationItems)
@@ -194,6 +203,7 @@ public sealed class ShellViewModel : ObservableObject, IDisposable
         Settings.ThemeChanged -= OnThemeChanged;
         Dashboard.Dispose();
         Nodes.Dispose();
+        ShareImport.Dispose();
         Connections.Dispose();
         Logs.Dispose();
         Settings.Dispose();

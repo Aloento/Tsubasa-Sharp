@@ -443,6 +443,14 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         }
     }
 
+    /// <summary>Selects a profile by catalog id after a reload, if it is present in the list.</summary>
+    public void SelectProfileById(string id)
+    {
+        if (string.IsNullOrEmpty(id))
+            return;
+        SelectedProfile = Profiles.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal)) ?? SelectedProfile;
+    }
+
     /// <summary>Opens the editor pre-filled with the candidate defaults for a new profile.</summary>
     public void BeginCreate()
     {

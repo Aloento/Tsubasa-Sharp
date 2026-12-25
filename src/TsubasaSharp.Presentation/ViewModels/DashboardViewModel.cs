@@ -1,5 +1,6 @@
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
+using TsubasaSharp.Share;
 
 namespace TsubasaSharp.Presentation;
 
@@ -23,6 +24,7 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     private string? _actionErrorKey;
     private string? _actionErrorDetail;
     private string? _copyResultKey;
+    private string? _shareCopyResultKey;
     private readonly ProfilePasswordStore? _passwords;
     private bool _passwordPromptOpen;
     private string _passwordInput = string.Empty;
@@ -105,6 +107,26 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
         : _loc[LocKeys.DashboardNoEndpoint];
     public string CopyFeedback => _copyResultKey is null ? string.Empty : _loc[_copyResultKey];
     public bool HasCopyFeedback => _copyResultKey is not null;
+
+    /// <summary>True when there is no active profile, so the first-run import action should be offered.</summary>
+    public bool ShowFirstRunImport => !HasActiveProfile;
+
+    /// <summary>True only when the active profile plus this run's in-memory password can be encoded as a share URI.</summary>
+    public bool CanExportShare => _profiles.ActiveProfile is not null && _passwords is not null
+        && _passwords.Has(ActiveProfileKey) && BuildShareUri() is not null;
+    public string ExportShareHint
+    {
+        get
+        {
+            if (_profiles.ActiveProfile is null || _passwords is null || !_passwords.Has(ActiveProfileKey))
+                return _loc[LocKeys.DashboardShareExportHintNoPassword];
+            return CanExportShare
+                ? _loc[LocKeys.DashboardShareExportHintSet]
+                : _loc[LocKeys.DashboardShareExportHintInvalid];
+        }
+    }
+    public string ShareCopyFeedback => _shareCopyResultKey is null ? string.Empty : _loc[_shareCopyResultKey];
+    public bool HasShareCopyFeedback => _shareCopyResultKey is not null;
 
     public string ActiveConnectionsText => DisplayFormat.Count(_snapshot.ActiveConnections);
     public string TotalConnectionsText => DisplayFormat.Count(_snapshot.TotalConnections);
@@ -265,6 +287,58 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
         RaisePropertyChanged(nameof(HasCopyFeedback));
     }
 
+    /// <summary>
+    /// Builds a share URI for the active profile using only this run's in-memory password (never the
+    /// environment variable). Returns null when there is no active profile, no in-memory password, or
+    /// the data cannot be represented by the v1 share format. The result is a secret and is never logged.
+    /// </summary>
+    public string? BuildShareUri()
+    {
+        if (_profiles.ActiveProfile is not { } profile || _passwords is null)
+            return null;
+        string? password = _passwords.Get(ActiveProfileKey);
+        if (string.IsNullOrEmpty(password))
+            return null;
+        try
+        {
+            var share = new ShareProfile
+            {
+                Name = profile.Name,
+                ServerHost = profile.ServerHost,
+                ServerPort = profile.ServerPort,
+                FecGeneration = profile.FecGeneration,
+                FecRepairs = profile.FecRepairs,
+                Harq = profile.Harq,
+                Reorder = profile.Reorder,
+                ObfsPrefix = profile.ObfsPrefix,
+                PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
+                Password = password,
+            };
+            return ShareUriCodec.Encode(share);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Called by the view after it attempts to write the generated share URI to the clipboard.</summary>
+    public void ReportShareCopyResult(bool copied)
+    {
+        _shareCopyResultKey = copied ? LocKeys.DashboardShareCopySuccess : LocKeys.DashboardShareCopyFailure;
+        RaisePropertyChanged(nameof(ShareCopyFeedback));
+        RaisePropertyChanged(nameof(HasShareCopyFeedback));
+    }
+
+    public void ClearShareCopyFeedback()
+    {
+        if (_shareCopyResultKey is null)
+            return;
+        _shareCopyResultKey = null;
+        RaisePropertyChanged(nameof(ShareCopyFeedback));
+        RaisePropertyChanged(nameof(HasShareCopyFeedback));
+    }
+
     /// <summary>Opens the masked password prompt without starting the session.</summary>
     public void OpenPasswordPrompt()
     {
@@ -340,8 +414,16 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
 
     private void OnPasswordsChanged(object? sender, EventArgs e)
     {
+        ClearShareCopyFeedback();
+        RaiseShareExportState();
         RaisePropertyChanged(nameof(PasswordStatusText));
         RaisePropertyChanged(nameof(PasswordActionLabel));
+    }
+
+    private void RaiseShareExportState()
+    {
+        RaisePropertyChanged(nameof(CanExportShare));
+        RaisePropertyChanged(nameof(ExportShareHint));
     }
 
     private void SetStarting(bool value)
@@ -401,7 +483,10 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     {
         if (_passwordPromptOpen)
             ClosePasswordPrompt();
+        ClearShareCopyFeedback();
+        RaiseShareExportState();
         RaisePropertyChanged(nameof(HasActiveProfile));
+        RaisePropertyChanged(nameof(ShowFirstRunImport));
         RaisePropertyChanged(nameof(ActiveProfileName));
         RaisePropertyChanged(nameof(ActiveProfileEndpoint));
         RaisePropertyChanged(nameof(ActiveProfileSummary));

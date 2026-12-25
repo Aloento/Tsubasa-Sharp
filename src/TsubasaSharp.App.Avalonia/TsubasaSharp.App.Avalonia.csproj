@@ -44,6 +44,8 @@
 
   <ItemGroup Condition="'$(IsAndroidTarget)' == 'true'">
     <Compile Include="..\TsubasaSharp.Client.Core\*.cs" Link="ClientCore\%(Filename)%(Extension)" />
+    <!-- Share is a dependency of Presentation (share URI import/export) and is compiled in as source for the same reason. -->
+    <Compile Include="..\TsubasaSharp.Share\*.cs" Link="Share\%(Filename)%(Extension)" />
     <!-- Android compiles the UI-agnostic presentation sources into the app assembly (same pattern as Client.Core);
          the desktop head references the TsubasaSharp.Presentation project instead. -->
     <Compile Include="..\TsubasaSharp.Presentation\**\*.cs"

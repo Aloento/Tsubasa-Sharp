@@ -49,6 +49,11 @@
                         <TextBlock Classes="value" Text="{Binding ActiveProfileEndpoint}" IsVisible="{Binding HasActiveProfile}" />
                         <TextBlock Classes="caption" Text="{Binding ActiveProfileSummary}" IsVisible="{Binding HasActiveProfile}" />
                         <TextBlock Classes="body" Text="{Binding ActiveProfileHint}" IsVisible="{Binding !HasActiveProfile}" />
+                        <StackPanel Spacing="6" IsVisible="{Binding ShowFirstRunImport}" Margin="0,6,0,0">
+                            <Button Classes="primary" HorizontalAlignment="Left" Content="{ui:Loc Share.Open}"
+                                    Click="OnOpenShareImportClick" AutomationProperties.Name="{ui:Loc Share.Open}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Dashboard.ImportHint}" />
+                        </StackPanel>
                     </StackPanel>
                 </Border>
 
@@ -60,6 +65,13 @@
                             <Button Grid.Column="1" Classes="ghost" Content="{Binding PasswordActionLabel}" Command="{Binding OpenPasswordPromptCommand}" />
                         </Grid>
                         <TextBlock Classes="caption" Text="{Binding PasswordHint}" />
+                        <StackPanel Spacing="6">
+                            <Button Classes="ghost" HorizontalAlignment="Left" Content="{ui:Loc Dashboard.Share.Export}"
+                                    Click="OnCopyShareUriClick" IsEnabled="{Binding CanExportShare}"
+                                    AutomationProperties.Name="{ui:Loc Dashboard.Share.Export}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ExportShareHint}" />
+                            <TextBlock Classes="caption" Text="{Binding ShareCopyFeedback}" IsVisible="{Binding HasShareCopyFeedback}" />
+                        </StackPanel>
                         <Border Classes="notice" IsVisible="{Binding IsPasswordPromptOpen}">
                             <StackPanel Spacing="8">
                                 <TextBlock Classes="body" TextWrapping="Wrap" Text="{Binding PasswordPromptMessage}" IsVisible="{Binding HasPasswordPromptMessage}" />
@@ -259,16 +271,18 @@
         <!-- ============================ Nodes & profiles ============================ -->
         <DataTemplate DataType="vm:ProfilesViewModel" x:DataType="vm:ProfilesViewModel">
             <StackPanel Spacing="16">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="10">
                     <StackPanel Spacing="3">
                         <TextBlock Classes="section" Text="{ui:Loc Nodes.ListTitle}" />
                         <TextBlock Classes="caption" Text="{Binding CatalogDirectory}" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <Button Classes="ghost" Content="{ui:Loc Nodes.Reload}" Command="{Binding ReloadCommand}" />
-                        <Button Classes="primary" Content="{ui:Loc Nodes.Add}" Command="{Binding BeginCreateCommand}" />
-                    </StackPanel>
-                </Grid>
+                    <WrapPanel Orientation="Horizontal">
+                        <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Share.Open}" Click="OnOpenShareImportClick"
+                                AutomationProperties.Name="{ui:Loc Share.Open}" />
+                        <Button Classes="ghost" Margin="0,0,8,4" Content="{ui:Loc Nodes.Add}" Command="{Binding BeginCreateCommand}" />
+                        <Button Classes="ghost" Margin="0,0,8,4" Content="{ui:Loc Nodes.Reload}" Command="{Binding ReloadCommand}" />
+                    </WrapPanel>
+                </StackPanel>
 
                 <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}" />
 
@@ -393,6 +407,9 @@
                     <StackPanel Spacing="6" HorizontalAlignment="Center" MaxWidth="480">
                         <TextBlock Classes="section" HorizontalAlignment="Center" Text="{ui:Loc Nodes.EmptyTitle}" />
                         <TextBlock Classes="body" TextAlignment="Center" Text="{ui:Loc Nodes.EmptyBody}" />
+                        <Button Classes="primary" HorizontalAlignment="Center" Margin="0,6,0,0" Content="{ui:Loc Share.Open}"
+                                Click="OnOpenShareImportClick" AutomationProperties.Name="{ui:Loc Share.Open}" />
+                        <TextBlock Classes="caption" TextAlignment="Center" TextWrapping="Wrap" Text="{ui:Loc Share.FirstRunHint}" />
                     </StackPanel>
                 </Border>
 
@@ -565,6 +582,57 @@
                 </Border>
             </StackPanel>
         </DataTemplate>
+        <DataTemplate DataType="vm:ShareImportViewModel" x:DataType="vm:ShareImportViewModel">
+            <Border Classes="card" Padding="22">
+                <StackPanel Spacing="12">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Spacing="3">
+                            <TextBlock Classes="eyebrow" Text="{ui:Loc Share.Panel.Accessible}" />
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Share.Panel.Title}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Share.Panel.Subtitle}" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="ghost" VerticalAlignment="Top" Content="{ui:Loc Share.Panel.Close}"
+                                Command="{Binding CloseCommand}" AutomationProperties.Name="{ui:Loc Share.Panel.Close}" />
+                    </Grid>
+                    <Border Classes="error" IsVisible="{Binding HasError}">
+                        <StackPanel Spacing="3">
+                            <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Text="{Binding ErrorText}" />
+                            <TextBlock Classes="caption" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Text="{Binding ErrorDetail}" IsVisible="{Binding HasErrorDetail}" />
+                        </StackPanel>
+                    </Border>
+                    <Border Classes="notice" IsVisible="{Binding HasPendingOverwrite}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{Binding PendingOverwriteTitle}" />
+                            <TextBlock Classes="body" TextWrapping="Wrap" Text="{Binding PendingOverwriteBody}" />
+                            <WrapPanel Orientation="Horizontal">
+                                <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Share.Overwrite.Confirm}" Command="{Binding ConfirmOverwriteCommand}" />
+                                <Button Classes="ghost" Margin="0,0,8,4" Content="{ui:Loc Share.Overwrite.Cancel}" Command="{Binding CancelOverwriteCommand}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel Spacing="8" IsVisible="{Binding !HasPendingOverwrite}">
+                        <TextBlock Classes="label" Text="{ui:Loc Share.Panel.TextLabel}" />
+                        <TextBox Name="ShareUriTextBox" Text="{Binding ShareTextInput, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96"
+                                 PlaceholderText="{ui:Loc Share.Panel.TextPlaceholder}" AutomationProperties.Name="{ui:Loc Share.Panel.TextLabel}" />
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Share.Panel.PrivacyNote}" />
+                        <WrapPanel Orientation="Horizontal">
+                            <Button Classes="primary" Margin="0,0,8,4" Content="{ui:Loc Share.Panel.ImportText}" Command="{Binding ImportTextCommand}"
+                                    AutomationProperties.Name="{ui:Loc Share.Panel.ImportText}" />
+                            <Button Classes="ghost" Margin="0,0,8,4" Content="{ui:Loc Share.Panel.ImportFile}" Click="OnPickShareFileClick"
+                                    IsEnabled="{Binding !IsBusy}" AutomationProperties.Name="{ui:Loc Share.Panel.ImportFile}" />
+                        </WrapPanel>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Share.Panel.FileHint}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsBusy}">
+                            <ProgressBar IsIndeterminate="True" Width="140" />
+                            <TextBlock Classes="caption" VerticalAlignment="Center" Text="{ui:Loc Share.Panel.Busy}" />
+                        </StackPanel>
+                    </StackPanel>
+                    <Border Classes="notice">
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Share.Panel.CaptureNote}" />
+                    </Border>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
     </UserControl.DataTemplates>
 
     <Grid Name="RootGrid" ColumnDefinitions="236,*" RowDefinitions="*,Auto">
@@ -611,6 +679,16 @@
                     <TextBlock Classes="eyebrow" Text="{ui:Loc App.Brand}" />
                     <TextBlock Classes="title" Text="{Binding PageTitle}" TextWrapping="Wrap" />
                     <TextBlock Classes="subtitle" Text="{Binding PageSubtitle}" />
+                    <Border Classes="notice" IsVisible="{Binding ShareImport.HasSuccess}" Margin="0,8,0,0">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="body" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Text="{Binding ShareImport.SuccessText}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ShareImport.SuccessDetail}" IsVisible="{Binding ShareImport.HasSuccessDetail}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="ghost" VerticalAlignment="Top" Content="{ui:Loc Share.Success.Dismiss}"
+                                    Command="{Binding ShareImport.DismissSuccessCommand}" />
+                        </Grid>
+                    </Border>
                 </StackPanel>
                 <ContentControl Grid.Row="1" Content="{Binding CurrentPageViewModel}" />
             </Grid>
@@ -631,6 +709,13 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
+        </Border>
+
+        <Border Name="ShareImportOverlay" Grid.RowSpan="2" Grid.ColumnSpan="2" ZIndex="20"
+                Background="#99000000" IsVisible="{Binding ShareImport.IsOpen}" Padding="18">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ContentControl Content="{Binding ShareImport}" MaxWidth="720" HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+            </ScrollViewer>
         </Border>
     </Grid>
 </UserControl>

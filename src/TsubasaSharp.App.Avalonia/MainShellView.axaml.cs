@@ -2,11 +2,14 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TsubasaSharp.Presentation;
+using TsubasaSharp.Presentation.Localization;
 
 namespace TsubasaSharp.App.Avalonia;
 
@@ -16,6 +19,7 @@ public partial class MainShellView : UserControl
     private ShellViewModel? _shell;
     private ShellViewModel? _initializedShell;
     private CancellationTokenSource? _copyFeedbackCts;
+    private CancellationTokenSource? _shareCopyFeedbackCts;
     private bool _narrowLayoutApplied;
 
     public MainShellView()
@@ -46,6 +50,7 @@ public partial class MainShellView : UserControl
             _shell.PropertyChanged -= OnShellPropertyChanged;
             _shell.Logs.FilteredLogs.CollectionChanged -= OnLogsCollectionChanged;
             _shell.Logs.PropertyChanged -= OnLogsPropertyChanged;
+            _shell.ShareImport.PropertyChanged -= OnShareImportPropertyChanged;
         }
 
         _shell = shell;
@@ -55,8 +60,114 @@ public partial class MainShellView : UserControl
         shell.PropertyChanged += OnShellPropertyChanged;
         shell.Logs.FilteredLogs.CollectionChanged += OnLogsCollectionChanged;
         shell.Logs.PropertyChanged += OnLogsPropertyChanged;
+        shell.ShareImport.PropertyChanged += OnShareImportPropertyChanged;
         if (IsLoaded || VisualRoot is not null)
             _ = EnsureInitializedAsync();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Key == Key.Escape && _shell?.ShareImport.IsOpen == true)
+        {
+            e.Handled = true;
+            _shell.ShareImport.Close();
+        }
+    }
+
+    private void OnShareImportPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShareImportViewModel.IsOpen) && _shell?.ShareImport.IsOpen == true)
+            Dispatcher.UIThread.Post(FocusShareImportInput, DispatcherPriority.ContextIdle);
+    }
+
+    private void FocusShareImportInput()
+    {
+        if (_shell?.ShareImport.IsOpen != true)
+            return;
+        TextBox? box = this.GetVisualDescendants()
+            .OfType<TextBox>()
+            .FirstOrDefault(control => string.Equals(control.Name, "ShareUriTextBox", StringComparison.Ordinal));
+        box?.Focus();
+    }
+
+    private void OnOpenShareImportClick(object? sender, RoutedEventArgs e) => _shell?.ShareImport.Open();
+
+    private async void OnPickShareFileClick(object? sender, RoutedEventArgs e)
+    {
+        ShareImportViewModel? share = _shell?.ShareImport;
+        if (share is null || share.IsBusy || share.HasPendingOverwrite)
+            return;
+        try
+        {
+            IStorageProvider? storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+            if (storage is null)
+            {
+                share.ReportFilePickerUnavailable();
+                return;
+            }
+
+            var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = _shell!.Localization[LocKeys.SharePanelImportFile],
+                AllowMultiple = false,
+                FileTypeFilter = new[] { FilePickerFileTypes.All },
+            });
+            if (files.Count == 0)
+                return;
+            string? path = files[0].TryGetLocalPath();
+            if (string.IsNullOrEmpty(path))
+            {
+                share.ReportFilePickerUnavailable();
+                return;
+            }
+            await share.ImportFileAsync(path);
+        }
+        catch (Exception)
+        {
+            share.ReportFilePickerUnavailable();
+        }
+    }
+
+    private async void OnCopyShareUriClick(object? sender, RoutedEventArgs e)
+    {
+        if (_shell is null)
+            return;
+        DashboardViewModel dashboard = _shell.Dashboard;
+        string? uri = dashboard.BuildShareUri();
+        bool copied = false;
+        try
+        {
+            IClipboard? clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is not null && !string.IsNullOrEmpty(uri))
+            {
+                await clipboard.SetTextAsync(uri);
+                copied = true;
+            }
+        }
+        catch (Exception)
+        {
+            copied = false;
+        }
+        finally
+        {
+            uri = null;
+        }
+
+        dashboard.ReportShareCopyResult(copied);
+        _shareCopyFeedbackCts?.Cancel();
+        _shareCopyFeedbackCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _shareCopyFeedbackCts = cts;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(4), cts.Token);
+            dashboard.ClearShareCopyFeedback();
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer copy result replaces this one.
+        }
     }
 
     private async Task EnsureInitializedAsync()
