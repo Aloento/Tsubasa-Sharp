@@ -288,6 +288,25 @@ public sealed partial class CliServerProductTests
     }
 
     [Fact]
+    public async Task Rollout_BootstrapHealthFailure_KeepsActiveLedgerAndReportsTheIncompleteActivation()
+    {
+        using RolloutFixture fixture = new();
+        FakeCliRolloutPlatform platform = new() { UnhealthyNextHealth = true };
+        string[] args = [.. fixture.Options("bootstrap"), "--version", "1.0.0", "--release-dir", fixture.InstalledV1];
+        CliResult result = await RunRolloutAsync(args, platform);
+        Assert.Equal(1, result.ExitCode);
+        JsonElement error = ParseJson(result.Stdout);
+        Assert.Equal("tsubasa-sharp.rollout.error", error.GetProperty("schema").GetString());
+        Assert.Equal("E_ROLLOUT_BOOTSTRAP_UNHEALTHY", error.GetProperty("code").GetString());
+        Assert.Single(platform.Started);
+        Assert.Equal(1, platform.HealthCount);
+        CliResult status = await RunRolloutAsync(new[] { "status", "--root", fixture.Root, "--json" });
+        Assert.Equal(0, status.ExitCode);
+        Assert.True(ParseJson(status.Stdout).GetProperty("initialized").GetBoolean());
+        Assert.Equal("1.0.0", ParseJson(status.Stdout).GetProperty("activeVersion").GetString());
+    }
+
+    [Fact]
     public async Task Rollout_ExpectedVersionMismatchAndBadInputs_FailClosedWithStructuredErrors()
     {
         using RolloutFixture fixture = new();
