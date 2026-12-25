@@ -67,8 +67,18 @@ public sealed class DesktopElevationHandoff : IDisposable
             if (string.Equals(argument, HandoffSwitch, StringComparison.Ordinal))
             {
                 if (i + 1 >= source.Count) continue;
-                string candidate = source[++i];
-                if (candidate.StartsWith('-')) { remaining.Add(candidate); continue; }
+                string candidate = source[i + 1];
+                if (candidate.StartsWith('-'))
+                {
+                    // Keep another handoff switch for the next iteration so all occurrences are
+                    // stripped, while unrelated option-like tokens remain ordinary arguments.
+                    if (string.Equals(candidate, HandoffSwitch, StringComparison.Ordinal) ||
+                        candidate.StartsWith(HandoffSwitch + "=", StringComparison.Ordinal)) continue;
+                    i++;
+                    remaining.Add(candidate);
+                    continue;
+                }
+                i++;
                 handoffDirectory = candidate;
                 continue;
             }
@@ -123,7 +133,7 @@ public sealed class DesktopElevationHandoff : IDisposable
         try
         {
             string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-            if (!Directory.Exists(full)) return null;
+            if (!IsSafeLocalDirectory(full)) return null;
             string request = Path.Combine(full, RequestFileName);
             var info = new FileInfo(request);
             if (!info.Exists || info.Length != ChallengeLength) return null;
@@ -150,6 +160,28 @@ public sealed class DesktopElevationHandoff : IDisposable
         try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException) { }
     }
+
+    /// <summary>
+    /// Rejects UNC paths, symlinks and reparse points for the handoff directory. The check is
+    /// repeated by the child immediately before writing its marker, preventing a directory that
+    /// was swapped for a link after startup from redirecting the elevated write. This narrows
+    /// but cannot eliminate every filesystem race; the marker contains only the random challenge.
+    /// </summary>
+    internal static bool IsSafeLocalDirectory(string directory)
+    {
+        try
+        {
+            if (directory.StartsWith("\\\\", StringComparison.Ordinal) || directory.StartsWith("//", StringComparison.Ordinal))
+                return false;
+            if (!Directory.Exists(directory)) return false;
+            FileAttributes attributes = File.GetAttributes(directory);
+            return (attributes & FileAttributes.Directory) != 0 && (attributes & FileAttributes.ReparsePoint) == 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return false;
+        }
+    }
 }
 
 /// <summary>Child side of <see cref="DesktopElevationHandoff"/>: writes the one-time ready marker.</summary>
@@ -158,7 +190,8 @@ public sealed class DesktopElevationHandoffClient
     private const string ReadyFileName = "ready.txt";
     private readonly string _directory;
     private readonly string _challenge;
-    private int _signaled;
+    private readonly object _gate = new();
+    private bool _signaled;
 
     internal DesktopElevationHandoffClient(string directory, string challenge)
     {
@@ -167,23 +200,29 @@ public sealed class DesktopElevationHandoffClient
     }
 
     /// <summary>
-    /// Publishes readiness atomically at most once. IO failures are swallowed so a missing handoff
-    /// directory can never crash the elevated UI; the waiting parent will report the failed launch.
+    /// Attempts to publish readiness atomically; a failed attempt does not latch and may be retried.
+    /// IO failures are swallowed so a missing handoff directory can never crash the elevated UI.
     /// </summary>
     public bool TrySignalReady()
     {
-        if (Interlocked.Exchange(ref _signaled, 1) != 0) return true;
-        string temporary = Path.Combine(_directory, "ready-" + Guid.NewGuid().ToString("N") + ".tmp");
-        try
+        lock (_gate)
         {
-            File.WriteAllText(temporary, _challenge, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            File.Move(temporary, Path.Combine(_directory, ReadyFileName), overwrite: true);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
-        {
-            try { File.Delete(temporary); } catch (Exception) { }
-            return false;
+            if (_signaled) return true;
+            if (!DesktopElevationHandoff.IsSafeLocalDirectory(_directory)) return false;
+            string temporary = Path.Combine(_directory, "ready-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllText(temporary, _challenge, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                // CreateNew semantics: never replace an existing marker in the target directory.
+                File.Move(temporary, Path.Combine(_directory, ReadyFileName));
+                _signaled = true;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or System.Security.SecurityException)
+            {
+                try { File.Delete(temporary); } catch (Exception) { }
+                return false;
+            }
         }
     }
 }

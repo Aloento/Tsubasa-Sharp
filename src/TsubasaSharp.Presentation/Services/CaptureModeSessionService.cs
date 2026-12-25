@@ -21,6 +21,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     private readonly ICaptureElevationService? _elevation;
     private readonly Action<Action> _dispatch;
     private readonly Action? _onElevationHandoffCompleted;
+    private readonly object _elevationGate = new();
+    private Task<ElevationRequestResult>? _pendingElevation;
     private readonly OSPlatform _platform;
     private readonly SemaphoreSlim _mutationGate = new(1, 1);
     private readonly object _stateLock = new();
@@ -348,21 +350,58 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     {
         if (_elevation is null) return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
         if (_elevation.IsElevated) return ElevationRequestResult.Success;
+        TaskCompletionSource<ElevationRequestResult>? owner = null;
+        Task<ElevationRequestResult> pending;
+        lock (_elevationGate)
+        {
+            if (_pendingElevation is null || _pendingElevation.IsCompleted)
+            {
+                owner = new TaskCompletionSource<ElevationRequestResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _pendingElevation = owner.Task;
+            }
+            pending = _pendingElevation;
+        }
+        if (owner is not null) _ = CompleteElevationAsync(owner, ct);
         try
         {
-            ElevationRequestResult result = await _elevation.RequestElevationAsync(ct).ConfigureAwait(false);
-            if (!result.Succeeded) return result;
-            // The elevated copy has opened its main window and reported readiness. Ask the desktop
-            // shell to retire this original instance so two windows cannot control capture at once.
-            // A shell callback failure must not turn a successful handoff into an apparent failure.
-            try { _onElevationHandoffCompleted?.Invoke(); }
-            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { }
-            return result;
+            // A second controller (Dashboard vs Settings) joins the in-flight OS prompt. Its
+            // cancellation stops only its own wait, not the shared prompt belonging to the caller
+            // that started it.
+            return await pending.WaitAsync(ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed); }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or PlatformNotSupportedException)
+    }
+
+    private async Task CompleteElevationAsync(TaskCompletionSource<ElevationRequestResult> completion, CancellationToken ct)
+    {
+        try
         {
-            return ElevationRequestResult.Failed(string.IsNullOrWhiteSpace(ex.Message) ? TunElevationMessages.LaunchFailed : ex.Message);
+            ElevationRequestResult result;
+            try
+            {
+                result = await _elevation!.RequestElevationAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { result = ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or PlatformNotSupportedException)
+            {
+                result = ElevationRequestResult.Failed(string.IsNullOrWhiteSpace(ex.Message) ? TunElevationMessages.LaunchFailed : ex.Message);
+            }
+            if (result.Succeeded)
+            {
+                // The elevated copy has opened its main window and reported readiness. Ask the desktop
+                // shell to retire this original instance so two windows cannot control capture at once.
+                // A shell callback failure must not turn a successful handoff into an apparent failure
+                // or leave the shared completion unresolved for every waiting controller.
+                try { _onElevationHandoffCompleted?.Invoke(); }
+                catch (Exception) { }
+            }
+            completion.TrySetResult(result);
+        }
+        catch (Exception ex)
+        {
+            // An unexpected fault must reach every waiter instead of leaving the shared prompt
+            // permanently pending. No operation remains to cancel at this point.
+            completion.TrySetException(ex);
         }
     }
 

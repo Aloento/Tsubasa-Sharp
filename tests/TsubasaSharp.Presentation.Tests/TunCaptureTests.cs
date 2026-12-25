@@ -291,6 +291,41 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task RequestElevation_ConcurrentControllersShareOnePromptAndOneHandoff()
+    {
+        var store = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json"));
+        var elevation = new Elevation();
+        int handoffs = 0;
+        var service = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, elevation,
+            onElevationHandoffCompleted: () => handoffs++);
+        var prompt = new TaskCompletionSource<ElevationRequestResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        elevation.OnRequest = () => prompt.Task;
+
+        Task<ElevationRequestResult> first = service.RequestElevationAsync();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        ElevationRequestResult cancelledWait = await service.RequestElevationAsync(cancelled.Token);
+        Task<ElevationRequestResult> second = service.RequestElevationAsync();
+
+        Assert.Equal(1, elevation.Requests);
+        Assert.False(cancelledWait.Succeeded);
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(0, handoffs);
+        prompt.SetResult(ElevationRequestResult.Success);
+        Assert.True((await first).Succeeded);
+        Assert.True((await second).Succeeded);
+        Assert.Equal(1, handoffs);
+
+        // Once the shared call settles, a later request is a new prompt.
+        elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Success);
+        Assert.True((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(2, elevation.Requests);
+        Assert.Equal(2, handoffs);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
     public async Task Settings_ShowsTunDefault_AndSavesModeAndOptions()
     {
         var (service, _, _, control, elevation, store) = Create();

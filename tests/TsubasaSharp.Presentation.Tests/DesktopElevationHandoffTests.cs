@@ -38,10 +38,69 @@ public sealed class DesktopElevationHandoffTests
         string directory = handoff.Arguments[1];
         DesktopElevationHandoff.ConsumeStartupArguments(new[] { handoff.Arguments[0], directory }, out DesktopElevationHandoffClient? client);
         Assert.NotNull(client);
-        File.WriteAllText(Path.Combine(directory, "ready.txt"), "not-the-parent-challenge");
+        File.WriteAllText(Path.Combine(directory, "ready.txt"), new string('x', 64));
         Assert.False(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromMilliseconds(200)));
+        // The real child will not replace an existing marker; once the stray file is removed, a
+        // correct 64-character challenge succeeds.
+        File.Delete(Path.Combine(directory, "ready.txt"));
         Assert.True(client!.TrySignalReady());
         Assert.True(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task FailedSignal_DoesNotLatch_AndSucceedsAfterTheDirectoryReturns()
+    {
+        using var handoff = DesktopElevationHandoff.Create();
+        string directory = handoff.Arguments[1];
+        DesktopElevationHandoff.ConsumeStartupArguments(new[] { handoff.Arguments[0], directory }, out DesktopElevationHandoffClient? client);
+        Assert.NotNull(client);
+        Directory.Delete(directory, recursive: true);
+        Assert.False(client!.TrySignalReady());
+        Directory.CreateDirectory(directory);
+        Assert.True(client.TrySignalReady());
+        Assert.True(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromSeconds(5)));
+        Assert.True(client.TrySignalReady());
+    }
+
+    [Fact]
+    public void DuplicateSwitchWithMissingFirstValue_StripsEveryInternalOccurrence()
+    {
+        using var handoff = DesktopElevationHandoff.Create();
+        string[] remaining = DesktopElevationHandoff.ConsumeStartupArguments(
+            new[] { handoff.Arguments[0], handoff.Arguments[0], handoff.Arguments[1], "--keep" },
+            out DesktopElevationHandoffClient? client);
+        Assert.NotNull(client);
+        Assert.Equal(new[] { "--keep" }, remaining);
+    }
+
+    [Fact]
+    public void SymlinkedOrUncHandoffDirectories_AreRejected()
+    {
+        using var handoff = DesktopElevationHandoff.Create();
+        string unc = new string(Path.DirectorySeparatorChar, 2) + "tsubasa.invalid" + Path.DirectorySeparatorChar + "share";
+        DesktopElevationHandoff.ConsumeStartupArguments(new[] { handoff.Arguments[0], unc }, out DesktopElevationHandoffClient? uncClient);
+        Assert.Null(uncClient);
+
+        string link = Path.Combine(Path.GetTempPath(), "tsubasa-handoff-link-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateSymbolicLink(link, handoff.Arguments[1]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or NotSupportedException)
+        {
+            return;
+        }
+        try
+        {
+            string[] remaining = DesktopElevationHandoff.ConsumeStartupArguments(
+                new[] { handoff.Arguments[0], link, "--keep" }, out DesktopElevationHandoffClient? client);
+            Assert.Null(client);
+            Assert.Equal(new[] { "--keep" }, remaining);
+        }
+        finally
+        {
+            Directory.Delete(link);
+        }
     }
 
     [Fact]

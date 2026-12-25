@@ -16,7 +16,6 @@ namespace TsubasaSharp.App.Avalonia;
 internal sealed class DesktopElevationService : ICaptureElevationService
 {
     private const int ErrorCancelled = 1223;
-    private static readonly TimeSpan HandoffTimeout = TimeSpan.FromMinutes(2);
     private const string CancelledMessage =
         "Elevation was cancelled or denied. TUN mode needs administrator/root privileges; restart the app as administrator or run it with sudo.";
 
@@ -106,10 +105,12 @@ internal sealed class DesktopElevationService : ICaptureElevationService
             // Process.Start returns once UAC has spawned the elevated copy, before its UI is ready.
             // Keep this original window alive until the child opens its main window and signals us.
             bool ready;
-            try { ready = await handoff.WaitForReadyAsync(() => started.HasExited, HandoffTimeout, cancellationToken).ConfigureAwait(false); }
+            // No deadline: the original window remains the single interactive controller until
+            // the elevated copy opens or exits. A late window can therefore never outlive a
+            // timed-out parent while the original stays open beside it.
+            try { ready = await handoff.WaitForReadyAsync(() => started.HasExited, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
             catch (OperationCanceledException) { TryStopPendingElevation(started); throw; }
             if (ready) return ElevationRequestResult.Success;
-            TryStopPendingElevation(started);
             return ElevationRequestResult.Failed(started.HasExited && started.ExitCode != 0 ? CancelledMessage : TunElevationMessages.LaunchFailed);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
@@ -149,12 +150,9 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         // would keep the original window open for the whole session. Wait for the child's window-ready
         // signal instead; an early exit still means the prompt was dismissed or the child failed to start.
         bool ready;
-        try { ready = await handoff.WaitForReadyAsync(() => child.HasExited, HandoffTimeout, cancellationToken).ConfigureAwait(false); }
+        try { ready = await handoff.WaitForReadyAsync(() => child.HasExited, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
         catch (OperationCanceledException) { TryStopPendingElevation(child); throw; }
         if (ready) return ElevationRequestResult.Success;
-        // A slow or stalled prompt must not later produce a second interactive window after this
-        // parent has already reported failure. Best-effort stop the pending elevated process tree.
-        TryStopPendingElevation(child);
         return ElevationRequestResult.Failed(child.HasExited && child.ExitCode != 0 ? CancelledMessage : TunElevationMessages.LaunchFailed);
     }
 
@@ -175,7 +173,7 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         startInfo.ArgumentList.Add(command);
         ElevationRequestResult prompt = await RunPromptAsync(startInfo, cancellationToken).ConfigureAwait(false);
         if (!prompt.Succeeded) return prompt;
-        bool ready = await handoff.WaitForReadyAsync(null, HandoffTimeout, cancellationToken).ConfigureAwait(false);
+        bool ready = await handoff.WaitForReadyAsync(null, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
         return ready ? ElevationRequestResult.Success : ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
     }
 

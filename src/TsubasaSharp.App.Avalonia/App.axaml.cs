@@ -32,7 +32,7 @@ public partial class App : Application
             if (PendingElevationHandoff is { } handoff)
             {
                 PendingElevationHandoff = null;
-                window.Opened += (_, _) => handoff.TrySignalReady();
+                window.Opened += (_, _) => SignalHandoffReady(handoff, window);
             }
             desktop.MainWindow = window;
             desktop.Exit += (_, _) => composition.Dispose();
@@ -47,6 +47,23 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// Signals readiness after the main window opens. A transient filesystem failure is retried
+    /// while the window exists; the parent remains open until the marker is observed or this
+    /// process exits, so a retry can never produce a second interactive window.
+    /// </summary>
+    private static void SignalHandoffReady(DesktopElevationHandoffClient handoff, MainWindow window)
+    {
+        if (handoff.TrySignalReady()) return;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        timer.Tick += (_, _) =>
+        {
+            if (handoff.TrySignalReady()) timer.Stop();
+        };
+        window.Closed += (_, _) => timer.Stop();
+        timer.Start();
     }
 
     /// <summary>Applies the persisted theme preference to the app; System follows the OS setting.</summary>
