@@ -11,6 +11,7 @@ using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Socks5;
 using TsubasaSharp.Streams;
+using TsubasaSharp.SystemProxy;
 
 namespace TsubasaSharp.Cli;
 
@@ -33,7 +34,7 @@ internal static class StreamRelayRuntime
     private static readonly TimeSpan HealthProbeInterval = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
-    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto)
+    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, bool systemProxy = false, string? systemProxyDataDirectory = null, Func<SystemProxyManager>? systemProxyFactory = null)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         RelayStreamClient? client = null;
@@ -43,6 +44,9 @@ internal static class StreamRelayRuntime
         Socks5ControlOutput? controlOutput = null;
         Task? statsLoop = null;
         Task? probeLoop = null;
+        SystemProxyManager? systemProxyManager = null;
+        bool systemProxyApplied = false;
+        bool systemProxyCleanupFailed = false;
         try
         {
             CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
@@ -63,6 +67,28 @@ internal static class StreamRelayRuntime
                 counters,
                 connectionTelemetry);
             await listener.StartAsync(link.Token).ConfigureAwait(false);
+            if (systemProxy)
+            {
+                try
+                {
+                    systemProxyManager = systemProxyFactory is null
+                        ? new SystemProxyManager(systemProxyDataDirectory)
+                        : systemProxyFactory();
+                    SystemProxyRecoveryResult recovery = await systemProxyManager.RecoverIfNeededAsync(ct).ConfigureAwait(false);
+                    if (recovery.Outcome != SystemProxyRecoveryOutcome.NothingToRecover)
+                        CliLog.Info("socks5", $"system proxy recovery={SystemProxyCommand.RecoveryOutcomeText(recovery.Outcome)}");
+                    SystemProxyEndpoint systemProxyEndpoint = SystemProxyEndpointFor(listener.BoundEndPoint);
+                    await systemProxyManager.EnableAsync(systemProxyEndpoint, ct).ConfigureAwait(false);
+                    systemProxyApplied = true;
+                    CliLog.Info("socks5", $"system proxy enabled endpoint={systemProxyEndpoint} backend={systemProxyManager.BackendName} roles={string.Join(",", SystemProxyCommand.RoleNames(systemProxyManager.SupportedRoles))}");
+                }
+                catch (SystemProxyException ex)
+                {
+                    throw new CliOperationException(
+                        "E_SYSTEM_PROXY_FAILED",
+                        $"system proxy setup failed ({SystemProxyCommand.ErrorCode(ex.Code)}): {ex.Message}");
+                }
+            }
             if (control)
             {
                 controlOutput = controlStream is null ? Socks5ControlOutput.OpenStandardOutput() : new Socks5ControlOutput(controlStream);
@@ -81,15 +107,56 @@ internal static class StreamRelayRuntime
             Task completed = await Task.WhenAny(client.Completion, cancellation).ConfigureAwait(false);
             if (completed == client.Completion)
                 await client.Completion.ConfigureAwait(false);
-            return 0;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return 0;
         }
         finally
         {
             link.Cancel();
+            if (systemProxyManager != null)
+            {
+                string? restoreError = null;
+                if (systemProxyApplied)
+                {
+                    try
+                    {
+                        await systemProxyManager.DisableAsync(CancellationToken.None).ConfigureAwait(false);
+                        CliLog.Info("socks5", "system proxy restored");
+                    }
+                    catch (SystemProxyException ex) when (ex.Code == SystemProxyErrorCode.NotApplied)
+                    {
+                        // The original settings were already restored.
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        restoreError = ex is SystemProxyException spe
+                            ? SystemProxyCommand.ErrorCode(spe.Code) + ": " + ex.Message
+                            : ex.Message;
+                    }
+                }
+
+                // Dispose retries a restore that failed above and resolves any ledger left by a failed
+                // enable or by cancellation; it records its own failure in Current.LastError instead of throwing.
+                try
+                {
+                    systemProxyManager.Dispose();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    restoreError ??= ex.Message;
+                }
+
+                if (systemProxyManager.LedgerStore.Exists)
+                {
+                    systemProxyCleanupFailed = true;
+                    CliLog.Error("socks5", "system proxy restore failed" + (restoreError is null ? "" : " (" + restoreError + ")") + "; the restore ledger was kept. Run 'tsubasa-sharp system-proxy recover' to restore the original settings.");
+                }
+                else if (restoreError is not null)
+                {
+                    CliLog.Info("socks5", "system proxy restore recovered during cleanup after an initial failure: " + restoreError);
+                }
+            }
             if (statsLoop != null)
             {
                 try { await statsLoop.ConfigureAwait(false); }
@@ -120,6 +187,18 @@ internal static class StreamRelayRuntime
             }
             CliLog.Info("socks5", "stopped");
         }
+
+        return systemProxyCleanupFailed ? 1 : 0;
+    }
+
+    internal static SystemProxyEndpoint SystemProxyEndpointFor(IPEndPoint bound)
+    {
+        IPAddress address = bound.Address;
+        if (address.Equals(IPAddress.Any))
+            address = IPAddress.Loopback;
+        else if (address.Equals(IPAddress.IPv6Any))
+            address = IPAddress.IPv6Loopback;
+        return new SystemProxyEndpoint(address.ToString(), bound.Port);
     }
 
     private static string CarrierText(CarrierKind carrier) => carrier == CarrierKind.FakeTcp ? "fake-tcp" : "udp";

@@ -13,7 +13,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, bool SystemProxy = false, string? SystemProxyDataDirectory = null);
 
 internal static class CommandLine
 {
@@ -33,8 +33,8 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto]");
-        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--control]");
-        writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--control]");
+        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--control] [--system-proxy [--system-proxy-data-dir DIR]]");
+        writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--control] [--system-proxy [--system-proxy-data-dir DIR]]");
         writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
         writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("  tsubasa-sharp version [--json]");
@@ -53,6 +53,7 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp rollout (status | recover | bootstrap --version SEMVER --release-dir DIR) [options] [--json]");
         writer.WriteLine("  tsubasa-sharp update check [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--json]");
         writer.WriteLine("  tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind KIND] [--updates-dir DIR] [--json]");
+        writer.WriteLine("  tsubasa-sharp system-proxy <status|enable|disable|recover> [--endpoint HOST:PORT] [--data-dir DIR] [--json]");
         writer.WriteLine("");
         writer.WriteLine("Version prints build/runtime metadata (--version --json is the JSON form);");
         writer.WriteLine("doctor runs offline preflight checks and lists runtime-only/unavailable checks in notRun;");
@@ -69,6 +70,8 @@ internal static class CommandLine
         writer.WriteLine("upgrade/rollback/rollout verify signed release manifests, retain a previous release, health-check and auto-rollback; run 'tsubasa-sharp upgrade --help' for systemd unit and stable-link requirements.");
         writer.WriteLine("update check/download verify the ECDSA P-256 signed update feed (tsubasa.update-feed v1), never trust unverified fields, and only stage a hash-verified asset without installing or executing it.");
         writer.WriteLine("update feed URL comes from --feed or TSUBASA_UPDATE_FEED (none is built in or contacted at startup); run 'tsubasa-sharp update --help' for channels, JSON schemas and exit codes.");
+        writer.WriteLine("system-proxy applies or restores this machine's manual system proxy through the same platform backend and restore ledger as the desktop app;");
+        writer.WriteLine("system-proxy enable requires --endpoint HOST:PORT and keeps the ledger until disable or recover; socks5 --system-proxy applies its bound listener once ready and restores the original settings on exit.");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 provide local proxy servers: relay terminates a v2 UDP or fake-TCP");
         writer.WriteLine("session with capabilities=0x8 and the authenticated UDP datagram extension (0x100), and accepts the TSMS/1 stream");
@@ -88,6 +91,8 @@ internal static class CommandLine
         writer.WriteLine("  --password PW          Password; if omitted, TSUBASA_PASSWORD is used.");
         writer.WriteLine("  --profile PATH         (socks5 only) Load a version-1 client profile; supplies server, obfs prefix and password environment variable.");
         writer.WriteLine("  --control              (socks5 only) Emit newline-delimited JSON ready/stats/health/stopped events on stdout; logs stay on stderr.");
+        writer.WriteLine("  --system-proxy         (socks5 only) Apply this machine's manual system proxy to the bound listener once the listener and relay session are up; restore the original settings when the session exits.");
+        writer.WriteLine("  --system-proxy-data-dir DIR  With --system-proxy: directory holding the restore ledger (default: the shared app-data directory).");
         writer.WriteLine("  --basic                Disable the adaptive loss-probe default; use fixed plain DATA/FRAG (no FEC).");
         writer.WriteLine("  --fec[=N]              Explicit fixed outer FEC with N repairs per generation (default N=1).");
         writer.WriteLine("  --fec-repairs N        Repairs per generation, 0..256; 0 disables FEC and adaptive probing.");
@@ -168,8 +173,8 @@ internal static class CommandLine
 
     public static void WriteSocks5(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--control]");
-        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--control]");
+        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--control] [--system-proxy [--system-proxy-data-dir DIR]]");
+        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--control] [--system-proxy [--system-proxy-data-dir DIR]]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port: the first byte 0x05");
         writer.WriteLine("selects SOCKS5 CONNECT; HTTP proxy clients can send absolute-form http:// requests or");
@@ -194,6 +199,16 @@ internal static class CommandLine
         writer.WriteLine("  --carrier MODE         udp, fake-tcp or auto; overrides the profile's carrier (default auto). auto starts on UDP and, when");
         writer.WriteLine("                         the relay is silent and raw-socket/RST-suppression support is present, tries fake-TCP before retrying UDP.");
         writer.WriteLine("                         An explicit fake-tcp fails clearly when the platform/process cannot use raw fake-TCP.");
+        writer.WriteLine("  --system-proxy         Apply this machine's manual system proxy to the bound listener after the listener is bound and");
+        writer.WriteLine("                         before --control reports ready (wildcard binds are applied as loopback). The shared restore");
+        writer.WriteLine("                         ledger is written before the operating-system settings change. The original settings are");
+        writer.WriteLine("                         restored when the session exits, including Ctrl+C, relay failure and listener cleanup.");
+        writer.WriteLine("  --system-proxy-data-dir DIR  Directory holding the restore ledger when --system-proxy is used (default: the shared");
+        writer.WriteLine("                         app-data directory used by the desktop app and the system-proxy command).");
+        writer.WriteLine("");
+        writer.WriteLine("With --system-proxy, a leftover restore ledger is recovered before the session applies its own endpoint;");
+        writer.WriteLine("restoring the original settings happens before the listener and relay session are disposed. Without");
+        writer.WriteLine("--system-proxy, no operating-system proxy setting is read or changed.");
         writer.WriteLine("");
         writer.WriteLine("Precedence: explicit CLI flags override values derived from --profile. --server overrides the");
         writer.WriteLine("profile endpoint, --listen overrides the default bind address, --password PW overrides the profile's");
@@ -208,7 +223,7 @@ internal static class CommandLine
         writer.WriteLine("one warning on stderr names the ignored fields (fecGeneration, fecRepairs, harq, reorder).");
         writer.WriteLine("");
         writer.WriteLine("--control event contract (v=1):");
-        writer.WriteLine("  after the mixed SOCKS5 + HTTP proxy listener is bound:");
+        writer.WriteLine("  after the mixed SOCKS5 + HTTP proxy listener is bound (and, with --system-proxy, after the system proxy is applied):");
         writer.WriteLine("    {\"v\":1,\"event\":\"ready\",\"command\":\"socks5\",\"listen\":\"HOST:PORT\",\"server\":\"HOST:PORT\"}");
         writer.WriteLine("    listen is the actual bound endpoint; server is the resolved relay endpoint.");
         writer.WriteLine("  immediately after ready and then every 500 ms:");
@@ -253,6 +268,8 @@ internal static class CommandLine
         string? profilePath = null;
         bool control = false;
         CarrierSelectionMode? carrier = null;
+        bool systemProxy = false;
+        string? systemProxyDataDirectory = null;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -306,6 +323,15 @@ internal static class CommandLine
                     if (inline != null) throw new CommandLineException("--control takes no value");
                     control = true;
                     break;
+                case "--system-proxy" when command == "socks5":
+                    if (inline != null) throw new CommandLineException("--system-proxy takes no value");
+                    systemProxy = true;
+                    break;
+                case "--system-proxy-data-dir" when command == "socks5":
+                    systemProxyDataDirectory = TakeValue();
+                    break;
+                case "--system-proxy" or "--system-proxy-data-dir":
+                    throw new CommandLineException(name + " is only supported by socks5");
                 case "--basic" when isTunnel:
                     if (inline != null) throw new CommandLineException("--basic takes no value");
                     basic = true;
@@ -423,6 +449,21 @@ internal static class CommandLine
             }
         }
 
+        if (systemProxyDataDirectory != null)
+        {
+            if (!systemProxy)
+                throw new CommandLineException("--system-proxy-data-dir requires --system-proxy");
+            if (string.IsNullOrWhiteSpace(systemProxyDataDirectory))
+                throw new CommandLineException("--system-proxy-data-dir requires a non-empty directory path");
+            try
+            {
+                systemProxyDataDirectory = Path.GetFullPath(systemProxyDataDirectory);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                throw new CommandLineException("--system-proxy-data-dir: " + ex.Message);
+            }
+        }
         if (harq && fecRepairs <= 0)
             throw new CommandLineException("--harq requires outer FEC: pass --fec or --fec-repairs N with N greater than 0");
         if (prefixSpecified && !obfsEnabled)
@@ -449,7 +490,9 @@ internal static class CommandLine
             isTunnel && !basic && !fecSpecified,
             control,
             profileWarning,
-            effectiveCarrier);
+            effectiveCarrier,
+            systemProxy,
+            systemProxyDataDirectory);
     }
 
     private static CarrierSelectionMode ParseCarrier(string text, string option) => text.ToLowerInvariant() switch

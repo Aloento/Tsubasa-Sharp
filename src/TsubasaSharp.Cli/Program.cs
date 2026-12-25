@@ -239,6 +239,29 @@ internal static class Program
                     Console.CancelKeyPress -= updateHandler;
                 }
             }
+            if (args[0] == "system-proxy")
+            {
+                if (CommandLine.HasHelpFlag(args.AsSpan(1)))
+                {
+                    SystemProxyCommand.WriteHelp(Console.Out);
+                    return 0;
+                }
+                using var systemProxyCts = new CancellationTokenSource();
+                ConsoleCancelEventHandler systemProxyHandler = (_, e) =>
+                {
+                    e.Cancel = true;
+                    systemProxyCts.Cancel();
+                };
+                Console.CancelKeyPress += systemProxyHandler;
+                try
+                {
+                    return await SystemProxyCommand.RunAsync(args[1..], Console.Out, Console.Error, systemProxyCts.Token);
+                }
+                finally
+                {
+                    Console.CancelKeyPress -= systemProxyHandler;
+                }
+            }
             if (args[0] == "client")
             {
                 if (CommandLine.HasHelpFlag(args.AsSpan(1)))
@@ -310,7 +333,7 @@ internal static class Program
                 if (options.Command == "server")
                     return await ServerRuntime.RunAsync(options.Listen, options.Target!, psk, cts.Token, options.FecRepairs, options.FecGeneration, options.Harq, obfs, options.Reorder, options.AdaptiveFec);
                 if (options.Command == "socks5")
-                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs, options.Control, null, options.Carrier);
+                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs, options.Control, null, options.Carrier, options.SystemProxy, options.SystemProxyDataDirectory);
                 return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier);
             }
             catch (CliOperationException ex)
