@@ -1,4 +1,5 @@
 #if !ANDROID && !IOS
+using System.Globalization;
 using System.Text.Json;
 using TsubasaSharp.Client.Core;
 
@@ -231,26 +232,105 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         ArgumentNullException.ThrowIfNull(executable);
         ArgumentException.ThrowIfNullOrWhiteSpace(profilePath);
         ArgumentNullException.ThrowIfNull(preferences);
-        var arguments = new List<string>(executable.LeadingArguments.Count + 16);
+        CapturePreferences normalized = preferences.Normalize();
+        var arguments = new List<string>(executable.LeadingArguments.Count + 40);
         arguments.AddRange(executable.LeadingArguments);
         arguments.Add("tun");
         arguments.Add("--profile");
         arguments.Add(profilePath);
         arguments.Add("--control");
         arguments.Add("--netstack");
-        arguments.Add(preferences.UseManagedNetstack ? "managed" : "gvisor");
-        if (preferences.EnableIpv6) arguments.Add("--ipv6");
-        string rules = (preferences.RulesPath ?? string.Empty).Trim();
-        if (rules.Length > 0)
+        arguments.Add(normalized.UseManagedNetstack ? "managed" : "gvisor");
+        if (normalized.EnableIpv6) arguments.Add("--ipv6");
+        if (normalized.RulesPath.Length > 0)
         {
             arguments.Add("--rules");
-            arguments.Add(rules);
+            arguments.Add(normalized.RulesPath);
         }
-        string dns = CapturePreferences.NormalizeDns(preferences.DnsServers);
-        if (dns.Length > 0)
+        if (normalized.RuleManifestPath.Length > 0)
+        {
+            arguments.Add("--rule-manifest");
+            arguments.Add(normalized.RuleManifestPath);
+        }
+        bool encryptedDns = normalized.DnsTransport is TunDnsTransport.Doh or TunDnsTransport.Dot;
+        // The command refuses --dns together with DoH/DoT; the saved DNS server list is kept for UDP/TCP and omitted here.
+        if (!encryptedDns && normalized.DnsServers.Length > 0)
         {
             arguments.Add("--dns");
-            arguments.Add(dns);
+            arguments.Add(normalized.DnsServers);
+        }
+        switch (normalized.DnsTransport)
+        {
+            case TunDnsTransport.Tcp:
+                arguments.Add("--dns-protocol");
+                arguments.Add("tcp");
+                break;
+            case TunDnsTransport.Doh:
+                arguments.Add("--dns-protocol");
+                arguments.Add("doh");
+                arguments.Add("--doh-url");
+                arguments.Add(normalized.DohUrl);
+                break;
+            case TunDnsTransport.Dot:
+                arguments.Add("--dns-protocol");
+                arguments.Add("dot");
+                arguments.Add("--dot-host");
+                arguments.Add(normalized.DotHost);
+                if (normalized.DotPort is int dotPort)
+                {
+                    arguments.Add("--dot-port");
+                    arguments.Add(dotPort.ToString(CultureInfo.InvariantCulture));
+                }
+                break;
+        }
+        if (encryptedDns)
+        {
+            if (normalized.DnsBootstrap.Length > 0)
+            {
+                arguments.Add("--dns-bootstrap");
+                arguments.Add(normalized.DnsBootstrap);
+            }
+            if (normalized.DnsServerName.Length > 0)
+            {
+                arguments.Add("--dns-server-name");
+                arguments.Add(normalized.DnsServerName);
+            }
+        }
+        if (normalized.RelayIp.Length > 0)
+        {
+            arguments.Add("--relay-ip");
+            arguments.Add(normalized.RelayIp);
+        }
+        if (normalized.Mtu != TunOptionValidation.DefaultMtu)
+        {
+            arguments.Add("--mtu");
+            arguments.Add(normalized.Mtu.ToString(CultureInfo.InvariantCulture));
+        }
+        if (!string.Equals(normalized.InterfaceName, TunOptionValidation.DefaultInterfaceName, StringComparison.Ordinal))
+        {
+            arguments.Add("--interface");
+            arguments.Add(normalized.InterfaceName);
+        }
+        if (normalized.SystemDnsServers.Length > 0)
+        {
+            arguments.Add("--system-dns");
+            arguments.Add(normalized.SystemDnsServers);
+        }
+        if (normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf)
+        {
+            arguments.Add("--linux-dns-backend");
+            arguments.Add("resolvconf");
+        }
+        if (normalized.JournalPath.Length > 0)
+        {
+            arguments.Add("--journal");
+            arguments.Add(normalized.JournalPath);
+        }
+        if (normalized.CreateWintunAdapter) arguments.Add("--create-adapter");
+        if (normalized.WintunDllPath.Length > 0)
+        {
+            arguments.Add("--wintun-dll");
+            arguments.Add(normalized.WintunDllPath);
         }
         return arguments.AsReadOnly();
     }

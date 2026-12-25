@@ -305,6 +305,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         catch (ArgumentException ex) { return Failure(ex.Message); }
         if (!CapturePreferences.IsModeSupported(normalized.Mode, _platform))
             return Failure("Capture method is not supported on this platform.");
+        if (_platform != OSPlatform.Linux && normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf)
+            return Failure("The resolvconf Linux DNS backend is only supported on Linux.");
 
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try
