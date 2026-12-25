@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.Obfs;
 
@@ -8,6 +9,7 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        ConfigureConsoleText();
         try
         {
             if (args.Length == 0)
@@ -222,6 +224,20 @@ internal static class Program
             Console.Error.WriteLine($"tsubasa-sharp: fatal: {ex.Message}");
             if (Environment.GetEnvironmentVariable("TSUBASA_DEBUG") == "1") Console.Error.WriteLine(ex);
             return 1;
+        }
+    }
+
+    // QR output uses Unicode half-block glyphs. Windows services and redirected
+    // stdout can start with a legacy code page, so select UTF-8 before writing.
+    private static void ConfigureConsoleText()
+    {
+        try
+        {
+            Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        }
+        catch (IOException)
+        {
+            // No usable standard output handle (for example a detached service).
         }
     }
 

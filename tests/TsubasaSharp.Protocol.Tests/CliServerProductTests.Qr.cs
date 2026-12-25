@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Qr;
@@ -11,6 +12,11 @@ namespace TsubasaSharp.Protocol.Tests;
 
 public sealed partial class CliServerProductTests
 {
+    // Terminal styling is presentation, not QR data. GitHub's Windows runner may
+    // remove SGR escapes from redirected output, and Windows may rewrite newlines.
+    private static string NormalizeTerminalQr(string value) =>
+        Regex.Replace(value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n'), "\u001b\\[[0-9;]*m", string.Empty);
+
     [Fact]
     public void SetupEndpoint_SelectsFirstUsableCandidate_SkipsUnusable_AndFallsBack()
     {
@@ -118,7 +124,7 @@ public sealed partial class CliServerProductTests
         });
         Assert.Equal(0, text.ExitCode);
         Assert.Equal(string.Empty, text.Stderr);
-        string stdout = text.Stdout.Replace("\r\n", "\n", StringComparison.Ordinal);
+        string stdout = NormalizeTerminalQr(text.Stdout);
         int firstWarning = stdout.IndexOf("warning: ", StringComparison.Ordinal);
         int uriLine = stdout.IndexOf("shareUri: ", StringComparison.Ordinal);
         Assert.True(firstWarning >= 0 && uriLine > firstWarning, stdout);
@@ -129,7 +135,7 @@ public sealed partial class CliServerProductTests
         string uri = stdout[uriLine..stdout.IndexOf('\n', uriLine)]["shareUri: ".Length..].Trim();
         ShareImportResult imported = ShareImport.ImportText(uri);
         Assert.True(imported.Success, imported.Message);
-        string terminalQr = QrCodeRenderer.RenderTerminal(uri);
+        string terminalQr = NormalizeTerminalQr(QrCodeRenderer.RenderTerminal(uri));
         Assert.Contains(terminalQr, stdout, StringComparison.Ordinal);
         Assert.Contains("containsSecret: true", stdout, StringComparison.Ordinal);
         Assert.Contains("terminalQr: true", stdout, StringComparison.Ordinal);
@@ -334,12 +340,12 @@ public sealed partial class CliServerProductTests
         CliResult result = await RunCliAsync(new[] { "share", "qr", "--uri", uri });
         Assert.Equal(0, result.ExitCode);
         Assert.Equal(string.Empty, result.Stderr);
-        string stdout = result.Stdout.Replace("\r\n", "\n", StringComparison.Ordinal);
+        string stdout = NormalizeTerminalQr(result.Stdout);
         Assert.Contains("schema: tsubasa-sharp.share.qr", stdout, StringComparison.Ordinal);
         Assert.Contains("containsSecret: true", stdout, StringComparison.Ordinal);
         Assert.Contains("terminalQr: true", stdout, StringComparison.Ordinal);
         Assert.Contains("pngWritten: false", stdout, StringComparison.Ordinal);
-        string qr = QrCodeRenderer.RenderTerminal(uri);
+        string qr = NormalizeTerminalQr(QrCodeRenderer.RenderTerminal(uri));
         Assert.Contains(qr, stdout, StringComparison.Ordinal);
         Assert.Contains("screenshot", stdout, StringComparison.Ordinal);
         int warning = stdout.IndexOf("warning: ", StringComparison.Ordinal);
@@ -480,8 +486,8 @@ public sealed partial class CliServerProductTests
         CliResult both = await RunCliAsync(new[] { "share", "qr", "--uri", uri, "--png", terminalPng, "--terminal" });
         Assert.Equal(0, both.ExitCode);
         Assert.Equal(string.Empty, both.Stderr);
-        string qr = QrCodeRenderer.RenderTerminal(uri);
-        string bothStdout = both.Stdout.Replace("\r\n", "\n", StringComparison.Ordinal);
+        string qr = NormalizeTerminalQr(QrCodeRenderer.RenderTerminal(uri));
+        string bothStdout = NormalizeTerminalQr(both.Stdout);
         Assert.Contains(qr, bothStdout, StringComparison.Ordinal);
         Assert.Contains("terminalQr: true", bothStdout, StringComparison.Ordinal);
         Assert.Contains("pngWritten: true", both.Stdout, StringComparison.Ordinal);
