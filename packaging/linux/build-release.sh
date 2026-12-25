@@ -41,7 +41,8 @@ are at the archive root. Unpack it into an empty directory before running
 signed rollout upgrade manifest artifact; this script does not create signed
 manifests. SHA256SUMS lists the six payload files in this fixed order:
 tsubasa-sharp, VERSION, tsubasa-sharp.service, install.sh, uninstall.sh,
-INSTALL.txt.
+INSTALL.txt. The archive also contains SHA256SUMS itself (unhashed) so a
+freshly unpacked release can be verified by install.sh without extra files.
 
 Options (the uppercase environment variables are defaults):
   --rid RID           linux-x64 (default) or linux-arm64
@@ -252,6 +253,10 @@ install -m 0644 -- "$PACKAGE_SRC/INSTALL.txt" "$STAGE_DIR/INSTALL.txt"
 
 # Fixed order makes SHA256SUMS byte-for-byte stable for the same staged files.
 PACKAGE_FILES=(tsubasa-sharp VERSION tsubasa-sharp.service install.sh uninstall.sh INSTALL.txt)
+# SHA256SUMS cannot contain its own hash; every other staged file is listed in
+# it. The archive must ship SHA256SUMS itself as the seventh root entry so a
+# stock unpacked release can run install.sh's verification without a workaround.
+ARCHIVE_FILES=("${PACKAGE_FILES[@]}" SHA256SUMS)
 : > "$STAGE_DIR/SHA256SUMS"
 for name in "${PACKAGE_FILES[@]}"; do
   hash=$(sha256_of "$STAGE_DIR/$name") || {
@@ -264,15 +269,15 @@ done
 chmod 0644 "$STAGE_DIR/SHA256SUMS"
 
 say "Creating $TAR_NAME (flat payload at the archive root)"
-tar -czf "$TMP_TAR" -C "$STAGE_DIR" "${PACKAGE_FILES[@]}" || die "tar failed; no new package was produced"
+tar -czf "$TMP_TAR" -C "$STAGE_DIR" "${ARCHIVE_FILES[@]}" || die "tar failed; no new package was produced"
 # Refuse to publish anything but the declared flat payload. The rollout upgrade
 # extractor resolves required payload files directly at the archive root; a
 # directory wrapper or './' prefix would make the archive unusable for upgrade.
-expected_listing=$(printf '%s\n' "${PACKAGE_FILES[@]}" | LC_ALL=C sort)
+expected_listing=$(printf '%s\n' "${ARCHIVE_FILES[@]}" | LC_ALL=C sort)
 actual_listing=$(tar -tzf "$TMP_TAR" | LC_ALL=C sort) || die "could not list $TAR_NAME"
 if [[ "$actual_listing" != "$expected_listing" ]]; then
   printf 'archive entries were:\n%s\n' "$actual_listing" >&2
-  die "release archive layout mismatch: expected exactly the flat files in PACKAGE_FILES"
+  die "release archive layout mismatch: expected exactly the flat files in PACKAGE_FILES plus SHA256SUMS"
 fi
 tar_hash=$(sha256_of "$TMP_TAR") || die "could not compute SHA-256 of $TAR_NAME"
 printf '%s  %s\n' "$tar_hash" "$TAR_NAME" > "$TMP_SUM"
