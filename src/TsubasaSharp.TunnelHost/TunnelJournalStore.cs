@@ -35,6 +35,8 @@ public sealed class TunnelJournalLock : IDisposable
 public sealed class TunnelJournalStore
 {
     private const int MaxJournalBytes = 1024 * 1024;
+    /// <summary>Set by an elevated desktop launch to the invoking user's TsubasaSharp data directory.</summary>
+    public const string DataDirectoryEnvironmentVariable = "TSUBASA_ELEVATION_DATA_DIR";
 
     public TunnelJournalStore(string? journalPath = null)
     {
@@ -50,6 +52,17 @@ public sealed class TunnelJournalStore
 
     public static string GetDefaultPath()
     {
+        // The desktop app forwards its user-scoped data directory to an elevated child (and that child
+        // re-exports the same variable for the tunnel CLI). Keep the recovery journal with the other
+        // user data instead of in root's or a separate administrator profile's local application data.
+        string? elevatedDataDirectory = Environment.GetEnvironmentVariable(DataDirectoryEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(elevatedDataDirectory) &&
+            Path.IsPathFullyQualified(elevatedDataDirectory))
+        {
+            try { return Path.Combine(Path.GetFullPath(elevatedDataDirectory), "tunnel-host.journal.json"); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+        }
+
         string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrEmpty(root))
             root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
