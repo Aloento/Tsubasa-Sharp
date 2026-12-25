@@ -1,6 +1,6 @@
 # Troubleshooting
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: manual preview troubleshooting; offline `doctor`, read-only `status`, and signed Linux rollout commands exist, **no automatic diagnosis or repair**
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: manual preview troubleshooting; offline `doctor`, read-only `status`, and signed Linux rollout commands exist, **no automatic diagnosis or repair**
 
 [简体中文](../zh-CN/troubleshooting.md) · **English**
 

@@ -1,6 +1,6 @@
 # Security and privacy
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: development preview; no independent security review and no "undetectable" or complete leak-protection claim
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: development preview; no independent security review and no "undetectable" or complete leak-protection claim
 
 [简体中文](../zh-CN/security-privacy.md) · **English**
 

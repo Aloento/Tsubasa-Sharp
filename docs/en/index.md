@@ -1,6 +1,6 @@
 # Tsubasa-Sharp user documentation (English)
 
-> Last updated: 2026-12-25 · Snapshot baseline `c2a23b1` · Status: development preview; not a v1.0 release and no G0–G14 gate is fully passed
+> Last updated: 2026-12-25 · Snapshot baseline `b9db154` · Status: development preview; not a v1.0 release and no G0–G14 gate is fully passed
 
 [简体中文](../zh-CN/index.md) · **English**
 
@@ -8,11 +8,11 @@
 
 Tsubasa-Sharp is an in-progress C# 15 / .NET 11 tunnel server and native client. It targets upstream tsubasa wire protocol v2 and two carriers, UDP and fake-TCP. This snapshot has product-shaped CLI, desktop and Linux server slices, but it is **not an installable, generally supported VPN product**. The [2026-12-25 progress evidence](../dev/evidence/plan-progress-2026-12-25-zh.md) records a local Release build with 0 warnings/errors and **2951 passed, 4 skipped (all explicitly opt-in live/E2E), 0 failed across 25 test projects**. Those are local slice results; they do not close a gate (see [Verification status](verification.md)).
 
-The root [README](../../README.md) and [PLAN](../PLAN.md) are authoritative for goals and acceptance; this page and its translations describe only the committed snapshot at `c2a23b1`. No public installer, signed release archive, accepted privileged TUN run, real Linux/systemd install-upgrade-rollback run, or Android data-plane release exists yet. Uncommitted or later work is not assumed here.
+The root [README](../../README.md) and [PLAN](../PLAN.md) are authoritative for goals and acceptance; this page and its translations describe only the committed snapshot at `b9db154`. No public installer, signed release archive, accepted privileged TUN run, real Linux/systemd install-upgrade-rollback run, or Android data-plane release exists yet. Uncommitted or later work is not assumed here.
 
 ## Status at a glance
 
-| Area | Committed at `c2a23b1` | Honest boundary |
+| Area | Committed at `b9db154` | Honest boundary |
 |---|---|---|
 | Diagnostics | `version`/`--version`, offline `doctor`, read-only `status` plus `--json` | `doctor` is offline preflight and `status` reads a service-state file; neither probes or repairs the network or service manager |
 | Server setup and serve | `setup server` writes a strict v1 server config, random 32-byte password and share URI (text or files; terminal/PNG QR). `serve --config` runs a foreground UDP relay and heartbeats state | `setup` never installs/starts a service, changes firewall rules, or probes reachability. `serve` is not a daemon installer. `serve` accepts only relay-baseline FEC/HARQ/reorder values |

@@ -1,6 +1,6 @@
 # 安装（源码运行、Linux 安装包与边界）
 
-> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：没有公开发布安装器或签名归档；可源码运行，另有尚未在 Linux/systemd 实机验证的 Linux 服务端打包/rollout 切片
+> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：没有公开发布安装器或签名归档；可源码运行，另有尚未在 Linux/systemd 实机验证的 Linux 服务端打包/rollout 切片
 
 **简体中文** · [English](../en/installation.md)
 
@@ -8,7 +8,7 @@
 
 目前**没有公开发布** Windows/macOS 安装器、`.deb`、`.dmg`、`.pkg`、签名 APK、发行 zip 或受支持的下载渠道。CI/本地构建日志是证据，不是下载包。[PLAN](../PLAN.md) 中的目标体验不等于已经可用。
 
-`c2a23b1` 已提交的内容：
+`b9db154` 已提交的内容：
 
 - 源码构建，以及下文所述的 CLI/桌面预览。
 - `packaging/linux/` 的 Linux **服务端**打包切片：NativeAOT 归档构建脚本、`install.sh`、加固 `tsubasa-sharp.service`、`uninstall.sh` 与 `INSTALL.txt`。`scripts/ci/check-package.py` 做静态与辅助函数级检查。这些脚本**未在本检出的真实 Linux/systemd 主机执行过**，本机也没有产出 NativeAOT 归档。校验和只能发现字节变化，不是签名。

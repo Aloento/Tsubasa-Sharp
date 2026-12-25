@@ -1,6 +1,6 @@
 # CLI command reference
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: development preview; includes privileged `tun` and signed `upgrade`/`rollback`/`rollout` commands, but no published installer and no live privileged TUN or Linux/systemd rollout evidence
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: development preview; includes privileged `tun` and signed `upgrade`/`rollback`/`rollout` commands, but no published installer and no live privileged TUN or Linux/systemd rollout evidence
 
 [简体中文](../zh-CN/cli.md) · **English**
 

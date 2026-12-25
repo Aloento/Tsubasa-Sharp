@@ -2,12 +2,12 @@
 
 - 记录日期：2026-12-25。
 - 基线：`315c431`/`37d2ff1` 的差距清单见 [全计划差距审计](plan-gap-audit-zh.md)。
-- 本轮收尾代码 HEAD：`c2a23b1`（在 `98a089a` 的 Linux 打包/rollout 布局上，修复审计发现的 DIRECT TUN 风险与 bootstrap 错误边界，并修复活动链接切换及 Unix UDP 瞬态错误问题）；最终本地验证在该 HEAD 之后运行。
+- 本轮收尾代码 HEAD：`b9db154`（在 `98a089a` 的 Linux 打包/rollout 布局上，修复审计发现的 DIRECT TUN 风险与 bootstrap 错误边界、Unix UDP 瞬态错误，并为 Windows 目录符号链接切换加入非原子回退与失败恢复）；最终本地验证在该 HEAD 之后运行。
 - 性质：仍有大量缺口的切片与产品前端，不是 v1.0 发布声明。**G0–G14 仍无完整通过项，M0–M5 的旧指标不因本轮工作变成通过。** 英文用户文档见 [docs/en](../../en/verification.md)，中文用户文档见 [docs/zh-CN](../../zh-CN/verification.md)。
 
 ## 1. 本地验证口径
 
-- 最终 `dotnet test TsubasaSharp.slnx -c Release --no-restore`（含构建）：**0 warnings / 0 errors**，**2951 passed / 4 skipped / 0 failed**（25 个测试项目）。四个 skip 全部是显式 opt-in：SystemProxy 3 个（Windows 实机代理），Client.Core 1 个（真实 CLI 端到端）。日志：`/tmp/tsubasa-final-test2.log`（本地临时文件，不入库）。
+- 最终 `dotnet test TsubasaSharp.slnx -c Release --no-restore`（含构建）：**0 warnings / 0 errors**，**2951 passed / 4 skipped / 0 failed**（25 个测试项目）。四个 skip 全部是显式 opt-in：SystemProxy 3 个（Windows 实机代理），Client.Core 1 个（真实 CLI 端到端）。日志：`/tmp/tsubasa-final-test3.log`（本地临时文件，不入库）。
 - 25 个项目通过数：Obfs 24、Client.Net 139、Routing 56、Dns 132、Tun 86、UpstreamStreams 22、Config 94、FakeTcp 84、Carrier 82、TcpStack 28、Rules 342、Qr 47、Look 117、Streams 26、Crypto 51、Share 338、Client.Relay 27、Tun.Runtime 30、TunnelHost 43、SystemProxy 210（+3 skip）、Presentation 190、Socks5 102、Client.Core 277（+1 skip）、Rollout 179、Protocol 225。
 - 显式启用的实机/端到端测试（本机 Windows x64）：
   - `TSUBASA_SYSTEM_PROXY_LIVE=1 dotnet test tests/TsubasaSharp.SystemProxy.Tests -c Release --filter WindowsLiveSmokeTests`：**2 passed**（真实 WinINet 设置/恢复；PowerShell 5.1 WinINet 读经系统代理）。
@@ -16,7 +16,7 @@
 - `python scripts/ci/check-privacy.py`：**0 findings**（1084 tracked files at final check）。`python scripts/ci/check-package.py`：**PASS**（含 LF、`bash -n`、路径/链接契约、静态安全扫描与 helper 级验证）。`python scripts/ci/check-docs.py`：**OK**（30 页镜像、515 个相对链接与 20 个锚点）。
 - 未执行：真实特权 TUN（Windows Wintun/Linux `/dev/net/tun`）、真实 Linux/systemd 安装升级、NativeAOT 本地发布（本机缺 MSVC C++ 链接工具）、macOS、Android 真机/新 APK、正式签名安装包。相关通过均为库级/注入依赖/静态检查，详见第 4 节。
 
-## 2. 本轮交付（自 `37d2ff1` 起的 18 个提交）
+## 2. 本轮交付（自 `37d2ff1` 起的 19 个提交）
 
 | 提交 | 交付 | 证据边界 |
 |---|---|---|
@@ -36,8 +36,9 @@
 | `a27c767` | bootstrap 健康失败稳定错误、保留 active ledger 的测试 | 注入 platform |
 | `98a089a` | Linux 安装/卸载/构建脚本与 systemd 单元适配 rollout 布局 | 静态检查+helper 级 harness；未在 Linux/systemd/NativeAOT 实跑 |
 | `2a88635` | CLI 拒绝所有 DIRECT TUN 规则；bootstrap 启动/健康异常转为结构化错误并保留 active ledger | 注入 platform；真实 TUN/systemd 未实跑 |
-| `1914900` | 活动 release 链接用 rename(2)/MoveFileExW 原子替换 | 注入/本地链接测试，未在真实 Linux/systemd 实跑 |
+| `1914900` | 活动 release 链接切换首版：Unix rename(2)、Windows MoveFileExW REPLACE_EXISTING | Windows 对目录符号链接失败（Win32 error 5）；已由 `b9db154` 修正，未在真实 Linux/systemd 实跑 |
 | `c2a23b1` | Unix UDP 的 ConnectionRefused 等瞬态接收错误不再使本地代理退出，健康探测可如实报告 relay 失联 | Windows 过滤测试通过；Linux 实路径交由 CI 验证 |
+| `b9db154` | Windows 活动 release 链接改为移除旧链接再移动（失败时重建旧链接）；Unix 仍为单次 rename(2) | 本地 Windows 无符号链接特权未走该分支；需 Windows CI 实测 |
 
 更早的自 `315c431` 到 `37d2ff1` 的切片（既有提交，本轮已复核）：
 
@@ -48,7 +49,7 @@
 - **系统代理**：Windows 仅设置 `http=`/`https=` 同 endpoint（WinINet 不支持 SOCKS5，绝不宣称 Socks 角色）；macOS/GNOME 声称三角色。客户端 coordinator 只有引擎就绪后才应用系统代理；Stop/Error/Dispose 恢复；恢复失败时明确禁用后下一次 Start 不会重新启用。UI 的 capture mode 仍只有 None/SystemProxy；`ClientCaptureMode.Tun` 未接 UI，系统代理不是浏览器/OS 全面零泄漏的证明。
 - **Relay/客户端健康**：周期 stats 本身不证明 relay 存活；引擎/控制流报告活性状态（`f0aca03`）。直连 TCP 经 TSMS/1；代理 UDP 尚无上线（ProxyUDP 缺），失败时不静默直连。
 - **TUN CLI**：`tun --profile` 使用真实 `TunnelHost` + `TunDataPlane`（TunPipeline、Routing、DnsResolver/fake-IP、VpnHood TcpStack、TunnelHost OS 路由/DNS/journal）。CLI 拒绝所有 DIRECT 规则（`E_TUN_RULES_UNSUPPORTED`）：尚无具体 socket protector/接口绑定直连旁路，否则直连 socket 可能回环进入 TUN；只接受带 PROXY/REJECT 的 DOMAIN/DOMAIN-SUFFIX 规则与末尾 MATCH,PROXY/REJECT，fake-IP 未知域默认 Proxy。需管理员/root、`/dev/net/tun`（Linux）或 wintun.dll（Windows）；本轮**未实际启动**。DNS 仅 IPv4/UDP 直连和代理解析器接口；DoH/DoT、TCP DNS、完整规则类型、代理 UDP、按进程规则未完成。
-- **升级/回滚**：`rollout bootstrap` 信任本地管理员放置的 payload（切换 current 符号链接→systemctl start→状态文件健康检查）。`upgrade` 先验证 ECDSA P-256 签名 manifest/SHA-256，再排空、备份、切换、启动、健康检查，失败自动回滚；`rollback` 回上一版；`rollout recover` 从 journal 恢复。无真实 systemd/Live Linux 执行，签名密钥/manifest 生成由运维提供；CLI 不生成签名密钥。错误/退出码见 `src/TsubasaSharp.Cli/RolloutCommand.cs` 与英文用户文档。
+- **升级/回滚**：`rollout bootstrap` 信任本地管理员放置的 payload（切换 current 符号链接→systemctl start→状态文件健康检查）。`upgrade` 先验证 ECDSA P-256 签名 manifest/SHA-256，再排空、备份、切换、启动、健康检查，失败自动回滚；`rollback` 回上一版；`rollout recover` 从 journal 恢复。rollout ledger 的 `state.json` 原子替换；可选 active symlink 在 Unix 用单次 rename(2) 原子切换，在 Windows 需先移除目录符号链接再移动预建链接（失败则重建旧链接），切换瞬间可能短暂无链接；串行仅靠 rollout 锁。无真实 systemd/Live Linux 执行，签名密钥/manifest 生成由运维提供；CLI 不生成签名密钥。错误/退出码见 `src/TsubasaSharp.Cli/RolloutCommand.cs` 与英文用户文档。
 - **Linux 包**：`install.sh` 只安装（不启动/不 enable/不改防火墙），写入 `releases/<VERSION>`、`current`、`/usr/local/bin/tsubasa-sharp`、unit、uninstaller；`rollout bootstrap` 与 `systemctl enable` 由管理员手动执行。flat tar.gz 同时用作升级 artifact。`uninstall.sh` 默认保留配置（`--purge` 才清理）和 rollout ledger/备份。由于本机无法创建真实符号链接/无 Linux，完整脚本仅静态与函数级验证。
 - **Android**：`TsubasaVpnService`、consent、前台通知、DNS/路由/按应用 Builder、Revoke 清理、Socket protect 入口存在；没有生产引擎工厂注册，未运行时连接，无新 APK/真机结果。隐私/资源相关 API 采取了 Android 33/34 版本守卫。
 - **FakeTcp/Carrier**：ReliableTcpEndpoint 已接生产连接类（有界缓冲、重传、流控），但 Carrier 协调器仍未接入 CLI 数据面和真实探测，Windows WinDivert 未实现；不宣称 G2/G8。

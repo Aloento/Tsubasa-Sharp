@@ -1,6 +1,6 @@
 # Uninstall, cleanup, and recovery
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: Linux server packaging includes uninstall and signed rollout commands (not OS-executed here); no Windows/macOS uninstaller or published installer; manual source-preview cleanup below
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: Linux server packaging includes uninstall and signed rollout commands (not OS-executed here); no Windows/macOS uninstaller or published installer; manual source-preview cleanup below
 
 [简体中文](../zh-CN/uninstall-recovery.md) · **English**
 

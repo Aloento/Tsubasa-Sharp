@@ -1,6 +1,6 @@
 # Known limitations and roadmap
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: preview scope and PLAN direction; not a release-date commitment
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: preview scope and PLAN direction; not a release-date commitment
 
 [简体中文](../zh-CN/limitations-roadmap.md) · **English**
 
@@ -44,7 +44,7 @@ The authoritative target is [PLAN](../PLAN.md); actual test evidence is on [Veri
 
 ### Verification, performance, and security
 
-- The latest committed progress evidence (`c2a23b1` test snapshot, 25 projects) records **2951 passed, 4 skipped, 0 failed**; the older M6/M7 `315c431` 1906-pass snapshot is historical. The evidence separately records the four opt-in live/E2E tests passing on Windows. These remain local slices and do not close G0–G14; in particular G12/G13/G14 are not passed and open M0–M5 gates are not closed. No real privileged TUN, real systemd rollout, real-network throughput/loss/latency product validation, or browser/HTTPS system-proxy acceptance exists.
+- The latest committed progress evidence (`b9db154` test snapshot, 25 projects) records **2951 passed, 4 skipped, 0 failed**; the older M6/M7 `315c431` 1906-pass snapshot is historical. The evidence separately records the four opt-in live/E2E tests passing on Windows. These remain local slices and do not close G0–G14; in particular G12/G13/G14 are not passed and open M0–M5 gates are not closed. No real privileged TUN, real systemd rollout, real-network throughput/loss/latency product validation, or browser/HTTPS system-proxy acceptance exists.
 - In the public v19 benchmark, goodput was at least upstream's on only 3/6 paths, and CPU/tail latency were not uniformly better. Long-term targets (for example goodput ≥110%, CPU s/GB ≤90%) are not proven met.
 - No security audit, formal cryptography review, real adversary/censorship testing, or third-party compatibility matrix exists. The custom experimental protocol must not be treated as a peer-reviewed production security design.
 

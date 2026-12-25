@@ -1,12 +1,12 @@
 # 代理模式与限制
 
-> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：实验性本地混合代理；显式系统代理捕获只有有限的 Windows 显式测试；已有前台 `tun` CLI，但未实跑真实特权 TUN
+> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：实验性本地混合代理；显式系统代理捕获只有有限的 Windows 显式测试；已有前台 `tun` CLI，但未实跑真实特权 TUN
 
 **简体中文** · [English](../en/proxy-modes.md)
 
 ## 当前存在的模式
 
-| 模式 | `c2a23b1` 状态 | 流量范围 | 关键限制 |
+| 模式 | `b9db154` 状态 | 流量范围 | 关键限制 |
 |---|---|---|---|
 | 本地混合代理（`socks5`） | 一个回环 TCP 端口提供 SOCKS5 + 有限 HTTP；桌面 UI 通过它启动会话 | 仅显式配置了该端点的 TCP 应用 | 无认证 SOCKS5 CONNECT；HTTP CONNECT 或单次 absolute-form 明文 HTTP/1.x 请求；无 BIND/UDP ASSOCIATE、keep-alive 或升级；自研 TSMS/1，不是上游 streams |
 | UDP 数据报转发（`client` + `server`） | M1/M2 切片命令仍在 | 本地 UDP 对端的数据报转发到服务端唯一固定 UDP `--upstream` | 不是 HTTP/TCP 代理或系统捕获；无 DNS 代理、规则或自动载体 |

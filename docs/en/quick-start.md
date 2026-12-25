@@ -1,6 +1,6 @@
 # Quick start and preview scope
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: development preview; source run and limited Linux package/rollout slice; no published installer, accepted privileged TUN, or working Android VPN
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: development preview; source run and limited Linux package/rollout slice; no published installer, accepted privileged TUN, or working Android VPN
 
 [简体中文](../zh-CN/quick-start.md) · **English**
 
@@ -70,7 +70,7 @@ To try a local CLI proxy without the UI, use the two-process example with the re
 
 ## 5. Preview scope at a glance
 
-| Area | Available in committed `c2a23b1` | Not available or not accepted |
+| Area | Available in committed `b9db154` | Not available or not accepted |
 |---|---|---|
 | CLI | All commands in the [CLI reference](cli.md): UDP forwarders, mixed relay/proxy, `tun`, diagnostics, setup/serve/share, signed `upgrade`/`rollback`/`rollout` | No top-level install/setup flow, `bench`, look-site probe, automatic firewall change, or automatic updates |
 | Server | Strict server config, foreground UDP relay with heartbeat, Linux archive/install/systemd/uninstall scripts, signed manifest rollout CLI | No live Linux/systemd install/upgrade/rollback evidence, no published signed archive, no daemon managed by `setup` |

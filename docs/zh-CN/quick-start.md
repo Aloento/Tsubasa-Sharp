@@ -1,6 +1,6 @@
 # 快速开始与预览范围
 
-> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：开发预览；源码运行与有限的 Linux 安装包/rollout 切片；没有公开发布安装器、已验收的特权 TUN 或可用的 Android VPN
+> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：开发预览；源码运行与有限的 Linux 安装包/rollout 切片；没有公开发布安装器、已验收的特权 TUN 或可用的 Android VPN
 
 **简体中文** · [English](../en/quick-start.md)
 
@@ -70,7 +70,7 @@ Avalonia 12 外壳默认简体中文和 Light，共五个页面。第一次没�
 
 ## 5. 预览范围概览
 
-| 领域 | 已提交 `c2a23b1` 可用内容 | 不可用或未验收 |
+| 领域 | 已提交 `b9db154` 可用内容 | 不可用或未验收 |
 |---|---|---|
 | CLI | [CLI 参考](cli.md)列出的全部命令：UDP 转发、混合 relay/代理、`tun`、诊断、setup/serve/share、签名 `upgrade`/`rollback`/`rollout` | 没有顶层安装/setup 流程、`bench`、look-site 探测、自动改防火墙或自动更新 |
 | 服务端 | 严格服务端配置、带心跳的前台 UDP relay、Linux 归档/安装/systemd/卸载脚本、签名 manifest rollout CLI | 没有真实 Linux/systemd 安装升级回滚证据、已发布签名归档，也没有由 `setup` 管理的守护进程 |

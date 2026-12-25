@@ -1,12 +1,12 @@
 # Proxy modes and limits
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: experimental local mixed proxy; explicit system-proxy capture has limited opt-in Windows verification; foreground `tun` CLI exists but no real privileged TUN has been run
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: experimental local mixed proxy; explicit system-proxy capture has limited opt-in Windows verification; foreground `tun` CLI exists but no real privileged TUN has been run
 
 [简体中文](../zh-CN/proxy-modes.md) · **English**
 
 ## Modes that exist today
 
-| Mode | Status at `c2a23b1` | Traffic scope | Key limits |
+| Mode | Status at `b9db154` | Traffic scope | Key limits |
 |---|---|---|---|
 | Local mixed proxy (`socks5`) | Serves SOCKS5 + limited HTTP on one loopback TCP port; the desktop UI starts a session through it | Only TCP apps explicitly configured to use that endpoint | No-auth SOCKS5 CONNECT; HTTP CONNECT or one absolute-form plain HTTP/1.x request; no BIND/UDP ASSOCIATE, keep-alive, or upgrade; in-house TSMS/1, not upstream streams |
 | UDP datagram forwarding (`client` + `server`) | M1/M2 slice commands remain | Datagrams from a local UDP peer to one fixed server-side UDP `--upstream` | Not HTTP/TCP proxy or system capture; no DNS proxy, rules, or automatic carrier |

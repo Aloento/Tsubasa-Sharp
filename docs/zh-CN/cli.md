@@ -1,6 +1,6 @@
 # CLI 命令参考
 
-> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：开发预览；包含提权 `tun` 与签名 `upgrade`/`rollback`/`rollout` 命令，但没有已发布安装器，也没有真实特权 TUN 或 Linux/systemd rollout 实机证据
+> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：开发预览；包含提权 `tun` 与签名 `upgrade`/`rollback`/`rollout` 命令，但没有已发布安装器，也没有真实特权 TUN 或 Linux/systemd rollout 实机证据
 
 **简体中文** · [English](../en/cli.md)
 

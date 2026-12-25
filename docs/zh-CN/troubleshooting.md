@@ -1,6 +1,6 @@
 # 故障排查
 
-> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：手动预览排障；有离线 `doctor`、只读 `status` 与签名 Linux rollout 命令，**没有自动诊断或自动修复**
+> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：手动预览排障；有离线 `doctor`、只读 `status` 与签名 Linux rollout 命令，**没有自动诊断或自动修复**
 
 **简体中文** · [English](../en/troubleshooting.md)
 

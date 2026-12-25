@@ -1,6 +1,6 @@
 # TUN, DNS, and rules: CLI entry point and limits
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: privileged foreground `tun` CLI exists, composing real host/data-plane libraries; **no real TUN has been executed in this checkout**, no desktop TUN UI, and IPv4/rules/DNS limits remain
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: privileged foreground `tun` CLI exists, composing real host/data-plane libraries; **no real TUN has been executed in this checkout**, no desktop TUN UI, and IPv4/rules/DNS limits remain
 
 [简体中文](../zh-CN/tun-dns-rules.md) · **English**
 

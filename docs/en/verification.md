@@ -1,18 +1,18 @@
 # Verification status and reading the evidence
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: evidence snapshot; local slice verification, not product acceptance
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: evidence snapshot; local slice verification, not product acceptance
 
 [简体中文](../zh-CN/verification.md) · **English**
 
 ## Bottom line
 
-This is **buildable preview source with local slice verification**, not a releasable tunnel product that has passed the v1.0 gates. The committed [2026-12-25 progress evidence](../dev/evidence/plan-progress-2026-12-25-zh.md) (test snapshot `c2a23b1`) records a Release build with 0 warnings and 0 errors and **2951 passed, 4 skipped, 0 failed across 25 local test projects**. No G0–G14 gate is fully passed.
+This is **buildable preview source with local slice verification**, not a releasable tunnel product that has passed the v1.0 gates. The committed [2026-12-25 progress evidence](../dev/evidence/plan-progress-2026-12-25-zh.md) (test snapshot `b9db154`) records a Release build with 0 warnings and 0 errors and **2951 passed, 4 skipped, 0 failed across 25 local test projects**. No G0–G14 gate is fully passed.
 
 The later section records what was executed and what remains fake-platform, static, or unverified. Passing counts prove their local scenarios only—not real-network, real-TUN, real-OS system-proxy (beyond the listed opt-in Windows loopback checks), Android-device, or end-to-end acceptance.
 
 Authoritative detail: [2026-12-25 progress evidence (Chinese)](../dev/evidence/plan-progress-2026-12-25-zh.md), [M6/M7 slice evidence (Chinese)](../dev/evidence/m6-m7-slices-zh.md) for the earlier `315c431` snapshot, and [PLAN](../PLAN.md).
 
-## Latest local Release evidence (`c2a23b1` test run, `c2a23b1` packaging baseline)
+## Latest local Release evidence (`b9db154` test run, `b9db154` packaging baseline)
 
 | Test project | Passed | Skipped |
 |---|---:|---:|

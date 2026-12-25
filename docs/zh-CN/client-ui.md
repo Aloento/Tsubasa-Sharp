@@ -1,12 +1,12 @@
 # 客户端界面与当前可用操作
 
-> 最后更新：2026-12-25 · 基线 `c2a23b1` · 状态：共享 UI 预览；仅部分 Windows 冒烟与选择性 Windows live 代理检查；没有浏览器/HTTPS E2E、Linux/macOS 实机检查或设备验收
+> 最后更新：2026-12-25 · 基线 `b9db154` · 状态：共享 UI 预览；仅部分 Windows 冒烟与选择性 Windows live 代理检查；没有浏览器/HTTPS E2E、Linux/macOS 实机检查或设备验收
 
 **简体中文** · [English](../en/client-ui.md)
 
 ## 范围
 
-Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`）与 Light 主题，可选英文（`en-US`）、Dark、System。五个页面：**Dashboard、节点与档案、连接、日志、设置**。在 `c2a23b1` 基线，UI 不扫码、不渲染 QR，没有 TUN/DNS/规则 UI，也不启动 CLI `tun`。本页描述已提交控件与边界，不把 [PLAN](../PLAN.md) 的完整客户端当作已交付行为。
+Avalonia 12 壳是共享桌面客户端预览。默认简体中文（`zh-Hans`）与 Light 主题，可选英文（`en-US`）、Dark、System。五个页面：**Dashboard、节点与档案、连接、日志、设置**。在 `b9db154` 基线，UI 不扫码、不渲染 QR，没有 TUN/DNS/规则 UI，也不启动 CLI `tun`。本页描述已提交控件与边界，不把 [PLAN](../PLAN.md) 的完整客户端当作已交付行为。
 
 构建与启动见[安装](installation.md)。启动会话需要 UI 能找到本地构建的 CLI（见[配置：界面如何找到 CLI](configuration.md#界面如何找到-cli)）。UI 启动 `socks5 --profile … --control`，其监听器在同一端口提供 SOCKS5 与 HTTP。它没有 TUN 开关或路由接管。share URI 导入与分享链接复制（`07c7488`）现在是已提交的 UI 功能，见下文。
 

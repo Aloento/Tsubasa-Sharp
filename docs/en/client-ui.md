@@ -1,12 +1,12 @@
 # Client UI and current actions
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: shared UI preview; partial Windows smoke and opt-in Windows live proxy checks only; no browser/HTTPS E2E, Linux/macOS live check, or device acceptance
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: shared UI preview; partial Windows smoke and opt-in Windows live proxy checks only; no browser/HTTPS E2E, Linux/macOS live check, or device acceptance
 
 [简体中文](../zh-CN/client-ui.md) · **English**
 
 ## Scope
 
-The Avalonia 12 shell is the shared desktop client preview. It defaults to Simplified Chinese (`zh-Hans`) and Light, with English (`en-US`), Dark, and System options. It has five pages: **Dashboard, Nodes & profiles, Connections, Logs, and Settings**. At the `c2a23b1` baseline it does not scan or render QR codes, has no TUN/DNS/rules UI, and does not start the CLI `tun` command. This page describes the committed controls and their boundaries, not the complete client in [PLAN](../PLAN.md) as delivered behavior.
+The Avalonia 12 shell is the shared desktop client preview. It defaults to Simplified Chinese (`zh-Hans`) and Light, with English (`en-US`), Dark, and System options. It has five pages: **Dashboard, Nodes & profiles, Connections, Logs, and Settings**. At the `b9db154` baseline it does not scan or render QR codes, has no TUN/DNS/rules UI, and does not start the CLI `tun` command. This page describes the committed controls and their boundaries, not the complete client in [PLAN](../PLAN.md) as delivered behavior.
 
 Build and launch instructions are in [Installation](installation.md). To start a session the UI needs a locally built CLI it can discover (see [Configuration: how the UI finds the CLI](configuration.md#how-the-ui-finds-the-cli)). The UI starts `socks5 --profile … --control`, whose listener serves SOCKS5 and HTTP on one port. It has no TUN switch or route takeover. Share URI import and share-link copy (`07c7488`) are now committed UI features; see below.
 

@@ -1,6 +1,6 @@
 # Configuration and local data
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: client preview profile v1 plus a separate server config v1; not the complete client configuration model
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: client preview profile v1 plus a separate server config v1; not the complete client configuration model
 
 [简体中文](../zh-CN/configuration.md) · **English**
 

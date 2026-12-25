@@ -1,6 +1,6 @@
 # Installation (source run, Linux installer, and limits)
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: no published installer or signed archive; source run plus a Linux server packaging/rollout slice that is not live-validated on Linux/systemd
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: no published installer or signed archive; source run plus a Linux server packaging/rollout slice that is not live-validated on Linux/systemd
 
 [简体中文](../zh-CN/installation.md) · **English**
 
@@ -8,7 +8,7 @@
 
 There is **no published** Windows/macOS installer, `.deb`, `.dmg`, `.pkg`, signed APK, release zip, or supported download channel. CI/local build logs are evidence, not downloads. The target UX in [PLAN](../PLAN.md) is not a claim of availability.
 
-What is committed at `c2a23b1`:
+What is committed at `b9db154`:
 
 - Source builds and the committed CLI/desktop preview described below.
 - A Linux **server** packaging slice in `packaging/linux/`: NativeAOT archive build script, `install.sh`, hardened `tsubasa-sharp.service`, `uninstall.sh`, and `INSTALL.txt`. `scripts/ci/check-package.py` performs static and helper-level checks. These scripts have **not been executed on a real Linux/systemd host** in this checkout, and no NativeAOT archive has been produced here. Checksums detect changed bytes; they are not signatures.

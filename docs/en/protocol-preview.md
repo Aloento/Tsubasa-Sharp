@@ -1,6 +1,6 @@
 # Protocol overview: implemented slices and boundaries
 
-> Last updated: 2026-12-25 · Baseline `c2a23b1` · Status: protocol slices, not complete upstream compatibility or a product protocol stack
+> Last updated: 2026-12-25 · Baseline `b9db154` · Status: protocol slices, not complete upstream compatibility or a product protocol stack
 
 [简体中文](../zh-CN/protocol-preview.md) · **English**
 
