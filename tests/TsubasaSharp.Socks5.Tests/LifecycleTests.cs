@@ -24,8 +24,7 @@ public sealed class LifecycleTests
         await Task.WhenAll(first.AsTask(), second.AsTask()).WaitAsync(TimeSpan.FromSeconds(10), ct);
         await server.DisposeAsync();
 
-        var oneByte = new byte[1];
-        Assert.Equal(0, await client.ReceiveAsync(oneByte, ct));
+        await AssertPeerClosedAsync(client, ct);
         Assert.Equal(0, connector.Calls);
         await TestAssertions.AssertConnectionRefusedAsync(endpoint, ct);
         await Assert.ThrowsAsync<ObjectDisposedException>(async () =>
@@ -50,8 +49,7 @@ public sealed class LifecycleTests
 
         lifetime.Cancel();
 
-        var oneByte = new byte[1];
-        Assert.Equal(0, await client.ReceiveAsync(oneByte, ct));
+        await AssertPeerClosedAsync(client, ct);
         Assert.Equal(0, connector.Calls);
         await TestAssertions.AssertConnectionRefusedAsync(endpoint, ct);
         await server.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
@@ -132,14 +130,26 @@ public sealed class LifecycleTests
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
             await server.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
-            var oneByte = new byte[1];
-            Assert.Equal(0, await client.ReceiveAsync(oneByte, ct));
+            await AssertPeerClosedAsync(client, ct);
             await canceled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
             await TestAssertions.AssertConnectionRefusedAsync(server.BoundEndPoint, ct);
         }
         finally
         {
             await server.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+    }
+
+    private static async Task AssertPeerClosedAsync(Socks5TestClient client, CancellationToken ct)
+    {
+        var oneByte = new byte[1];
+        try
+        {
+            Assert.Equal(0, await client.ReceiveAsync(oneByte, ct));
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+        {
+            // Closing the listener can abort a socket still in its accept queue; reset is a valid closed outcome.
         }
     }
 }
