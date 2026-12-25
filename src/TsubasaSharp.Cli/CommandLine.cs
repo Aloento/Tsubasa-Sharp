@@ -40,6 +40,7 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp --version [--json]                 (same as version --json)");
         writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]");
         writer.WriteLine("  tsubasa-sharp status [--json] [--state-file PATH]");
+        writer.WriteLine("  tsubasa-sharp profile <list|show|use|delete|import|export> [options]");
         writer.WriteLine("  tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]");
         writer.WriteLine("      [--config PATH] [--uri-file PATH] [--qr-png PATH] [--force] [--json]");
         writer.WriteLine("  tsubasa-sharp serve --config PATH [--state-file PATH]");
@@ -62,6 +63,7 @@ internal static class CommandLine
         writer.WriteLine("setup server performs no service install/start and no look-site probe;");
         writer.WriteLine("serve runs the real UDP relay from that config and maintains a service state file consumed by status;");
         writer.WriteLine("share inspect/export validates a share URI or file and prints only a secret-free description; share qr emits secret QR/PNG intentionally (never in JSON).");
+        writer.WriteLine("profile manages saved client profiles in the shared GUI catalog; passwords remain environment-variable references. Run 'tsubasa-sharp profile --help' for commands, JSON schemas, and exit codes.");
         writer.WriteLine("setup/serve/share exit codes: 0 success, 1 operational/validation failure, 2 usage error. See each --help.");
         writer.WriteLine("upgrade/rollback/rollout verify signed release manifests, retain a previous release, health-check and auto-rollback; run 'tsubasa-sharp upgrade --help' for systemd unit and stable-link requirements.");
         writer.WriteLine("update check/download verify the ECDSA P-256 signed update feed (tsubasa.update-feed v1), never trust unverified fields, and only stage a hash-verified asset without installing or executing it.");
