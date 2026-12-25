@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Versioning;
 
 namespace TsubasaSharp.Client.Core;
 
@@ -8,6 +9,7 @@ namespace TsubasaSharp.Client.Core;
 /// Production engine host backed by <see cref="Process"/>. The child is started without a shell,
 /// without a window, and with redirected standard input, output, and error.
 /// </summary>
+[UnsupportedOSPlatform("ios")]
 public sealed class ProcessClientEngineHost : IClientEngineHost
 {
     /// <summary>Shared stateless instance used by <see cref="ClientSessionOptions"/>.</summary>

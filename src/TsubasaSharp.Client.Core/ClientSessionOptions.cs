@@ -61,8 +61,18 @@ public sealed class ClientSessionOptions
     /// </summary>
     public Func<ClientProfile, string?>? PasswordProvider { get; init; }
 
-    /// <summary>Engine process host. Defaults to <see cref="ProcessClientEngineHost.Instance"/>.</summary>
+    /// <summary>Engine process host. Defaults to <see cref="ProcessClientEngineHost.Instance"/> on desktop; iOS fails closed.</summary>
+#if IOS
+    public IClientEngineHost EngineHost { get; init; } = new UnsupportedEngineHost();
+
+    private sealed class UnsupportedEngineHost : IClientEngineHost
+    {
+        public Task<IClientEngineProcess> StartAsync(ClientEngineStartInfo startInfo, CancellationToken cancellationToken = default) =>
+            throw new PlatformNotSupportedException("Out-of-process engine hosting is not available on iOS.");
+    }
+#else
     public IClientEngineHost EngineHost { get; init; } = ProcessClientEngineHost.Instance;
+#endif
 
     /// <summary>
     /// Optional CLI executable or .dll override. When set it takes precedence over

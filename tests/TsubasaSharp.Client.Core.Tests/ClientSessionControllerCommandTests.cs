@@ -208,6 +208,9 @@ public sealed class ClientSessionControllerCommandTests
         controller.ClearLogs();
         Assert.Equal(callsBeforeNoOpClear, Volatile.Read(ref changedCalls));
 
+        // Changed handlers run synchronously on the emitting thread. The last handler may still be
+        // probing the lock after changedCalls was incremented, so wait for every probe to finish.
+        await WaitUntilAsync(() => Volatile.Read(ref lockFreeReads) == Volatile.Read(ref changedCalls));
         Assert.True(Volatile.Read(ref changedCalls) >= 4);
         Assert.Equal(Volatile.Read(ref changedCalls), Volatile.Read(ref lockFreeReads));
         await controller.StopAsync();
