@@ -10,15 +10,20 @@ repository:
 
 The checker never executes package scripts. It validates required files, LF
 line endings, bash shebangs and 'bash -n' syntax (when bash is available), the
-systemd hardening baseline and ExecStart contract, shared installed paths, and
-obvious secret-like or private-network literals. Exit status is 0 on success
-and 1 when any finding is reported. 'bash -n' is reported as skipped when no
-bash executable is on PATH.
+systemd hardening baseline and stable-current ExecStart contract, the
+install/uninstall/unit path and symlink contract, the flat release archive
+layout and VERSION handling, the documented rollout lifecycle, static shell
+safety rules (no installer bootstrap, service start/enable or firewall edits;
+rollout state kept by the uninstaller), and obvious secret-like or
+private-network literals. Exit status is 0 on success and 1 when any finding
+is reported. 'bash -n' is reported as skipped when no bash executable is on
+PATH.
 """
 from __future__ import annotations
 
 import argparse
 import os
+import posixpath
 import re
 import shlex
 import shutil
@@ -38,20 +43,40 @@ REQUIRED_FILES = (
 )
 REQUIRED_SCRIPTS = ("build-release.sh", "install.sh", "uninstall.sh")
 
-BIN_DIR_REL = "/usr/local/lib/tsubasa-sharp"
-BIN_REL = "/usr/local/lib/tsubasa-sharp/tsubasa-sharp"
-UNINSTALL_REL = "/usr/local/lib/tsubasa-sharp/uninstall.sh"
+# Installed rollout layout (live paths; --root test prefixes prepend a prefix).
+LIB_DIR_REL = "/usr/local/lib/tsubasa-sharp"
+RELEASES_DIR_REL = LIB_DIR_REL + "/releases"
+CURRENT_LINK_REL = LIB_DIR_REL + "/current"
+EXEC_REL = CURRENT_LINK_REL + "/tsubasa-sharp"
+LEGACY_BIN_REL = LIB_DIR_REL + "/tsubasa-sharp"
+UNINSTALL_REL = LIB_DIR_REL + "/uninstall.sh"
 LINK_REL = "/usr/local/bin/tsubasa-sharp"
+LINK_TARGET_REL = "../lib/tsubasa-sharp/current/tsubasa-sharp"
 UNIT_FILE_NAME = "tsubasa-sharp.service"
 UNIT_REL = "/etc/systemd/system/tsubasa-sharp.service"
 CONFIG_DIR_REL = "/etc/tsubasa-sharp"
 CONFIG_REL = "/etc/tsubasa-sharp/server.json"
 STATE_DIR_REL = "/run/tsubasa-sharp"
 STATE_REL = "/run/tsubasa-sharp/status.json"
+ROLLOUT_ROOT_REL = "/var/lib/tsubasa-sharp/rollout"
+ROLLOUT_RELEASES_REL = ROLLOUT_ROOT_REL + "/releases"
+ROLLOUT_STATE_REL = ROLLOUT_ROOT_REL + "/state.json"
+FALLBACK_VERSION = "0.1.0"
 PROJECT_REL = "src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj"
 
+# A flat archive: every name appears at the tar root in this fixed order. The
+# same layout is consumed by install.sh and by the rollout upgrade extractor.
+EXPECTED_ARCHIVE_FILES = (
+    "tsubasa-sharp",
+    "VERSION",
+    "tsubasa-sharp.service",
+    "install.sh",
+    "uninstall.sh",
+    "INSTALL.txt",
+)
+
 EXPECTED_EXEC_TOKENS = [
-    LINK_REL,
+    EXEC_REL,
     "serve",
     "--config",
     CONFIG_REL,
@@ -94,31 +119,55 @@ UNIT_SINGLE = {
 }
 UNIT_DURATION_UPPER_BOUNDS = {"RestartSec": 300.0, "TimeoutStopSec": 120.0}
 
-# Installed paths and commands that every script/document must keep in sync.
+# Installed paths, commands and lifecycle documentation that must stay in sync.
 REQUIRED_LITERALS = {
     "install.sh": (
-        BIN_DIR_REL,
-        BIN_REL,
+        LIB_DIR_REL,
+        RELEASES_DIR_REL,
+        CURRENT_LINK_REL,
+        EXEC_REL,
         UNINSTALL_REL,
         LINK_REL,
+        LINK_TARGET_REL,
         UNIT_REL,
         CONFIG_DIR_REL,
         CONFIG_REL,
+        ROLLOUT_STATE_REL,
         "SHA256SUMS",
         "daemon-reload",
         "setup server --port 443",
+        "rollout",
+        "bootstrap",
+        "--release-dir",
+        "--version",
+        "--skip-verify",
+        "--root",
+        "VERSION",
+        "TSUBASA_VERSION",
+        "doctor",
+        "systemctl enable tsubasa-sharp.service",
+        "link_atomic \"$CURRENT_LINK\" \"$CURRENT_TARGET_REL\"",
+        "link_atomic \"$LINK_PATH\" \"$LINK_TARGET_REL\"",
+        "rollout status",
     ),
     "uninstall.sh": (
-        BIN_DIR_REL,
-        BIN_REL,
+        LIB_DIR_REL,
+        RELEASES_DIR_REL,
+        CURRENT_LINK_REL,
         UNINSTALL_REL,
+        LEGACY_BIN_REL,
         LINK_REL,
         UNIT_REL,
         CONFIG_DIR_REL,
+        ROLLOUT_ROOT_REL,
+        "ROLLOUT_RELEASES_REL",
         "systemctl",
         "daemon-reload",
         "--purge",
         "--root",
+        "legacy",
+        "preserved",
+        "rollout state",
     ),
     "build-release.sh": (
         PROJECT_REL,
@@ -126,22 +175,56 @@ REQUIRED_LITERALS = {
         "--self-contained true",
         "-p:PublishAot=true",
         "SHA256SUMS",
+        "VERSION",
         "install.sh",
         "uninstall.sh",
         "tsubasa-sharp.service",
         "INSTALL.txt",
         "artifacts/linux",
+        "SIGN_COMMAND",
+        "PACKAGE_FILES",
+        "tar -czf",
+        "-C \"$STAGE_DIR\"",
+        "PublishAot=true",
     ),
     "INSTALL.txt": (
+        "VERSION",
+        "current",
+        "releases",
         "install.sh",
         "uninstall.sh",
         "tsubasa-sharp.service",
+        "SHA256SUMS",
+        "--purge",
         "journalctl",
         "systemctl status",
-        "systemctl enable --now",
+        "systemctl enable tsubasa-sharp.service",
         "setup server --port 443",
-        "--purge",
-        "SHA256SUMS",
+        "sudo tsubasa-sharp rollout bootstrap --version <VERSION> --release-dir /usr/local/lib/tsubasa-sharp/releases/<VERSION>",
+        "rollout bootstrap",
+        "--release-dir",
+        "rollout status",
+        "rollout recover",
+        "rollout recover",
+        "doctor",
+        "upgrade",
+        "rollback",
+        "signed manifest",
+        "--manifest",
+        "--artifact-dir",
+        "release-public.pem",
+        "E_ROLLOUT_BOOTSTRAP_START_FAILED",
+        "E_ROLLOUT_BOOTSTRAP_UNHEALTHY",
+        "sudo tsubasa-sharp upgrade --manifest",
+        "sudo tsubasa-sharp rollback",
+        "sudo tsubasa-sharp rollout recover",
+        "sudo tsubasa-sharp doctor",
+        "not been verified live on Linux/systemd",
+        "NativeAOT",
+        "MemoryDenyWriteExecute=yes",
+        "operator",
+        ROLLOUT_ROOT_REL,
+        "archive is flat",
     ),
 }
 
@@ -187,6 +270,16 @@ _DURATION_UNITS = {
     "h": 3600.0, "hr": 3600.0, "hour": 3600.0, "hours": 3600.0,
 }
 _DURATION_RE = re.compile(r"\s*(\d+(?:\.\d+)?)\s*([A-Za-z]+)")
+_ASSIGN_RE = re.compile(r"^[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+_SHELL_VAR_RE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
+_HEREDOC_RE = re.compile(r"(?<!<)<<(?![<])-?\s*(?:'([^']+)'|\"([^\"]+)\"|([A-Za-z_][A-Za-z0-9_]*))")
+_FIREWALL_RE = re.compile(r"(?<![\w-])(?:ufw|firewall-cmd|firewall-offline-cmd|iptables|ip6tables|nft)(?![\w-])")
+_SYSTEMCTL_MUTATE_RE = re.compile(
+    r"\bsystemctl\s+(?:start|restart|try-restart|reload|reload-or-restart|enable|reenable|disable|mask|unmask|kill)\b"
+)
+_BOOTSTRAP_CALL_RE = re.compile(
+    r"(?:^|[;&|]\s*)(?:sudo\s+)?(?:\S*/)?tsubasa-sharp\s+rollout\s+bootstrap\b"
+)
 
 
 class Findings:
@@ -221,6 +314,63 @@ def parse_duration_seconds(value: str) -> float | None:
     if position != len(text) or total <= 0:
         return None
     return total
+
+
+def _expand_shell_vars(value: str, env: dict[str, str]) -> str | None:
+    unresolved = False
+
+    def replace(match: re.Match[str]) -> str:
+        nonlocal unresolved
+        name = match.group(1) or match.group(2)
+        if name in env:
+            return env[name]
+        unresolved = True
+        return match.group(0)
+
+    expanded = _SHELL_VAR_RE.sub(replace, value)
+    if unresolved or "$" in expanded or "`" in expanded:
+        return None
+    return expanded
+
+
+def resolve_shell_assignments(text: str) -> dict[str, str]:
+    """Resolve simple literal NAME=value assignments (text only, never executed)."""
+    env: dict[str, str] = {}
+    for line in text.splitlines():
+        match = _ASSIGN_RE.match(line)
+        if not match:
+            continue
+        name = match.group(1)
+        rhs = match.group(2).strip()
+        if not rhs or rhs.startswith("("):
+            continue
+        try:
+            parts = shlex.split(rhs, comments=True, posix=True)
+        except ValueError:
+            continue
+        if len(parts) != 1:
+            continue
+        expanded = _expand_shell_vars(parts[0], env)
+        if expanded is None:
+            continue
+        env[name] = expanded
+    return env
+
+
+def shell_code_lines(text: str) -> list[tuple[int, str]]:
+    """Return (line number, code) with heredoc bodies and shell comments removed."""
+    result: list[tuple[int, str]] = []
+    heredocs: list[str] = []
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        if heredocs:
+            if raw.strip() == heredocs[-1]:
+                heredocs.pop()
+            continue
+        for match in _HEREDOC_RE.finditer(raw):
+            heredocs.append(match.group(1) or match.group(2) or match.group(3))
+        code = re.sub(r"(?<!\S)#.*$", "", raw)
+        result.append((lineno, code))
+    return result
 
 
 def parse_unit(text: str) -> tuple[dict[str, list[tuple[str, str, int]]], list[tuple[int, str]]]:
@@ -397,6 +547,12 @@ def check_unit(text: str, chk: Findings) -> str | None:
             exec_tokens = []
         if exec_tokens != EXPECTED_EXEC_TOKENS:
             chk.error(f"{UNIT_FILE_NAME}: ExecStart must match '{EXPECTED_EXEC_START}'")
+        if CURRENT_LINK_REL not in execs[0]:
+            chk.error(f"{UNIT_FILE_NAME}: ExecStart must use the stable current launcher under {CURRENT_LINK_REL}")
+        if RELEASES_DIR_REL in execs[0] or re.search(r"/releases/[^/\s]+/tsubasa-sharp", execs[0]):
+            chk.error(f"{UNIT_FILE_NAME}: ExecStart must not hardcode a versioned release path; current is the stable launcher")
+        if LINK_REL in exec_tokens or LEGACY_BIN_REL in exec_tokens or "/usr/local/bin/tsubasa-sharp/" in execs[0]:
+            chk.error(f"{UNIT_FILE_NAME}: ExecStart must invoke {EXEC_REL}, not the /usr/local/bin command symlink")
 
     for key in ("CapabilityBoundingSet", "AmbientCapabilities"):
         found = values(key)
@@ -446,7 +602,7 @@ def check_unit(text: str, chk: Findings) -> str | None:
 
     if len(chk.errors) != before:
         return None
-    return "unit hardening baseline, ExecStart contract and [Install] target ok"
+    return "unit hardening baseline, stable current ExecStart contract and [Install] target ok"
 
 
 def check_references(package_dir: Path, texts: dict[Path, str], chk: Findings) -> str | None:
@@ -460,7 +616,189 @@ def check_references(package_dir: Path, texts: dict[Path, str], chk: Findings) -
                 chk.error(f"{name}: missing required reference {literal!r}")
     if len(chk.errors) != before:
         return None
-    return "install/uninstall/build/INSTALL references match the unit paths and commands"
+    return "install/uninstall/build/INSTALL references match the rollout unit paths and lifecycle commands"
+
+
+def check_layout_contract(package_dir: Path, texts: dict[Path, str], chk: Findings) -> str | None:
+    before = len(chk.errors)
+    install = texts.get(package_dir / "install.sh")
+    uninstall = texts.get(package_dir / "uninstall.sh")
+    if install is None or uninstall is None:
+        return None
+    ienv = resolve_shell_assignments(install)
+    uenv = resolve_shell_assignments(uninstall)
+
+    install_expect = {
+        "LIB_ROOT_REL": LIB_DIR_REL,
+        "RELEASES_REL": RELEASES_DIR_REL,
+        "CURRENT_LINK_REL": CURRENT_LINK_REL,
+        "PAYLOAD_LINK_REL": EXEC_REL,
+        "UNINSTALL_REL": UNINSTALL_REL,
+        "LINK_REL": LINK_REL,
+        "LINK_TARGET_REL": LINK_TARGET_REL,
+        "UNIT_REL": UNIT_REL,
+        "CONFIG_DIR_REL": CONFIG_DIR_REL,
+        "CONFIG_FILE_REL": CONFIG_REL,
+        "ROLLOUT_STATE_REL": ROLLOUT_STATE_REL,
+        "FALLBACK_VERSION": FALLBACK_VERSION,
+        "LIB_DIR": LIB_DIR_REL,
+        "RELEASES_DIR": RELEASES_DIR_REL,
+        "CURRENT_LINK": CURRENT_LINK_REL,
+        "UNINSTALL_PATH": UNINSTALL_REL,
+        "LINK_PATH": LINK_REL,
+        "UNIT_PATH": UNIT_REL,
+        "CONFIG_DIR": CONFIG_DIR_REL,
+        "CONFIG_FILE": CONFIG_REL,
+        "ROLLOUT_STATE_PATH": ROLLOUT_STATE_REL,
+        "LEGACY_BIN_PATH": LEGACY_BIN_REL,
+    }
+    for name, expected in install_expect.items():
+        found = ienv.get(name)
+        if found != expected:
+            chk.error(f"install.sh: {name} must resolve to {expected!r} as a plain assignment (found {found!r})")
+
+    version = ienv.get("VERSION")
+    if not version:
+        chk.error("install.sh: could not resolve a literal fallback VERSION for static layout checks")
+    else:
+        expected_payload = f"{RELEASES_DIR_REL}/{version}"
+        if ienv.get("PAYLOAD_DIR") != expected_payload:
+            chk.error(f"install.sh: PAYLOAD_DIR must resolve to {expected_payload!r}, a versioned directory under {RELEASES_DIR_REL} (found {ienv.get('PAYLOAD_DIR')!r})")
+        if ienv.get("PAYLOAD_DIR_REL") != expected_payload:
+            chk.error(f"install.sh: PAYLOAD_DIR_REL must resolve to {expected_payload!r} (found {ienv.get('PAYLOAD_DIR_REL')!r})")
+        if ienv.get("CURRENT_TARGET_REL") != f"releases/{version}":
+            chk.error(f"install.sh: CURRENT_TARGET_REL must resolve to 'releases/{version}' (found {ienv.get('CURRENT_TARGET_REL')!r})")
+
+    link_rel = ienv.get("LINK_REL")
+    link_target = ienv.get("LINK_TARGET_REL")
+    if link_rel and link_target:
+        resolved_link = posixpath.normpath(posixpath.join(posixpath.dirname(link_rel), link_target))
+        if resolved_link != EXEC_REL:
+            chk.error(f"install.sh: {LINK_REL} must resolve through current to {EXEC_REL} (target {link_target!r} resolves to {resolved_link!r})")
+
+    uninstall_expect = {
+        "LIB_ROOT_REL": LIB_DIR_REL,
+        "RELEASES_REL": RELEASES_DIR_REL,
+        "CURRENT_LINK_REL": CURRENT_LINK_REL,
+        "UNINSTALL_REL": UNINSTALL_REL,
+        "LEGACY_BIN_REL": LEGACY_BIN_REL,
+        "LINK_REL": LINK_REL,
+        "UNIT_REL": UNIT_REL,
+        "CONFIG_DIR_REL": CONFIG_DIR_REL,
+        "ROLLOUT_ROOT_REL": ROLLOUT_ROOT_REL,
+        "ROLLOUT_RELEASES_REL": ROLLOUT_RELEASES_REL,
+        "LIB_DIR": LIB_DIR_REL,
+        "RELEASES_DIR": RELEASES_DIR_REL,
+        "CURRENT_LINK": CURRENT_LINK_REL,
+        "UNINSTALL_PATH": UNINSTALL_REL,
+        "UNIT_PATH": UNIT_REL,
+        "LINK_PATH": LINK_REL,
+        "CONFIG_DIR": CONFIG_DIR_REL,
+        "LEGACY_BIN_PATH": LEGACY_BIN_REL,
+        "ROLLOUT_ROOT_PATH": ROLLOUT_ROOT_REL,
+        "ROLLOUT_RELEASES_PATH": ROLLOUT_RELEASES_REL,
+    }
+    for name, expected in uninstall_expect.items():
+        found = uenv.get(name)
+        if found != expected:
+            chk.error(f"uninstall.sh: {name} must resolve to {expected!r} as a plain assignment (found {found!r})")
+
+    if len(chk.errors) != before:
+        return None
+    return "install/uninstall paths, current symlink, command symlink and unit ExecStart resolve to the same stable launcher"
+
+
+def check_archive_contract(package_dir: Path, texts: dict[Path, str], chk: Findings) -> str | None:
+    before = len(chk.errors)
+    build = texts.get(package_dir / "build-release.sh")
+    install = texts.get(package_dir / "install.sh")
+    if build is None or install is None:
+        return None
+
+    match = re.search(r"(?m)^PACKAGE_FILES=\(([^)]*)\)\s*$", build)
+    if not match:
+        chk.error("build-release.sh: PACKAGE_FILES=(...) array not found; cannot verify the archive layout")
+        return None
+    try:
+        archive_files = tuple(shlex.split(match.group(1)))
+    except ValueError:
+        chk.error("build-release.sh: PACKAGE_FILES has unbalanced quoting")
+        return None
+    if archive_files != EXPECTED_ARCHIVE_FILES:
+        chk.error(
+            "build-release.sh: PACKAGE_FILES must be exactly "
+            + " ".join(EXPECTED_ARCHIVE_FILES)
+            + f" (found {' '.join(archive_files) or 'nothing'})"
+        )
+    if "VERSION" not in archive_files:
+        chk.error("build-release.sh: the archive must contain VERSION next to the binary")
+    if "tsubasa-sharp" not in archive_files:
+        chk.error("build-release.sh: the archive must contain tsubasa-sharp at its root")
+
+    for name in archive_files:
+        if name in ("tsubasa-sharp", "VERSION"):
+            continue
+        if not (package_dir / name).is_file():
+            chk.error(f"build-release.sh: archive entry {name!r} has no source file under packaging/linux")
+
+    build_code = "\n".join(line for _, line in shell_code_lines(build))
+    if 'printf \'%s\\n\' "$VERSION" > "$STAGE_DIR/VERSION"' not in build:
+        chk.error("build-release.sh: must write VERSION next to the staged binary before creating SHA256SUMS")
+    if 'for name in "${PACKAGE_FILES[@]}"' not in build_code:
+        chk.error("build-release.sh: SHA256SUMS must be generated by iterating PACKAGE_FILES (fixed order, includes VERSION)")
+    tar_lines = [line for line in build_code.splitlines() if re.search(r"\btar\s+-czf\b", line)]
+    if not any('-C "$STAGE_DIR"' in line and '"${PACKAGE_FILES[@]}"' in line for line in tar_lines):
+        chk.error("build-release.sh: tar -czf must archive ${PACKAGE_FILES[@]} from -C \"$STAGE_DIR\" (flat archive root)")
+    for line in tar_lines:
+        if "PACKAGE_NAME" in line:
+            chk.error("build-release.sh: tar -czf must not wrap the payload in a PACKAGE_NAME/ directory; rollout upgrade requires files at the archive root")
+    if "tar -tzf" not in build_code:
+        chk.error("build-release.sh: must list and verify the finished archive contents before publishing")
+    if 'SRC_VERSION="$SCRIPT_DIR/VERSION"' not in install:
+        chk.error("install.sh: must read the archive root VERSION file as $SCRIPT_DIR/VERSION")
+    for name in ("tsubasa-sharp", "tsubasa-sharp.service", "uninstall.sh", "SHA256SUMS", "VERSION"):
+        if name not in install:
+            chk.error(f"install.sh: does not reference archive input {name!r} expected by the flat layout")
+
+    if len(chk.errors) != before:
+        return None
+    return ("; ".join(archive_files)
+            + ": flat archive layout, VERSION file, fixed SHA256SUMS order and install.sh inputs are consistent")
+
+
+def check_safety(package_dir: Path, texts: dict[Path, str], chk: Findings) -> str | None:
+    before = len(chk.errors)
+    install = texts.get(package_dir / "install.sh")
+    if install is not None:
+        install_code = shell_code_lines(install)
+        for lineno, line in install_code:
+            if _BOOTSTRAP_CALL_RE.search(line):
+                chk.error(f"install.sh:{lineno}: must not invoke rollout bootstrap; print it as a manual next step instead")
+            if _SYSTEMCTL_MUTATE_RE.search(line):
+                chk.error(f"install.sh:{lineno}: must not start, restart, enable or disable the service")
+            if _FIREWALL_RE.search(line):
+                chk.error(f"install.sh:{lineno}: must not change firewall rules")
+            if re.search(r"\brm\s+-[A-Za-z]*[rR]", line):
+                chk.error(f"install.sh:{lineno}: must not recursively delete files")
+        code_text = "\n".join(line for _, line in install_code)
+        if "mv -fT" not in code_text:
+            chk.error("install.sh: must install files and symlinks atomically with a temporary name and mv -fT")
+        if 'verify_file "$BINARY_NAME" "$SRC_BIN"' not in code_text:
+            chk.error("install.sh: must verify tsubasa-sharp against SHA256SUMS before installing it")
+
+    uninstall = texts.get(package_dir / "uninstall.sh")
+    if uninstall is not None:
+        for lineno, line in shell_code_lines(uninstall):
+            if _FIREWALL_RE.search(line):
+                chk.error(f"uninstall.sh:{lineno}: must not change firewall rules")
+            if re.search(r"\brm\s", line) and "rollout" in line.lower():
+                chk.error(f"uninstall.sh:{lineno}: must not remove rollout state (ledger, releases or backups)")
+            if re.search(r"\brm\s+-[A-Za-z]*[rR]", line) and "CONFIG_DIR" not in line:
+                chk.error(f"uninstall.sh:{lineno}: recursive delete is allowed only for the default CONFIG_DIR under --purge")
+
+    if len(chk.errors) != before:
+        return None
+    return "static safety scan: installer never bootstraps/starts/enables/edits firewall; uninstaller keeps rollout state"
 
 
 def check_sensitive(texts: dict[Path, str], root: Path, chk: Findings) -> str | None:
@@ -507,6 +845,9 @@ def main(argv: list[str] | None = None) -> int:
         unit_text = texts.get(package_dir / UNIT_FILE_NAME)
         if unit_text is not None:
             results.append(check_unit(unit_text, chk))
+        results.append(check_layout_contract(package_dir, texts, chk))
+        results.append(check_archive_contract(package_dir, texts, chk))
+        results.append(check_safety(package_dir, texts, chk))
         results.append(check_references(package_dir, texts, chk))
         results.append(check_sensitive(texts, package_dir, chk))
 

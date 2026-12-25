@@ -15,13 +15,22 @@
 #   product path made writable via ReadWritePaths=; no writable working
 #   directory or home is needed. Logs go to the journal on stdout/stderr.
 #
+#   ExecStart uses the stable /usr/local/lib/tsubasa-sharp/current launcher.
+#   install.sh seeds releases/<VERSION>/ and points current at that payload so
+#   the CLI is usable for `setup server` and `rollout bootstrap`. Rollout
+#   bootstrap/upgrade/rollback atomically repoint current at the active
+#   payload under /var/lib/tsubasa-sharp/rollout/releases before starting this
+#   unit; the service itself never changes the link. Do not put a versioned
+#   release path or /usr/local/bin/tsubasa-sharp in ExecStart.
+#
 #   This unit targets the packaged NativeAOT binary. MemoryDenyWriteExecute=yes
 #   is safe for NativeAOT (no JIT) but would break a CoreCLR/JIT development
 #   build. RestrictAddressFamilies allows only the IP families used by serve;
 #   add AF_UNIX explicitly only if a future control socket needs it. A syscall
 #   filter is intentionally not set in this first slice because it has not yet
 #   been runtime-tested against the AOT runtime. install.sh never enables or
-#   starts this unit; enabling it is a manual step after `setup server`.
+#   starts this unit; starting it through `rollout bootstrap` is a manual step
+#   after `setup server`.
 
 [Unit]
 Description=Tsubasa-Sharp relay server
@@ -30,7 +39,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/
-ExecStart=/usr/local/bin/tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json
+ExecStart=/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json
 
 # Restart only after an unclean exit; an explicit `systemctl stop` stays stopped.
 Restart=on-failure

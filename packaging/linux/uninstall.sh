@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Tsubasa-Sharp Linux server uninstaller.
 #
-# Stops and disables the unit when systemd is available, removes installed
-# files, and keeps /etc/tsubasa-sharp (it holds the server password) unless
-# --purge is given. Never prints configuration contents. --root DIR works only
-# inside a test prefix and never calls systemctl or touches the host.
+# Stops and disables the unit when systemd is available, removes the installed
+# package files (unit, command symlink, current symlink, seeded release
+# payloads and the installed uninstaller), and keeps /etc/tsubasa-sharp (it
+# holds the server password) unless --purge is given. It never removes the
+# rollout ledger, releases or backups under /var/lib/tsubasa-sharp/rollout,
+# never prints configuration contents, and never removes unknown files.
+# --root DIR works only inside a test prefix and never calls systemctl or
+# touches the host.
 
 set -euo pipefail
 umask 022
@@ -12,12 +16,17 @@ umask 022
 SELF=${0##*/}
 
 SERVICE_NAME=tsubasa-sharp.service
-BIN_DIR_REL=/usr/local/lib/tsubasa-sharp
-BIN_REL=/usr/local/lib/tsubasa-sharp/tsubasa-sharp
-UNINSTALL_REL=/usr/local/lib/tsubasa-sharp/uninstall.sh
+BINARY_NAME=tsubasa-sharp
+LIB_ROOT_REL=/usr/local/lib/tsubasa-sharp
+RELEASES_REL=$LIB_ROOT_REL/releases
+CURRENT_LINK_REL=$LIB_ROOT_REL/current
+UNINSTALL_REL=$LIB_ROOT_REL/uninstall.sh
+LEGACY_BIN_REL=$LIB_ROOT_REL/tsubasa-sharp
 LINK_REL=/usr/local/bin/tsubasa-sharp
 UNIT_REL=/etc/systemd/system/tsubasa-sharp.service
 CONFIG_DIR_REL=/etc/tsubasa-sharp
+ROLLOUT_ROOT_REL=/var/lib/tsubasa-sharp/rollout
+ROLLOUT_RELEASES_REL=$ROLLOUT_ROOT_REL/releases
 
 die() { printf '%s: error: %s\n' "$SELF" "$*" >&2; exit 1; }
 warn() { printf '%s: warning: %s\n' "$SELF" "$*" >&2; }
@@ -27,24 +36,29 @@ usage() {
   cat <<'EOF'
 Usage: sudo ./uninstall.sh [--purge] [--root DIR]
 
-Removes the installed Tsubasa-Sharp Linux server files:
+Stops and disables the service when systemctl is available, then removes the
+installed Tsubasa-Sharp Linux server files:
   /etc/systemd/system/tsubasa-sharp.service
-  /usr/local/bin/tsubasa-sharp                 (only the installer-created link)
-  /usr/local/lib/tsubasa-sharp/tsubasa-sharp
+  /usr/local/bin/tsubasa-sharp                 (only an installer-created symlink)
+  /usr/local/lib/tsubasa-sharp/current         (only when it points into package or rollout releases)
+  /usr/local/lib/tsubasa-sharp/releases/<ver>/tsubasa-sharp and VERSION
+                                               (seed payloads; a version directory is removed only when empty)
   /usr/local/lib/tsubasa-sharp/uninstall.sh
   /usr/local/lib/tsubasa-sharp/                (only when empty)
 
-In a live install the unit is stopped and disabled first when systemctl is
-available, followed by systemctl daemon-reload. Files are left alone if the
-service cannot be stopped. Nothing is enabled, started or opened in a firewall.
+It never deletes the rollout ledger, releases or backups under
+/var/lib/tsubasa-sharp/rollout (or a custom rollout --root), and it leaves a
+legacy pre-rollout /usr/local/lib/tsubasa-sharp/tsubasa-sharp file and any
+unknown file in place. Verify and remove those manually if no longer needed.
 
 By default /etc/tsubasa-sharp is KEPT because it holds the server configuration
 and may contain the server password.
 Options:
-  --purge        Also delete the whole /etc/tsubasa-sharp directory. Refuses
-                 to do so while the service is active (when systemctl is
+  --purge        Also delete the whole default /etc/tsubasa-sharp directory.
+                 Refuses while the service is active (when systemctl is
                  available). Configuration written to a custom path with
-                 'setup server --config PATH' is never removed by this script.
+                 'setup server --config PATH' is never removed by this script,
+                 and rollout state is never removed by --purge.
   --root DIR     Operate under DIR as a test prefix. No root check and no
                  systemctl call; nothing outside DIR is modified. A host
                  service is not consulted, so --purge acts only inside DIR.
@@ -104,10 +118,14 @@ fi
 
 UNIT_PATH="${ROOT_PREFIX}${UNIT_REL}"
 LINK_PATH="${ROOT_PREFIX}${LINK_REL}"
-BIN_DIR="${ROOT_PREFIX}${BIN_DIR_REL}"
-BIN_PATH="${ROOT_PREFIX}${BIN_REL}"
+LIB_DIR="${ROOT_PREFIX}${LIB_ROOT_REL}"
+RELEASES_DIR="$LIB_DIR/releases"
+CURRENT_LINK="$LIB_DIR/current"
 UNINSTALL_PATH="${ROOT_PREFIX}${UNINSTALL_REL}"
 CONFIG_DIR="${ROOT_PREFIX}${CONFIG_DIR_REL}"
+LEGACY_BIN_PATH="$LIB_DIR/$BINARY_NAME"
+ROLLOUT_ROOT_PATH="${ROOT_PREFIX}${ROLLOUT_ROOT_REL}"
+ROLLOUT_RELEASES_PATH="${ROOT_PREFIX}${ROLLOUT_RELEASES_REL}"
 
 IS_ROOT=0
 if [[ "$(id -u)" -eq 0 ]]; then
@@ -173,40 +191,108 @@ elif ((ROOT_GIVEN == 0)); then
   warn "systemctl not found; if the unit is still cached, run 'systemctl daemon-reload' when it is available"
 fi
 
-if [[ -L "$LINK_PATH" ]]; then
-  link_target=$(readlink -- "$LINK_PATH" 2>/dev/null || true)
-  link_target=${link_target%$'\r'}
-  if [[ "$link_target" == "$BIN_REL" ]]; then
-    rm -f -- "$LINK_PATH"
-    say "Removed symlink: $LINK_REL"
+# Remove the command symlink only when it is the link install.sh creates (or
+# the pre-rollout link this package used to create).
+remove_command_link() {
+  local link_target=""
+  if [[ -L "$LINK_PATH" ]]; then
+    link_target=$(readlink -- "$LINK_PATH" 2>/dev/null || true)
+    link_target=${link_target%$'\r'}
+    case "$link_target" in
+      ../lib/tsubasa-sharp/current/tsubasa-sharp|/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp|"$LIB_DIR/current/tsubasa-sharp"|/usr/local/lib/tsubasa-sharp/tsubasa-sharp|"$LEGACY_BIN_PATH")
+        rm -f -- "$LINK_PATH" || die "could not remove $LINK_REL"
+        say "Removed command symlink: $LINK_REL -> $link_target"
+        ;;
+      *)
+        warn "left $LINK_REL in place: its symlink target does not match the installer-created link"
+        ;;
+    esac
+  elif [[ -e "$LINK_PATH" ]]; then
+    warn "left $LINK_REL in place: it is not a symbolic link created by install.sh"
   else
-    warn "left $LINK_REL in place: it is a symlink but does not point to $BIN_REL"
+    say "Command link not present: $LINK_REL"
   fi
-elif [[ -n "$ROOT_PREFIX" && -f "$LINK_PATH" && -f "$BIN_PATH" && "$LINK_PATH" -ef "$BIN_PATH" ]]; then
-  # Test-prefix hard-link fallback created by install.sh on hosts without symlinks.
-  rm -f -- "$LINK_PATH"
-  say "Removed test-prefix hard link: $LINK_REL"
-elif [[ -e "$LINK_PATH" ]]; then
-  warn "left $LINK_REL in place: it is not the link created by install.sh"
+}
+remove_command_link
+
+# The current link is owned by the package while it points at a seeded release
+# or at a rollout release. Removing the link never removes its target payload.
+is_owned_current_target() {
+  local target=$1 resolved
+  [[ -n "$target" && "$target" != *".."* ]] || return 1
+  case "$target" in
+    releases/*) resolved="$LIB_DIR/$target" ;;
+    /*) resolved="$target" ;;
+    *) return 1 ;;
+  esac
+  [[ "$resolved" == "$RELEASES_DIR/"* || "$resolved" == "$ROLLOUT_RELEASES_PATH/"* ]]
+}
+
+if [[ -L "$CURRENT_LINK" ]]; then
+  current_target=$(readlink -- "$CURRENT_LINK" 2>/dev/null || true)
+  current_target=${current_target%$'\r'}
+  if is_owned_current_target "$current_target"; then
+    rm -f -- "$CURRENT_LINK" || die "could not remove $CURRENT_LINK_REL"
+    say "Removed active launcher symlink: $CURRENT_LINK_REL -> $current_target (seed and rollout payloads were not deleted)"
+  else
+    warn "left $CURRENT_LINK_REL in place: its symlink target is not a package seed or rollout release directory"
+  fi
+elif [[ -e "$CURRENT_LINK" ]]; then
+  warn "left $CURRENT_LINK_REL in place: it is not a symbolic link"
 else
-  say "Command link not present: $LINK_REL"
+  say "Active launcher symlink not present: $CURRENT_LINK_REL"
 fi
 
-if [[ -f "$BIN_PATH" || -L "$BIN_PATH" ]]; then
-  rm -f -- "$BIN_PATH" || die "could not remove $BIN_REL"
-  say "Removed binary: $BIN_REL"
+# Remove only the seed payload files install.sh placed in releases/<VERSION>/.
+# Unknown entries, symlinks and legacy pre-rollout binaries are left in place.
+if [[ -L "$RELEASES_DIR" ]]; then
+  warn "left $RELEASES_REL in place: it is a symbolic link, not an installer-created directory"
+elif [[ -d "$RELEASES_DIR" ]]; then
+  shopt -s nullglob
+  for version_dir in "$RELEASES_DIR"/*; do
+    if [[ -L "$version_dir" || ! -d "$version_dir" ]]; then
+      warn "left unexpected entry in $RELEASES_REL: ${version_dir##*/}"
+      continue
+    fi
+    for owned_name in "$BINARY_NAME" VERSION; do
+      if [[ -f "$version_dir/$owned_name" || -L "$version_dir/$owned_name" ]]; then
+        rm -f -- "$version_dir/$owned_name" || die "could not remove seed payload file: $RELEASES_REL/${version_dir##*/}/$owned_name"
+      fi
+    done
+    if rmdir -- "$version_dir" 2>/dev/null; then
+      say "Removed seed payload: $RELEASES_REL/${version_dir##*/}"
+    else
+      warn "left $RELEASES_REL/${version_dir##*/}: it contains files not installed by this package"
+    fi
+  done
+  shopt -u nullglob
+  if rmdir -- "$RELEASES_DIR" 2>/dev/null; then
+    say "Removed seed releases directory: $RELEASES_REL"
+  else
+    warn "left $RELEASES_REL in place: it contains entries not removed by this uninstaller"
+  fi
+elif [[ -e "$RELEASES_DIR" ]]; then
+  warn "left $RELEASES_REL in place: it is not a directory"
 else
-  say "Binary not present: $BIN_REL"
+  say "Seed releases directory not present: $RELEASES_REL"
 fi
+
 if [[ -f "$UNINSTALL_PATH" || -L "$UNINSTALL_PATH" ]]; then
   rm -f -- "$UNINSTALL_PATH" || die "could not remove $UNINSTALL_REL"
   say "Removed installed uninstaller: $UNINSTALL_REL"
 fi
-if [[ -d "$BIN_DIR" && ! -L "$BIN_DIR" ]]; then
-  if rmdir -- "$BIN_DIR" 2>/dev/null; then
-    say "Removed install directory: $BIN_DIR_REL"
+
+if [[ -e "$LEGACY_BIN_PATH" || -L "$LEGACY_BIN_PATH" ]]; then
+  warn "left $LEGACY_BIN_REL in place (pre-rollout layout file or unknown object; the current unit does not use it); remove it manually after verifying it is no longer needed"
+fi
+
+if [[ -L "$LIB_DIR" ]]; then
+  warn "left $LIB_ROOT_REL in place: it is a symbolic link"
+elif [[ -d "$LIB_DIR" ]]; then
+  if rmdir -- "$LIB_DIR" 2>/dev/null; then
+    say "Removed install directory: $LIB_ROOT_REL"
   else
-    warn "install directory not empty; left remaining files in $BIN_DIR_REL"
+    warn "install directory not empty; left remaining files in $LIB_ROOT_REL"
   fi
 fi
 
@@ -226,4 +312,12 @@ else
     say "No configuration directory present at $CONFIG_DIR_REL"
   fi
   say "Uninstall complete (configuration kept)"
+fi
+
+# Rollout state is intentionally never deleted, including with --purge.
+if [[ -e "$ROLLOUT_ROOT_PATH" || -L "$ROLLOUT_ROOT_PATH" ]]; then
+  say "Rollout state preserved: $ROLLOUT_ROOT_REL (ledger, releases and backups were not removed, including by --purge)"
+  say "Remove that directory manually only after deciding you no longer need the ledger or backups; custom rollout --root directories are not known to this script"
+else
+  say "No rollout state present at $ROLLOUT_ROOT_REL"
 fi

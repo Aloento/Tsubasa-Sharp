@@ -1,73 +1,157 @@
 Tsubasa-Sharp - Linux server package
-====================================
+=====================================
 
-This archive contains a self-contained Linux NativeAOT build of the
-`tsubasa-sharp` CLI, a hardened systemd unit, an installer and an uninstaller.
-No .NET runtime or GUI is needed on the server.
+This archive contains the Linux server CLI, a hardened systemd unit, an
+installer and an uninstaller. It uses a rollout layout: the unit has one
+stable ExecStart launcher (/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp)
+and the rollout commands atomically repoint `current` at versioned payload
+directories. install.sh only seeds the first payload; you create the
+configuration and run `rollout bootstrap` manually.
+
+This package and its scripts have not been verified live on Linux/systemd in
+this checkout. See "Verification status and limits" below before relying on
+them in production.
 
 Contents
 --------
-  tsubasa-sharp            NativeAOT CLI executable (linux-x64 or linux-arm64)
+  tsubasa-sharp            CLI executable (built for linux-x64 or linux-arm64)
+  VERSION                  strict SemVer 2.0.0 version of this release
   tsubasa-sharp.service    hardened systemd unit
-  install.sh               installs binary, symlink, uninstaller copy and unit
+  install.sh               installs the versioned payload, links and unit
   uninstall.sh             stops/disables the service and removes installed files
   SHA256SUMS               SHA-256 for every other file in this archive
   INSTALL.txt              this file
 
-The archive name carries the supported RID (linux-x64 or linux-arm64).
-Use the archive that matches `uname -m` (x86_64 or aarch64).
+The archive is flat: all files are at its root, with no wrapper directory. The
+same tar.gz layout can be referenced by a signed rollout upgrade manifest
+(payload files at the archive root). The archive name carries the version and
+RID (linux-x64 or linux-arm64); match RID to uname -m (x86_64 or aarch64).
 
 1. Verify and unpack
 --------------------
 Next to the downloaded archive and its .sha256 file:
 
     sha256sum -c tsubasa-sharp-<version>-<rid>.tar.gz.sha256
-    tar -xzf tsubasa-sharp-<version>-<rid>.tar.gz
+    mkdir tsubasa-sharp-<version>-<rid>
+    tar -xzf tsubasa-sharp-<version>-<rid>.tar.gz -C tsubasa-sharp-<version>-<rid>
     cd tsubasa-sharp-<version>-<rid>
     sha256sum -c SHA256SUMS
+
+SHA256SUMS covers tsubasa-sharp, VERSION, tsubasa-sharp.service, install.sh,
+uninstall.sh and INSTALL.txt. SHA-256 proves the bytes match these files; it
+is not a signature and does not identify the publisher. build-release.sh
+leaves signing to an optional external hook.
 
 2. Install (as root)
 --------------------
     sudo ./install.sh
 
+Version selection: --version VERSION first, then TSUBASA_VERSION, then VERSION
+from the environment, then this archive's VERSION file, otherwise 0.1.0 with a
+warning. build-release.sh always writes VERSION. It must be strict three-part
+SemVer 2.0.0 with optional -prerelease (for example 1.2.3 or 1.2.3-rc.1; no
+leading v, no build metadata): rollout bootstrap rejects looser forms.
+
 The installer:
-  - verifies tsubasa-sharp against SHA256SUMS; missing or mismatched sums refuse
-    the install unless --skip-verify is passed for a local development build;
-  - installs the binary atomically to /usr/local/lib/tsubasa-sharp/tsubasa-sharp;
-  - creates /usr/local/bin/tsubasa-sharp -> /usr/local/lib/tsubasa-sharp/tsubasa-sharp;
+  - verifies tsubasa-sharp against SHA256SUMS, and VERSION too when it reads
+    the archive's VERSION file; missing or mismatched sums refuse the install
+    unless --skip-verify is passed for a local development build;
+  - installs the executable atomically as
+    /usr/local/lib/tsubasa-sharp/releases/<VERSION>/tsubasa-sharp (0755), with
+    VERSION next to it;
+  - atomically creates /usr/local/lib/tsubasa-sharp/current -> releases/<VERSION>
+    (a relative symlink). This is the seed link used before the first rollout
+    bootstrap;
+  - atomically creates /usr/local/bin/tsubasa-sharp ->
+    ../lib/tsubasa-sharp/current/tsubasa-sharp. It resolves through current, so
+    CLI invocations follow the active release;
   - installs a copy of the uninstaller at /usr/local/lib/tsubasa-sharp/uninstall.sh;
   - installs /etc/systemd/system/tsubasa-sharp.service (0644);
   - ensures /etc/tsubasa-sharp exists as a root-owned 0700 directory;
-  - runs systemctl daemon-reload if systemctl is available.
+  - runs systemctl daemon-reload if systemctl is available (live install only).
 
-It never enables or starts the service, never changes firewall rules, and never
-modifies an existing /etc/tsubasa-sharp/server.json. Re-running is safe.
+It never enables, starts or restarts the service, never invokes rollout
+bootstrap, never changes firewall rules, and never modifies an existing
+/etc/tsubasa-sharp/server.json. Re-running is safe (idempotent). It refuses to
+replace a real file or directory at a link path and never removes unknown
+files. A pre-rollout /usr/local/lib/tsubasa-sharp/tsubasa-sharp is left in
+place but is no longer referenced by the unit; remove it manually once the new
+layout works.
 
-  --skip-verify   skip the SHA256SUMS check (local development builds only)
-  --root DIR      install under DIR as a test prefix (no root check, no systemctl,
-                  nothing outside DIR is touched; see the note in the script)
+If a rollout ledger already exists at
+/var/lib/tsubasa-sharp/rollout/state.json, the installer leaves an existing
+current symlink untouched and does not change rollout state: it seeds the new
+releases/<VERSION> directory. If current is missing, it creates a seed link and
+warns; running bootstrap again restores the link to the ledger's recorded
+active release. An initialized ledger is not re-bootstrapped to the newly seeded
+payload; deploy that version through a signed-manifest upgrade.
 
-3. Configure, then enable and start manually
---------------------------------------------
+  --version VERSION  seed payload version (overrides environment and VERSION file)
+  --skip-verify      skip SHA-256 checks (local development builds only)
+  --root DIR         install under DIR as a test prefix (no root check, no
+                     systemctl, nothing outside DIR is touched); the test host
+                     must support symbolic links for current and the command link
+
+3. Configure and first start
+----------------------------
+Step 1 - create the config and share URI (does not start anything):
     sudo tsubasa-sharp setup server --port 443
-    sudo systemctl enable --now tsubasa-sharp.service
 
 For clients on other hosts add `--listen 0.0.0.0:443` (or `--listen '[::]:443'`)
-to accept non-loopback connections and `--host <public-host-or-ip>` so the share
-URI advertises the right address. setup writes /etc/tsubasa-sharp/server.json
-(root-owned, mode 0600) and prints a share URI that contains the server password:
-keep it private and out of logs or bug reports. setup only creates the config;
-it does not start the service, probe look-site or change the firewall.
+and `--host <public-host-or-ip>` so the share URI advertises the right address.
+setup writes /etc/tsubasa-sharp/server.json (root-owned, mode 0600) and prints
+a share URI that contains the server password: keep it private and out of logs
+or bug reports. setup only creates the config; it does not start the service,
+probe look-site or change the firewall.
 
-The unit runs:
-    /usr/local/bin/tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json
+Step 2 - seed the rollout ledger, start and health-check:
+    sudo tsubasa-sharp rollout bootstrap --version <VERSION> --release-dir /usr/local/lib/tsubasa-sharp/releases/<VERSION>
+
+Use the version installed above and the exact path printed by install.sh.
+rollout bootstrap:
+  - copies the installed payload to
+    /var/lib/tsubasa-sharp/rollout/releases/<version>-<sha12>/ and writes the
+    atomic ledger/pointer /var/lib/tsubasa-sharp/rollout/state.json. Bootstrap
+    does not verify a signed manifest and needs no release public key (the
+    local installed payload is its trust root);
+  - atomically repoints /usr/local/lib/tsubasa-sharp/current at that rollout
+    release directory;
+  - runs `systemctl start tsubasa-sharp.service` and health-checks
+    `systemctl is-active` plus a recent running state file
+    /run/tsubasa-sharp/status.json (15 second default; serve writes the
+    heartbeat every 5 seconds).
+  - If the ledger already exists, bootstrap leaves it unchanged, starts the
+    recorded active release and health-checks it. It never adopts a different
+    seed payload in that case.
+Bootstrap does not enable the unit. If start or health fails it exits non-zero
+with E_ROLLOUT_BOOTSTRAP_START_FAILED or E_ROLLOUT_BOOTSTRAP_UNHEALTHY, and the
+ledger remains active: fix the service (config, permissions, journal) and run
+`sudo tsubasa-sharp rollout bootstrap --version <VERSION> --release-dir <path>`
+again to start and check that recorded release. Add --json for one
+machine-readable, secret-free result.
+
+The unit's ExecStart is:
+    /usr/local/lib/tsubasa-sharp/current/tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json
 
 systemd supplies /run/tsubasa-sharp (RuntimeDirectory=, 0700); it is the only
-product path made writable. The service keeps the root UID because the 0600
-config is root-owned, but its capability bounding and ambient sets contain only
-CAP_NET_BIND_SERVICE, NoNewPrivileges=yes is set, and ProtectSystem=strict keeps
-/etc read-only. This unit targets NativeAOT: MemoryDenyWriteExecute=yes would
-break a CoreCLR/JIT development build.
+product path made writable to the service. The service keeps the root UID
+because the 0600 config is root-owned, but its capability bounding and ambient
+sets contain only CAP_NET_BIND_SERVICE, NoNewPrivileges=yes is set, and
+ProtectSystem=strict keeps /etc and /usr read-only. Only the separately invoked
+rollout CLI (as root) changes current and the ledger. This unit targets
+NativeAOT: MemoryDenyWriteExecute=yes would break a CoreCLR/JIT development build.
+
+Step 3 - check, then optionally enable at boot:
+    sudo tsubasa-sharp doctor
+    sudo tsubasa-sharp rollout status
+    sudo systemctl status tsubasa-sharp.service
+    sudo systemctl enable tsubasa-sharp.service
+
+doctor is an offline preflight; it does not query systemd. rollout status
+reads the ledger and reports active/previous/pending without contacting
+systemd. bootstrap already started the service, so enable (without --now) is
+only needed for boot-time start. Do not use `systemctl enable --now` before
+bootstrap: the service would start before a rollout ledger and health check exist.
 
 No firewall rules are changed by this package. If clients connect from other
 hosts, allow the UDP port you selected yourself (for example 443/udp).
@@ -78,49 +162,164 @@ hosts, allow the UDP port you selected yourself (for example 443/udp).
     sudo journalctl -u tsubasa-sharp.service -f
     sudo tsubasa-sharp status --json
     tsubasa-sharp version
-    tsubasa-sharp doctor
+    sudo tsubasa-sharp rollout status [--json]
 
-Logs go to the systemd journal. status reads the state file written by `serve`;
-it is not a listener or network health probe. doctor is an offline preflight and
-does not inspect the service manager. The unit restarts only on failure
-(Restart=on-failure, RestartSec=5) and bounds shutdown (TimeoutStopSec=15).
+Logs go to the systemd journal. `tsubasa-sharp status` reads the state file
+written by serve; it is not a listener or network health probe. The unit
+restarts only on failure (Restart=on-failure, RestartSec=5) and bounds shutdown
+(TimeoutStopSec=15).
 
-5. Uninstall
+5. Upgrades, rollback and recovery (signed manifests)
+-----------------------------------------------------
+Upgrades use the signed-manifest rollout commands, not install.sh. Signing
+keys, the trusted public key and signed manifest files are supplied by the
+operator; this package and build-release.sh generate none of them. Place the
+public key (ECDSA P-256, SubjectPublicKeyInfo PEM) at the default path
+/etc/tsubasa-sharp/release-public.pem (root-owned, for example 0644) or pass
+--public-key FILE. The default key id is `release`; pass --key-id ID to select
+another id from the trust store. upgrade, rollback and rollout recover all load
+this key file; rollout status does not.
+
+A manifest is a signed JSON document (schema tsubasa.release-manifest,
+schemaVersion 1). Its signed fields include version (strict SemVer 2.0.0),
+runtimeIdentifier (for example linux-x64), artifact (a name such as
+tsubasa-sharp-<version>-linux-x64.tar.gz), sha256 (SHA-256 of the .tar.gz
+artifact, not of the binary), publishedAt (UTC), signature (algorithm
+ecdsa-p256-sha256, keyId, value), and optional minVersion and releaseNotes. Put
+the tar.gz produced by build-release.sh in an artifact directory and sign a
+manifest whose artifact name and sha256 match it. Keep the private key offline.
+
+Upgrade:
+    sudo tsubasa-sharp upgrade --manifest /path/to/release-<version>.json --artifact-dir /path/to/artifacts
+
+Add --version <SEMVER> to require the signed manifest to match an expected
+version, and --json for machine-readable output.
+
+upgrade verifies the manifest signature and the artifact SHA-256 before
+extracting the flat archive, then backs up the active payload and ledger to
+/var/lib/tsubasa-sharp/rollout/backups/, writes the transaction journal, stops
+the unit, switches the ledger and atomically repoints current, starts the unit
+and health-checks it. It requires a strictly newer SemVer than the active
+release; an identical version and artifact digest is reported as already
+active. A manifest whose version is not newer is rejected.
+
+Rollback:
+    sudo tsubasa-sharp rollback
+
+rollback returns to the single previous release retained by the last upgrade
+(using its verified backup), with the same stop/switch/start/health checks. It
+needs no manifest but still loads the public key file. A successful rollback
+consumes the previous target: a second rollback fails with no previous release,
+and going forward again requires another signed upgrade. A freshly bootstrapped
+install has no previous release, so rollback is unavailable until after an
+upgrade.
+
+Recovery and status:
+    sudo tsubasa-sharp rollout recover
+    sudo tsubasa-sharp rollout status [--json]
+
+If an upgrade or rollback is interrupted or fails after the switch, the CLI
+automatically tries to restore, restart and health-check the release that was
+active before. A successful automatic restore is reported as rolledBack with
+exit 1; if even that fails it reports rollbackFailed and keeps the transaction
+journal. rollout recover retries recovery from the journal and is safe to
+repeat; with no interrupted transaction it succeeds without changing anything.
+If recovery cannot succeed, inspect `rollout status` and the JSON failure
+fields; do not delete state.json, transaction.json or backups by hand unless
+you accept losing the ledger.
+
+Deployment defaults (override only for a non-default layout):
+  --root DIR              rollout root (default /var/lib/tsubasa-sharp/rollout)
+  --unit NAME             systemd unit (default tsubasa-sharp.service)
+  --current-link PATH     stable link (default /usr/local/lib/tsubasa-sharp/current;
+                          'none' disables switching and is not for this unit)
+  --health-state-file PATH  state file to check (default /run/tsubasa-sharp/status.json;
+                          'none' uses is-active only)
+  --health-timeout SECONDS  1..120 (default 15)
+  --executable REL        required payload file (default tsubasa-sharp)
+  --runtime-id RID        required manifest RID (default this binary's RID)
+  --systemctl PATH        systemctl executable (default systemctl)
+  --public-key FILE, --key-id ID
+Use sudo so the CLI can change /var/lib/tsubasa-sharp and current and call
+systemctl. The packaged unit depends on current; --current-link none would
+leave it pointing at the old release and is only for tests.
+
+Exit codes for upgrade/rollback/bootstrap/recover: 0 means succeeded or already
+active; 1 means failed, rolled back, rollback failed, unhealthy bootstrap, or
+cancelled; 2 is a usage error. JSON output uses schema tsubasa-sharp.rollout
+(errors: tsubasa-sharp.rollout.error; status: tsubasa-sharp.rollout.status).
+
+6. Uninstall
 ------------
 From the unpacked archive, or using the installed copy:
 
     sudo ./uninstall.sh
     sudo /usr/local/lib/tsubasa-sharp/uninstall.sh
 
-The uninstaller stops and disables the unit when systemctl is available, removes
-the unit and reloads systemd, removes the symlink, the installed binary and the
-installed uninstaller copy, then removes the install directory if it is empty.
+The uninstaller stops and disables the unit when systemctl is available,
+removes the unit and reloads systemd, removes the /usr/local/bin/tsubasa-sharp
+symlink only if it has the installer-created form, removes the current symlink
+only if it points at a package seed or rollout release directory (the target
+payload is not deleted), removes the seed tsubasa-sharp and VERSION files under
+/usr/local/lib/tsubasa-sharp/releases/<VERSION>/ (a version directory is
+removed only when empty), removes the installed uninstaller copy, and removes
+the install directory only when empty. Unknown files, the legacy
+/usr/local/lib/tsubasa-sharp/tsubasa-sharp file, and anything else in that
+directory are left in place with a warning.
+
 It KEEPS /etc/tsubasa-sharp by default (the server password lives there) and
 prints how to remove it. It never prints configuration contents and does not
 touch custom config paths chosen with `setup server --config`.
 
 To delete the default configuration directory as well:
-
     sudo ./uninstall.sh --purge
 
---purge refuses to run while the service is still active (when systemctl is
-available) and removes all of /etc/tsubasa-sharp. Runtime state under
-/run/tsubasa-sharp is managed by systemd (RuntimeDirectory=) and is not kept
-across a clean stop. `--root DIR` performs the same removals under DIR and never
-calls systemctl (test use). Re-running the uninstaller is safe.
+--purge refuses while the service is still active (when systemctl is
+available) and removes all of /etc/tsubasa-sharp. It never removes rollout
+state.
 
-6. Build notes and limits
--------------------------
-Release archives are built on Linux by build-release.sh with
-`dotnet publish ... -c Release --self-contained true -p:PublishAot=true`.
-Building needs the .NET SDK selected by global.json, clang and zlib development
-headers (for example zlib1g-dev on Debian/Ubuntu). A build host without those
-prerequisites fails; build on Linux. This packaging slice creates checksums, not
-signatures, and contains no signing certificate.
+Rollout state is ALWAYS preserved by uninstall.sh, including with --purge:
+/var/lib/tsubasa-sharp/rollout (state.json, transaction.json, releases/ and
+backups/), or a custom rollout --root, is not removed or modified. Remove it
+manually only after deciding you no longer need the ledger, previous release or
+backups; back it up first if unsure. Runtime state under /run/tsubasa-sharp is
+managed by systemd (RuntimeDirectory=) and is not kept across a clean stop.
+--root DIR performs the same removals under DIR and never calls systemctl (test
+use). Re-running the uninstaller is safe.
 
-Not included here: automatic look-site probing, automatic firewall changes, QR
-code generation, installer-driven enable/start, upgrade or rollback commands,
-and live service health checks. The unit, installer and uninstaller are checked
-statically by scripts/ci/check-package.py; actual systemd execution must be
-verified on a Linux host. See the repository documentation for the current CLI
-reference, configuration, troubleshooting and security notes.
+7. Verification status and limits
+---------------------------------
+- These scripts, the unit and the archive layout are checked statically by
+  scripts/ci/check-package.py (syntax, paths, unit hardening baseline, archive
+  and VERSION consistency, docs, secret/private-data scan). They have not been
+  verified live on Linux/systemd, and no live upgrade, rollback or bootstrap
+  was run in this checkout. Run install, bootstrap, health check, upgrade,
+  rollback and uninstall on a disposable Linux systemd host before production
+  use.
+- build-release.sh configures a self-contained NativeAOT Release publish for
+  linux-x64 or linux-arm64. Publishing needs a Linux build host with the .NET
+  SDK selected by global.json, clang and zlib development headers (for example
+  zlib1g-dev on Debian/Ubuntu); it cannot run on Windows, and a failed build
+  produces no package. This checkout has not produced or live-tested a
+  NativeAOT archive.
+- There is no embedded signing key, certificate or manifest generator. The
+  optional SIGN_COMMAND hook is an external command supplied by the operator,
+  invoked with the tarball and its .sha256; the script does not create or
+  verify signatures. Signing keys, the public key at
+  /etc/tsubasa-sharp/release-public.pem and signed manifests are supplied by
+  the operator. No key generation, rotation, expiry, revocation or freshness
+  check is included.
+- Bootstrap is a local trust-root step: it trusts the installed payload and
+  does not verify a manifest. Upgrades and rollbacks trust the ledger,
+  backups, supplied public key and local artifact directory; they do not
+  download anything, check a feed, or protect against a local attacker who can
+  write the rollout root or swap keys.
+- Only one previous release is retained. Configuration files, service state
+  and other data are not migrated or backed up by rollout; only the payload
+  and ledger are. Bootstrapping retains no previous release.
+- install.sh never starts or enables the service, never invokes rollout
+  bootstrap and never changes firewall or look-site settings. `setup server`
+  does not start the service. The operator runs the lifecycle commands manually.
+- Uninstall preserves rollout state and unknown files as described above.
+- The archive is flat on purpose so the same tar.gz can be the artifact in a
+  signed upgrade manifest; unpack it into an empty directory before installing.

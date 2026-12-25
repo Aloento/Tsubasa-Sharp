@@ -3,9 +3,16 @@
 #
 # Publishes the CLI as a self-contained NativeAOT binary for one Linux RID and
 # writes a versioned tar.gz plus its .sha256 checksum under artifacts/linux.
+# The tar.gz is a FLAT payload: tsubasa-sharp, VERSION, tsubasa-sharp.service,
+# install.sh, uninstall.sh and INSTALL.txt are at the archive root (no
+# directory wrapper), together with SHA256SUMS. That lets the same archive act
+# as the install bundle (unpack into an empty directory, run ./install.sh) and
+# as the artifact referenced by a signed rollout upgrade manifest (the rollout
+# extractor requires the payload files at the archive root).
 # The publish output goes to a fresh private workspace so a failed build can
 # never package a stale binary. SHA256SUMS inside the archive is written in a
-# fixed file order. No signing happens unless SIGN_COMMAND is provided.
+# fixed file order. No signing happens unless SIGN_COMMAND is provided; this
+# script never creates a release manifest or a signing key.
 
 set -euo pipefail
 umask 022
@@ -27,16 +34,22 @@ Publishes src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj as a self-contained
 NativeAOT binary for one Linux RID and writes:
   artifacts/linux/tsubasa-sharp-<version>-<rid>.tar.gz
   artifacts/linux/tsubasa-sharp-<version>-<rid>.tar.gz.sha256
-The archive expands to tsubasa-sharp-<version>-<rid>/ containing tsubasa-sharp,
+The archive is FLAT (no top-level directory): tsubasa-sharp, VERSION,
 tsubasa-sharp.service, install.sh, uninstall.sh, INSTALL.txt and SHA256SUMS
-(fixed order: tsubasa-sharp, tsubasa-sharp.service, install.sh, uninstall.sh,
-INSTALL.txt).
+are at the archive root. Unpack it into an empty directory before running
+./install.sh. The same tar.gz is the payload layout expected at the root of a
+signed rollout upgrade manifest artifact; this script does not create signed
+manifests. SHA256SUMS lists the six payload files in this fixed order:
+tsubasa-sharp, VERSION, tsubasa-sharp.service, install.sh, uninstall.sh,
+INSTALL.txt.
 
 Options (the uppercase environment variables are defaults):
   --rid RID           linux-x64 (default) or linux-arm64
-  --version VERSION   semantic version used in the archive name and passed to
-                      the build as Version; default: latest git tag without a
-                      leading 'v', else 0.0.0-dev
+  --version VERSION   strict three-part SemVer 2.0.0 (optional -prerelease, no
+                      build metadata) used in the archive name, written to the
+                      archive's VERSION file and passed to the build as Version;
+                      default: latest git tag without a leading 'v', else
+                      0.0.0-dev. Rollout bootstrap rejects 1.0 or v1.0.0.
   --commit COMMIT     source revision passed as SourceRevisionId; default:
                       git rev-parse --short=12 HEAD, else unknown
   --output-dir DIR    output directory (default: <repo>/artifacts/linux)
@@ -51,12 +64,33 @@ Environment only:
   SIGN_COMMAND=       optional executable invoked as
                       "$SIGN_COMMAND" <tarball> <tarball.sha256> after the two
                       files are written. This script creates no signature and
-                      never marks output as signed on the hook's behalf.
+                      never marks output as signed on the hook's behalf. The
+                      hook is not a manifest generator; signed release
+                      manifests and their keys are operator-provided.
 
 Build host: Linux with the .NET SDK required by global.json, clang and zlib
 development files (for example zlib1g-dev on Debian/Ubuntu). Publishing fails
 without them. A failed build writes no new package and reuses no old binary.
 EOF
+}
+
+is_strict_semver() {
+  local value=$1 prerelease identifier
+  local -a identifiers
+  ((${#value} <= 64)) || return 1
+  [[ "$value" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]] || return 1
+  # The CLI parses major/minor/patch into Int32; cap each core number at 9 digits.
+  (( ${#BASH_REMATCH[1]} <= 9 && ${#BASH_REMATCH[2]} <= 9 && ${#BASH_REMATCH[3]} <= 9 )) || return 1
+  if [[ "$value" == *-* ]]; then
+    prerelease=${value#*-}
+    IFS='.' read -r -a identifiers <<< "$prerelease"
+    for identifier in "${identifiers[@]}"; do
+      if [[ "$identifier" =~ ^[0-9]+$ && "$identifier" =~ ^0[0-9]+$ ]]; then
+        return 1
+      fi
+    done
+  fi
+  return 0
 }
 
 sha256_of() {
@@ -117,7 +151,7 @@ if [[ -z "$VERSION" ]]; then
   VERSION=${VERSION#v}
   [[ -n "$VERSION" ]] || VERSION=0.0.0-dev
 fi
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]] || die "VERSION must look like 1.0, 1.0.0 or 1.0.0-preview.1 (no leading 'v', no build metadata): '$VERSION'"
+is_strict_semver "$VERSION" || die "VERSION must be strict 3-part SemVer 2.0.0 (for example 1.2.3 or 1.2.3-rc.1; no leading 'v', no build metadata, no leading zeros) because rollout bootstrap requires it: '$VERSION'"
 ((${#VERSION} <= 64)) || die "VERSION is too long (> 64 characters)"
 
 if [[ -z "$COMMIT" ]]; then
@@ -165,8 +199,7 @@ cleanup() { rm -rf -- "$WORK_DIR" 2>/dev/null || true; }
 trap cleanup EXIT
 
 PUBLISH_DIR="$WORK_DIR/publish"
-STAGE_ROOT="$WORK_DIR/stage"
-STAGE_DIR="$STAGE_ROOT/$PACKAGE_NAME"
+STAGE_DIR="$WORK_DIR/package"
 TMP_TAR="$WORK_DIR/package.tar.gz"
 TMP_SUM="$WORK_DIR/package.tar.gz.sha256"
 
@@ -207,16 +240,18 @@ case "$RID" in
 esac
 [[ "$machine" == "$expected_machine" ]] || die "published ELF machine '$machine' does not match $RID (expected '$expected_machine'); refusing to package"
 
-say "Staging $PACKAGE_NAME"
+say "Staging flat payload for $PACKAGE_NAME"
 mkdir -p -- "$STAGE_DIR"
 install -m 0755 -- "$BIN_SRC" "$STAGE_DIR/tsubasa-sharp"
+printf '%s\n' "$VERSION" > "$STAGE_DIR/VERSION"
+chmod 0644 "$STAGE_DIR/VERSION"
 install -m 0755 -- "$PACKAGE_SRC/install.sh" "$STAGE_DIR/install.sh"
 install -m 0755 -- "$PACKAGE_SRC/uninstall.sh" "$STAGE_DIR/uninstall.sh"
 install -m 0644 -- "$PACKAGE_SRC/tsubasa-sharp.service" "$STAGE_DIR/tsubasa-sharp.service"
 install -m 0644 -- "$PACKAGE_SRC/INSTALL.txt" "$STAGE_DIR/INSTALL.txt"
 
 # Fixed order makes SHA256SUMS byte-for-byte stable for the same staged files.
-PACKAGE_FILES=(tsubasa-sharp tsubasa-sharp.service install.sh uninstall.sh INSTALL.txt)
+PACKAGE_FILES=(tsubasa-sharp VERSION tsubasa-sharp.service install.sh uninstall.sh INSTALL.txt)
 : > "$STAGE_DIR/SHA256SUMS"
 for name in "${PACKAGE_FILES[@]}"; do
   hash=$(sha256_of "$STAGE_DIR/$name") || {
@@ -228,8 +263,17 @@ for name in "${PACKAGE_FILES[@]}"; do
 done
 chmod 0644 "$STAGE_DIR/SHA256SUMS"
 
-say "Creating $TAR_NAME"
-tar -czf "$TMP_TAR" -C "$STAGE_ROOT" "$PACKAGE_NAME" || die "tar failed; no new package was produced"
+say "Creating $TAR_NAME (flat payload at the archive root)"
+tar -czf "$TMP_TAR" -C "$STAGE_DIR" "${PACKAGE_FILES[@]}" || die "tar failed; no new package was produced"
+# Refuse to publish anything but the declared flat payload. The rollout upgrade
+# extractor resolves required payload files directly at the archive root; a
+# directory wrapper or './' prefix would make the archive unusable for upgrade.
+expected_listing=$(printf '%s\n' "${PACKAGE_FILES[@]}" | LC_ALL=C sort)
+actual_listing=$(tar -tzf "$TMP_TAR" | LC_ALL=C sort) || die "could not list $TAR_NAME"
+if [[ "$actual_listing" != "$expected_listing" ]]; then
+  printf 'archive entries were:\n%s\n' "$actual_listing" >&2
+  die "release archive layout mismatch: expected exactly the flat files in PACKAGE_FILES"
+fi
 tar_hash=$(sha256_of "$TMP_TAR") || die "could not compute SHA-256 of $TAR_NAME"
 printf '%s  %s\n' "$tar_hash" "$TAR_NAME" > "$TMP_SUM"
 
@@ -240,11 +284,12 @@ if [[ -n "$SIGN_COMMAND" ]]; then
   command -v "$SIGN_COMMAND" >/dev/null 2>&1 || die "SIGN_COMMAND is not an executable command: $SIGN_COMMAND (artifacts exist, but no signing hook ran)"
   say "Running signature hook: $SIGN_COMMAND"
   "$SIGN_COMMAND" "$OUTPUT_DIR/$TAR_NAME" "$OUTPUT_DIR/$SUM_NAME" || die "SIGN_COMMAND failed (artifacts exist, but the signing hook did not complete)"
-  say "Signature hook completed; this script itself neither creates nor verifies signatures"
+  say "Signature hook completed; this script itself neither creates nor verifies signatures or release manifests"
 else
-  say "No signature was created (set SIGN_COMMAND to run an external signing hook; SHA-256 alone is not a signature)"
+  say "No signature or release manifest was created (set SIGN_COMMAND to run an external signing hook; SHA-256 alone is not a signature)"
 fi
 
 say "Built $OUTPUT_DIR/$TAR_NAME"
 say "Built $OUTPUT_DIR/$SUM_NAME"
 say "Flavor: NativeAOT Release, self-contained, RID $RID, version $VERSION, commit $COMMIT"
+say "Layout: flat payload at archive root (tsubasa-sharp, VERSION, tsubasa-sharp.service, install.sh, uninstall.sh, INSTALL.txt, SHA256SUMS)"
