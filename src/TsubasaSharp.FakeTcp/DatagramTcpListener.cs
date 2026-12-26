@@ -21,6 +21,21 @@ public sealed record DatagramTcpListenerOptions
     /// <summary>Clock used for idle-peer TTL and sweep timing.</summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
+    /// <summary>
+    /// Optional SYN admission gate. When set, only new flows whose initial sequence
+    /// number the gate admits become peers; existing peers bypass the gate. A null gate
+    /// keeps the original behavior of accepting every valid SYN.
+    /// </summary>
+    public FakeTcpSynGate? SynGate { get; init; }
+
+    /// <summary>
+    /// Optional receiver for packets belonging to a flow refused by <see cref="SynGate"/>.
+    /// The callback is given a copy of each IP/TCP packet after a SYN is refused and for
+    /// later packets from the same remote endpoint, allowing a site TCP stack to answer
+    /// unauthenticated probes. There is no callback when it is null.
+    /// </summary>
+    public Action<byte[]>? UnadmittedPacket { get; init; }
+
     internal void Validate()
     {
         if (MaxPeers <= 0)
@@ -50,6 +65,7 @@ public sealed class DatagramTcpListener : IDisposable
     private readonly object _gate = new();
     private readonly object _receiveGate = new();
     private readonly Dictionary<TcpFlowEndPoint, Peer> _peers = new();
+    private readonly Dictionary<TcpFlowEndPoint, long> _strangers = new();
     private readonly Queue<DatagramTcpDatagram> _received;
     private readonly TcpPacketSendHandler _send;
     private readonly IRawTcpSocket? _rawSocket;
@@ -61,6 +77,8 @@ public sealed class DatagramTcpListener : IDisposable
     private readonly TimeSpan _sweepInterval;
     private readonly int _receiveQueueCapacity;
     private readonly TimeProvider _timeProvider;
+    private readonly FakeTcpSynGate? _synGate;
+    private readonly Action<byte[]>? _unadmittedPacket;
 
     private TaskCompletionSource<bool> _signal = NewSignal();
     private long _lastSweepTimestamp;
@@ -97,6 +115,8 @@ public sealed class DatagramTcpListener : IDisposable
         _sweepInterval = options.SweepInterval;
         _receiveQueueCapacity = options.ReceiveQueueCapacity;
         _timeProvider = options.TimeProvider;
+        _synGate = options.SynGate;
+        _unadmittedPacket = options.UnadmittedPacket;
         _send = send;
         _family = family;
         _rawSocket = rawSocket;
@@ -242,6 +262,16 @@ public sealed class DatagramTcpListener : IDisposable
         {
             lock (_gate)
                 return _peers.Count;
+        }
+    }
+
+    /// <summary>Number of refused-flow remote endpoints currently routed to <see cref="DatagramTcpListenerOptions.UnadmittedPacket"/>.</summary>
+    public int StrangerCount
+    {
+        get
+        {
+            lock (_gate)
+                return _strangers.Count;
         }
     }
 
@@ -413,7 +443,10 @@ public sealed class DatagramTcpListener : IDisposable
         _rawSocket?.Dispose();
         _rawSocket6?.Dispose();
         lock (_gate)
+        {
             _peers.Clear();
+            _strangers.Clear();
+        }
         if (_rawSocket is not null)
             Volatile.Write(ref _cleanupError, _rawSocket.CleanupError);
         else if (_rawSocket6 is not null)
@@ -447,50 +480,87 @@ public sealed class DatagramTcpListener : IDisposable
         TcpFlowEndPoint remote = new(segment.SourceAddress, segment.SourcePort);
         bool syn = (segment.Flags & TcpFlags.Syn) != 0;
         bool retransmittedSyn = false;
-        Peer peer;
+        bool strangerRoute = false;
+        Peer? peer = null;
         long now = _timeProvider.GetTimestamp();
         lock (_gate)
         {
             if (Volatile.Read(ref _disposed) != 0)
                 return;
-            if (!_peers.TryGetValue(remote, out Peer? existing))
-            {
-                // Only a SYN creates per-peer state; anything else from an unknown peer is ignored.
-                if (!syn)
-                    return;
-                if (_timeProvider.GetElapsedTime(_lastSweepTimestamp, now) > _sweepInterval)
-                {
-                    SweepLocked(now);
-                    _lastSweepTimestamp = now;
-                }
-                if (_peers.Count >= _maxPeers)
-                    return;
-                _nextInitialSequenceNumber = unchecked(_nextInitialSequenceNumber + 0x01000000);
-                DatagramTcpEndpoint endpoint = _family == AddressFamily.InterNetworkV6
-                    ? new DatagramTcpEndpoint(
-                        segment.DestinationAddress.AsIpv6,
-                        segment.DestinationPort,
-                        segment.SourceAddress.AsIpv6,
-                        segment.SourcePort,
-                        _nextInitialSequenceNumber,
-                        isServer: true)
-                    : new DatagramTcpEndpoint(
-                        segment.DestinationAddress.AsIpv4,
-                        segment.DestinationPort,
-                        segment.SourceAddress.AsIpv4,
-                        segment.SourcePort,
-                        _nextInitialSequenceNumber,
-                        isServer: true);
-                peer = new Peer(endpoint);
-                _peers.Add(remote, peer);
-            }
-            else
+            if (_peers.TryGetValue(remote, out Peer? existing))
             {
                 peer = existing;
                 retransmittedSyn = syn;
+                existing.LastSeenTimestamp = now;
             }
-            peer.LastSeenTimestamp = now;
+            else
+            {
+                if (_strangers.TryGetValue(remote, out long strangerSince))
+                {
+                    if (_timeProvider.GetElapsedTime(strangerSince, now) <= _peerTtl)
+                    {
+                        _strangers[remote] = now;
+                        strangerRoute = true;
+                    }
+                    else
+                    {
+                        _strangers.Remove(remote);
+                    }
+                }
+                if (!strangerRoute)
+                {
+                    // Only an admitted SYN may create per-peer state.
+                    if (!syn)
+                        return;
+                    if (_timeProvider.GetElapsedTime(_lastSweepTimestamp, now) > _sweepInterval)
+                    {
+                        SweepLocked(now);
+                        _lastSweepTimestamp = now;
+                    }
+                    if (_synGate is not null &&
+                        !_synGate.Admit(segment.SequenceNumber, remote.ToIPEndPoint(), _timeProvider.GetUtcNow()))
+                    {
+                        if (_strangers.Count < _maxPeers)
+                            _strangers[remote] = now;
+                        strangerRoute = true;
+                    }
+                    else if (_peers.Count < _maxPeers)
+                    {
+                        _nextInitialSequenceNumber = unchecked(_nextInitialSequenceNumber + 0x01000000);
+                        DatagramTcpEndpoint endpoint = _family == AddressFamily.InterNetworkV6
+                            ? new DatagramTcpEndpoint(
+                                segment.DestinationAddress.AsIpv6,
+                                segment.DestinationPort,
+                                segment.SourceAddress.AsIpv6,
+                                segment.SourcePort,
+                                _nextInitialSequenceNumber,
+                                isServer: true)
+                            : new DatagramTcpEndpoint(
+                                segment.DestinationAddress.AsIpv4,
+                                segment.DestinationPort,
+                                segment.SourceAddress.AsIpv4,
+                                segment.SourcePort,
+                                _nextInitialSequenceNumber,
+                                isServer: true);
+                        peer = new Peer(endpoint);
+                        _peers.Add(remote, peer);
+                        peer.LastSeenTimestamp = now;
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+            }
         }
+
+        if (strangerRoute)
+        {
+            _unadmittedPacket?.Invoke(raw.ToArray());
+            return;
+        }
+        if (peer is null)
+            return;
 
         peer.Endpoint.ProcessParsed(segment, out byte[]? reply, out byte[]? datagram);
         if (reply is not null)
@@ -500,7 +570,7 @@ public sealed class DatagramTcpListener : IDisposable
                 Interlocked.Increment(ref _handshakeRetransmissions);
         }
         if (datagram is not null)
-            Enqueue(remote, datagram);
+            Enqueue(remote, datagram, (segment.Flags & TcpFlags.Psh) != 0);
         if (peer.Endpoint.State == DatagramTcpState.Closed)
             RemovePeer(remote, peer);
     }
@@ -514,7 +584,7 @@ public sealed class DatagramTcpListener : IDisposable
         }
     }
 
-    private void Enqueue(TcpFlowEndPoint remote, byte[] payload)
+    private void Enqueue(TcpFlowEndPoint remote, byte[] payload, bool push)
     {
         lock (_receiveGate)
         {
@@ -525,7 +595,7 @@ public sealed class DatagramTcpListener : IDisposable
                 Interlocked.Increment(ref _receiveDrops);
                 return;
             }
-            _received.Enqueue(new DatagramTcpDatagram(remote.Address, remote.Port, payload));
+            _received.Enqueue(new DatagramTcpDatagram(remote.Address, remote.Port, payload, push));
             Interlocked.Increment(ref _datagramsReceived);
             Interlocked.Add(ref _bytesReceived, payload.Length);
             SignalLocked();
@@ -544,6 +614,17 @@ public sealed class DatagramTcpListener : IDisposable
     private void SweepLocked(long now)
     {
         List<TcpFlowEndPoint>? expired = null;
+        List<TcpFlowEndPoint>? oldStrangers = null;
+        foreach (KeyValuePair<TcpFlowEndPoint, long> pair in _strangers)
+        {
+            if (_timeProvider.GetElapsedTime(pair.Value, now) > _peerTtl)
+                (oldStrangers ??= new List<TcpFlowEndPoint>()).Add(pair.Key);
+        }
+        if (oldStrangers is not null)
+        {
+            foreach (TcpFlowEndPoint key in oldStrangers)
+                _strangers.Remove(key);
+        }
         foreach (KeyValuePair<TcpFlowEndPoint, Peer> pair in _peers)
         {
             if (_timeProvider.GetElapsedTime(pair.Value.LastSeenTimestamp, now) > _peerTtl)

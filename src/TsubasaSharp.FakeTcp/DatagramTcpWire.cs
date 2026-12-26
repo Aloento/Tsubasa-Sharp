@@ -23,22 +23,23 @@ public sealed class DatagramTcpDatagram
     private readonly TcpAddress _remoteAddress;
     private readonly ushort _remotePort;
 
-    public DatagramTcpDatagram(Ipv4EndPoint remoteEndPoint, byte[] payload)
-        : this(TcpAddress.From(remoteEndPoint.Address), remoteEndPoint.Port, payload)
+    public DatagramTcpDatagram(Ipv4EndPoint remoteEndPoint, byte[] payload, bool push = true)
+        : this(TcpAddress.From(remoteEndPoint.Address), remoteEndPoint.Port, payload, push)
     {
     }
 
-    public DatagramTcpDatagram(Ipv6EndPoint remoteEndPoint, byte[] payload)
-        : this(TcpAddress.From(remoteEndPoint.Address), remoteEndPoint.Port, payload)
+    public DatagramTcpDatagram(Ipv6EndPoint remoteEndPoint, byte[] payload, bool push = true)
+        : this(TcpAddress.From(remoteEndPoint.Address), remoteEndPoint.Port, payload, push)
     {
     }
 
-    internal DatagramTcpDatagram(TcpAddress remoteAddress, ushort remotePort, byte[] payload)
+    internal DatagramTcpDatagram(TcpAddress remoteAddress, ushort remotePort, byte[] payload, bool push = true)
     {
         ArgumentNullException.ThrowIfNull(payload);
         _remoteAddress = remoteAddress;
         _remotePort = remotePort;
         Payload = payload;
+        Push = push;
     }
 
     /// <summary>The address family of the remote peer.</summary>
@@ -60,6 +61,24 @@ public sealed class DatagramTcpDatagram
     /// <summary>The payload bytes, already copied out of the receive buffer.</summary>
     public byte[] Payload { get; }
 
+    /// <summary>True when the segment's PSH flag ended a Cap312 push run.</summary>
+    public bool Push { get; }
+
+    public int Length => Payload.Length;
+}
+
+/// <summary>A received client-side datagram plus whether its TCP segment set PSH.</summary>
+public sealed class DatagramTcpFrame
+{
+    public DatagramTcpFrame(byte[] payload, bool push)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        Payload = payload;
+        Push = push;
+    }
+
+    public byte[] Payload { get; }
+    public bool Push { get; }
     public int Length => Payload.Length;
 }
 

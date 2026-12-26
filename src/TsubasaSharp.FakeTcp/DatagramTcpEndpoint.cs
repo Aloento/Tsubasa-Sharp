@@ -66,6 +66,7 @@ public sealed class DatagramTcpEndpoint
     private ushort _ipId;
     private bool _closedByReset;
     private bool _closedByFin;
+    private bool _usesCap312;
 
     /// <summary>Creates the state for one IPv4/TCP flow. A dialer sends its first SYN with <see cref="Open"/>.</summary>
     public DatagramTcpEndpoint(
@@ -74,8 +75,9 @@ public sealed class DatagramTcpEndpoint
         Ipv4Address remoteAddress,
         ushort remotePort,
         uint initialSequenceNumber,
-        bool isServer)
-        : this(TcpAddress.From(localAddress), localPort, TcpAddress.From(remoteAddress), remotePort, initialSequenceNumber, isServer)
+        bool isServer,
+        bool usesCap312 = false)
+        : this(TcpAddress.From(localAddress), localPort, TcpAddress.From(remoteAddress), remotePort, initialSequenceNumber, isServer, usesCap312)
     {
     }
 
@@ -86,8 +88,9 @@ public sealed class DatagramTcpEndpoint
         Ipv6Address remoteAddress,
         ushort remotePort,
         uint initialSequenceNumber,
-        bool isServer)
-        : this(TcpAddress.From(localAddress), localPort, TcpAddress.From(remoteAddress), remotePort, initialSequenceNumber, isServer)
+        bool isServer,
+        bool usesCap312 = false)
+        : this(TcpAddress.From(localAddress), localPort, TcpAddress.From(remoteAddress), remotePort, initialSequenceNumber, isServer, usesCap312)
     {
     }
 
@@ -97,7 +100,8 @@ public sealed class DatagramTcpEndpoint
         TcpAddress remoteAddress,
         ushort remotePort,
         uint initialSequenceNumber,
-        bool isServer)
+        bool isServer,
+        bool usesCap312)
     {
         if (localPort == 0)
             throw new ArgumentOutOfRangeException(nameof(localPort), "the local TCP port must be non-zero");
@@ -109,6 +113,7 @@ public sealed class DatagramTcpEndpoint
         _remotePort = remotePort;
         _isServer = isServer;
         _initialSequenceNumber = initialSequenceNumber;
+        _usesCap312 = usesCap312;
         // One constant flow label per flow, derived from the initial sequence number.
         _flowLabel = unchecked(initialSequenceNumber * 2654435761u) >> 12 | 1u;
         _sendSequence = initialSequenceNumber;
@@ -152,6 +157,17 @@ public sealed class DatagramTcpEndpoint
     internal ushort RemotePort => _remotePort;
     public bool IsServer => _isServer;
     public uint InitialSequenceNumber => _initialSequenceNumber;
+
+    /// <summary>
+    /// Whether the established peer negotiated Cap312. Set this after the session
+    /// handshake when short headers and push-run omission are available. It is false by
+    /// default, preserving the legacy PSH+ACK data segment behavior.
+    /// </summary>
+    public bool UsesCap312
+    {
+        get { lock (_gate) return _usesCap312; }
+        set { lock (_gate) _usesCap312 = value; }
+    }
 
     public DatagramTcpState State
     {
@@ -229,11 +245,20 @@ public sealed class DatagramTcpEndpoint
     }
 
     /// <summary>
-    /// Wraps one datagram as one PSH+ACK segment and advances the send sequence by its
-    /// length. Returns false (packet null) until the handshake is established or after
-    /// close. No data is buffered, acknowledged, retransmitted or window-limited.
+    /// Wraps one datagram as one segment and advances the send sequence by its length.
+    /// Returns false (packet null) until the handshake is established or after close.
+    /// No data is buffered, acknowledged, retransmitted or window-limited.
     /// </summary>
-    public bool TrySend(ReadOnlySpan<byte> datagram, out byte[]? packet)
+    public bool TrySend(ReadOnlySpan<byte> datagram, out byte[]? packet) =>
+        TrySend(datagram, lastInRun: true, out packet);
+
+    /// <summary>
+    /// Wraps one datagram. When <paramref name="lastInRun"/> is false and Cap312 was
+    /// negotiated, a complete TLS application-data record is sent ACK-only so adjacent
+    /// records share one PSH-delimited push run; other data and the final record retain
+    /// PSH. Calling this overload still advances the sequence once per datagram.
+    /// </summary>
+    public bool TrySend(ReadOnlySpan<byte> datagram, bool lastInRun, out byte[]? packet)
     {
         ValidateDatagram(datagram);
         lock (_gate)
@@ -244,7 +269,7 @@ public sealed class DatagramTcpEndpoint
                 return false;
             }
             packet = new byte[HeaderOverhead + datagram.Length];
-            BuildDataSegment(datagram, packet, out _);
+            BuildDataSegment(datagram, lastInRun, packet, out _);
             _sendSequence = unchecked(_sendSequence + (uint)datagram.Length);
             return true;
         }
@@ -255,7 +280,11 @@ public sealed class DatagramTcpEndpoint
     /// the segment into <paramref name="destination"/> and advances the send sequence.
     /// Throws <see cref="ArgumentException"/> when the destination is too small.
     /// </summary>
-    public bool TrySend(ReadOnlySpan<byte> datagram, Span<byte> destination, out int written)
+    public bool TrySend(ReadOnlySpan<byte> datagram, Span<byte> destination, out int written) =>
+        TrySend(datagram, lastInRun: true, destination, out written);
+
+    /// <summary>Allocation-free form that controls whether more TLS records follow in the same push run.</summary>
+    public bool TrySend(ReadOnlySpan<byte> datagram, bool lastInRun, Span<byte> destination, out int written)
     {
         ValidateDatagram(datagram);
         if (destination.Length < HeaderOverhead + datagram.Length)
@@ -267,7 +296,7 @@ public sealed class DatagramTcpEndpoint
                 written = 0;
                 return false;
             }
-            BuildDataSegment(datagram, destination, out written);
+            BuildDataSegment(datagram, lastInRun, destination, out written);
             _sendSequence = unchecked(_sendSequence + (uint)datagram.Length);
             return true;
         }
@@ -441,9 +470,11 @@ public sealed class DatagramTcpEndpoint
         Payload = payload,
     };
 
-    private void BuildDataSegment(ReadOnlySpan<byte> datagram, Span<byte> destination, out int written)
+    private void BuildDataSegment(ReadOnlySpan<byte> datagram, bool lastInRun, Span<byte> destination, out int written)
     {
-        const TcpFlags flags = TcpFlags.Psh | TcpFlags.Ack;
+        TcpFlags flags = TcpFlags.Ack;
+        if (!ShouldDeferPush(datagram, lastInRun))
+            flags |= TcpFlags.Psh;
         if (_localAddress.IsIpv6)
         {
             Ipv6TcpPacketSpec spec6 = Ipv6Spec(flags, WindowField(flags), ReadOnlySpan<byte>.Empty, datagram);
@@ -468,6 +499,14 @@ public sealed class DatagramTcpEndpoint
         };
         if (!Ipv4Tcp.TryBuild(spec, destination, out written, out FakeTcpBuildError error))
             throw new InvalidOperationException($"fake-TCP datagram segment could not be built ({error})");
+    }
+
+    private bool ShouldDeferPush(ReadOnlySpan<byte> datagram, bool lastInRun)
+    {
+        if (lastInRun || !_usesCap312 || datagram.Length < 5 || datagram[0] != TlsLookRecordShaper.ApplicationDataRecordType || datagram[1] != 3)
+            return false;
+        int recordLength = (datagram[3] << 8) | datagram[4];
+        return recordLength > 0 && recordLength + 5 == datagram.Length;
     }
 
     private byte[] BuildSegment(TcpFlags flags, ReadOnlySpan<byte> payload)
