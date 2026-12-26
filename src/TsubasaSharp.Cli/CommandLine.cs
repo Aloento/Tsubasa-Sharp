@@ -305,7 +305,7 @@ internal static class CommandLine
         writer.WriteLine("Usage: tsubasa-sharp http --listen HOST:PORT --server HOST:PORT [--password PW] [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
         writer.WriteLine("       tsubasa-sharp http --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
         writer.WriteLine("");
-        writer.WriteLine("Binds a local ordinary HTTP proxy port (default --listen 127.0.0.1:8080, protocol http) and carries");
+        writer.WriteLine("Binds a local ordinary HTTP proxy port (protocol http by default; profile default --listen 127.0.0.1:8080) and carries");
         writer.WriteLine("CONNECT tunnels and plain HTTP/1.x absolute-form requests through an authenticated relay stream.");
         writer.WriteLine("HTTP requests support arbitrary token methods, OPTIONS *, Content-Length and chunked framing,");
         writer.WriteLine("sequential keep-alive on one client connection, 1xx informational responses, HEAD/204/304,");
@@ -315,9 +315,11 @@ internal static class CommandLine
         writer.WriteLine("upstream response stalls are bounded by a 120 s idle timeout; the initial handshake is bounded separately.");
         writer.WriteLine("--protocol mixed also accepts SOCKS5 on the same port (first byte 0x05) and --protocol socks5");
         writer.WriteLine("accepts only SOCKS5. --system-proxy applies the bound HTTP/HTTPS system-proxy roles after the");
-        writer.WriteLine("Optional SOCKS5-only local authentication uses --proxy-username and --proxy-passphrase; HTTP");
-        writer.WriteLine("proxy requests remain unauthenticated in mixed mode. Use --protocol socks5 for SOCKS5-only.");
         writer.WriteLine("listener and relay session are ready; a basic SOCKS5-only mode cannot serve system HTTP/HTTPS roles.");
+        writer.WriteLine("On a backend that programs HTTP and SOCKS roles from the same endpoint, use --protocol mixed or socks5");
+        writer.WriteLine("with --system-proxy; HTTP-only system proxy automation is rejected there. Optional SOCKS5-only local");
+        writer.WriteLine("authentication uses --proxy-username and --proxy-passphrase; HTTP proxy requests remain unauthenticated");
+        writer.WriteLine("in mixed mode. Use --protocol socks5 for SOCKS5-only.");
         writer.WriteLine("--control emits JSON ready events with command \"http\"; the remaining profile, carrier, obfs, look,");
         writer.WriteLine("post-quantum, upstreamStreams, control and system-proxy options follow the socks5 command. Run");
         writer.WriteLine("'tsubasa-sharp socks5 --help' for detailed profile precedence, --control event fields and restore-ledger notes.");
