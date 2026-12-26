@@ -42,8 +42,9 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp --version [--json]                 (same as version --json)");
         writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]");
         writer.WriteLine("  tsubasa-sharp status [--json] [--state-file PATH]");
-        writer.WriteLine("  tsubasa-sharp profile <list|show|use|delete|import|export> [options]");
+        writer.WriteLine("  tsubasa-sharp profile <list|show|use|delete|import|export|create> [options]");
         writer.WriteLine("  tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]");
+        writer.WriteLine("      [--preset recommended|upstream-compatible|basic] [--look-site HOST:PORT] [--pq off|auto|require]");
         writer.WriteLine("      [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto] [--force] [--json]");
         writer.WriteLine("  tsubasa-sharp serve --config PATH [--state-file PATH]");
         writer.WriteLine("  tsubasa-sharp share inspect (--uri TEXT | --file PATH) [--json]");
@@ -62,12 +63,15 @@ internal static class CommandLine
         writer.WriteLine("status reports stopped/running/unknown from a service state file with explicit evidence sources.");
         writer.WriteLine("doctor exit codes: 0 all executed checks pass, 1 any executed check fails, 2 usage error;");
         writer.WriteLine("status returns 0 for any reported state (including unknown) and 2 for usage. See command --help for schemas.");
-        writer.WriteLine("setup server generates a strict v1 server config; defaults are --listen *:PORT (dual-stack IPv4/IPv6) and the first usable non-loopback IPv4 host, else IPv6 host (fallback 127.0.0.1);");
+        writer.WriteLine("setup server generates a strict v1 server config; defaults are --preset recommended (carrier auto, obfsPrefix=tls, postQuantum=require, FEC generation=16 repairs=0, harq=false, reorder=false),");
+        writer.WriteLine("--listen *:PORT (dual-stack IPv4/IPv6), and the first usable non-loopback IPv4 host, else IPv6 host (fallback 127.0.0.1);");
+        writer.WriteLine("--preset upstream-compatible (alias basic) is the explicit baseline opt-out: obfsPrefix=off, no QUIC look, postQuantum=auto. --look-site HOST:PORT uses QUIC look over UDP with obfsPrefix=off and requires recommended;");
+        writer.WriteLine("setup server resolves but does not probe the look-site. FEC/HARQ/reorder do not apply in relay stream mode; direct-tunnel adaptive FEC defaults are unchanged.");
         writer.WriteLine("text mode prints the secret share URI and terminal QR; --uri-file/--qr-png write secret files; JSON is always secret-free (shareUri=null, containsSecret=false);");
         writer.WriteLine("setup server performs no service install/start and no look-site probe;");
         writer.WriteLine("serve runs the real relay from that config (UDP and/or fake-TCP, see transport) and maintains a service state file consumed by status;");
         writer.WriteLine("share inspect/export validates a share URI or file and prints only a secret-free description; share qr emits secret QR/PNG intentionally (never in JSON).");
-        writer.WriteLine("profile manages saved client profiles in the shared GUI catalog; passwords remain environment-variable references. Run 'tsubasa-sharp profile --help' for commands, JSON schemas, and exit codes.");
+        writer.WriteLine("profile manages saved client profiles in the shared GUI catalog; passwords remain environment-variable references. profile create uses the same recommended/upstream-compatible presets; run 'tsubasa-sharp profile --help' for commands, JSON schemas, and exit codes.");
         writer.WriteLine("setup/serve/share exit codes: 0 success, 1 operational/validation failure, 2 usage error. See each --help.");
         writer.WriteLine("upgrade/rollback/rollout verify signed release manifests, retain a previous release, health-check and auto-rollback; run 'tsubasa-sharp upgrade --help' for systemd unit and stable-link requirements.");
         writer.WriteLine("update check/download verify the ECDSA P-256 signed update feed (tsubasa.update-feed v1), never trust unverified fields, and only stage a hash-verified asset without installing or executing it.");

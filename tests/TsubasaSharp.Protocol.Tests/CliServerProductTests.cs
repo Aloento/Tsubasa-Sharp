@@ -7,6 +7,7 @@ using TsubasaSharp.Cli;
 using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.Obfs;
 using TsubasaSharp.Share;
 
 namespace TsubasaSharp.Protocol.Tests;
@@ -62,7 +63,7 @@ public sealed partial class CliServerProductTests
         Assert.Equal(0, root.GetProperty("fecRepairs").GetInt32());
         Assert.False(root.GetProperty("harq").GetBoolean());
         Assert.False(root.GetProperty("reorder").GetBoolean());
-        Assert.Equal("off", root.GetProperty("obfsPrefix").GetString());
+        Assert.Equal("tls", root.GetProperty("obfsPrefix").GetString());
         Assert.Contains("secret", root.GetProperty("warning").GetString(), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("loopback", root.GetProperty("warning").GetString(), StringComparison.OrdinalIgnoreCase);
         Assert.Contains("--host", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
@@ -83,7 +84,7 @@ public sealed partial class CliServerProductTests
         Assert.Equal(0, profile.FecRepairs);
         Assert.False(profile.Harq);
         Assert.False(profile.Reorder);
-        Assert.Equal(ObfsPrefix.Off, profile.ObfsPrefix);
+        Assert.Equal(ObfsPrefix.Tls, profile.ObfsPrefix);
         Assert.Equal(ShareProfile.DefaultPasswordEnvironmentVariable, profile.PasswordEnvironmentVariable);
         Assert.DoesNotContain(profile.Password, result.Stdout, StringComparison.Ordinal);
         Assert.DoesNotContain(profile.Password, result.Stderr, StringComparison.Ordinal);
@@ -93,7 +94,7 @@ public sealed partial class CliServerProductTests
         {
             JsonElement configRoot = config.RootElement;
             AssertJsonPropertyNames(configRoot, "schema", "version", "mode", "transport", "listen", "advertise", "name", "password",
-                "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix");
+                "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "postQuantum");
             Assert.Equal("tsubasa-sharp.server.config", configRoot.GetProperty("schema").GetString());
             Assert.Equal(1, configRoot.GetProperty("version").GetInt32());
             Assert.Equal("relay", configRoot.GetProperty("mode").GetString());
@@ -108,7 +109,8 @@ public sealed partial class CliServerProductTests
             Assert.Equal(0, configRoot.GetProperty("fecRepairs").GetInt32());
             Assert.False(configRoot.GetProperty("harq").GetBoolean());
             Assert.False(configRoot.GetProperty("reorder").GetBoolean());
-            Assert.Equal("off", configRoot.GetProperty("obfsPrefix").GetString());
+            Assert.Equal("tls", configRoot.GetProperty("obfsPrefix").GetString());
+            Assert.Equal("require", configRoot.GetProperty("postQuantum").GetString());
         }
 
         Assert.DoesNotContain("tsubasa-sharp://", result.Stderr, StringComparison.Ordinal);
@@ -371,7 +373,7 @@ public sealed partial class CliServerProductTests
         string trimmed = valid.TrimEnd();
         string unknown = trimmed[..^1] + ",\"extra\":\"" + extraMarker + "\"}";
         string duplicate = "{\"password\":\"" + duplicateMarker + "\"," + trimmed[1..];
-        string missing = trimmed.Replace(",\"obfsPrefix\":\"off\"", string.Empty, StringComparison.Ordinal);
+        string missing = trimmed.Replace(",\"obfsPrefix\":\"tls\"", string.Empty, StringComparison.Ordinal);
         Assert.NotEqual(trimmed, missing);
         string shortPassword = trimmed.Replace(password, "short-" + shortMarker, StringComparison.Ordinal);
         Assert.NotEqual(trimmed, shortPassword);
@@ -508,10 +510,16 @@ public sealed partial class CliServerProductTests
 
         await using var echo = new EchoServer();
         byte[] psk = PasswordKeyDerivation.DerivePsk(profile.Password);
+        using ObfsCodec? obfs = profile.ObfsPrefix switch
+        {
+            ObfsPrefix.Tls => new ObfsCodec(psk, ObfsPrefixStyle.TlsRecord),
+            ObfsPrefix.Random => new ObfsCodec(psk, ObfsPrefixStyle.Random),
+            _ => null,
+        };
         int proxyPort = GetFreeTcpPort();
         using var proxyCts = new CancellationTokenSource();
         Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
-            new IPEndPoint(IPAddress.Loopback, proxyPort), new IPEndPoint(IPAddress.Loopback, serverPort), psk, proxyCts.Token));
+            new IPEndPoint(IPAddress.Loopback, proxyPort), new IPEndPoint(IPAddress.Loopback, serverPort), psk, proxyCts.Token, obfs: obfs, carrier: profile.Carrier));
         int proxyExit = -1;
         Exception? proxyError = null;
         try
@@ -733,6 +741,228 @@ public sealed partial class CliServerProductTests
     }
 
     [Fact]
+    public async Task SetupServer_DefaultPreset_IsRecommendedAndRoundTripsShareAndConfig()
+    {
+        using var dir = new TempDir();
+        int port = GetFreeUdpPort();
+        string configPath = Path.Combine(dir.Path, "server.json");
+        string uriPath = Path.Combine(dir.Path, "share.txt");
+
+        CliResult result = await RunCliAsync(new[]
+        {
+            "setup", "server", "--port", port.ToString(), "--host", "127.0.0.1", "--listen", $"127.0.0.1:{port}",
+            "--config", configPath, "--uri-file", uriPath, "--json",
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(string.Empty, result.Stderr);
+        JsonElement root = ParseJson(result.Stdout);
+        Assert.Equal("recommended-v1", root.GetProperty("name").GetString());
+        Assert.Equal("auto", root.GetProperty("transport").GetString());
+        Assert.Equal("tls", root.GetProperty("obfsPrefix").GetString());
+        Assert.Equal(16, root.GetProperty("fecGeneration").GetInt32());
+        Assert.Equal(0, root.GetProperty("fecRepairs").GetInt32());
+        Assert.False(root.GetProperty("harq").GetBoolean());
+        Assert.False(root.GetProperty("reorder").GetBoolean());
+        Assert.False(root.GetProperty("lookSiteChecked").GetBoolean());
+        Assert.Contains("recommended preset", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+        Assert.Contains("postQuantum=require", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+        Assert.Contains(root.GetProperty("nextSteps").EnumerateArray(), step =>
+            step.GetString()!.Contains("Relay stream mode does not apply profile FEC, HARQ, or reorder", StringComparison.Ordinal));
+
+        ShareImportResult imported = ShareImport.ImportFile(uriPath);
+        Assert.True(imported.Success, imported.Message);
+        ShareProfile share = imported.Profile!;
+        Assert.Equal(ClientPresets.Create(ClientPreset.Recommended, "127.0.0.1", port), share.ToClientProfile());
+        Assert.Equal(ObfsPrefix.Tls, share.ObfsPrefix);
+        Assert.Equal(CarrierSelectionMode.Auto, share.Carrier);
+        Assert.Null(share.LookName);
+
+        ServerConfigFile config = ServerConfigFile.Load(configPath);
+        Assert.Equal(PostQuantumPolicy.Required, config.PostQuantum);
+        Assert.Equal(ObfsPrefix.Tls, config.Profile.ObfsPrefix);
+        Assert.Equal(CarrierSelectionMode.Auto, config.Transport);
+        Assert.Equal(share.Password, config.Profile.Password);
+        Assert.Null(config.LookSite);
+        Assert.Equal(share.ToClientProfile(), config.Profile.ToClientProfile());
+        using JsonDocument raw = JsonDocument.Parse(File.ReadAllText(configPath));
+        Assert.Equal("tls", raw.RootElement.GetProperty("obfsPrefix").GetString());
+        Assert.Equal("require", raw.RootElement.GetProperty("postQuantum").GetString());
+        Assert.False(raw.RootElement.TryGetProperty("lookSite", out _));
+    }
+
+    [Fact]
+    public async Task SetupServer_UpstreamCompatiblePreset_RestoresBaselineAndOmitsOpportunisticPq()
+    {
+        using var dir = new TempDir();
+        int port = GetFreeUdpPort();
+        string configPath = Path.Combine(dir.Path, "basic.json");
+        string uriPath = Path.Combine(dir.Path, "basic-share.txt");
+
+        CliResult result = await RunCliAsync(new[]
+        {
+            "setup", "server", "--port", port.ToString(), "--host", "127.0.0.1", "--listen", $"127.0.0.1:{port}",
+            "--preset", "basic", "--config", configPath, "--uri-file", uriPath, "--json",
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(string.Empty, result.Stderr);
+        JsonElement root = ParseJson(result.Stdout);
+        Assert.Equal("basic-v1", root.GetProperty("name").GetString());
+        Assert.Equal("off", root.GetProperty("obfsPrefix").GetString());
+        Assert.Equal("auto", root.GetProperty("transport").GetString());
+        Assert.Contains("upstream-compatible preset", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+        Assert.Contains("postQuantum=auto", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+
+        ShareImportResult imported = ShareImport.ImportFile(uriPath);
+        Assert.True(imported.Success, imported.Message);
+        ShareProfile share = imported.Profile!;
+        Assert.Equal(ClientPresets.Create(ClientPreset.UpstreamCompatible, "127.0.0.1", port), share.ToClientProfile());
+        Assert.Equal(ObfsPrefix.Off, share.ObfsPrefix);
+        Assert.Null(share.LookName);
+        Assert.Equal(CarrierSelectionMode.Auto, share.Carrier);
+
+        ServerConfigFile config = ServerConfigFile.Load(configPath);
+        Assert.Equal(PostQuantumPolicy.Opportunistic, config.PostQuantum);
+        Assert.Equal(ObfsPrefix.Off, config.Profile.ObfsPrefix);
+        Assert.Null(config.LookSite);
+        Assert.Equal(share.ToClientProfile(), config.Profile.ToClientProfile());
+        using JsonDocument raw = JsonDocument.Parse(File.ReadAllText(configPath));
+        Assert.Equal("off", raw.RootElement.GetProperty("obfsPrefix").GetString());
+        Assert.False(raw.RootElement.TryGetProperty("postQuantum", out _));
+    }
+
+    [Fact]
+    public async Task SetupServer_RecommendedLookSite_DisablesObfsAndRecordsRequirement()
+    {
+        using var dir = new TempDir();
+        int port = GetFreeUdpPort();
+        string configPath = Path.Combine(dir.Path, "look.json");
+        string uriPath = Path.Combine(dir.Path, "look-share.txt");
+
+        CliResult result = await RunCliAsync(new[]
+        {
+            "setup", "server", "--port", port.ToString(), "--host", "127.0.0.1", "--listen", $"127.0.0.1:{port}",
+            "--look-site", "localhost:443", "--config", configPath, "--uri-file", uriPath, "--json",
+        });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(string.Empty, result.Stderr);
+        JsonElement root = ParseJson(result.Stdout);
+        Assert.Equal("recommended-v1", root.GetProperty("name").GetString());
+        Assert.Equal("auto", root.GetProperty("transport").GetString());
+        Assert.Equal("off", root.GetProperty("obfsPrefix").GetString());
+        Assert.False(root.GetProperty("lookSiteChecked").GetBoolean());
+        Assert.Contains("QUIC look", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+        Assert.Contains("did not probe", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+        Assert.Contains(root.GetProperty("nextSteps").EnumerateArray(), step =>
+            step.GetString()!.Contains("did not add a fallback", StringComparison.OrdinalIgnoreCase));
+
+        ShareImportResult imported = ShareImport.ImportFile(uriPath);
+        Assert.True(imported.Success, imported.Message);
+        ShareProfile share = imported.Profile!;
+        Assert.Equal(ObfsPrefix.Off, share.ObfsPrefix);
+        Assert.Equal(CarrierSelectionMode.Auto, share.Carrier);
+        Assert.Equal("localhost", share.LookName);
+        Assert.Equal(ClientPresets.Create(ClientPreset.Recommended, "127.0.0.1", port, lookName: "localhost"), share.ToClientProfile());
+
+        ServerConfigFile config = ServerConfigFile.Load(configPath);
+        Assert.Equal(PostQuantumPolicy.Required, config.PostQuantum);
+        Assert.Equal(CarrierSelectionMode.Auto, config.Transport);
+        Assert.Equal(ObfsPrefix.Off, config.Profile.ObfsPrefix);
+        Assert.NotNull(config.LookSite);
+        Assert.Equal(443, config.LookSite!.Port);
+        Assert.True(IPAddress.IsLoopback(config.LookSite.Address));
+        using JsonDocument raw = JsonDocument.Parse(File.ReadAllText(configPath));
+        Assert.Equal("off", raw.RootElement.GetProperty("obfsPrefix").GetString());
+        Assert.Equal("require", raw.RootElement.GetProperty("postQuantum").GetString());
+        Assert.EndsWith(":443", raw.RootElement.GetProperty("lookSite").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SetupServer_ExplicitPostQuantumOverride_IsHonoredAndVisible()
+    {
+        using var dir = new TempDir();
+        int port = GetFreeUdpPort();
+
+        foreach ((string pq, PostQuantumPolicy expected, string? serialized) in new[]
+        {
+            ("auto", PostQuantumPolicy.Opportunistic, (string?)null),
+            ("off", PostQuantumPolicy.Disabled, "off"),
+        })
+        {
+            string configPath = Path.Combine(dir.Path, "server-" + pq + ".json");
+            string uriPath = Path.Combine(dir.Path, "share-" + pq + ".txt");
+            CliResult result = await RunCliAsync(new[]
+            {
+                "setup", "server", "--port", port.ToString(), "--host", "127.0.0.1", "--config", configPath,
+                "--uri-file", uriPath, "--pq", pq, "--json",
+            });
+            Assert.Equal(0, result.ExitCode);
+            Assert.Equal(string.Empty, result.Stderr);
+            JsonElement root = ParseJson(result.Stdout);
+            Assert.Contains("recommended preset", root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+            Assert.Contains("postQuantum=" + pq, root.GetProperty("warning").GetString(), StringComparison.Ordinal);
+
+            ServerConfigFile config = ServerConfigFile.Load(configPath);
+            Assert.Equal(expected, config.PostQuantum);
+            Assert.Equal(ObfsPrefix.Tls, config.Profile.ObfsPrefix);
+            using JsonDocument raw = JsonDocument.Parse(File.ReadAllText(configPath));
+            if (serialized is null)
+                Assert.False(raw.RootElement.TryGetProperty("postQuantum", out _));
+            else
+                Assert.Equal(serialized, raw.RootElement.GetProperty("postQuantum").GetString());
+            ShareImportResult imported = ShareImport.ImportFile(uriPath);
+            Assert.True(imported.Success, imported.Message);
+            Assert.Equal(ObfsPrefix.Tls, imported.Profile!.ObfsPrefix);
+        }
+    }
+
+    [Fact]
+    public async Task SetupServer_RejectsInvalidPresetLookAndPostQuantumCombinations()
+    {
+        using var dir = new TempDir();
+        string[][] badCases =
+        {
+            new[] { "setup", "server", "--port", "443", "--look-site", "192.0.2.7:443" },
+            new[] { "setup", "server", "--port", "443", "--look-site", "localhost:443", "--preset", "upstream-compatible" },
+            new[] { "setup", "server", "--port", "443", "--look-site", "localhost:443", "--transport", "fake-tcp" },
+            new[] { "setup", "server", "--port", "443", "--look-site", "localhost:443", "--pq", "off" },
+            new[] { "setup", "server", "--port", "443", "--look-site", "localhost:0" },
+            new[] { "setup", "server", "--port", "443", "--look-site", "[::1]:443" },
+            new[] { "setup", "server", "--port", "443", "--preset", "legacy" },
+            new[] { "setup", "server", "--port", "443", "--pq", "always" },
+        };
+        for (int i = 0; i < badCases.Length; i++)
+        {
+            string configPath = Path.Combine(dir.Path, "bad-" + i + ".json");
+            string[] args = badCases[i].Concat(new[] { "--config", configPath }).ToArray();
+            CliResult result = await RunCliAsync(args);
+            Assert.True(result.ExitCode == 2, $"case {i}: exit {result.ExitCode}: {result.Stderr}");
+            Assert.Equal(string.Empty, result.Stdout);
+            Assert.Contains("--help", result.Stderr, StringComparison.Ordinal);
+            Assert.False(File.Exists(configPath), $"case {i} unexpectedly wrote config");
+        }
+    }
+
+    [Fact]
+    public async Task SetupServer_Text_ReportsRecommendedFields()
+    {
+        using var dir = new TempDir();
+        int port = GetFreeUdpPort();
+        string configPath = Path.Combine(dir.Path, "text.json");
+        CliResult result = await RunCliAsync(new[] { "setup", "server", "--port", port.ToString(), "--host", "127.0.0.1", "--config", configPath, "--uri-file", Path.Combine(dir.Path, "share.txt") });
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(string.Empty, result.Stderr);
+        Assert.Contains("name: recommended-v1", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("harq: false", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("reorder: false", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("obfsPrefix: tls", result.Stdout, StringComparison.Ordinal);
+        Assert.Contains("postQuantum=require", result.Stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("tsubasa-sharp://", result.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Help_CoversSetupServeShare_AndPreservesLegacyCommands()
     {
         CliResult general = await RunCliAsync(new[] { "--help" });
@@ -756,6 +986,12 @@ public sealed partial class CliServerProductTests
         Assert.Contains("--qr-png", setupHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("shareUri is always null", setupHelp.Stdout, StringComparison.Ordinal);
         Assert.Contains("--force", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--preset recommended|upstream-compatible|basic", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--look-site HOST:PORT", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("--pq off|auto|require", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("HTTP/3", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("profile create --preset", setupHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("profile create uses the same recommended/upstream-compatible presets", general.Stdout, StringComparison.Ordinal);
 
         CliResult serveHelp = await RunCliAsync(new[] { "serve", "--help" });
         Assert.Equal(0, serveHelp.ExitCode);

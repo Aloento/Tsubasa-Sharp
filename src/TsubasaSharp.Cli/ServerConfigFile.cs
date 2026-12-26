@@ -267,7 +267,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         return Create(profile, new IPEndPoint(listenAddress, listenPort), transport, vpn, postQuantum, lookSite, lookShapePath);
     }
 
-    private static IPEndPoint ParseLookSite(string value)
+    internal static IPEndPoint ParseLookSite(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) throw Invalid("lookSite must be HOST:PORT.");
         string host;

@@ -557,7 +557,7 @@ public sealed class CliProfileCommandTests
 
         CliProcessResult generalHelp = await RunCliAsync(new[] { "--help" });
         Assert.Equal(0, generalHelp.ExitCode);
-        Assert.Contains("tsubasa-sharp profile <list|show|use|delete|import|export>", generalHelp.Stdout, StringComparison.Ordinal);
+        Assert.Contains("tsubasa-sharp profile <list|show|use|delete|import|export|create>", generalHelp.Stdout, StringComparison.Ordinal);
     }
 
     private static void AssertError(JsonElement root, string command, string code)
@@ -583,6 +583,206 @@ public sealed class CliProfileCommandTests
         using JsonDocument document = JsonDocument.Parse(text);
         return document.RootElement.Clone();
     }
+
+    [Fact]
+    public async Task Create_DefaultRecommended_PersistsAndRoundTripsSharing()
+    {
+        using var dir = new TempDir();
+        string catalogDir = Path.Combine(dir.Path, "profiles");
+        string envName = UniqueEnvName();
+
+        CommandResult created = await RunProfileAsync("create", "--server", "EXAMPLE.com:443", "--dir", catalogDir, "--env", envName, "--json");
+
+        Assert.Equal(0, created.ExitCode);
+        Assert.Equal(string.Empty, created.Stderr);
+        JsonElement root = ParseJson(created.Stdout);
+        Assert.Equal("tsubasa-sharp.profile.create", root.GetProperty("schema").GetString());
+        Assert.Equal(1, root.GetProperty("v").GetInt32());
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.Equal("recommended", root.GetProperty("preset").GetString());
+        Assert.True(root.GetProperty("activated").GetBoolean());
+        Assert.False(root.GetProperty("passwordStored").GetBoolean());
+        JsonElement profile = root.GetProperty("profile");
+        Assert.Equal("recommended-v1", profile.GetProperty("id").GetString());
+        Assert.Equal("recommended-v1", profile.GetProperty("name").GetString());
+        Assert.Equal("example.com", profile.GetProperty("serverHost").GetString());
+        Assert.Equal(443, profile.GetProperty("serverPort").GetInt32());
+        Assert.Equal(envName, profile.GetProperty("passwordEnvironmentVariable").GetString());
+        Assert.Equal(16, profile.GetProperty("fecGeneration").GetInt32());
+        Assert.Equal(0, profile.GetProperty("fecRepairs").GetInt32());
+        Assert.False(profile.GetProperty("harq").GetBoolean());
+        Assert.False(profile.GetProperty("reorder").GetBoolean());
+        Assert.Equal("tls", profile.GetProperty("obfsPrefix").GetString());
+        Assert.Equal("auto", profile.GetProperty("carrier").GetString());
+        Assert.False(profile.GetProperty("upstreamStreams").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, profile.GetProperty("lookName").ValueKind);
+        Assert.True(profile.GetProperty("active").GetBoolean());
+        Assert.DoesNotContain("\"password\":", created.Stdout, StringComparison.Ordinal);
+
+        string persisted = await File.ReadAllTextAsync(Path.Combine(catalogDir, "recommended-v1.profile.json"));
+        Assert.DoesNotContain("\"password\":", persisted, StringComparison.Ordinal);
+        Assert.Contains("\"obfsPrefix\": \"tls\"", persisted, StringComparison.Ordinal);
+        var catalog = new ClientProfileCatalog(catalogDir);
+        ClientProfileCatalogSnapshot snapshot = await catalog.LoadAsync();
+        Assert.Equal("recommended-v1", snapshot.Active.Id);
+        Assert.Equal(ClientPresets.Create(ClientPreset.Recommended, "example.com", 443, passwordEnvironmentVariable: envName), snapshot.ValidEntries.Single().Profile);
+
+        CommandResult export = await RunProfileAsync("export", "recommended-v1", "--dir", catalogDir, "--json");
+        Assert.Equal(0, export.ExitCode);
+        Assert.Equal(string.Empty, export.Stderr);
+        Assert.True(ShareExport.TryVerifyJson(export.Stdout.Trim(), out ShareExportError exportError), exportError.ToString());
+        Assert.True(ShareExport.TryReadJson(export.Stdout.Trim(), out ShareExportProfile? exported, out exportError), exportError.ToString());
+        Assert.Equal(ObfsPrefix.Tls, exported!.ObfsPrefix);
+        Assert.Equal(CarrierSelectionMode.Auto, exported.Carrier);
+        Assert.Null(exported.LookName);
+
+        string? oldValue = Environment.GetEnvironmentVariable(envName);
+        try
+        {
+            Environment.SetEnvironmentVariable(envName, TestPassphrase);
+            CommandResult uriResult = await RunProfileAsync("export", "recommended-v1", "--share-uri", "--dir", catalogDir);
+            Assert.Equal(0, uriResult.ExitCode);
+            Assert.Contains("secret", uriResult.Stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(TestPassphrase, uriResult.Stderr, StringComparison.Ordinal);
+            ShareImportResult imported = ShareImport.ImportText(uriResult.Stdout.Trim());
+            Assert.True(imported.Success, imported.Message);
+            ShareProfile share = imported.Profile!;
+            Assert.Equal(TestPassphrase, share.Password);
+            Assert.Equal("recommended-v1", share.Name);
+            Assert.Equal("example.com", share.ServerHost);
+            Assert.Equal(443, share.ServerPort);
+            Assert.Equal(envName, share.PasswordEnvironmentVariable);
+            Assert.Equal(ObfsPrefix.Tls, share.ObfsPrefix);
+            Assert.Equal(CarrierSelectionMode.Auto, share.Carrier);
+            Assert.Equal(16, share.FecGeneration);
+            Assert.Equal(0, share.FecRepairs);
+            Assert.False(share.Harq);
+            Assert.False(share.Reorder);
+            Assert.Null(share.LookName);
+            Assert.Equal(snapshot.ValidEntries.Single().Profile, share.ToClientProfile());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envName, oldValue);
+        }
+    }
+
+    [Fact]
+    public async Task Create_RecommendedLookAndBasicAlias_PreserveFieldsAndExistingActiveProfile()
+    {
+        using var dir = new TempDir();
+        string catalogDir = Path.Combine(dir.Path, "profiles");
+
+        CommandResult look = await RunProfileAsync("create", "--server", "[2001:DB8::7]:8443", "--name", "Look Node", "--look-name", "edge.example.com", "--dir", catalogDir, "--json");
+
+        Assert.Equal(0, look.ExitCode);
+        Assert.Equal(string.Empty, look.Stderr);
+        JsonElement lookRoot = ParseJson(look.Stdout);
+        Assert.Equal("recommended", lookRoot.GetProperty("preset").GetString());
+        Assert.True(lookRoot.GetProperty("activated").GetBoolean());
+        JsonElement lookProfile = lookRoot.GetProperty("profile");
+        Assert.Equal("look-node", lookProfile.GetProperty("id").GetString());
+        Assert.Equal("Look Node", lookProfile.GetProperty("name").GetString());
+        Assert.Equal("2001:db8::7", lookProfile.GetProperty("serverHost").GetString());
+        Assert.Equal(8443, lookProfile.GetProperty("serverPort").GetInt32());
+        Assert.Equal("off", lookProfile.GetProperty("obfsPrefix").GetString());
+        Assert.Equal("auto", lookProfile.GetProperty("carrier").GetString());
+        Assert.Equal("edge.example.com", lookProfile.GetProperty("lookName").GetString());
+        Assert.Equal(16, lookProfile.GetProperty("fecGeneration").GetInt32());
+        Assert.Equal(0, lookProfile.GetProperty("fecRepairs").GetInt32());
+        Assert.False(lookProfile.GetProperty("harq").GetBoolean());
+        Assert.False(lookProfile.GetProperty("reorder").GetBoolean());
+        ClientProfile expectedLook = ClientPresets.Create(ClientPreset.Recommended, "2001:db8::7", 8443, name: "Look Node", lookName: "edge.example.com");
+        var catalog = new ClientProfileCatalog(catalogDir);
+        Assert.Equal(expectedLook, (await catalog.LoadAsync()).ValidEntries.Single().Profile);
+
+        CommandResult lookExport = await RunProfileAsync("export", "look-node", "--dir", catalogDir, "--json");
+        Assert.Equal(0, lookExport.ExitCode);
+        Assert.True(ShareExport.TryReadJson(lookExport.Stdout.Trim(), out ShareExportProfile? exportedLook, out ShareExportError exportError), exportError.ToString());
+        Assert.Equal("edge.example.com", exportedLook!.LookName);
+        Assert.Equal(ObfsPrefix.Off, exportedLook.ObfsPrefix);
+        Assert.Equal(CarrierSelectionMode.Auto, exportedLook.Carrier);
+
+        CommandResult baseline = await RunProfileAsync("create", "--server", "vpn.example.com:443", "--preset", "basic", "--dir", catalogDir, "--json");
+        Assert.Equal(0, baseline.ExitCode);
+        Assert.Equal(string.Empty, baseline.Stderr);
+        JsonElement baselineRoot = ParseJson(baseline.Stdout);
+        Assert.Equal("upstream-compatible", baselineRoot.GetProperty("preset").GetString());
+        Assert.False(baselineRoot.GetProperty("activated").GetBoolean());
+        Assert.Equal("basic-v1", baselineRoot.GetProperty("profile").GetProperty("id").GetString());
+        Assert.Equal("off", baselineRoot.GetProperty("profile").GetProperty("obfsPrefix").GetString());
+        Assert.Equal("auto", baselineRoot.GetProperty("profile").GetProperty("carrier").GetString());
+        Assert.Equal(JsonValueKind.Null, baselineRoot.GetProperty("profile").GetProperty("lookName").ValueKind);
+        ClientProfileCatalogSnapshot afterBaseline = await catalog.LoadAsync();
+        Assert.Equal("look-node", afterBaseline.Active.Id);
+        Assert.Equal(ClientPresets.Create(ClientPreset.UpstreamCompatible, "vpn.example.com", 443), afterBaseline.ValidEntries.Single(entry => entry.Id == "basic-v1").Profile);
+
+        CommandResult duplicate = await RunProfileAsync("create", "--preset", "upstream-compatible", "--server", "127.0.0.1:443", "--dir", catalogDir, "--json");
+        Assert.Equal(1, duplicate.ExitCode);
+        Assert.Equal(string.Empty, duplicate.Stderr);
+        Assert.Equal("E_PROFILE_EXISTS", ParseJson(duplicate.Stdout).GetProperty("code").GetString());
+        Assert.Equal("look-node", (await catalog.GetActiveAsync()).Id);
+
+        CommandResult overwrite = await RunProfileAsync("create", "--preset", "upstream-compatible", "--server", "127.0.0.1:443", "--overwrite", "--dir", catalogDir, "--json");
+        Assert.Equal(0, overwrite.ExitCode);
+        Assert.False(ParseJson(overwrite.Stdout).GetProperty("activated").GetBoolean());
+        Assert.Equal(ClientPresets.Create(ClientPreset.UpstreamCompatible, "127.0.0.1", 443), await catalog.ReadAsync("basic-v1"));
+        Assert.Equal("look-node", (await catalog.GetActiveAsync()).Id);
+    }
+
+    [Fact]
+    public void Parse_CreateValidatesPresetOptionsAndAcceptsCanonicalServers()
+    {
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--preset", "legacy" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--carrier", "quic" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--look-name", "192.0.2.1" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--look-name", "edge.example.com", "--carrier", "fake-tcp" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--preset", "upstream-compatible", "--look-name", "edge.example.com" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--env", "lowercase" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--name", " bad " }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "node", "--server", "example.com:443" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:0" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "list", "--preset", "recommended" }));
+        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "show", "one", "--server", "example.com:443" }));
+
+        ProfileOptions defaults = ProfileCommand.Parse(new[] { "create", "--server=EXAMPLE.com:443" });
+        Assert.Equal("create", defaults.Subcommand);
+        Assert.Equal("example.com", defaults.ServerHost);
+        Assert.Equal(443, defaults.ServerPort);
+        Assert.Equal(ClientPreset.Recommended, defaults.Preset);
+        Assert.Null(defaults.Name);
+        Assert.Null(defaults.LookName);
+        Assert.Null(defaults.Carrier);
+
+        ProfileOptions explicitOptions = ProfileCommand.Parse(new[] { "create", "--server", "[2001:db8::1]:8443", "--preset", "upstream-compatible", "--name", "X", "--carrier", "udp", "--id", "custom", "--overwrite", "--json" });
+        Assert.Equal("2001:db8::1", explicitOptions.ServerHost);
+        Assert.Equal(8443, explicitOptions.ServerPort);
+        Assert.Equal(ClientPreset.UpstreamCompatible, explicitOptions.Preset);
+        Assert.Equal("X", explicitOptions.Name);
+        Assert.Equal(CarrierSelectionMode.Udp, explicitOptions.Carrier);
+        Assert.Equal("custom", explicitOptions.Id);
+        Assert.True(explicitOptions.Overwrite);
+        Assert.True(explicitOptions.Json);
+    }
+
+    [Fact]
+    public async Task CliProcess_CreateRejectsInvalidPresetUsageWithoutWritingCatalog()
+    {
+        using var dir = new TempDir();
+        string catalogDir = Path.Combine(dir.Path, "profiles");
+        CliProcessResult result = await RunCliAsync(new[]
+        {
+            "profile", "create", "--server", "example.com:443", "--preset", "upstream-compatible",
+            "--look-name", "edge.example.com", "--dir", catalogDir,
+        });
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal(string.Empty, result.Stdout);
+        Assert.Contains("--help", result.Stderr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(catalogDir));
+    }
+
 
     private static string UniqueEnvName() => "TSUBASA_PROFILE_TEST_" + Guid.NewGuid().ToString("N").ToUpperInvariant();
 
