@@ -6,6 +6,7 @@ namespace TsubasaSharp.Transport;
 
 internal static class FieldTags
 {
+    public const byte Report = 0x01;
     public const byte Seen = 0x02;
     public const byte Fec = 0x10;
     public const byte Addrs4 = 0x14;
@@ -27,6 +28,7 @@ internal static class FieldCodec
     public const byte FecFlagRest = 0x02;
     public const byte FecFlagKeep = 0x04;
     public const byte FecFlagWide = 0x08;
+    public const int ReportLength = 37;
 
     public static void Append(List<byte> buffer, byte tag, ReadOnlySpan<byte> value)
     {
@@ -145,5 +147,18 @@ internal static class FieldCodec
         lossPpm = BinaryPrimitives.ReadUInt16BigEndian(body[2..]);
         flags = body[4];
         return true;
+    }
+
+    /// <summary>Latest FieldReport value: path, highest received counter, packet and byte counts, receive clock (us), hold (us).</summary>
+    public static byte[] BuildReport(byte path, ulong counter, ulong packets, ulong bytes, ulong receivedAtMicroseconds, uint holdMicroseconds)
+    {
+        var value = new byte[ReportLength];
+        value[0] = path;
+        BinaryPrimitives.WriteUInt64BigEndian(value.AsSpan(1), counter);
+        BinaryPrimitives.WriteUInt64BigEndian(value.AsSpan(9), packets);
+        BinaryPrimitives.WriteUInt64BigEndian(value.AsSpan(17), bytes);
+        BinaryPrimitives.WriteUInt64BigEndian(value.AsSpan(25), receivedAtMicroseconds);
+        BinaryPrimitives.WriteUInt32BigEndian(value.AsSpan(33), holdMicroseconds);
+        return value;
     }
 }

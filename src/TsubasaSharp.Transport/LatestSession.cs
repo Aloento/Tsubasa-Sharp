@@ -90,6 +90,11 @@ internal sealed class LatestSession : IDisposable
     private bool _hasFecAnchor;
     private uint _peerSent;
     private bool _peerHarq;
+    private ulong _recvHighCounter;
+    private ulong _recvPackets;
+    private ulong _recvBytes;
+    private DateTime _recvHighAt;
+    private bool _reportWanted;
     private DateTime _pqStartedAt;
     private DateTime _pqNextTickAt;
     private DateTime _lastSendAt;
@@ -179,12 +184,13 @@ internal sealed class LatestSession : IDisposable
         try
         {
             if (_closed) return sink;
-            OpenResult open = _layer.TryOpen(wire, out int phase, out ulong _, out byte[]? plaintext);
+            OpenResult open = _layer.TryOpen(wire, out int phase, out ulong counter, out byte[]? plaintext);
             if (open == OpenResult.Ok && plaintext != null)
             {
                 _lastReceiveAt = now;
                 Counters.Inc(ref _counters.DatagramsReceived);
                 Counters.Add(ref _counters.BytesReceived, wire.Length);
+                RecordReceived(counter, wire.Length, now);
                 if (!_pq.Done)
                 {
                     if (phase != 0) Counters.Inc(ref _counters.WrongPhaseRejected);
@@ -199,6 +205,7 @@ internal sealed class LatestSession : IDisposable
                     ProcessPhase1(plaintext, now);
                 }
                 if (!_closed && _pq.Done && _seenToAck.Count > 0) SendPhase1Frame(FrameCodec.BuildNone(), now);
+                if (!_closed && _pq.Done && _reportWanted) SendReport(now);
             }
             else
             {
@@ -589,11 +596,13 @@ internal sealed class LatestSession : IDisposable
             Counters.Inc(ref _counters.MalformedFrames);
             return;
         }
-        if (!FrameCodec.TryParse(body, wantsReport: false, shortAllowed: true, dataAnchor: _peerSent, fecAnchor: _fecAnchor, out ParsedFrame? frame) || frame == null)
+        bool wantsReport = (plaintext[0] & FrameTypes.FlagWant) != 0;
+        if (!FrameCodec.TryParse(body, wantsReport: wantsReport, shortAllowed: true, dataAnchor: _peerSent, fecAnchor: _fecAnchor, out ParsedFrame? frame) || frame == null)
         {
             Counters.Inc(ref _counters.MalformedFrames);
             return;
         }
+        if (frame.WantsReport) _reportWanted = true;
         if (fields.Length > 0) ProcessFields(fields, now);
         if (_closed) return;
         switch (frame.Kind)
@@ -673,6 +682,36 @@ internal sealed class LatestSession : IDisposable
             _fecAnchor = generation;
             _hasFecAnchor = true;
         }
+    }
+
+    private void RecordReceived(ulong counter, int wireLength, DateTime now)
+    {
+        _recvPackets++;
+        _recvBytes += (ulong)wireLength;
+        if (_recvPackets == 1 || unchecked((long)(counter - _recvHighCounter)) > 0)
+        {
+            _recvHighCounter = counter;
+            _recvHighAt = now;
+        }
+    }
+
+    /// <summary>Answers the peer's FlagWant question with the latest FieldReport for path 0.</summary>
+    private void SendReport(DateTime now)
+    {
+        if (!_reportWanted) return;
+        _reportWanted = false;
+        long receivedAt = Math.Max(0, (_recvHighAt - _epoch).Ticks / 10);
+        long held = Math.Clamp((now - _recvHighAt).Ticks / 10, 0, uint.MaxValue);
+        byte[] value = FieldCodec.BuildReport(0, _recvHighCounter, _recvPackets, _recvBytes, (ulong)receivedAt, (uint)held);
+        var fields = new List<byte>(FieldCodec.ReportLength + 2);
+        FieldCodec.Append(fields, FieldTags.Report, value);
+        byte[] joined = FrameCodec.JoinFields(FrameCodec.BuildNone(), fields.ToArray());
+        byte[] wire = _layer.Seal(1, joined);
+        Counters.Inc(ref _counters.DatagramsSent);
+        Counters.Add(ref _counters.BytesSent, wire.Length);
+        _sink!.Add(wire);
+        _lastSendAt = now;
+        _lastFieldsSent = now;
     }
 
     private void DeliverApp(uint seq, byte[] payload, DateTime now)
