@@ -522,8 +522,6 @@ internal static class StreamRelayRuntime
                         CliLog.Error("relay", $"handshake processing failed for {remote}: {ex.Message}");
                         return;
                     }
-                    if (accepted.Response is { } response)
-                        send(response, remote);
                     if (accepted.Succeeded && accepted.Session is { } session)
                     {
                         uint sid = session.SessionId;
@@ -566,15 +564,24 @@ internal static class StreamRelayRuntime
                         }
                         peer!.Start(link.Token);
                         peerTasks.Add(peer.Completion);
+                        // Do not confirm a session that did not obtain a peer slot. The dialer would
+                        // otherwise wait on a socket that is never admitted by the relay.
+                        if (accepted.Response is { } response)
+                            send(response, remote);
                         CliLog.Info("relay", $"session {sid:x8} established peer={remote} caps=0x{session.NegotiatedCapabilities:x}");
                     }
-                    else if (accepted.IsRefusal)
+                    else
                     {
-                        CliLog.Info("relay", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
-                    }
-                    else if (accepted.Error == HandshakeError.PostQuantumRequired)
-                    {
-                        CliLog.Info("relay", $"rejected handshake from {remote}: post-quantum capability required by local policy");
+                        if (accepted.Response is { } response)
+                            send(response, remote);
+                        if (accepted.IsRefusal)
+                        {
+                            CliLog.Info("relay", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
+                        }
+                        else if (accepted.Error == HandshakeError.PostQuantumRequired)
+                        {
+                            CliLog.Info("relay", $"rejected handshake from {remote}: post-quantum capability required by local policy");
+                        }
                     }
                 }
                 else if (datagram.Length >= 4)
@@ -656,10 +663,12 @@ internal static class StreamRelayRuntime
             link.Cancel();
             Task[] activeLoops;
             lock (loops) activeLoops = loops.ToArray();
-            Task[] pending = peerTasks.Snapshot();
             try { await Task.WhenAll(activeLoops).ConfigureAwait(false); }
             catch (OperationCanceledException) when (link.IsCancellationRequested) { }
             catch (Exception) { }
+            // Only after every receive loop has exited can no late admission add another peer.
+            // Snapshot completion tasks afterwards so shutdown waits for newly admitted peers too.
+            Task[] pending = peerTasks.Snapshot();
             try { await Task.WhenAll(pending).ConfigureAwait(false); }
             catch (OperationCanceledException) when (link.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("relay", $"peer tasks ended with an error: {ex.Message}"); }

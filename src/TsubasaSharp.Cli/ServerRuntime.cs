@@ -95,7 +95,6 @@ internal static class ServerRuntime
                         continue;
                     }
 
-                    if (accepted.Response is { } response) SendWire(wire, sendGate, response, remote, "handshake response", obfs);
                     if (accepted.Succeeded && accepted.Session is { } session)
                     {
                         uint sid = session.SessionId;
@@ -154,6 +153,11 @@ internal static class ServerRuntime
                         peer.Start(link.Token);
                         Task trackedPeer = TrackPeerAsync(peer);
                         peerTasks.Add(trackedPeer);
+                        // Advertise success only after the peer owns a session slot. A client that
+                        // loses admission must not believe it has a working session and send into a
+                        // black hole until its handshake retry timeout expires.
+                        if (accepted.Response is { } response)
+                            SendWire(wire, sendGate, response, remote, "handshake response", obfs);
                         // A peer can finish without FailExchange (for example an unexpected upstream failure).
                         // Its entry must leave the admission table or a bounded number of such failures would
                         // permanently consume every slot. The tracked task includes cleanup so shutdown waits
@@ -161,13 +165,18 @@ internal static class ServerRuntime
                         onPeerAdmitted?.Invoke(peer);
                         CliLog.Info("server", $"session {sid:x8} established peer={remote}");
                     }
-                    else if (accepted.IsRefusal)
+                    else
                     {
-                        CliLog.Info("server", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
-                    }
-                    else if (accepted.Error == HandshakeError.PostQuantumRequired)
-                    {
-                        CliLog.Info("server", $"rejected handshake from {remote}: post-quantum capability required by local policy");
+                        if (accepted.Response is { } response)
+                            SendWire(wire, sendGate, response, remote, "handshake response", obfs);
+                        if (accepted.IsRefusal)
+                        {
+                            CliLog.Info("server", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
+                        }
+                        else if (accepted.Error == HandshakeError.PostQuantumRequired)
+                        {
+                            CliLog.Info("server", $"rejected handshake from {remote}: post-quantum capability required by local policy");
+                        }
                     }
                 }
                 else if (datagram.Length >= 4)
@@ -177,7 +186,13 @@ internal static class ServerRuntime
                     lock (sessionsGate) sessions.TryGetValue(sid, out peer);
                     if (peer is not null)
                     {
-                        peer.HandleWireDatagram(datagram, remote);
+                        try { peer.HandleWireDatagram(datagram, remote); }
+                        catch (ObjectDisposedException)
+                        {
+                            // Completion cleanup may dispose this peer while its packet is in flight.
+                            // A stale datagram belongs to the retired session, not to the listener.
+                            continue;
+                        }
                         if (peer.IsDisposed) continue;
                         try { await HandlePlacementsAsync(peer, sessions, sessionsGate, onSessionClosed).ConfigureAwait(false); }
                         finally { if (!peer.IsDisposed) peer.FlushDeferredUpstream(); }
@@ -215,7 +230,19 @@ internal static class ServerRuntime
             ServerPeer? oldPeer;
             lock (sessionsGate) sessions.TryGetValue(oldSessionId, out oldPeer);
             if (oldPeer is null) continue;
-            if (!SessionMobility.TryVerifyPlacement(oldPeer.Session, placement, peer.Session.SessionId, out PlacementFailure failure))
+            bool verified;
+            PlacementFailure failure;
+            try
+            {
+                verified = SessionMobility.TryVerifyPlacement(oldPeer.Session, placement, peer.Session.SessionId, out failure);
+            }
+            catch (ObjectDisposedException)
+            {
+                // The old peer completed and cleanup disposed its session between lookup and
+                // verification. There is nothing left to transfer from that session.
+                continue;
+            }
+            if (!verified)
             {
                 CliLog.Info("server", $"session {peer.Session.SessionId:x8}: placement of {oldSessionId:x8} rejected ({failure})");
                 continue;
