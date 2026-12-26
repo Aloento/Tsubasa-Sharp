@@ -22,7 +22,7 @@ internal static class ClientRuntime
         if (harq) fec += " harq=on";
         if (adaptive) fec += " adaptive=on";
         string reorderText = reorder is null ? "off" : reorder.Describe();
-        ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(0, postQuantum);
+        ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(ProtocolV2.CapPq, postQuantum);
         CliLog.Info("client", $"ready listen={app.LocalEndPoint} server={server} capabilities=0x{advertisedCapabilities:x} fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
         try
         {
@@ -270,7 +270,7 @@ internal sealed class TunnelPeer
             ct.ThrowIfCancellationRequested();
             attempt++;
             // Every retry uses a new initiator so ephC/nonce/timestamp and padding length are fresh.
-            var initiator = new HandshakeInitiator(_psk, capabilities: 0, postQuantumPolicy: _postQuantum);
+            var initiator = new HandshakeInitiator(_psk, capabilities: ProtocolV2.CapPq, postQuantumPolicy: _postQuantum);
             byte[] init = initiator.CreateInit();
             try
             {

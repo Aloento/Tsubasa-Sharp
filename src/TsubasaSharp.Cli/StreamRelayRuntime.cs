@@ -45,7 +45,7 @@ internal static class StreamRelayRuntime
         Task? probeLoop = null;
         try
         {
-            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{PostQuantumNegotiation.AdvertisedCapabilities(StreamCapabilities, postQuantum):x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{PostQuantumNegotiation.AdvertisedCapabilities(StreamCapabilities | ProtocolV2.CapPq, postQuantum):x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
             try
             {
                 client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier, PostQuantum = postQuantum }, ct).ConfigureAwait(false);
@@ -213,7 +213,7 @@ internal static class StreamRelayRuntime
     public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities, postQuantumPolicy: postQuantum);
+        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
         var tasks = new List<Task>();

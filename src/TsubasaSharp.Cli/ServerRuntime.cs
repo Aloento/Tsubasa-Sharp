@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using TsubasaSharp.Crypto;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 
@@ -12,7 +13,7 @@ internal static class ServerRuntime
     {
         using var wire = UdpSupport.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, 0, postQuantumPolicy: postQuantum);
+        var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var sessions = new Dictionary<uint, ServerPeer>();
         var tasks = new List<Task>();
         var sendGate = new object();
