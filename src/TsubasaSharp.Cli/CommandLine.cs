@@ -13,7 +13,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic);
 
 internal static class CommandLine
 {
@@ -30,11 +30,11 @@ internal static class CommandLine
     {
         writer.WriteLine("tsubasa-sharp - Tsubasa v2 UDP tunnel and proxy tools");
         writer.WriteLine("Usage:");
-        writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
-        writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
-        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto]");
-        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--control]");
-        writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--control]");
+        writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]] [--pq off|auto|require]");
+        writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]] [--pq off|auto|require]");
+        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--pq off|auto|require]");
+        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--control] [--pq off|auto|require]");
+        writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--control] [--pq off|auto|require]");
         writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
         writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("  tsubasa-sharp version [--json]");
@@ -71,7 +71,7 @@ internal static class CommandLine
         writer.WriteLine("update feed URL comes from --feed or TSUBASA_UPDATE_FEED (none is built in or contacted at startup); run 'tsubasa-sharp update --help' for channels, JSON schemas and exit codes.");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 provide local proxy servers: relay terminates a v2 UDP or fake-TCP");
-        writer.WriteLine("session with capabilities=0x8 and the authenticated UDP datagram extension (0x100), and accepts the TSMS/1 stream");
+        writer.WriteLine("session with stream capability 0x8, the post-quantum key exchange CapPq 0x1 by default, and the optional authenticated UDP datagram extension (0x100), and accepts the TSMS/1 stream");
         writer.WriteLine("multiplexer carried in STREAM (0x0f) frames; socks5 binds one mixed no-auth port for");
         writer.WriteLine("SOCKS5 CONNECT and HTTP proxy clients (absolute-form HTTP requests and CONNECT),");
         writer.WriteLine("relaying through that session. Target host names are resolved by the relay, never");
@@ -101,10 +101,15 @@ internal static class CommandLine
         writer.WriteLine("  --obfs-prefix STYLE    With --obfs: none/random (default, random 5-byte prefix) or tls (17 03 03 + length).");
         writer.WriteLine("  --carrier MODE         relay and socks5 only: udp, fake-tcp or auto (default). auto starts on UDP and tries fake-TCP when");
         writer.WriteLine("                         the relay is silent and the current platform has raw-socket/RST-suppression support.");
+        writer.WriteLine("  --pq MODE              client, server, relay and socks5: off (do not advertise CapPq), auto (default; advertise CapPq and");
+        writer.WriteLine("                         upgrade with the ML-KEM-768 0x0e exchange when both peers negotiate it) or require (fail the");
+        writer.WriteLine("                         handshake when the peer does not negotiate CapPq). No application data is sent under phase-0 keys.");
         writer.WriteLine("  -h, --help             Show help; also works after client/server.");
         writer.WriteLine("");
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
-        writer.WriteLine("By default capabilities are 0 and client/server use adaptive loss protection:");
+        writer.WriteLine("By default the handshake advertises CapPq (capabilities=0x1) and both peers complete the ML-KEM-768 exchange before");
+        writer.WriteLine("application data is sent. --pq off advertises no capability (0x0); --pq require rejects peers without CapPq.");
+        writer.WriteLine("Client/server also use adaptive loss protection by default:");
         writer.WriteLine("small encrypted PROBEREQ/PROBE rounds measure directional delivery. Two consecutive");
         writer.WriteLine("conclusive rounds with at most 50% reply delivery enable outer FEC (gen=16, repairs=8)");
         writer.WriteLine("and HARQ for that direction's sender; zero-reply and legacy rounds are inconclusive.");
@@ -116,12 +121,12 @@ internal static class CommandLine
         writer.WriteLine("frames are unchanged. --reorder opts into receive-side reordering of the inner");
         writer.WriteLine("DATA/FRAG sequence after fragment reassembly and outer FEC recovery, with a");
         writer.WriteLine("hold timer and bounded late-accept window. Without it the immediate-");
-        writer.WriteLine("delivery path is unchanged. PROBEREQ/PROBE are used only for adaptive loss detection; no post-quantum or carrier-layer features are included.");
+        writer.WriteLine("delivery path is unchanged. PROBEREQ/PROBE are used only for adaptive loss detection.");
     }
 
     public static void WriteClient(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp client --listen HOST:PORT --server HOST:PORT [--password PW] [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
+        writer.WriteLine("Usage: tsubasa-sharp client --listen HOST:PORT --server HOST:PORT [--password PW] [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]] [--pq off|auto|require]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen for local UDP app datagrams. Each app peer gets one UDP tunnel");
         writer.WriteLine("session to --server, established with fresh handshake inits on retry");
@@ -132,11 +137,13 @@ internal static class CommandLine
         writer.WriteLine("With --reorder, decrypted DATA/FRAG inner sequence numbers (never the wire frame counter) are reordered after FRAG reassembly and outer FEC recovery; hold gaps expire after --reorder-hold and late data is accepted for --reorder-late.");
         writer.WriteLine("If --password is omitted, the TSUBASA_PASSWORD environment variable is used.");
         writer.WriteLine("With --obfs, every wire datagram is AES-256-CTR wrapped with a 17-byte outer header.");
+        writer.WriteLine("With --pq auto (default) or require, CapPq is advertised and the ML-KEM-768 exchange runs before application data;");
+        writer.WriteLine("--pq off advertises no CapPq. --pq require aborts the session if the server does not negotiate CapPq.");
     }
 
     public static void WriteServer(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT [--password PW] [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
+        writer.WriteLine("Usage: tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT [--password PW] [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]] [--pq off|auto|require]");
         writer.WriteLine("");
         writer.WriteLine("Listens for v2 plain-UDP handshakes and encrypted data sessions on --listen.");
         writer.WriteLine("Each session gets a UDP socket connected to --upstream; decrypted DATA/FRAG");
@@ -151,12 +158,12 @@ internal static class CommandLine
 
     public static void WriteRelay(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto]");
+        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--pq off|auto|require]");
         writer.WriteLine("");
-        writer.WriteLine("Binds --listen for v2 relay sessions (password PSK, capabilities=0x8 stream plus optional");
-        writer.WriteLine("authenticated UDP datagram extension 0x100). Decodes TSMS/1 STREAM frames, opens each accepted");
+        writer.WriteLine("Binds --listen for v2 relay sessions (password PSK, capabilities=0x8 stream, CapPq 0x1 post-quantum");
+        writer.WriteLine("exchange by default, plus optional authenticated UDP datagram extension 0x100). Decodes TSMS/1 STREAM frames, opens each accepted");
         writer.WriteLine("stream as a TCP connection to its target, and forwards relay datagrams to their destination.");
-        writer.WriteLine("Domain names are resolved on this relay. No outer FEC, reorder, or PQ.");
+        writer.WriteLine("Domain names are resolved on this relay. No outer FEC or reorder. With --pq off CapPq is not advertised.");
         writer.WriteLine("With --obfs, the relay speaks only to obfuscated clients.");
         writer.WriteLine("");
         writer.WriteLine("Carrier selection:");
@@ -168,13 +175,13 @@ internal static class CommandLine
 
     public static void WriteSocks5(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--control]");
-        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--control]");
+        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--control] [--pq off|auto|require]");
+        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--control] [--pq off|auto|require]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port: the first byte 0x05");
         writer.WriteLine("selects SOCKS5 CONNECT; HTTP proxy clients can send absolute-form http:// requests or");
         writer.WriteLine("CONNECT host:port tunnels. Streams are multiplexed with TSMS/1 over a v2");
-        writer.WriteLine("UDP or fake-TCP session (capabilities=0x8) to a relay command, and target host names are resolved");
+        writer.WriteLine("UDP or fake-TCP session (stream capability 0x8, CapPq 0x1 by default) to a relay command, and target host names are resolved");
         writer.WriteLine("only by that relay. SOCKS5 supports IPv4, IPv6 and domain CONNECT targets; BIND and");
         writer.WriteLine("UDP ASSOCIATE are refused. HTTP requests rewrite the request line to origin-form,");
         writer.WriteLine("set Host from the request-target authority, strip hop-by-hop proxy headers, and");
@@ -194,6 +201,7 @@ internal static class CommandLine
         writer.WriteLine("  --carrier MODE         udp, fake-tcp or auto; overrides the profile's carrier (default auto). auto starts on UDP and, when");
         writer.WriteLine("                         the relay is silent and raw-socket/RST-suppression support is present, tries fake-TCP before retrying UDP.");
         writer.WriteLine("                         An explicit fake-tcp fails clearly when the platform/process cannot use raw fake-TCP.");
+        writer.WriteLine("  --pq MODE              off, auto (default) or require: control CapPq advertisement and the ML-KEM-768 exchange.");
         writer.WriteLine("");
         writer.WriteLine("Precedence: explicit CLI flags override values derived from --profile. --server overrides the");
         writer.WriteLine("profile endpoint, --listen overrides the default bind address, --password PW overrides the profile's");
@@ -253,6 +261,7 @@ internal static class CommandLine
         string? profilePath = null;
         bool control = false;
         CarrierSelectionMode? carrier = null;
+        PostQuantumPolicy? postQuantum = null;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -302,6 +311,11 @@ internal static class CommandLine
                     break;
                 case "--carrier":
                     throw new CommandLineException("--carrier is only supported by relay and socks5 (and by a client profile); the direct client/server UDP tunnel is UDP-only");
+                case "--pq" when isTunnel || command is "relay" or "socks5":
+                    postQuantum = ParsePostQuantum(TakeValue());
+                    break;
+                case "--pq":
+                    throw new CommandLineException("--pq is only supported by client, server, relay and socks5");
                 case "--control" when command == "socks5":
                     if (inline != null) throw new CommandLineException("--control takes no value");
                     control = true;
@@ -449,8 +463,17 @@ internal static class CommandLine
             isTunnel && !basic && !fecSpecified,
             control,
             profileWarning,
-            effectiveCarrier);
+            effectiveCarrier,
+            postQuantum ?? PostQuantumPolicy.Opportunistic);
     }
+
+    private static PostQuantumPolicy ParsePostQuantum(string text) => text.ToLowerInvariant() switch
+    {
+        "off" => PostQuantumPolicy.Disabled,
+        "auto" => PostQuantumPolicy.Opportunistic,
+        "require" => PostQuantumPolicy.Required,
+        _ => throw new CommandLineException($"--pq: expected off, auto or require, got '{text}'"),
+    };
 
     private static CarrierSelectionMode ParseCarrier(string text, string option) => text.ToLowerInvariant() switch
     {

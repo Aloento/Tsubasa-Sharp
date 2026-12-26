@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
+using TsubasaSharp.Crypto;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 
@@ -10,7 +11,7 @@ namespace TsubasaSharp.Cli;
 
 internal static class ClientRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
     {
         using var app = UdpAppSocket.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -21,7 +22,8 @@ internal static class ClientRuntime
         if (harq) fec += " harq=on";
         if (adaptive) fec += " adaptive=on";
         string reorderText = reorder is null ? "off" : reorder.Describe();
-        CliLog.Info("client", $"ready listen={app.LocalEndPoint} server={server} capabilities=0x0 fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
+        ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(0, postQuantum);
+        CliLog.Info("client", $"ready listen={app.LocalEndPoint} server={server} capabilities=0x{advertisedCapabilities:x} fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
         try
         {
             while (!ct.IsCancellationRequested)
@@ -52,7 +54,7 @@ internal static class ClientRuntime
                 if (!peers.TryGetValue(key, out var peer) || peer.Completion.IsCompleted)
                 {
                     if (peer != null) peers.Remove(key);
-                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, adaptive);
+                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, adaptive, postQuantum);
                     peers[key] = peer;
                     peer.Start(link.Token);
                     tasks.Add(peer.Completion);
@@ -143,9 +145,10 @@ internal sealed class TunnelPeer
     private readonly TimeSpan _reorderTick;
     private readonly TunnelMessageSink _deliverToApp;
     private readonly bool _fastReceive;
+    private readonly PostQuantumPolicy _postQuantum;
     private TunnelDatagramSender? _directSender;
 
-    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
+    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
     {
         _serverEndpoint = serverEndpoint;
         _appPeer = appPeer;
@@ -156,6 +159,7 @@ internal sealed class TunnelPeer
         _harq = harq;
         _adaptive = adaptive;
         _obfs = obfs;
+        _postQuantum = postQuantum;
         int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
         _fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
         _receiver = new TunnelDatagramReceiver(harq || adaptive, null, _fields, reorder);
@@ -207,6 +211,8 @@ internal sealed class TunnelPeer
         try
         {
             session = await EstablishAsync(ct).ConfigureAwait(false);
+            if (session.Has(ProtocolV2.CapPq))
+                await CompletePostQuantumAsync(session, ct).ConfigureAwait(false);
             CliLog.Info("client", $"established {_appPeer} -> {_serverEndpoint} sid={session.SessionId:x8} version={session.Version} caps=0x{session.NegotiatedCapabilities:x}");
             using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var datagramSender = new TunnelDatagramSender(
@@ -264,7 +270,7 @@ internal sealed class TunnelPeer
             ct.ThrowIfCancellationRequested();
             attempt++;
             // Every retry uses a new initiator so ephC/nonce/timestamp and padding length are fresh.
-            var initiator = new HandshakeInitiator(_psk, capabilities: 0);
+            var initiator = new HandshakeInitiator(_psk, capabilities: 0, postQuantumPolicy: _postQuantum);
             byte[] init = initiator.CreateInit();
             try
             {
@@ -296,6 +302,8 @@ internal sealed class TunnelPeer
                             $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, " +
                             $"local {result.LocalMinVersion}..{result.LocalMaxVersion}");
                     }
+                    if (result.Error == HandshakeError.PostQuantumRequired)
+                        throw new InvalidOperationException("post-quantum key exchange is required by local policy but the peer did not negotiate CapPq");
                     // Wrong password, tamper, malformed, stale, or wrong-handshake replies are ignored until timeout.
                 }
             }
@@ -322,6 +330,76 @@ internal sealed class TunnelPeer
         {
             sender.Send(datagram);
         }
+    }
+
+    private void SendWireDatagrams(IReadOnlyList<byte[]> datagrams)
+    {
+        for (int i = 0; i < datagrams.Count; i++)
+        {
+            byte[] wire = _obfs is null ? datagrams[i] : _obfs.Wrap(datagrams[i]);
+            _wire.Send(wire, SocketFlags.None);
+        }
+    }
+
+    /// <summary>
+    /// Runs the initiator's in-session ML-KEM exchange before any application datagram is
+    /// sealed. Keys are exchanged under phase 0; the final confirmation is sealed under
+    /// phase 1 by <see cref="PostQuantumInitiatorDriver"/>. Waits without an answer are
+    /// retried with key symbols and a progress report for at most eight seconds.
+    /// </summary>
+    private async Task CompletePostQuantumAsync(Session session, CancellationToken ct)
+    {
+        var driver = new PostQuantumInitiatorDriver(session);
+        var buffer = new byte[65535];
+        long start = Environment.TickCount64;
+        long deadline = start + (long)PostQuantumInitiatorDriver.DefaultTimeout.TotalMilliseconds;
+        long nextTick = start + PostQuantumInitiatorDriver.DefaultTickMilliseconds;
+        SendWireDatagrams(driver.Start());
+        CliLog.Info("client", $"post-quantum exchange started for {_appPeer} with {_serverEndpoint}");
+        while (!driver.IsComplete)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (driver.IsFailed) throw new InvalidOperationException("post-quantum key exchange failed: " + driver.Failure);
+            long now = Environment.TickCount64;
+            if (now >= deadline)
+                throw new TimeoutException($"post-quantum key exchange to {_serverEndpoint} did not complete within {PostQuantumInitiatorDriver.DefaultTimeout.TotalSeconds:0} s");
+            long wait = Math.Min(deadline, nextTick) - now;
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attempt.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(1, wait)));
+            int n;
+            try
+            {
+                n = await _wire.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, attempt.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                long after = Environment.TickCount64;
+                if (after >= deadline)
+                    throw new TimeoutException($"post-quantum key exchange to {_serverEndpoint} did not complete within {PostQuantumInitiatorDriver.DefaultTimeout.TotalSeconds:0} s");
+                if (after >= nextTick)
+                {
+                    SendWireDatagrams(driver.Tick());
+                    nextTick = after + PostQuantumInitiatorDriver.DefaultTickMilliseconds;
+                }
+                continue;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                CliLog.Info("client", "ignored UDP connection-reset indication during post-quantum exchange");
+                continue;
+            }
+            ReadOnlySpan<byte> wire = buffer.AsSpan(0, n);
+            if (_obfs is not null)
+            {
+                if (!_obfs.TryUnwrap(wire, out byte[] unwrapped)) continue;
+                wire = unwrapped;
+            }
+            PostQuantumInboundResult result = driver.HandleWireDatagram(wire);
+            if (result.IsRejected)
+                throw new InvalidOperationException("post-quantum key exchange failed: " + result.Error);
+            SendWireDatagrams(result.Replies);
+        }
+        CliLog.Info("client", $"post-quantum exchange complete for {_appPeer}: phase-1 keys installed");
     }
 
     private async Task ReceiveLoopAsync(Session session, TunnelDatagramSender sender, CancellationToken ct)

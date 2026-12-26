@@ -1,3 +1,5 @@
+using TsubasaSharp.Crypto;
+
 namespace TsubasaSharp.Protocol;
 
 public enum HandshakeError
@@ -11,6 +13,32 @@ public enum HandshakeError
     Malformed,
     NoCommonVersion,
     InvalidEphemeralKey,
+    /// <summary>The local policy requires CapPq but the peer did not negotiate it.</summary>
+    PostQuantumRequired,
+}
+
+/// <summary>How one end treats the post-quantum capability (CapPq) during the v2 handshake.</summary>
+public enum PostQuantumPolicy
+{
+    /// <summary>Never advertise CapPq, even if it appears in the supplied capabilities.</summary>
+    Disabled = 0,
+    /// <summary>Advertise CapPq when the supplied capabilities contain it, and accept a classical session when the peer does not.</summary>
+    Opportunistic = 1,
+    /// <summary>Always advertise CapPq and fail the handshake when the peer does not negotiate it.</summary>
+    Required = 2,
+}
+
+/// <summary>Capability normalization shared by the handshake initiator and responder.</summary>
+public static class PostQuantumNegotiation
+{
+    /// <summary>Returns the capabilities this end advertises under <paramref name="policy"/>.</summary>
+    public static ulong AdvertisedCapabilities(ulong capabilities, PostQuantumPolicy policy) => policy switch
+    {
+        PostQuantumPolicy.Disabled => capabilities & ~ProtocolV2.CapPq,
+        PostQuantumPolicy.Required => capabilities | ProtocolV2.CapPq,
+        PostQuantumPolicy.Opportunistic => capabilities,
+        _ => throw new ArgumentOutOfRangeException(nameof(policy)),
+    };
 }
 
 public sealed record HandshakeInitMessage(

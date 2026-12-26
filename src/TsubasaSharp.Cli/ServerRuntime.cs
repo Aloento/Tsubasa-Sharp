@@ -8,11 +8,11 @@ namespace TsubasaSharp.Cli;
 
 internal static class ServerRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
     {
         using var wire = UdpSupport.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, 0);
+        var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, 0, postQuantumPolicy: postQuantum);
         var sessions = new Dictionary<uint, ServerPeer>();
         var tasks = new List<Task>();
         var sendGate = new object();
@@ -21,7 +21,7 @@ internal static class ServerRuntime
         if (harq) fec += " harq=on";
         if (adaptive) fec += " adaptive=on";
         string reorderText = reorder is null ? "off" : reorder.Describe();
-        CliLog.Info("server", $"ready listen={wire.LocalEndPoint} upstream={upstream} capabilities=0x0 fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
+        CliLog.Info("server", $"ready listen={wire.LocalEndPoint} upstream={upstream} capabilities=0x{responder.Capabilities:x} fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
         try
         {
             while (!ct.IsCancellationRequested)
@@ -107,6 +107,10 @@ internal static class ServerRuntime
                     else if (accepted.IsRefusal)
                     {
                         CliLog.Info("server", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
+                    }
+                    else if (accepted.Error == HandshakeError.PostQuantumRequired)
+                    {
+                        CliLog.Info("server", $"rejected handshake from {remote}: post-quantum capability required by local policy");
                     }
                 }
                 else if (datagram.Length >= 4)

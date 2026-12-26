@@ -1,4 +1,5 @@
 using TsubasaSharp.Carrier;
+using TsubasaSharp.Protocol;
 using TsubasaSharp.Streams;
 
 namespace TsubasaSharp.Client.Relay;
@@ -50,4 +51,12 @@ public sealed class RelayStreamClientOptions
     /// 5 seconds. After an auto-mode fake-TCP failure the client returns to UDP for the remaining overall deadline.
     /// </summary>
     public TimeSpan FakeTcpConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Post-quantum capability policy for the relay handshake. <see cref="PostQuantumPolicy.Opportunistic"/> (the default)
+    /// advertises CapPq and runs the ML-KEM-768 exchange with relays that negotiate it. <see cref="PostQuantumPolicy.Disabled"/>
+    /// withholds CapPq. <see cref="PostQuantumPolicy.Required"/> additionally fails the connection when the relay does not
+    /// negotiate CapPq, before any application frame can be sent.
+    /// </summary>
+    public PostQuantumPolicy PostQuantum { get; init; } = PostQuantumPolicy.Opportunistic;
 }
