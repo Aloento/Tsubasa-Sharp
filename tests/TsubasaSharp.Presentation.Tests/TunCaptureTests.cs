@@ -123,7 +123,7 @@ public sealed class CapturePreferencesTests : IDisposable
         Assert.Equal(string.Empty, loaded.SystemDnsServers);
         Assert.Equal(TunLinuxDnsBackend.Resolvectl, loaded.LinuxDnsBackend);
         Assert.Equal(string.Empty, loaded.JournalPath);
-        Assert.False(loaded.CreateWintunAdapter);
+        Assert.Equal(OperatingSystem.IsWindows(), loaded.CreateWintunAdapter);
         Assert.Equal(string.Empty, loaded.WintunDllPath);
         Assert.Equal(string.Empty, loaded.RuleManifestPath);
     }
@@ -212,7 +212,7 @@ public sealed class CapturePreferencesTests : IDisposable
         Assert.Equal(string.Empty, loaded.SystemDnsServers);
         Assert.Equal(TunLinuxDnsBackend.Resolvectl, loaded.LinuxDnsBackend);
         Assert.Equal(string.Empty, loaded.JournalPath);
-        Assert.False(loaded.CreateWintunAdapter);
+        Assert.Equal(OperatingSystem.IsWindows(), loaded.CreateWintunAdapter);
         Assert.Equal(string.Empty, loaded.WintunDllPath);
         Assert.Equal(string.Empty, loaded.RuleManifestPath);
     }
@@ -1072,7 +1072,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     private static ClientCliExecutable TestCli => new() { FileName = "/bin/tsubasa-sharp", LeadingArguments = Array.Empty<string>(), ResolvedPath = "/bin/tsubasa-sharp" };
 
     private static string[] TunArguments(CapturePreferences preferences) =>
-        DesktopTunSessionService.BuildArguments(TestCli, "/tmp/profile.json", preferences).ToArray();
+        DesktopTunSessionService.BuildArguments(TestCli, "/tmp/profile.json", preferences, OSPlatform.Linux).ToArray();
 
     private (DesktopTunSessionService Service, RecordingEngineHost Host) Create(
         Func<bool>? isElevated = null,
@@ -1250,8 +1250,6 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
             SystemDnsServers = " 10.111.222.2 ",
             LinuxDnsBackend = TunLinuxDnsBackend.Resolvconf,
             JournalPath = " /var/lib/tsubasa/journal.json ",
-            CreateWintunAdapter = true,
-            WintunDllPath = " C:/Apps/wintun.dll ",
         };
         Assert.Equal(new[]
         {
@@ -1259,7 +1257,6 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
             "--rule-manifest", "/etc/tsubasa/manifest.json", "--relay-ip", "198.51.100.7",
             "--mtu", "1380", "--interface", "tsubasa7", "--system-dns", "10.111.222.2",
             "--linux-dns-backend", "resolvconf", "--journal", "/var/lib/tsubasa/journal.json",
-            "--create-adapter", "--wintun-dll", "C:/Apps/wintun.dll",
         }, TunArguments(prefs));
 
         Assert.Equal(

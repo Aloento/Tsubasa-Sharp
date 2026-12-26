@@ -824,32 +824,34 @@ internal static class StreamRelayRuntime
                     CliLog.Info("relay", $"session {_session.SessionId:x8}: post-quantum exchange complete; phase-1 keys installed");
                 return;
             }
-            SessionOpenResult opened;
             try
             {
-                opened = _session.Open(datagram);
+                SessionOpenResult opened = _session.Open(datagram);
+                if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) return;
+                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
+                if (!parsed.Success || parsed.Split is null) return;
+                // A cancelled peer task disposes its session while the listener loop may already be
+                // delivering this datagram. Receiving and its autoreplies then race disposal; drop the
+                // in-flight datagram instead of faulting the listener during shutdown.
+                if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
+                {
+                    _udp?.HandleFrame(parsed.Split.FrameBytes);
+                }
+                else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
+                {
+                    if (_upstream is not null)
+                    {
+                        _upstream.ReceivePacket(payload);
+                    }
+                    else
+                    {
+                        _mux!.ReceivePacket(payload);
+                    }
+                }
             }
             catch (ObjectDisposedException)
             {
                 return;
-            }
-            if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) return;
-            ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
-            if (!parsed.Success || parsed.Split is null) return;
-            if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
-            {
-                _udp?.HandleFrame(parsed.Split.FrameBytes);
-            }
-            else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
-            {
-                if (_upstream is not null)
-                {
-                    _upstream.ReceivePacket(payload);
-                }
-                else
-                {
-                    _mux!.ReceivePacket(payload);
-                }
             }
         }
 

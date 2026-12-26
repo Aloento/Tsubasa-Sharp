@@ -307,6 +307,9 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             return Failure("Capture method is not supported on this platform.");
         if (_platform != OSPlatform.Linux && normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf)
             return Failure("The resolvconf Linux DNS backend is only supported on Linux.");
+        // Windows-only adapter creation is cleared on other platforms so a stored update can never
+        // make a Linux or macOS session pass a Windows-only flag. Unsupported values above still fail.
+        normalized = normalized.NormalizeForPlatform(_platform);
 
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try

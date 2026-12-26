@@ -495,8 +495,6 @@ public static class LocalizationCatalog
         (LocKeys.SettingsCaptureJournalHint, "覆盖默认的恢复记录文件；TUN 用它保存路由与 DNS 的原始状态，在停止或异常退出后恢复。", "Overrides the default recovery journal file. The tunnel uses it to save the original route and DNS state so it can be restored after a stop or an unexpected exit."),
         (LocKeys.SettingsCaptureJournalWatermark, "例如 /path/to/tun-journal.json", "e.g. /path/to/tun-journal.json"),
         (LocKeys.SettingsCaptureWintunTitle, "Windows 适配器", "Windows adapter"),
-        (LocKeys.SettingsCaptureCreateWintunAdapter, "创建新的 Wintun 适配器", "Create a new Wintun adapter"),
-        (LocKeys.SettingsCaptureCreateWintunAdapterHint, "关闭（默认）时打开与接口同名的现有 Wintun 适配器；开启后改为创建新适配器。同名适配器已存在时创建会失败，此时请关闭此项。", "Off (default) opens the existing Wintun adapter named after the interface; enable to create a new adapter instead. Creation fails when an adapter with that name already exists, so turn this off in that case."),
         (LocKeys.SettingsCaptureWintunDllPath, "wintun.dll 路径（可选）", "wintun.dll path (optional)"),
         (LocKeys.SettingsCaptureWintunDllHint, "wintun.dll 的完整路径；留空时在应用目录及相邻位置查找。", "Full path to wintun.dll; when empty, the application directory and sibling locations are searched."),
         (LocKeys.SettingsCaptureWintunDllWatermark, "例如 C:/Apps/Tsubasa/wintun.dll", "e.g. C:/Apps/Tsubasa/wintun.dll"),

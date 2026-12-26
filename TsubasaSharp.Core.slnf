@@ -51,6 +51,8 @@
       "src/TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj",
       "tests/TsubasaSharp.Client.Relay.Tests/TsubasaSharp.Client.Relay.Tests.csproj",
       "src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj",
+      "src/TsubasaSharp.L3Vpn/TsubasaSharp.L3Vpn.csproj",
+      "tests/TsubasaSharp.L3Vpn.Tests/TsubasaSharp.L3Vpn.Tests.csproj",
       "tests/TsubasaSharp.Tun.Runtime.Tests/TsubasaSharp.Tun.Runtime.Tests.csproj",
       "src/TsubasaSharp.Rollout/TsubasaSharp.Rollout.csproj",
       "tests/TsubasaSharp.Rollout.Tests/TsubasaSharp.Rollout.Tests.csproj",
