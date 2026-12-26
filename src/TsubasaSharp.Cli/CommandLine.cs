@@ -13,7 +13,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, bool UpstreamStreams = false);
 
 internal static class CommandLine
 {
@@ -449,7 +449,8 @@ internal static class CommandLine
             isTunnel && !basic && !fecSpecified,
             control,
             profileWarning,
-            effectiveCarrier);
+            effectiveCarrier,
+            profile?.UpstreamStreams ?? false);
     }
 
     private static CarrierSelectionMode ParseCarrier(string text, string option) => text.ToLowerInvariant() switch

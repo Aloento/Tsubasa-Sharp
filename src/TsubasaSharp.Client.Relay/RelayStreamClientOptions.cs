@@ -50,4 +50,12 @@ public sealed class RelayStreamClientOptions
     /// 5 seconds. After an auto-mode fake-TCP failure the client returns to UDP for the remaining overall deadline.
     /// </summary>
     public TimeSpan FakeTcpConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Negotiates the upstream Tsubasa reliable stream layer (<see cref="ProtocolV2.CapStream"/>) instead of the
+    /// TsubasaSharp TSMS/1 multiplexer (<see cref="ProtocolV2.CapTsm"/>). Defaults to false. In this mode the client
+    /// offers CapStream and requires the relay to negotiate it; <see cref="RelayStreamClient.OpenStreamAsync"/> returns
+    /// upstream stream channels presented as <see cref="System.IO.Stream"/>.
+    /// </summary>
+    public bool UseUpstreamStreams { get; init; }
 }

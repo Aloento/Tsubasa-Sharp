@@ -312,6 +312,18 @@ public sealed class RelayStreamClientTests
     }
 
     [Fact]
+    public async Task ConnectAsync_UseUpstreamStreams_WithTsmOnlyRelay_FailsWithCapabilityError()
+    {
+        byte[] psk = RelayTestData.NewPsk();
+        await using var relay = new LoopbackRelay(psk);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk, options: new RelayStreamClientOptions { UseUpstreamStreams = true }).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Contains("upstream stream capability", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("TSMS/1", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task OpenTcpAsync_InvalidTarget_ThrowsBeforeSending()
     {
         byte[] psk = RelayTestData.NewPsk();

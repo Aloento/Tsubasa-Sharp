@@ -8,6 +8,7 @@
     <ProjectReference Include="..\TsubasaSharp.Protocol\TsubasaSharp.Protocol.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Crypto\TsubasaSharp.Crypto.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Streams\TsubasaSharp.Streams.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.UpstreamStreams\TsubasaSharp.UpstreamStreams.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Socks5\TsubasaSharp.Socks5.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Obfs\TsubasaSharp.Obfs.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" />
