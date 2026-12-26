@@ -1,4 +1,4 @@
-using System.Text;
+using System.Security.Cryptography;
 using Foundation;
 using Security;
 
@@ -17,22 +17,26 @@ internal sealed class IosKeychainException : Exception
 }
 
 /// <summary>
-/// Shares profile passwords between the host app and its packet-tunnel extension through one generic
-/// keychain item per profile catalog id. Items live in the App Group access group
+/// Shares the derived raw-IP session PSK between the host app and its packet-tunnel extension through one
+/// generic keychain item per profile catalog id. Items live in the App Group access group
 /// (<c>kSecAttrAccessGroup =</c> the App Group name, which Apple allows without a separate
 /// keychain-access-groups entitlement) and require the App Groups entitlement on both targets.
-/// This store writes only to the keychain: no password is written to files, captured in logs or put
-/// into ProviderConfiguration. The extension reads the item with the same service and profile id.
+/// The host derives the 32-byte key before saving it, so the extension never repeats the memory-hard
+/// derivation inside its smaller memory budget. No password, PSK or configuration value is written to
+/// files, captured in logs or put into ProviderConfiguration. The extension reads the key and zeroes its copy.
 /// </summary>
 internal static class IosTunnelSecretStore
 {
-    /// <summary>Stores or replaces the password for one profile id.</summary>
-    internal static void Save(string profileId, string password)
+    private const int PskLength = 32;
+
+    /// <summary>Stores or replaces the derived 32-byte session key for one profile id.</summary>
+    internal static void Save(string profileId, ReadOnlySpan<byte> psk)
     {
         ArgumentException.ThrowIfNullOrEmpty(profileId);
-        ArgumentException.ThrowIfNullOrEmpty(password);
+        if (psk.Length != PskLength)
+            throw new ArgumentException("The iOS tunnel session key must be 32 bytes.", nameof(psk));
 
-        byte[] bytes = Encoding.UTF8.GetBytes(password);
+        byte[] bytes = psk.ToArray();
         try
         {
             using NSData value = NSData.FromArray(bytes);
@@ -59,12 +63,12 @@ internal static class IosTunnelSecretStore
         }
         finally
         {
-            System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes);
+            CryptographicOperations.ZeroMemory(bytes);
         }
     }
 
-    /// <summary>Reads the password for one profile id, or returns null when no item exists.</summary>
-    internal static string? TryRead(string profileId)
+    /// <summary>Reads a derived key for one profile id, or returns null when no valid item exists.</summary>
+    internal static byte[]? TryRead(string profileId)
     {
         if (string.IsNullOrEmpty(profileId))
             return null;
@@ -75,13 +79,13 @@ internal static class IosTunnelSecretStore
             return null;
         if (status != SecStatusCode.Success)
             throw new IosKeychainException("read", status);
-        if (record?.ValueData is not { Length: > 0 } data)
+        if (record?.ValueData is not { Length: PskLength } data)
             return null;
 
-        return Encoding.UTF8.GetString(data.ToArray());
+        return data.ToArray();
     }
 
-    /// <summary>Removes the password for one profile id when it exists.</summary>
+    /// <summary>Removes the derived key for one profile id when it exists.</summary>
     internal static void Remove(string profileId)
     {
         if (string.IsNullOrEmpty(profileId))

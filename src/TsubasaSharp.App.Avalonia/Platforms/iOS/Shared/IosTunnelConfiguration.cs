@@ -1,15 +1,15 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using TsubasaSharp.Client.Core.Tunneling;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.iOS;
 
 /// <summary>
-/// Immutable, platform-neutral description of one packet tunnel. It is serialised as JSON into
-/// <c>NETunnelProviderProtocol.ProviderConfiguration</c>, so it carries no secret: the profile password
-/// lives only in the shared keychain (see IosTunnelSecretStore). The extension validates the same schema
-/// again before it uses any value.
+/// Immutable, platform-neutral description of one Layer 3 packet tunnel. It is serialised as JSON into
+/// <c>NETunnelProviderProtocol.ProviderConfiguration</c>, so it carries no secret: the derived session
+/// PSK lives only in the shared keychain (see IosTunnelSecretStore). The extension validates the same
+/// schema again and builds the local interface from the neutral planner before it starts the raw-IP client.
 /// </summary>
 internal sealed record IosTunnelConfiguration
 {
@@ -28,16 +28,21 @@ internal sealed record IosTunnelConfiguration
     /// <summary>Numeric client <c>ObfsPrefix</c> value: 0 = off, 1 = tls record prefix, 2 = random prefix.</summary>
     internal required int ObfsPrefix { get; init; }
 
-    /// <summary>Numeric client <c>CarrierSelectionMode</c> value: 0 = udp, 1 = fake-tcp (unsupported on iOS), 2 = auto. Absent legacy values default to auto.</summary>
+    /// <summary>Numeric client <c>CarrierSelectionMode</c> value: 0 = udp, 1 = fake-tcp (unsupported on iOS), 2 = auto.</summary>
     internal int Carrier { get; init; } = 2;
 
-    /// <summary>Whether relay streams negotiate the upstream Tsubasa stream layer. Absent legacy values default to false.</summary>
+    /// <summary>Upstream proxy streams are a proxy-only option and unsupported by the raw-IP tunnel.</summary>
     internal bool UpstreamStreams { get; init; }
 
-    /// <summary>Optional QUIC look site name. Absent legacy values default to no QUIC look handshake.</summary>
+    /// <summary>Optional QUIC look site name. Absent values default to no QUIC look handshake.</summary>
     internal string? LookName { get; init; }
 
-    internal required string[] DnsServers { get; init; }
+    /// <summary>Local tunnel interface address from the neutral planner (<c>IPv4/prefix[,IPv6/prefix]</c>).</summary>
+    internal required string TunAddr { get; init; }
+
+    /// <summary>Local IPv6 capture policy. False installs local drop routes and discards IPv6 at the adapter.</summary>
+    internal bool Ipv6Enabled { get; init; } = true;
+
     internal required int Mtu { get; init; }
 
     /// <summary>Serialises the complete configuration into the JSON value stored under ProviderConfigurationKey.</summary>
@@ -60,10 +65,8 @@ internal sealed record IosTunnelConfiguration
             writer.WriteNumber("carrier", Carrier);
             writer.WriteBoolean("upstreamStreams", UpstreamStreams);
             writer.WriteString("lookName", LookName);
-            writer.WriteStartArray("dnsServers");
-            foreach (string server in DnsServers)
-                writer.WriteStringValue(server);
-            writer.WriteEndArray();
+            writer.WriteString("tunAddr", TunAddr);
+            writer.WriteBoolean("ipv6Enabled", Ipv6Enabled);
             writer.WriteNumber("mtu", Mtu);
             writer.WriteEndObject();
         }
@@ -107,32 +110,14 @@ internal sealed record IosTunnelConfiguration
                 !TryGetBoolean(root, "harq", out bool harq) ||
                 !TryGetBoolean(root, "reorder", out bool reorder) ||
                 !TryGetInt32(root, "obfsPrefix", out int obfsPrefix) ||
+                !TryGetString(root, "tunAddr", out string tunAddr) ||
+                !TryGetBoolean(root, "ipv6Enabled", out bool ipv6Enabled) ||
                 !TryGetInt32(root, "mtu", out int mtu))
             {
                 error = "The tunnel configuration is incomplete or uses the wrong value types.";
                 return false;
             }
 
-            if (!root.TryGetProperty("dnsServers", out JsonElement dnsElement) || dnsElement.ValueKind != JsonValueKind.Array)
-            {
-                error = "The tunnel configuration has no DNS server list.";
-                return false;
-            }
-
-            var dnsServers = new List<string>();
-            foreach (JsonElement entry in dnsElement.EnumerateArray())
-            {
-                if (entry.ValueKind != JsonValueKind.String)
-                {
-                    error = "The tunnel configuration has an invalid DNS server list.";
-                    return false;
-                }
-
-                dnsServers.Add(entry.GetString() ?? string.Empty);
-            }
-
-            // These members were added after schema version 1 shipped. Missing members keep their
-            // legacy defaults; a present member with the wrong JSON type is rejected.
             int carrier = 2;
             if (root.TryGetProperty("carrier", out _) && !TryGetInt32(root, "carrier", out carrier))
             {
@@ -174,7 +159,8 @@ internal sealed record IosTunnelConfiguration
                 Carrier = carrier,
                 UpstreamStreams = upstreamStreams,
                 LookName = lookName,
-                DnsServers = dnsServers.ToArray(),
+                TunAddr = tunAddr,
+                Ipv6Enabled = ipv6Enabled,
                 Mtu = mtu,
             };
             if (!parsed.Validate(out error))
@@ -257,7 +243,13 @@ internal sealed record IosTunnelConfiguration
 
         if (Carrier == 1)
         {
-            error = "The iOS tunnel does not support the fake-TCP carrier; use udp or auto.";
+            error = "The iOS raw-IP tunnel does not support the fake-TCP carrier; use udp or auto.";
+            return false;
+        }
+
+        if (UpstreamStreams)
+        {
+            error = "The iOS raw-IP tunnel does not support upstream proxy streams; disable the option.";
             return false;
         }
 
@@ -276,24 +268,24 @@ internal sealed record IosTunnelConfiguration
             }
         }
 
-        if (DnsServers is null || DnsServers.Length == 0 || DnsServers.Length > IosTunnelConstants.MaxDnsServers)
-        {
-            error = "The tunnel configuration has an invalid DNS server list.";
-            return false;
-        }
-
-        foreach (string server in DnsServers)
-        {
-            if (!IsSupportedDnsServer(server))
-            {
-                error = "The tunnel configuration only accepts IPv4 or IPv6 DNS servers.";
-                return false;
-            }
-        }
-
         if (Mtu is < IosTunnelConstants.MinMtu or > IosTunnelConstants.MaxMtu)
         {
             error = "The tunnel configuration has an invalid MTU.";
+            return false;
+        }
+
+        try
+        {
+            TunnelInterfacePlanner.Create(new TunnelInterfaceRequest
+            {
+                TunAddr = TunAddr,
+                Ipv6Enabled = Ipv6Enabled,
+                TunMtu = Mtu,
+            });
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or ArgumentOutOfRangeException)
+        {
+            error = "The tunnel configuration has invalid local interface settings.";
             return false;
         }
 
@@ -301,17 +293,17 @@ internal sealed record IosTunnelConfiguration
         return true;
     }
 
-    private static bool IsSupportedDnsServer(string? server)
+    /// <summary>Projects the validated local settings into the neutral interface planner request.</summary>
+    internal TunnelInterfaceRequest ToInterfaceRequest(IReadOnlyList<IPAddress> serverAddresses) => new()
     {
-        if (!IPAddress.TryParse(server, out IPAddress? address))
-            return false;
-        if (address.AddressFamily == AddressFamily.InterNetwork)
-            return true;
-        // Accept literal IPv6 resolvers without IPv4-mapped aliases or scoped zone identifiers that
-        // NEDnsSettings cannot carry as tunnel DNS addresses.
-        return address.AddressFamily == AddressFamily.InterNetworkV6 &&
-               !address.IsIPv4MappedToIPv6 && address.ScopeId == 0;
-    }
+        TunAddr = TunAddr,
+        Ipv6Enabled = Ipv6Enabled,
+        TunMtu = Mtu,
+        ServerAddresses = serverAddresses,
+    };
+
+    internal TunnelInterfacePlan CreatePlan(IReadOnlyList<IPAddress> serverAddresses) =>
+        TunnelInterfacePlanner.Create(ToInterfaceRequest(serverAddresses));
 
     private static bool IsValidProfileId(string? value)
     {

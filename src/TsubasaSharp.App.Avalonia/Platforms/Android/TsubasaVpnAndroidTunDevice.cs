@@ -3,17 +3,16 @@ using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Android.OS;
 using Android.Systems;
-using TsubasaSharp.Client.Net;
 using OperationCanceledException = System.OperationCanceledException;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
 /// <summary>
-/// ITunDevice backed by the Android VpnService ParcelFileDescriptor. The descriptor must be established in
-/// non-blocking mode (Builder.SetBlocking(false)): reads are driven by android.system.Os.poll with a bounded
-/// timeout so shutdown never depends on closing a descriptor that another thread is blocked reading.
+/// Raw-IP TUN reader/writer backed by the Android VpnService ParcelFileDescriptor. The descriptor must be
+/// established in non-blocking mode (Builder.SetBlocking(false)): reads are driven by android.system.Os.poll
+/// with a bounded timeout so shutdown never depends on closing a descriptor another thread is blocked reading.
 /// </summary>
-internal sealed class TsubasaVpnAndroidTunDevice : ITunDevice
+internal sealed class TsubasaVpnAndroidTunDevice
 {
     private const int PollTimeoutMilliseconds = 200;
     private const int MaximumPacketLength = 65536;

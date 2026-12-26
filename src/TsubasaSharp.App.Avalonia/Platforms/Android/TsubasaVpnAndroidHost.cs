@@ -1,4 +1,5 @@
 using TsubasaSharp.Client.Core;
+using TsubasaSharp.Client.Core.Tunneling;
 using TsubasaSharp.Presentation;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
@@ -14,6 +15,7 @@ public static class TsubasaVpnAndroidHost
     private static readonly object Gate = new();
     private static readonly TsubasaVpnAndroidEngineFactory ProductionFactory = new();
     private static Func<string?, ClientProfile, string?>? _passwordProvider;
+    private static Func<TsubasaVpnEngineContext, ClientProfile, IRawIpTunnelClientFactory?>? _tunnelFactoryProvider;
     private static bool _initialized;
 
     /// <summary>
@@ -105,6 +107,67 @@ public static class TsubasaVpnAndroidHost
         catch (System.Security.SecurityException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Registers the native raw-IP runtime factory used for each VPN start. The provider receives the
+    /// per-start context and active client profile, and must return a factory whose sessions protect every UDP socket through
+    /// <see cref="TsubasaVpnEngineContext.ProtectSocket(int)"/> before sending or receiving. It must
+    /// configure profile-specific session tuning from the latest runtime, not from adapter inputs.
+    /// Dispose the result to remove the registration (only affects the same provider).
+    /// </summary>
+    public static IDisposable RegisterTunnelClientFactory(Func<TsubasaVpnEngineContext, ClientProfile, IRawIpTunnelClientFactory?> provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        lock (Gate)
+        {
+            if (_tunnelFactoryProvider is not null)
+                throw new InvalidOperationException("A Tsubasa raw-IP tunnel client factory provider is already registered.");
+            _tunnelFactoryProvider = provider;
+        }
+        return new TunnelFactoryRegistration(provider);
+    }
+
+    /// <summary>
+    /// Registers a ready factory when its implementation already owns socket protection. The raw-IP
+    /// session uses UDP only, matching the mobile carrier mapping of Auto to UDP.
+    /// </summary>
+    public static IDisposable RegisterTunnelClientFactory(IRawIpTunnelClientFactory factory)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        return RegisterTunnelClientFactory((_, _) => factory);
+    }
+
+    internal static IRawIpTunnelClientFactory? ResolveTunnelClientFactory(TsubasaVpnEngineContext context, ClientProfile profile)
+    {
+        Func<TsubasaVpnEngineContext, ClientProfile, IRawIpTunnelClientFactory?>? provider = Volatile.Read(ref _tunnelFactoryProvider);
+        return provider?.Invoke(context, profile);
+    }
+
+    private static void UnregisterTunnelClientFactory(Func<TsubasaVpnEngineContext, ClientProfile, IRawIpTunnelClientFactory?> provider)
+    {
+        lock (Gate)
+        {
+            if (ReferenceEquals(_tunnelFactoryProvider, provider))
+                _tunnelFactoryProvider = null;
+        }
+    }
+
+    private sealed class TunnelFactoryRegistration : IDisposable
+    {
+        private readonly Func<TsubasaVpnEngineContext, ClientProfile, IRawIpTunnelClientFactory?> _provider;
+        private int _disposed;
+
+        public TunnelFactoryRegistration(Func<TsubasaVpnEngineContext, ClientProfile, IRawIpTunnelClientFactory?> provider)
+        {
+            _provider = provider;
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                UnregisterTunnelClientFactory(_provider);
         }
     }
 

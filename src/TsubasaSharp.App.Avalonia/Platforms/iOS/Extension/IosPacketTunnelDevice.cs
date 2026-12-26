@@ -1,18 +1,17 @@
 using System.Threading.Channels;
 using Foundation;
 using NetworkExtension;
-using TsubasaSharp.Client.Net;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.iOS.Extension;
 
 /// <summary>
-/// Adapts the Network Extension packet flow to the shared <see cref="ITunDevice"/> contract so the
-/// existing TUN pipeline, DNS, rules and relay transports can run unchanged inside the extension process.
+/// Adapts the Network Extension packet flow to complete raw IPv4 and IPv6 packets for the Layer 3 tunnel
+/// client. There is no transport or policy code here: the packets remain opaque end to end.
 /// The flow is the only owner of the tunnel interface: inbound packets are copied from the packet arrays
 /// handed to <see cref="NEPacketTunnelFlow.ReadPackets"/> into a bounded queue, and outbound packets are
 /// written back with the address family encoded from the IP header version.
 /// </summary>
-internal sealed class IosPacketTunnelDevice : ITunDevice
+internal sealed class IosPacketTunnelDevice : IAsyncDisposable
 {
     private const int AddressFamilyInet = 2;
     private const int AddressFamilyInet6 = 30;
@@ -80,7 +79,6 @@ internal sealed class IosPacketTunnelDevice : ITunDevice
         ArmRead();
     }
 
-    /// <inheritdoc />
     public async ValueTask<int> ReadPacketAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
         while (true)
@@ -101,7 +99,6 @@ internal sealed class IosPacketTunnelDevice : ITunDevice
         }
     }
 
-    /// <inheritdoc />
     public ValueTask WritePacketAsync(ReadOnlyMemory<byte> packet, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -128,7 +125,6 @@ internal sealed class IosPacketTunnelDevice : ITunDevice
         return ValueTask.CompletedTask;
     }
 
-    /// <inheritdoc />
     public ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)

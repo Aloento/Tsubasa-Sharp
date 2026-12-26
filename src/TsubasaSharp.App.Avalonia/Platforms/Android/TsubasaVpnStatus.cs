@@ -1,3 +1,5 @@
+using TsubasaSharp.Client.Core;
+
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
 /// <summary>Observable VPN lifecycle. Running is published only after a real data-plane engine reports ready.</summary>
@@ -26,8 +28,14 @@ public enum TsubasaVpnIssue
     UnexpectedError,
 }
 
-/// <summary>Immutable status snapshot. Detail is a developer diagnostic, never a localized UI string.</summary>
-public sealed record TsubasaVpnStatus(TsubasaVpnState State, TsubasaVpnIssue Issue, string? Detail);
+/// <summary>
+/// Immutable status snapshot. Detail is a developer diagnostic, never a localized UI string. TunnelStatus
+/// carries the local Layer 3 interface, packet counters and active state only while the tunnel is Running.
+/// </summary>
+public sealed record TsubasaVpnStatus(TsubasaVpnState State, TsubasaVpnIssue Issue, string? Detail)
+{
+    public ClientTunnelStatus? TunnelStatus { get; init; }
+}
 
 public sealed class TsubasaVpnStatusChangedEventArgs : EventArgs
 {

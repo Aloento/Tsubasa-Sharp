@@ -22,6 +22,7 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
     private DateTimeOffset? _connectedSince;
     private TsubasaVpnState _lastState;
     private TsubasaVpnIssue _lastIssue;
+    private ClientTunnelStatus? _lastTunnelStatus;
     private List<TaskCompletionSource<bool>>? _terminalWaiters;
     private List<TaskCompletionSource<bool>>? _restartReadyWaiters;
     private long _revision;
@@ -45,6 +46,7 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
             _revision = 1;
             _lastState = initial.State;
             _lastIssue = initial.Issue;
+            _lastTunnelStatus = initial.TunnelStatus;
             _connectedSince = initialConnectedSince;
             _snapshot = TsubasaVpnSessionMapping.Map(initial, _revision, null, now, initialConnectedSince);
             if (initial.State != TsubasaVpnState.Stopped)
@@ -55,7 +57,8 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
         // state and becoming an observer. ApplyStatus deduplicates a notification already handled inline.
         TsubasaVpnController.StatusChanged += OnVpnStatusChanged;
         var latest = TsubasaVpnController.Status;
-        if (latest.State != initial.State || latest.Issue != initial.Issue)
+        if (latest.State != initial.State || latest.Issue != initial.Issue ||
+            !Equals(latest.TunnelStatus, initial.TunnelStatus))
             ApplyStatus(latest, notify: false);
     }
 
@@ -442,48 +445,67 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
     {
         List<TaskCompletionSource<bool>>? waiters = null;
         List<TaskCompletionSource<bool>>? readyWaiters = null;
+        bool countersOnly = false;
         lock (_gate)
         {
             if (_disposed)
                 return;
             if (_lastState == status.State && _lastIssue == status.Issue)
-                return;
-
-            var now = DateTimeOffset.UtcNow;
-            if (status.State == TsubasaVpnState.Running)
             {
-                if (_lastState != TsubasaVpnState.Running || _connectedSince is null)
-                    _connectedSince = now;
+                if (status.State != TsubasaVpnState.Running || Equals(_lastTunnelStatus, status.TunnelStatus))
+                    return;
+                // Snapshot polling changes only the Layer 3 counters and interface state. Keep the
+                // lifecycle revision separate from the log so periodic status updates do not add entries.
+                _lastTunnelStatus = status.TunnelStatus;
+                _snapshot = TsubasaVpnSessionMapping.Map(
+                    status,
+                    ++_revision,
+                    _profile,
+                    DateTimeOffset.UtcNow,
+                    _connectedSince);
+                countersOnly = true;
             }
             else
             {
-                _connectedSince = null;
-            }
+                var now = DateTimeOffset.UtcNow;
+                if (status.State == TsubasaVpnState.Running)
+                {
+                    if (_lastState != TsubasaVpnState.Running || _connectedSince is null)
+                        _connectedSince = now;
+                }
+                else
+                {
+                    _connectedSince = null;
+                }
 
-            _lastState = status.State;
-            _lastIssue = status.Issue;
-            _snapshot = TsubasaVpnSessionMapping.Map(
-                status,
-                ++_revision,
-                _profile,
-                now,
-                _connectedSince);
-            AppendStatusLogLocked(status, now);
+                _lastState = status.State;
+                _lastIssue = status.Issue;
+                _lastTunnelStatus = status.TunnelStatus;
+                _snapshot = TsubasaVpnSessionMapping.Map(
+                    status,
+                    ++_revision,
+                    _profile,
+                    now,
+                    _connectedSince);
+                AppendStatusLogLocked(status, now);
 
-            if (status.State is not (TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping))
-            {
-                waiters = _terminalWaiters;
-                _terminalWaiters = null;
-            }
-            if (IsRestartReady(status))
-            {
-                readyWaiters = _restartReadyWaiters;
-                _restartReadyWaiters = null;
+                if (status.State is not (TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping))
+                {
+                    waiters = _terminalWaiters;
+                    _terminalWaiters = null;
+                }
+                if (IsRestartReady(status))
+                {
+                    readyWaiters = _restartReadyWaiters;
+                    _restartReadyWaiters = null;
+                }
             }
         }
 
         if (notify)
             NotifyChanged();
+        if (countersOnly)
+            return;
         if (waiters is not null)
         {
             foreach (var waiter in waiters)
@@ -495,7 +517,6 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
                 waiter.TrySetResult(true);
         }
     }
-
     private void AppendStatusLogLocked(TsubasaVpnStatus status, DateTimeOffset timestamp)
     {
         _logs.Enqueue(new ClientSessionLogEntry(

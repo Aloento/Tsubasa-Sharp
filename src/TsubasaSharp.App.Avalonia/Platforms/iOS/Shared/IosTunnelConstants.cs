@@ -12,26 +12,18 @@ internal static class IosTunnelConstants
     internal const string ExtensionBundleId = "io.github.aloento.tsubasharp.PacketTunnel";
     internal const string KeychainService = "io.github.aloento.tsubasharp.tunnel";
     internal const string ProviderConfigurationKey = "tunnel.configuration";
+    internal const string AppGroupTunnelStatusKey = "tunnel.status";
     internal const string ErrorDomain = "io.github.aloento.tsubasharp.PacketTunnel";
-    internal const int ConfigurationSchemaVersion = 1;
-    internal const int DefaultMtu = 1400;
-    internal const int MinMtu = 1280;
-    internal const int MaxMtu = 1500;
-    internal const int MaxDnsServers = 4;
+    internal const int ConfigurationSchemaVersion = 2;
+    internal const int DefaultMtu = TsubasaSharp.Client.Core.Tunneling.TunnelInterfacePlanner.DefaultMtu;
+    internal const int MinMtu = TsubasaSharp.Client.Core.Tunneling.TunnelInterfacePlanner.MinimumMtu;
+    internal const int MaxMtu = TsubasaSharp.Client.Core.Tunneling.TunnelInterfacePlanner.MaximumMtu;
     internal const string TunnelIpv4Address = "10.111.222.1";
-    internal const string TunnelIpv4SubnetMask = "255.255.255.0";
+    internal const int TunnelIpv4PrefixLength = 30;
     internal const string TunnelIpv6Address = "fd74:7375:6261::1";
     internal const int TunnelIpv6PrefixLength = 64;
+    internal const string DefaultTunAddr = TunnelIpv4Address + "/30," + TunnelIpv6Address + "/64";
     internal const int MaxProfileIdLength = 40;
     internal const int MaxProfileNameLength = 64;
     internal const int MaxServerHostLength = 255;
-
-    /// <summary>Dual-stack DNS servers pushed to the tunnel interface, including IPv6 literal resolvers.</summary>
-    internal static string[] CreateDefaultDnsServers() => new[]
-    {
-        "1.1.1.1",
-        "9.9.9.9",
-        "2606:4700:4700::1111",
-        "2620:fe::fe",
-    };
 }

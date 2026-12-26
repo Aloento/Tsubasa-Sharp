@@ -8,10 +8,10 @@ the entitlements dictionaries, the shared identifiers, the csproj wiring that bu
 extension and embeds it under PlugIns, and the source-level contracts between the app-side
 NETunnelProviderManager adapter and the NEPacketTunnelProvider extension.
 
-It also checks that the tunnel extension does not reference the desktop process host or the
-desktop system-proxy bridge, and that the provider/session code are present and wired to the
-shared TunDataPlane. It never builds, signs or runs an iOS binary and cannot prove device behavior
-or that Apple grants the Network Extension entitlements.
+It also checks that the tunnel extension relies only on the neutral Layer 3 planner and raw-IP
+client contracts, without the desktop process host, system-proxy bridge or retired TUN pipeline.
+It never builds, signs or runs an iOS binary and cannot prove device behavior or that Apple grants
+the Network Extension entitlements.
 
     python3 scripts/ci/validate_ios_tunnel.py
     python3 scripts/ci/validate_ios_tunnel.py --root /path/to/repo
@@ -41,12 +41,15 @@ EXT_ENTITLEMENTS = EXT_DIR + "/Entitlements.plist"
 CONSTANTS = IOS_DIR + "/Shared/IosTunnelConstants.cs"
 CONFIGURATION = IOS_DIR + "/Shared/IosTunnelConfiguration.cs"
 SECRET_STORE = IOS_DIR + "/Shared/IosTunnelSecretStore.cs"
+STATUS_RECORD = IOS_DIR + "/Shared/IosTunnelStatusRecord.cs"
+STATUS_DEFAULTS = IOS_DIR + "/Shared/IosTunnelStatusDefaults.cs"
 MAPPING = IOS_DIR + "/IosTunnelSessionMapping.cs"
 SESSION_SERVICE = IOS_DIR + "/IosSessionService.cs"
 APP_COMPOSITION = APP_DIR + "/AppComposition.cs"
 PROVIDER = EXT_DIR + "/TsubasaPacketTunnelProvider.cs"
 TUNNEL_SESSION = EXT_DIR + "/IosTunnelSession.cs"
 PACKET_DEVICE = EXT_DIR + "/IosPacketTunnelDevice.cs"
+CLIENT_REGISTRY = EXT_DIR + "/IosTunnelClientRegistry.cs"
 TESTS_CSPROJ = "tests/TsubasaSharp.App.iOS.Tests/TsubasaSharp.App.iOS.Tests.csproj"
 SOLUTION = "TsubasaSharp.slnx"
 
@@ -158,7 +161,7 @@ def check_files(checker: Checker) -> None:
     for relative in (
         APP_CSPROJ, EXT_CSPROJ, APP_INFO_PLIST, EXT_INFO_PLIST, APP_ENTITLEMENTS, EXT_ENTITLEMENTS,
         CONSTANTS, CONFIGURATION, SECRET_STORE, MAPPING, SESSION_SERVICE, PROVIDER, TUNNEL_SESSION,
-        PACKET_DEVICE, APP_COMPOSITION, TESTS_CSPROJ, SOLUTION,
+        PACKET_DEVICE, CLIENT_REGISTRY, STATUS_RECORD, STATUS_DEFAULTS, APP_COMPOSITION, TESTS_CSPROJ, SOLUTION,
     ):
         checker.check(checker.path(relative).is_file(), "missing required file: " + relative)
 
@@ -168,8 +171,8 @@ def gather_identifiers(checker: Checker) -> dict[str, str]:
     identifiers: dict[str, str] = {}
     for name in (
         "AppGroupId", "ExtensionBundleId", "KeychainService", "ProviderConfigurationKey",
-        "ErrorDomain", "TunnelIpv4Address", "TunnelIpv4SubnetMask", "TunnelIpv6Address",
-        "TunnelIpv6PrefixLength",
+        "ErrorDomain", "AppGroupTunnelStatusKey", "ConfigurationSchemaVersion",
+        "TunnelIpv4Address", "TunnelIpv4PrefixLength", "TunnelIpv6Address", "TunnelIpv6PrefixLength",
     ):
         value = csharp_const(text, name)
         if value is None:
@@ -343,48 +346,54 @@ def check_extension_csproj(checker: Checker, supported_os: str) -> None:
     check_manifest_and_profile_properties(checker, csproj, provision_variable="TsubasaIosExtensionProvision", label="extension")
 
     compile_includes = {item.attrib.get("Include", "").replace("\\", "/") for item in items(csproj, "Compile")}
-    for shared in ("IosTunnelConstants.cs", "IosTunnelConfiguration.cs", "IosTunnelSecretStore.cs"):
+    for shared in ("IosTunnelConstants.cs", "IosTunnelConfiguration.cs", "IosTunnelSecretStore.cs",
+                   "IosTunnelStatusRecord.cs", "IosTunnelStatusDefaults.cs"):
         checker.check(any(include.endswith("Shared/" + shared) for include in compile_includes),
                       "extension csproj must compile the shared file " + shared)
-    runtime_reference = [
+    core_reference = [
         item for item in items(csproj, "ProjectReference")
-        if item.attrib.get("Include", "").replace("\\", "/").endswith("TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj")
+        if item.attrib.get("Include", "").replace("\\", "/").endswith("TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj")
     ]
-    checker.check(len(runtime_reference) == 1, "extension csproj must reference TsubasaSharp.Tun.Runtime")
-    if runtime_reference:
-        resolved = (checker.path(EXT_DIR) / runtime_reference[0].attrib["Include"].replace("\\", "/")).resolve()
-        checker.check(resolved.is_file(), "extension Tun.Runtime ProjectReference path does not resolve")
+    checker.check(len(core_reference) == 1, "extension csproj must reference TsubasaSharp.Client.Core")
+    if core_reference:
+        resolved = (checker.path(EXT_DIR) / core_reference[0].attrib["Include"].replace("\\", "/")).resolve()
+        checker.check(resolved.is_file(), "extension Client.Core ProjectReference path does not resolve")
+    checker.check(not any("Tun.Runtime" in item.attrib.get("Include", "")
+                          for item in items(csproj, "ProjectReference")),
+                  "extension csproj must not reference the retired desktop TUN runtime")
 
 
 def check_sources(checker: Checker) -> None:
     provider = checker.text(PROVIDER)
     for token in ("NEPacketTunnelProvider", "StartTunnel(", "StopTunnel(", "SetTunnelNetworkSettingsAsync",
                   "PacketFlow", "CancelTunnel(", "IosTunnelSession.Create(", "IosTunnelSecretStore.TryRead(",
-                  "IosTunnelConfiguration.TryParse(", "Preserve(AllMembers = true)"):
+                  "IosTunnelConfiguration.TryParse(", "IosTunnelClientRegistry.ResolveFactory(",
+                  "session.StartAsync(", "session.StartForwarding(", "IosTunnelStatusDefaults.Clear()",
+                  "IosTunnelStatusDefaults.Publish(", "RuntimeUnavailable", "Preserve(AllMembers = true)"):
         checker.check(token in provider, "packet tunnel provider is missing " + token)
     checker.check("AddressFamily.InterNetworkV6" in provider,
                   "packet tunnel provider must accept IPv6 relay endpoints and resolution results")
 
     tunnel_session = checker.text(TUNNEL_SESSION)
-    for token in ("TunDataPlane", "RelayProxyTcpConnector.FromRelayClient", "RelayProxyUdpTransport.FromRelayClient",
-                  "RelayStreamClient.ConnectAsync", "DnsResolver", "UdpDnsTransport", "TcpDnsTransport",
-                  "TcpDnsTransportOptions", "AllowIpv6 = true", "Ipv6Enabled = true", "FakeIpEnabled = false",
-                  "ProxyTransports = proxyTransports", "EnableDirectTcp = true", "EnableDirectUdpTransport = true",
-                  "NEIPv4Route.DefaultRoute", "NEIPv6Route.DefaultRoute", "NEDnsSettings", "NEIPv6Settings",
-                  "Mtu = NSNumber.FromInt32"):
+    for token in ("IRawIpTunnelClient", "IRawIpTunnelClientFactory", "configuration.CreatePlan(",
+                  "RawIpTunnelClientOptions.FromPlan(", "factory.Create(", "client.StartAsync(",
+                  "NEIPv4Settings", "NEIPv6Settings", "NEIPv4Route", "NEIPv6Route", "Mtu = NSNumber.FromInt32",
+                  "plan.Ipv6BlockAddress", "ShouldForward(", "Plan.ToClientStatus(", "_localDrops",
+                  "Interlocked."):
         checker.check(token in tunnel_session, "IosTunnelSession is missing " + token)
     checker.check("Process.Start" not in tunnel_session and "TunnelHost" not in tunnel_session,
                   "IosTunnelSession must not launch the desktop host process")
 
     device = checker.text(PACKET_DEVICE)
-    for token in ("ITunDevice", "NEPacketTunnelFlow", "ReadPackets(", "WritePackets("):
+    for token in ("IAsyncDisposable", "NEPacketTunnelFlow", "ReadPackets(", "WritePackets("):
         checker.check(token in device, "IosPacketTunnelDevice is missing " + token)
 
     service = checker.text(SESSION_SERVICE)
     for token in ("NETunnelProviderManager", "NETunnelProviderSession", "LoadAllFromPreferencesAsync(",
                   "SaveToPreferencesAsync(", "LoadFromPreferencesAsync(", "StartTunnel(", "StopTunnel(",
                   "ObserveStatusDidChange", "ProviderConfigurationKey", "ExtensionBundleId", "IosTunnelSecretStore.Save(",
-                  "ClientSessionConflictException"):
+                  "ClientSessionConflictException", "PasswordKeyDerivation.DerivePsk(",
+                  "IosTunnelStatusDefaults.TryRead(", "TunnelStatus"):
         checker.check(token in service, "IosSessionService is missing " + token)
     checker.check("Tunnel sessions are not available in this iOS build" not in service,
                   "IosSessionService must not contain the old unavailable-tunnel stub")
@@ -398,21 +407,39 @@ def check_sources(checker: Checker) -> None:
         and "Dispatcher.UIThread.CheckAccess()" in composition,
         "AppComposition must pass the password store and UI dispatcher to IosSessionService")
 
-    for relative in (PROVIDER, TUNNEL_SESSION, PACKET_DEVICE, SECRET_STORE, CONSTANTS, CONFIGURATION):
+    for relative in (PROVIDER, TUNNEL_SESSION, PACKET_DEVICE, SECRET_STORE, CONSTANTS, CONFIGURATION, CLIENT_REGISTRY):
         text = checker.text(relative)
-        for forbidden in ("Process.Start(", "new Process(", "ProcessStartInfo", "TunnelHost", "SystemProxy"):
+        for forbidden in ("Process.Start(", "new Process(", "ProcessStartInfo", "TunnelHost", "SystemProxy",
+                          "TunDataPlane", "RelayStreamClient", "RelayProxyTcpConnector", "DnsResolver",
+                          "FakeIp", "TunDataPlaneOptions", "TsubasaSharp.Tun.Runtime"):
             checker.check(forbidden not in text, relative + " uses desktop-only host/proxy API " + forbidden)
+    for relative in (PROVIDER, TUNNEL_SESSION, PACKET_DEVICE, CLIENT_REGISTRY):
+        checker.check("PasswordKeyDerivation" not in checker.text(relative),
+                      relative + " must consume the host-derived session key without deriving it")
 
     mapping = checker.text(MAPPING)
     for token in ("ClientCaptureMode.Tun", "SystemProxyEndpointRole.All", "ClientSessionHealth.Healthy",
-                  "CreateConfiguration(", "CreateDisplayProfile("):
+                  "CreateConfiguration(", "CreateDisplayProfile(", "TunnelStatus = tunnelStatus",
+                  "tunnelStatus?.BytesToTunnel", "tunnelStatus?.BytesFromTunnel"):
         checker.check(token in mapping, "IosTunnelSessionMapping is missing " + token)
-    checker.check("TunnelIpv6Address" in tunnel_session and "TunnelIpv6PrefixLength" in tunnel_session,
-                  "tunnel settings must capture IPv6 with the shared ULA address/prefix")
-    checker.check("only accepts IPv4 DNS servers" not in checker.text(CONFIGURATION),
-                  "iOS tunnel configuration must accept IPv6 DNS literals")
-    checker.check("2606:4700:4700::1111" in checker.text(CONSTANTS),
-                  "default iOS tunnel DNS servers must include an IPv6 resolver")
+    checker.check("Plan.Ipv6Enabled" in tunnel_session or "plan.Ipv6Enabled" in tunnel_session,
+                  "tunnel settings must gate IPv6 forwarding on the local interface policy")
+    constants = checker.text(CONSTANTS)
+    for token in ("DefaultMtu", "DefaultTunAddr", "TunnelIpv6Address", "TunnelIpv6PrefixLength",
+                  "AppGroupTunnelStatusKey", "ConfigurationSchemaVersion = 2"):
+        checker.check(token in constants, "IosTunnelConstants is missing " + token)
+    configuration = checker.text(CONFIGURATION)
+    for token in ("tunAddr", "ipv6Enabled", "mtu", "TunnelInterfacePlanner.Create", "Carrier == 1", "UpstreamStreams"):
+        checker.check(token in configuration, "IosTunnelConfiguration is missing " + token)
+    checker.check("DnsServers" not in configuration,
+                  "iOS tunnel configuration must not carry the retired proxy DNS pipeline")
+    status_record = checker.text(STATUS_RECORD)
+    for token in ("ClientTunnelStatus", "ipv4Address", "ipv6Enabled", "localDrops"):
+        checker.check(token in status_record,
+                      "IosTunnelStatusRecord is missing " + token)
+    registry = checker.text(CLIENT_REGISTRY)
+    for token in ("IRawIpTunnelClientFactory", "RegisterFactory(", "ResolveFactory(", "IosTunnelConfiguration"):
+        checker.check(token in registry, "IosTunnelClientRegistry is missing " + token)
 
 
 def check_tests(checker: Checker) -> None:
@@ -420,6 +447,8 @@ def check_tests(checker: Checker) -> None:
     links = {item.attrib.get("Include", "").replace("\\", "/") for item in items(tests, "Compile")}
     for relative in ("src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs",
                      "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConfiguration.cs",
+                     "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelStatusRecord.cs",
+                     "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Extension/IosTunnelClientRegistry.cs",
                      "src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosTunnelSessionMapping.cs"):
         checker.check(any(include.endswith(relative) for include in links),
                       "the iOS test project must compile " + relative + " as source")

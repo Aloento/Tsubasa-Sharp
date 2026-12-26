@@ -18,15 +18,14 @@
     <!-- Entitlements.plist sits at the project root, so the Apple SDK would otherwise select it
          automatically even for an ad-hoc build whose signing has no provisioning profile. -->
     <EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
-    <!-- The shared runtime brings desktop TUN packages (BouncyCastle, VpnHood) whose trim analysis
-         reports IL2104. The extension uses the managed data plane and does not invoke desktop TUN. -->
-    <NoWarn>$(NoWarn);IL2104</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
     <Compile Include="..\Shared\IosTunnelConstants.cs" Link="Shared\IosTunnelConstants.cs" />
     <Compile Include="..\Shared\IosTunnelConfiguration.cs" Link="Shared\IosTunnelConfiguration.cs" />
     <Compile Include="..\Shared\IosTunnelSecretStore.cs" Link="Shared\IosTunnelSecretStore.cs" />
+    <Compile Include="..\Shared\IosTunnelStatusRecord.cs" Link="Shared\IosTunnelStatusRecord.cs" />
+    <Compile Include="..\Shared\IosTunnelStatusDefaults.cs" Link="Shared\IosTunnelStatusDefaults.cs" />
   </ItemGroup>
 
   <!-- Mirror the host app display version and build number from the publish properties; the
@@ -36,8 +35,8 @@
     <AppManifestEntry Include="CFBundleVersion" Type="String" Value="$(ApplicationVersion)" Condition="'$(ApplicationVersion)' != ''" />
   </ItemGroup>
 
-  <!-- The extension reuses the shared TUN data plane, DNS/rules/routing and relay client instead of a copy. -->
+  <!-- The extension compiles the neutral Layer 3 planner and raw-IP tunnel contracts without desktop TUN packages. -->
   <ItemGroup>
-    <ProjectReference Include="..\..\..\..\TsubasaSharp.Tun.Runtime\TsubasaSharp.Tun.Runtime.csproj" />
+    <ProjectReference Include="..\..\..\..\TsubasaSharp.Client.Core\TsubasaSharp.Client.Core.csproj" />
   </ItemGroup>
 </Project>

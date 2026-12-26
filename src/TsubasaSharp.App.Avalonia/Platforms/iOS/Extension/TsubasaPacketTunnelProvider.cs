@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using Foundation;
 using NetworkExtension;
 using ObjCRuntime;
@@ -12,8 +13,8 @@ namespace TsubasaSharp.App.Avalonia.Platforms.iOS.Extension;
 /// <see cref="RegisterAttribute"/> must stay exactly <c>TsubasaPacketTunnelProvider</c>.
 /// </summary>
 /// <remarks>
-/// The provider only reads the non-secret profile configuration from the NETunnelProviderProtocol and the
-/// matching password from the shared App Group keychain. It runs the shared TUN data plane in-process; there
+/// The provider reads the non-secret profile configuration from the NETunnelProviderProtocol and the
+/// host-derived session PSK from the shared App Group keychain. It runs the raw-IP client in-process; there
 /// is no desktop host, no local proxy and no password in preferences. iOS starts this extension only when
 /// the app's NETunnelProviderManager configuration is authorized by a provisioning profile that carries the
 /// Network Extension packet-tunnel-provider entitlement and the App Group; an ad-hoc signed build cannot
@@ -25,6 +26,7 @@ namespace TsubasaSharp.App.Avalonia.Platforms.iOS.Extension;
 public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
 {
     private static readonly TimeSpan PendingStartDisposalTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan TunnelStatusPublishInterval = TimeSpan.FromMilliseconds(500);
 
     private readonly object _gate = new();
     private long _generation;
@@ -75,8 +77,9 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
 
         // Cancelling the in-flight start makes StartTunnelCoreAsync dispose its own uncommitted session; the
         // generation bump above also prevents any late commit after this stop. A committed session is owned
-        // by StopTunnel from here on and is disposed below, which also tears down the running data plane.
+        // by StopTunnel from here on and is disposed below, which also tears down the running tunnel.
         CancelQuietly(pendingStart);
+        IosTunnelStatusDefaults.Clear();
         _ = StopTunnelCoreAsync(session, startTask, completionHandler);
     }
 
@@ -86,6 +89,7 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
         IosTunnelSession? session = null;
         IosTunnelSession? committed = null;
         IosTunnelSession? previous = null;
+        byte[]? sessionKey = null;
         NSError? failure = null;
         try
         {
@@ -99,20 +103,26 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
                 try { await previous.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
             }
             ThrowIfCancelled(generation, ct);
+            IosTunnelStatusDefaults.Clear();
 
             IosTunnelConfiguration configuration = ReadConfiguration();
-            string? password = ReadPassword(configuration.ProfileId);
-            if (string.IsNullOrEmpty(password))
-                throw new IosTunnelSetupException(IosTunnelErrorCodes.PasswordMissing, "The tunnel password is not available in the shared keychain.");
+            sessionKey = ReadSessionKey(configuration.ProfileId);
             ThrowIfCancelled(generation, ct);
 
             IPAddress relayAddress = await ResolveRelayAddressAsync(configuration.ServerHost, ct).ConfigureAwait(false);
             ThrowIfCancelled(generation, ct);
 
-            session = IosTunnelSession.Create(configuration, password, relayAddress, PacketFlow);
+            IRawIpTunnelClientFactory factory = IosTunnelClientRegistry.ResolveFactory(configuration)
+                ?? throw new IosTunnelSetupException(IosTunnelErrorCodes.RuntimeUnavailable, "The Layer 3 tunnel runtime is not available in this extension build.");
+            session = IosTunnelSession.Create(configuration, sessionKey, relayAddress, PacketFlow, factory);
+            sessionKey = null;
+            await session.StartAsync(ct).ConfigureAwait(false);
+            ThrowIfCancelled(generation, ct);
             await SetTunnelNetworkSettingsAsync(session.Settings).ConfigureAwait(false);
             ThrowIfCancelled(generation, ct);
-            await session.StartAsync(ct).ConfigureAwait(false);
+            session.StartForwarding();
+            if (!session.IsActive || session.Completion.IsCompleted)
+                throw new IosTunnelSetupException(IosTunnelErrorCodes.DataPlane, "The Layer 3 tunnel data plane stopped during startup.");
 
             lock (_gate)
             {
@@ -137,7 +147,7 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
         }
         catch (Exception)
         {
-            failure = CreateError(IosTunnelErrorCodes.DataPlane, "The tunnel data plane could not be started.");
+            failure = CreateError(IosTunnelErrorCodes.DataPlane, "The Layer 3 tunnel could not be started.");
         }
         finally
         {
@@ -145,6 +155,8 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
             {
                 try { await session.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
             }
+            if (sessionKey is not null)
+                CryptographicOperations.ZeroMemory(sessionKey);
             lock (_gate)
             {
                 if (ReferenceEquals(_startCancellation, cancellation))
@@ -155,6 +167,7 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
 
         if (committed is not null)
         {
+            PublishStatus(committed);
             try { completionHandler(null!); } catch (Exception) { }
             _ = MonitorCompletionAsync(committed);
         }
@@ -185,7 +198,25 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
 
     private async Task MonitorCompletionAsync(IosTunnelSession session)
     {
-        try { await session.Completion.ConfigureAwait(false); } catch (Exception) { }
+        try
+        {
+            while (true)
+            {
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(_active, session))
+                        return;
+                }
+                PublishStatus(session);
+                if (session.Completion.IsCompleted)
+                    break;
+                await Task.WhenAny(session.Completion, Task.Delay(TunnelStatusPublishInterval)).ConfigureAwait(false);
+            }
+            try { await session.Completion.ConfigureAwait(false); } catch (Exception) { }
+        }
+        catch (Exception)
+        {
+        }
 
         bool unexpected;
         lock (_gate)
@@ -198,14 +229,15 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
         if (!unexpected)
             return;
 
-        // Release the packet flow, relay connectors and key material before reporting the failure.
+        IosTunnelStatusDefaults.Clear();
+        // Release the packet flow, client and key material before reporting the failure.
         try { await session.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
 
         // The data plane ended while this provider still owned the session (not via StopTunnel): tell iOS the
         // tunnel failed so it does not present a connected tunnel that no longer carries traffic.
         try
         {
-            CancelTunnel(CreateError(IosTunnelErrorCodes.DataPlaneStopped, "The tunnel data plane stopped unexpectedly."));
+            CancelTunnel(CreateError(IosTunnelErrorCodes.DataPlaneStopped, "The Layer 3 tunnel stopped unexpectedly."));
         }
         catch (Exception)
         {
@@ -227,15 +259,33 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
         return configuration;
     }
 
-    private static string? ReadPassword(string profileId)
+    private static byte[] ReadSessionKey(string profileId)
     {
         try
         {
-            return IosTunnelSecretStore.TryRead(profileId);
+            byte[]? psk = IosTunnelSecretStore.TryRead(profileId);
+            if (psk is null || psk.Length != 32)
+            {
+                if (psk is not null)
+                    CryptographicOperations.ZeroMemory(psk);
+                throw new IosTunnelSetupException(IosTunnelErrorCodes.SessionKeyMissing, "The tunnel session key is not available in the shared keychain. Start the connection again.");
+            }
+            return psk;
         }
         catch (IosKeychainException ex)
         {
-            throw new IosTunnelSetupException(IosTunnelErrorCodes.Keychain, "The tunnel password could not be read from the shared keychain (" + ex.Status + ").");
+            throw new IosTunnelSetupException(IosTunnelErrorCodes.Keychain, "The tunnel session key could not be read from the shared keychain (" + ex.Status + ").");
+        }
+    }
+
+    private static void PublishStatus(IosTunnelSession session)
+    {
+        try
+        {
+            IosTunnelStatusDefaults.Publish(session.ProfileId, session.Status);
+        }
+        catch (Exception)
+        {
         }
     }
 
