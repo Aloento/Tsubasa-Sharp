@@ -60,17 +60,19 @@
     <text x="362" y="190" class="heading">Shared session engine</text>
     <rect x="362" y="212" width="250" height="66" rx="12" class="chip"/>
     <text x="378" y="240" class="chip-title">Local entry points</text>
-    <text x="378" y="260" class="chip-text">SOCKS5 · HTTP relay · TUN + DNS</text>
+    <text x="378" y="260" class="chip-text">SOCKS5 · HTTP proxy · TUN + DNS</text>
     <rect x="362" y="290" width="250" height="66" rx="12" class="chip"/>
     <text x="378" y="318" class="chip-title">Routing &amp; policy</text>
     <text x="378" y="338" class="chip-text">Rule sets · fake-IP · direct / proxy</text>
     <rect x="362" y="368" width="250" height="66" rx="12" class="chip"/>
-    <text x="378" y="396" class="chip-title">Stream engine</text>
-    <text x="378" y="416" class="chip-text">Flow mux · FEC · HARQ · reorder</text>
+    <text x="378" y="396" class="chip-title">Streams &amp; ingress</text>
+    <text x="378" y="416" class="chip-text">TSMS/1 default · CapStream optional</text>
     <rect x="362" y="446" width="250" height="66" rx="12" class="chip"/>
-    <text x="378" y="474" class="chip-title">Cryptography &amp; framing</text>
-    <text x="378" y="494" class="chip-text">AEAD · handshake · wire protocol v2</text>
-    <text x="362" y="544" class="note">Offline rule bundle: geosite · geoip · rulesets</text>
+    <text x="378" y="474" class="chip-title">Key exchange &amp; framing</text>
+    <text x="378" y="494" class="chip-text">X25519 + ML-KEM-768 · AEAD v2</text>
+    <text x="362" y="525" class="note">TUN TCP helper: gVisor (default) or managed.</text>
+    <text x="362" y="541" class="note">Layer 3 VPN: managed netstack, CLI gateway.</text>
+    <text x="362" y="557" class="note">Offline rules: geosite · geoip · rulesets</text>
   </g>
 
   <!-- Transport -->
@@ -79,18 +81,18 @@
     <text x="692" y="162" class="kicker">TRANSPORT</text>
     <text x="692" y="190" class="heading">Encrypted carrier</text>
     <rect x="692" y="212" width="202" height="66" rx="12" class="chip"/>
-    <text x="708" y="240" class="chip-title">UDP carrier</text>
-    <text x="708" y="260" class="chip-text">Datagram transport</text>
+    <text x="708" y="240" class="chip-title">UDP &amp; fake-TCP</text>
+    <text x="708" y="260" class="chip-text">UDP or fake-TCP carrier</text>
     <rect x="692" y="290" width="202" height="66" rx="12" class="chip"/>
-    <text x="708" y="318" class="chip-title">Fake-TCP look</text>
-    <text x="708" y="338" class="chip-text">Stream-shaped datagrams</text>
+    <text x="708" y="318" class="chip-title">QUIC-shaped Look</text>
+    <text x="708" y="338" class="chip-text">QUIC-shaped UDP (relay)</text>
     <rect x="692" y="368" width="202" height="66" rx="12" class="chip"/>
     <text x="708" y="396" class="chip-title">Obfuscation</text>
-    <text x="708" y="416" class="chip-text">QUIC-like · obfs prefix · padding</text>
+    <text x="708" y="416" class="chip-text">Obfs prefix · padding</text>
     <rect x="692" y="446" width="202" height="66" rx="12" class="pill"/>
-    <text x="708" y="474" class="chip-title">Reliability layer</text>
-    <text x="708" y="494" class="chip-text">FEC repair · retransmit · pacing</text>
-    <text x="692" y="544" class="note">Every packet is authenticated</text>
+    <text x="708" y="474" class="chip-title">Optional reliability</text>
+    <text x="708" y="494" class="chip-text">FEC repair · pacing · HARQ</text>
+    <text x="692" y="544" class="note">Obfs is not authenticated.</text>
   </g>
 
   <!-- Server -->
@@ -103,7 +105,7 @@
     <text x="1000" y="260" class="chip-text">Handshake · auth · replay window</text>
     <rect x="984" y="290" width="232" height="66" rx="12" class="chip"/>
     <text x="1000" y="318" class="chip-title">Server core</text>
-    <text x="1000" y="338" class="chip-text">Flow demux · relay · scheduling</text>
+    <text x="1000" y="338" class="chip-text">TSMS/1 · CapStream · L3 gateway</text>
     <rect x="984" y="368" width="232" height="66" rx="12" class="chip"/>
     <text x="1000" y="396" class="chip-title">Upstream egress</text>
     <text x="1000" y="416" class="chip-text">Upstream relay or direct outbound</text>

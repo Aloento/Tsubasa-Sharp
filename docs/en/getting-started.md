@@ -2,106 +2,107 @@
 
 **English** | [简体中文](../zh-CN/getting-started.md) · [Project README](../../README.md)
 
-This walkthrough runs a relay server, connects a client, and verifies the path. It uses a foreground server so you can see errors immediately; [Server](server.md) covers the installed service layouts.
+This walkthrough starts a foreground relay, connects a client, and checks the result. A foreground run shows errors directly; [Server](server.md) covers the installed service layouts.
 
 ## What you need
 
-- A machine that can stay online and accept the server port. Clients need its address and port; the server itself needs no inbound privileges beyond binding the port.
-- The Tsubasa-Sharp release for the server platform and for each client platform. Builds are on [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest); verify downloads against `SHA256SUMS` and read `SIGNING.txt` in the release.
-- For TUN capture: administrative privileges and a supported platform. Windows needs Wintun; Linux needs `iproute2` and `resolvectl` or the `resolvconf` backend. Android needs VPN consent. iOS needs a paid-team re-signing of the released IPA before the Network Extension can activate on a stock device.
-- A password for the session. Prefer keeping it in an environment variable or a password prompt; share URIs, server configuration, terminal QR output, and QR images contain it in plaintext.
+- A reachable address and port for the relay, and a firewall/NAT rule that admits the traffic. The relay opens outbound destination connections itself.
+- Tsubasa-Sharp releases for the server and client platforms from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest). Verify archives against `SHA256SUMS` and read `SIGNING.txt`.
+- A session password. Prefer an environment variable. Share URIs, server configuration, terminal QR output and QR images contain the password in plaintext.
+- For TUN capture: a supported host and the required privileges. Windows packages include Wintun and the gVisor helper; Linux TUN needs root or `CAP_NET_ADMIN`, `iproute2`, and `resolvectl` or `resolvconf`. The desktop app requests elevation. Android asks for VPN consent. The stock iOS IPA cannot activate its Network Extension; see [Client](client.md#mobile-apps).
 
 ## 1. Start a server
 
-### From a release archive
+### Installed service
 
-Use the release installer script for your platform. The Windows script creates a per-user Scheduled Task that starts the server at sign-in; it is not a Windows SCM service. The Linux script creates a systemd unit. Both verify the archive when checksums are available and then run the bundled setup/install flow.
+Release one-click scripts install Windows and Linux servers. They download or accept an offline archive, verify it with `SHA256SUMS`, call the bundled installer and generate a configuration if missing.
 
-The Linux one-click script bootstraps a fresh installation only. If an existing rollout ledger is present, it refuses before changing files or services and exits nonzero; update an installed server with the signed `tsubasa-sharp upgrade --manifest <manifest> --artifact-dir <dir>` workflow instead of re-running the installer.
+- Windows: run `install-server-en.ps1` or `install-server-zh-CN.ps1` from an elevated PowerShell. The installer creates the auto-start LocalSystem service `TsubasaSharpServer` under `%ProgramData%\Tsubasa-Sharp\server`. Pass `-NoService` (or compatibility alias `-NoTask`) to stage files for the current user without registering a service.
+- Linux: run `install-server-en.sh` or `install-server-zh-CN.sh` with `sudo bash`. The script installs a versioned NativeAOT payload, enables the hardened `tsubasa-sharp.service`, bootstraps the signed rollout record and keeps the configuration under `/etc/tsubasa-sharp`. Never rerun the bootstrap installer over an existing rollout; use the signed upgrade flow in [Server](server.md#upgrading-and-rollback).
+- macOS: unpack the arm64 server CLI archive and supervise `serve` yourself. No launchd installer is included.
 
-- Windows: `install-server-en.ps1` (or `install-server-zh-CN.ps1`) from a release.
-- Linux: `install-server-en.sh` (or `install-server-zh-CN.sh`) from a release; run it with `sudo` as the script requires.
-- macOS: use the `tsubasa-sharp-<version>-osx-arm64.tar.gz` CLI archive and run `serve` under a supervisor of your choice. No launchd service installer is provided.
+### Foreground setup
 
-### Manual setup and foreground run
-
-Use a build of the CLI from a release archive or source checkout. Create a configuration and capture its share material:
+With `tsubasa-sharp` available from a release archive or source build:
 
 ```sh
 tsubasa-sharp setup server --port 443 --host vpn.example.com --config server.json --uri-file share.txt
 tsubasa-sharp serve --config server.json
 ```
 
-`setup server` generates a random password, writes `server.json` (owner-only where supported), and puts the share URI in `share.txt`. The URI is a credential: do not print it into logs or commit it. Without `--uri-file`, setup prints the URI and a terminal QR. `--host` is the address clients will use; choose a public DNS name or address reachable from the clients and allow the port through the server firewall and any NAT.
+`setup server` generates a random password, writes a strict v1 `server.json` with owner-only permissions where supported, and places the secret share URI in `share.txt`. Without `--uri-file`, it prints the URI and terminal QR. Copy the URI through a private channel. `--host` is what clients will dial; choose a reachable public address or DNS name. `serve` runs until Ctrl+C and writes heartbeat state read by `tsubasa-sharp status`.
 
-`serve` stays in the foreground until Ctrl+C. It writes a service state file consumed by `tsubasa-sharp status`. By default the configuration has `mode: relay`, `transport` omitted (automatic), and baseline tuning only. The relay accepts client sessions, opens destination connections, resolves target hostnames on the server, and carries TSMS/1 streams and the authenticated relay UDP extension.
+The generated configuration uses `mode: relay`, `transport: auto`, baseline FEC settings (`16` generation sources, `0` repairs, HARQ and reorder off), and no obfuscation. The relay accepts authenticated sessions, opens destination connections, resolves target hostnames, and serves TSMS/1 streams plus the authenticated relay UDP extension. It can also offer the upstream CapStream stream layer and hybrid post-quantum negotiation. See [Configuration](configuration.md#server-configuration) for every field.
 
-For a loopback test on one machine:
+For a loopback experiment on one machine:
 
 ```sh
-tsubasa-sharp setup server --port 443 --host 127.0.0.1 --config server.json --uri-file share.txt
+tsubasa-sharp setup server --port 443 --host 127.0.0.1 --config server.json --uri-file share.txt --force
 tsubasa-sharp serve --config server.json
 ```
 
-See [Server](server.md) for `server.json` fields, transports, installers, upgrade, and rollback.
+`--force` is needed if those files already exist; use fresh names instead if you want to keep earlier output. The loopback URI is local-only. Setup never opens a firewall port, starts a service, or checks Look-site reachability.
 
 ## 2. Connect a client
 
-### Desktop app
+### Desktop
 
-1. Start the desktop app for Windows, Linux, or macOS. Open **Profiles**.
-2. Import the share URI from `share.txt`, or create a profile with the server host, port, and tuning. A profile stores the name of an environment variable for the password, not the password itself. Importing a share URI keeps the password in memory for the current session; enter it or set the profile's environment variable when asked.
-3. Select the profile and press **Start** on the Dashboard. The controller launches the local engine and reports connecting, connected, failed, or stopped states. The health state is a local lifecycle signal, not an internet reachability test.
-4. Open **Settings** and confirm **Capture mode**. On Windows and Linux a fresh installation selects **TUN** by default; without administrative privileges, Start reports why it cannot run and offers **Restart as administrator**. TUN on Windows requires an existing Wintun adapter and `wintun.dll`; the package does not supply them. On macOS there is no TUN host: a fresh installation defaults to **System proxy**, the TUN choice is hidden with a note, and you can select **System proxy** or **None**.
-5. In TUN, the default TCP terminator is the bundled gVisor helper; choose the managed netstack option only deliberately. IPv6, a rules file, and DNS settings can be saved on the same page and take effect at the next Start or restart. For DNS, choose UDP, DoH, or DoT and fill the mode-specific fields; plain TCP DNS and a custom DoT port remain CLI-only. Invalid active encrypted settings are rejected at Save with a localized error and are not stored.
+1. Start the app for Windows, Linux, or macOS and open **Profiles**.
+2. Import the share URI from `share.txt`, or create a profile. Enter the password separately or export an environment variable matching the profile's `passwordEnvironmentVariable` (default `TSUBASA_PASSWORD`). A profile never stores the plaintext password. An imported share URI supplies the password to that running app; standalone CLI code later needs the environment variable. The profile editor stores carrier, `upstreamStreams` and `lookName` when you configure them.
+3. Select the profile, go to **Dashboard**, and press **Start**. Lifecycle states report the local engine and session; they are not an internet reachability test.
+4. In **Settings**, confirm **Capture mode**. TUN is the fresh-install default on Windows, Linux and macOS when available. Without local privileges, Start reports the problem and offers elevation; the app requests UAC, `pkexec`, or `osascript` as appropriate and keeps your user data directory for the elevated child.
+5. For TUN, leave netstack on the default gVisor helper unless you deliberately select managed. The helper is packaged next to the app and must exist. Adjust IPv6, rules, DNS, MTU and interface fields here; they apply at the next Start and are validated when saved.
 
-Capture mode choices:
-
-| Mode | What it does | Main limits |
+| Mode | Does | Limits |
 | --- | --- | --- |
-| TUN | Creates a local TUN interface, captures TCP and UDP, applies the rule policy and DNS policy, and routes through the relay. | Windows/Linux only; elevated app; Windows Wintun prerequisites; not a kill switch; mobile not IPv6-enabled. |
-| System proxy | Writes the OS proxy settings for the roles the platform backend supports. | Only applications that honor system proxy settings are covered; UDP and some Windows protocol paths are not. |
-| None | Starts the local engine without changing OS routing. | Apps must be pointed at a local listener themselves, if the chosen engine exposes one. |
+| TUN | Creates a local interface, captures TCP and UDP, applies rules and DNS policy, sends traffic to the relay. | Elevated app; platform prerequisites; not a kill switch. Desktop TUN is local capture over TSMS/1, not the Layer 3 gateway. |
+| System proxy | Writes supported OS proxy settings and keeps a restore ledger. | Only proxy-aware applications are covered; UDP is not. |
+| None | Starts the local engine without touching OS routing or proxy state. | Point applications at a local listener yourself. |
 
-TUN and capture preferences persist separately from profiles. See [Client](client.md#capture-modes) and [Configuration](configuration.md#desktop-capture-preferences).
+Capture preferences are stored separately from profiles. On Windows, Wintun is bundled; the app passes `--create-adapter` by default so it can create its adapter if absent. Linux needs `iproute2` and a DNS backend. macOS uses the kernel-assigned `utun` interface. See [Client](client.md#capture-modes) and [Configuration](configuration.md#desktop-capture-preferences).
 
-### Command-line local proxy
+### Command-line proxy
 
-The CLI is the headless client. The proxy path does not accept proxy authentication, so bind it to loopback unless you put your own access control in front:
+The mixed proxy listener has no authentication of its own, so keep it on loopback. FEC, HARQ, and reorder profile fields are ignored with a warning on this stream path.
 
 ```sh
 export TSUBASA_PASSWORD='your-password'
 tsubasa-sharp socks5 --listen 127.0.0.1:1080 --server vpn.example.com:443 --carrier auto --control
 ```
 
-One local port accepts SOCKS5 no-auth CONNECT and limited HTTP proxy requests (CONNECT and single absolute-form HTTP/1.x requests). Target names are resolved by the relay. Set the carrier with `--carrier auto|udp|fake-tcp`; UDP is the default fallback when fake-TCP is unavailable. If you have a profile file, use `--profile /path/to/profile.json` to take the server, password environment variable, and carrier from it. FEC, HARQ, and reorder fields are ignored on this stream path, with a warning.
+Point a SOCKS5 CONNECT or supported HTTP-proxy client at `127.0.0.1:1080`. Target hostnames are resolved by the relay. `--carrier auto` tries UDP and then fake-TCP on platforms that support it; `--look quic --look-name NAME` selects Look mode instead. By default the session uses TSMS/1 streams; use a profile with `upstreamStreams: true` (edited in the desktop profile editor or imported from a share) to select CapStream. There is no separate `socks5 --upstream-streams` flag. `--pq off|auto|require` selects the post-quantum policy.
 
-To import a share into the same profile catalog as the desktop app and then use it:
+The CLI shares the desktop profile catalog. Catalog IDs identify entries; commands that accept `--profile PATH` need the profile file path (`<catalog>/<id>.profile.json`). `profile use` changes only the active pointer and does not launch clients. For example, with the default catalog:
 
 ```sh
-tsubasa-sharp profile import --uri 'tsubasa-sharp://v1/share?...'
-tsubasa-sharp profile show --json
-tsubasa-sharp profile use my-profile
-tsubasa-sharp socks5 --profile /path/to/my-profile.profile.json --listen 127.0.0.1:1080
+export TSUBASA_PASSWORD='your-password'
+tsubasa-sharp profile import --uri 'tsubasa-sharp://v1/share?...' --id office
+tsubasa-sharp profile use office
+tsubasa-sharp profile list --json
+tsubasa-sharp profile export office
+tsubasa-sharp socks5 --profile /path/to/TsubasaSharp/profiles/office.profile.json --listen 127.0.0.1:1080
 ```
 
-`profile show` without an ID and `profile use` act on the active profile. Import discards the share password and stores an environment-variable reference. Run `tsubasa-sharp profile --help` for the catalog directory and options. On a browser or client that supports a SOCKS5/HTTP proxy, point it at `127.0.0.1:1080`.
+`profile import` also accepts `--file share.txt`, defaults the ID from the profile name, and activates it only if no profile is active. Import discards the password; it does not print or store it. `profile export --share-uri` is a separate, explicitly secret output that reads the profile's environment variable. Substitute your real catalog path shown by `profile list --json`. See [CLI Reference](cli.md#profile).
 
-### Android and iOS
+### Mobile
 
-Install the universal APK by sideloading, then create or import a profile and press Start; Android will ask for VPN consent. The Android VPN engine has not been validated on physical hardware by this project. The iOS build is an ad-hoc signed IPA whose Network Extension cannot activate on stock devices; after re-signing both targets with a paid Apple Developer team and the required capabilities, the app can start the packet-tunnel provider. Until then the iOS app only manages and inspects profiles. Neither app is distributed through an app store.
+Android: install the universal APK by sideloading, add or import a profile, then press Start and approve VPN consent. The engine uses dual-stack IPv4/IPv6 TUN settings and forwards transport preferences; physical-device VPN behavior is not validated by this repository.
 
-## 3. Verify the path
+iOS: the ad-hoc signed IPA supports profile management and inspection. Activating the embedded packet-tunnel provider on a stock device requires re-signing the app and extension with a paid Apple Developer team, matching App IDs, provisioning profiles and entitlements. The repository's release workflow can produce that signed IPA when all optional iOS signing secrets are configured. Runtime device validation is still absent. Neither mobile app is distributed through an app store.
 
-- On the server, run `tsubasa-sharp status --json` after `serve` has started and confirm a fresh heartbeat. A clean stop reports `stopped`; an absent, stale, or invalid state file reports `unknown`, so also check the process or service manager.
-- Run `tsubasa-sharp doctor` and `tsubasa-sharp doctor --json` on the client. This is an offline preflight: it validates the executable, cryptography self-checks, profile, carrier availability, and optional listener configuration. It does not contact the remote server.
-- With the local proxy, request a page or resolve a name through the configured client. A handshake failure usually means the server is unreachable, the port is filtered, the password differs, or the server and client tuning differ. For `serve`, tuning must be the baseline: generation 16, zero repairs, HARQ and reorder off, `obfsPrefix` `off` unless both sides configure the same obfuscation.
-- With TUN, confirm the interface exists and default routes point into it while running, then stop cleanly with Ctrl+C and confirm the previous routes and DNS return. Use the journal if a previous run ended uncleanly; see [Operations & Troubleshooting](operations.md#tun-recovery).
+## 3. Verify
+
+- On the server, `tsubasa-sharp status --json` reports a fresh heartbeat after `serve` binds. `stopped` is a clean stop; an absent, stale, or invalid state file reports `unknown`. Cross-check the service manager if needed.
+- On the client, `tsubasa-sharp doctor --profile /path/to/profile.json` performs an offline preflight: executable, cryptography self-checks, profile validation, carrier availability and optional listener configuration. It does not contact the remote server.
+- Through the local proxy, load a page. A failed handshake usually means wrong endpoint or filtering, wrong password, or mismatched settings. The `serve` configuration baseline is generation `16`, repairs `0`, HARQ and reorder off, and obfuscation off unless both sides configure the same style.
+- Carrier selection: `--carrier auto` starts with UDP and, where probing succeeds, adds fake-TCP to the same session. `fake-tcp` requires Linux x64/arm64 raw sockets and scoped RST suppression, or Windows x64 with WinDivert and Administrator. Windows arm64 and macOS fail explicitly. The carrier is fixed after connection; there is no live migration.
+- With TUN, confirm the interface and default route while running. Stop cleanly and verify previous routes and DNS return. If a previous run ended uncleanly, run recovery before starting another session; see [Operations](operations.md#tun-recovery).
 
 ## Next steps
 
-- [Server](server.md): installed services, `server.json`, transport selection, signed upgrade.
-- [Client](client.md): desktop capture details, carrier behavior, mobile signing, CLI tunnels.
-- [CLI Reference](cli.md): every command and option.
-- [Operations & Troubleshooting](operations.md): diagnostics, recovery, common failures.
-- [Security & Privacy](security.md): what the relay and privileged components can see, and how secrets are handled.
+- [Server](server.md): services, configuration, transport, upgrades and rollback.
+- [Client](client.md): desktop operation, mobile signing and CLI tunnels.
+- [CLI Reference](cli.md): commands, flags and structured output.
+- [Protocol](protocol.md): session details and the exact upstream compatibility matrix.
+- [Security & Privacy](security.md): trust boundaries, secrets and privileged components.
