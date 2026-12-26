@@ -29,7 +29,8 @@ internal sealed class MixedTestServer : IAsyncDisposable
         TimeSpan? idleTimeout = null,
         ProxyProtocolMode protocol = ProxyProtocolMode.Mixed,
         string? proxyUsername = null,
-        string? proxyPassphrase = null)
+        string? proxyPassphrase = null,
+        Socks5UdpConnector? udpConnector = null)
     {
         var server = new MixedProxyServer(new IPEndPoint(IPAddress.Loopback, 0), connector, log, counters, connectionObserver)
         {
@@ -39,6 +40,7 @@ internal sealed class MixedTestServer : IAsyncDisposable
             ProtocolMode = protocol,
             ProxyUsername = proxyUsername,
             ProxyPassphrase = proxyPassphrase,
+            UdpConnector = udpConnector,
         };
         try
         {

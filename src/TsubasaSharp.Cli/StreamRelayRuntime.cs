@@ -92,6 +92,9 @@ internal static class StreamRelayRuntime
                 ProtocolMode = protocol,
                 ProxyUsername = proxyUsername,
                 ProxyPassphrase = proxyPassphrase,
+                UdpConnector = activeClient.SupportsRelayDatagram
+                    ? (target, token) => OpenSocks5UdpFlowAsync(activeClient, target, token)
+                    : null,
             };
             await listener.StartAsync(link.Token).ConfigureAwait(false);
             if (!IsLoopbackAddress(listener.BoundEndPoint.Address) && !(protocol == ProxyProtocolMode.Socks5Only && proxyUsername is not null))
@@ -231,6 +234,15 @@ internal static class StreamRelayRuntime
         return systemProxyCleanupFailed ? 1 : 0;
     }
 
+    private static async ValueTask<ISocks5UdpFlow> OpenSocks5UdpFlowAsync(
+        RelayStreamClient client,
+        Socks5Target target,
+        CancellationToken ct)
+    {
+        RelayUdpFlow flow = await client.OpenUdpAsync(target.Host, target.Port, ct).ConfigureAwait(false);
+        return new RelayUdpFlowAdapter(flow);
+    }
+
     private static string ProtocolText(ProxyProtocolMode protocol) => protocol switch
     {
         ProxyProtocolMode.HttpOnly => "http",
@@ -365,7 +377,7 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null, TimeSpan? postQuantumExchangeTimeout = null, Action<uint>? onSessionClosed = null, int maxPeers = DefaultMaxPeers, PeerTaskTracker? taskTracker = null)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null, TimeSpan? postQuantumExchangeTimeout = null, Action<uint>? onSessionClosed = null, int maxPeers = DefaultMaxPeers, PeerTaskTracker? taskTracker = null, RelayDatagramServerOptions? relayDatagramOptions = null)
     {
         if (maxPeers < 1)
             throw new ArgumentOutOfRangeException(nameof(maxPeers));
@@ -497,7 +509,7 @@ internal static class StreamRelayRuntime
                                     {
                                         try
                                         {
-                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout);
+                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, relayDatagramOptions);
                                             peers.Add(answer.SessionId, peer);
                                         }
                                         catch (Exception ex)
@@ -593,7 +605,7 @@ internal static class StreamRelayRuntime
                             {
                                 try
                                 {
-                                    peer = new RelayPeer(session, remote, send, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout);
+                                    peer = new RelayPeer(session, remote, send, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, relayDatagramOptions);
                                     peers.Add(sid, peer);
                                 }
                                 catch (Exception ex)
@@ -847,7 +859,7 @@ internal static class StreamRelayRuntime
         private int _exchangeFailed;
         private Task _tickTask = Task.CompletedTask;
 
-        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway, Action<RelayPeer> onClosed, Action<uint>? onSessionClosed = null, TimeSpan? postQuantumExchangeTimeout = null)
+        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway, Action<RelayPeer> onClosed, Action<uint>? onSessionClosed = null, TimeSpan? postQuantumExchangeTimeout = null, RelayDatagramServerOptions? relayDatagramOptions = null)
         {
             _session = session;
             _clientEndpoint = clientEndpoint;
@@ -896,6 +908,7 @@ internal static class StreamRelayRuntime
                     session,
                     clientEndpoint,
                     sendWire,
+                    options: relayDatagramOptions,
                     log: message => CliLog.Info("relay", $"session {sessionId:x8}: {message}"));
             }
         }
@@ -1332,4 +1345,22 @@ internal static class StreamRelayRuntime
             ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
     }
+}
+
+/// <summary>Adapts a fixed-target authenticated relay UDP flow to the SOCKS5 server's destination flow contract.</summary>
+internal sealed class RelayUdpFlowAdapter : ISocks5UdpFlow
+{
+    private readonly RelayUdpFlow _flow;
+
+    internal RelayUdpFlowAdapter(RelayUdpFlow flow) => _flow = flow;
+
+    public ValueTask SendAsync(ReadOnlyMemory<byte> payload, CancellationToken ct = default) => _flow.SendAsync(payload, ct);
+
+    public async ValueTask<ReadOnlyMemory<byte>?> ReceiveAsync(CancellationToken ct = default)
+    {
+        RelayUdpDatagram? datagram = await _flow.ReceiveAsync(ct).ConfigureAwait(false);
+        return datagram is null ? null : datagram.Value.Payload;
+    }
+
+    public ValueTask DisposeAsync() => _flow.DisposeAsync();
 }

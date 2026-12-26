@@ -222,8 +222,9 @@ internal static class CommandLine
         writer.WriteLine("CONNECT host:port tunnels. Streams use the TSMS/1 multiplexer (CapTsm 0x1000) over a v2");
         writer.WriteLine("UDP or fake-TCP session by default; a profile with upstreamStreams=true selects the upstream");
         writer.WriteLine("Tsubasa stream layer (CapStream 0x8) instead. CapPq 0x1 is advertised by default; target host names are resolved");
-        writer.WriteLine("only by the relay. SOCKS5 supports IPv4, IPv6 and domain CONNECT targets; BIND and");
-        writer.WriteLine("UDP ASSOCIATE are refused. HTTP/1.1 requests rewrite the request line to origin-form,");
+        writer.WriteLine("only by the relay. SOCKS5 supports IPv4, IPv6 and domain CONNECT targets and RFC 1928");
+        writer.WriteLine("UDP ASSOCIATE (FRAG=0, IPv4/IPv6/domain destinations when the relay offers UDP relay); BIND is refused.");
+        writer.WriteLine("HTTP/1.1 requests rewrite the request line to origin-form,");
         writer.WriteLine("set Host from the request-target authority, strip hop-by-hop proxy headers, and");
         writer.WriteLine("relay framed request/response bodies, sequential keep-alive requests, informational responses and Upgrade/101 switches.");
         writer.WriteLine("Only HTTP is supported on the proxy port, not HTTPS interception: CONNECT stays opaque and clients negotiate TLS end-to-end.");

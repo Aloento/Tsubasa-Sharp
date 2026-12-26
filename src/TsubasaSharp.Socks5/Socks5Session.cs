@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net;
 using System.Net.Sockets;
 
 namespace TsubasaSharp.Socks5;
@@ -14,7 +15,12 @@ internal static class Socks5Session
         Action<string> log,
         Socks5Counters? counters,
         ProxyConnectionTracker? telemetry = null,
-        Socks5LocalCredentials? localCredentials = null)
+        Socks5LocalCredentials? localCredentials = null,
+        Socks5UdpConnector? udpConnector = null,
+        IPEndPoint? clientEndPoint = null,
+        IPEndPoint? localEndPoint = null,
+        int udpMaxFlows = Socks5UdpAssociation.DefaultMaxFlows,
+        TimeSpan? udpFlowIdleTimeout = null)
     {
         CancellationToken setupToken = setupCts.Token;
         ISocks5Connection? remote = null;
@@ -73,6 +79,23 @@ internal static class Socks5Session
             }
 
             Socks5Target target = request.Target!;
+            if (request.Command == Socks5Protocol.CommandUdpAssociate)
+            {
+                await HandleUdpAssociateAsync(
+                    client,
+                    udpConnector,
+                    clientEndPoint,
+                    localEndPoint,
+                    setupCts,
+                    lifetimeToken,
+                    log,
+                    counters,
+                    telemetry,
+                    udpMaxFlows,
+                    udpFlowIdleTimeout ?? Socks5UdpAssociation.DefaultFlowIdleTimeout).ConfigureAwait(false);
+                return;
+            }
+
             if (target.Port != 0)
                 telemetry?.SetTarget(target);
             if (request.Command != Socks5Protocol.CommandConnect)
@@ -184,6 +207,138 @@ internal static class Socks5Session
                     log($"SOCKS5 remote connection disposal failed ({Socks5Log.DescribeException(ex)}).");
                 }
             }
+        }
+    }
+
+    private static async Task HandleUdpAssociateAsync(
+        ISocks5Connection client,
+        Socks5UdpConnector? udpConnector,
+        IPEndPoint? clientEndPoint,
+        IPEndPoint? localEndPoint,
+        CancellationTokenSource setupCts,
+        CancellationToken lifetimeToken,
+        Action<string> log,
+        Socks5Counters? counters,
+        ProxyConnectionTracker? telemetry,
+        int maxFlows,
+        TimeSpan flowIdleTimeout)
+    {
+        if (udpConnector is null)
+        {
+            telemetry?.Reject("SOCKS5 UDP ASSOCIATE is not configured");
+            await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyCommandNotSupported), lifetimeToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (clientEndPoint is null || localEndPoint is null)
+        {
+            telemetry?.Fail("SOCKS5 UDP association endpoints were unavailable");
+            log("SOCKS5 UDP association endpoints were unavailable.");
+            await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyGeneralFailure), lifetimeToken).ConfigureAwait(false);
+            return;
+        }
+
+        Socks5UdpAssociation association;
+        try
+        {
+            association = Socks5UdpAssociation.Create(
+                clientEndPoint,
+                localEndPoint,
+                udpConnector,
+                log,
+                counters,
+                telemetry,
+                maxFlows,
+                flowIdleTimeout);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            telemetry?.Fail($"SOCKS5 UDP bind failed ({Socks5Log.DescribeException(ex)})");
+            log($"SOCKS5 UDP bind failed ({Socks5Log.DescribeException(ex)}); replying general failure.");
+            await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyGeneralFailure), lifetimeToken).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await client.WriteAsync(Socks5Protocol.CreateReply(association.BoundEndPoint), setupCts.Token).ConfigureAwait(false);
+            setupCts.CancelAfter(Timeout.InfiniteTimeSpan);
+            await RelayUdpAssociationAsync(client, association, lifetimeToken, log).ConfigureAwait(false);
+        }
+        finally
+        {
+            await association.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The TCP control connection bounds the association's lifetime; extra control bytes are drained and ignored.</summary>
+    private static async Task RelayUdpAssociationAsync(
+        ISocks5Connection client,
+        Socks5UdpAssociation association,
+        CancellationToken lifetimeToken,
+        Action<string> log)
+    {
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+        Task udpTask = association.RunAsync(linkedCts.Token);
+        Task controlTask = WaitForUdpControlCloseAsync(client, linkedCts.Token);
+        try
+        {
+            await Task.WhenAny(udpTask, controlTask).ConfigureAwait(false);
+        }
+        finally
+        {
+            linkedCts.Cancel();
+            try
+            {
+                await udpTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!lifetimeToken.IsCancellationRequested)
+                    log($"SOCKS5 UDP association ended with an error ({Socks5Log.DescribeException(ex)}).");
+            }
+
+            try
+            {
+                await controlTask.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (linkedCts.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                if (!lifetimeToken.IsCancellationRequested)
+                    log($"SOCKS5 UDP control connection ended with an error ({Socks5Log.DescribeException(ex)}).");
+            }
+        }
+    }
+
+    private static async Task WaitForUdpControlCloseAsync(ISocks5Connection client, CancellationToken ct)
+    {
+        var buffer = new byte[128];
+        try
+        {
+            while (await client.ReadAsync(buffer, ct).ConfigureAwait(false) > 0)
+            {
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (EndOfStreamException)
+        {
+        }
+        catch (IOException)
+        {
+        }
+        catch (SocketException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
         }
     }
 }

@@ -4,7 +4,8 @@ using System.Net.Sockets;
 namespace TsubasaSharp.Socks5;
 
 /// <summary>
-/// A small SOCKS5 server implementing only RFC 1928 no-authentication and CONNECT.
+/// A small SOCKS5 server implementing RFC 1928 no-authentication, CONNECT, and (when
+/// <see cref="UdpConnector"/> is configured) UDP ASSOCIATE with FRAG=0 datagrams.
 /// Domain names are passed verbatim to the connector; this type never performs DNS resolution.
 /// </summary>
 public sealed class Socks5Server : IAsyncDisposable
@@ -65,6 +66,22 @@ public sealed class Socks5Server : IAsyncDisposable
     /// </summary>
     public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// Optional upstream opener for SOCKS5 UDP ASSOCIATE. Each association reuses at most
+    /// <see cref="UdpMaxFlowsPerAssociation"/> destination flows opened through this delegate. When null, UDP ASSOCIATE is
+    /// refused with reply code 0x07. UDP is also unavailable when the relay client did not negotiate a UDP capability.
+    /// </summary>
+    public Socks5UdpConnector? UdpConnector { get; init; }
+
+    /// <summary>Maximum concurrent destination flows cached by one UDP association (1 to 65535). Defaults to 32. Validated by <see cref="StartAsync"/>.</summary>
+    public int UdpMaxFlowsPerAssociation { get; init; } = Socks5UdpAssociation.DefaultMaxFlows;
+
+    /// <summary>
+    /// Idle time after which one destination flow is closed and evicted. Defaults to 60 seconds; infinite disables
+    /// idle eviction. Otherwise it must be between 10 and 4,294,967,294 milliseconds. Validated by <see cref="StartAsync"/>.
+    /// </summary>
+    public TimeSpan UdpFlowIdleTimeout { get; init; } = Socks5UdpAssociation.DefaultFlowIdleTimeout;
+
     /// <summary>The actual bound TCP endpoint (a new snapshot on every read; includes the assigned ephemeral port).</summary>
     public IPEndPoint BoundEndPoint => new(_boundEndPoint.Address, _boundEndPoint.Port);
 
@@ -92,6 +109,20 @@ public sealed class Socks5Server : IAsyncDisposable
                 throw new ArgumentOutOfRangeException(
                     nameof(HandshakeTimeout),
                     "HandshakeTimeout must be positive and no larger than 4294967294 milliseconds.");
+            }
+
+            if (UdpMaxFlowsPerAssociation is < 1 or > 65535)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(UdpMaxFlowsPerAssociation),
+                    "UdpMaxFlowsPerAssociation must be between 1 and 65535.");
+            }
+
+            if (!Socks5UdpAssociation.IsValidFlowIdleTimeout(UdpFlowIdleTimeout))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(UdpFlowIdleTimeout),
+                    "UdpFlowIdleTimeout must be infinite or between 10 and 4294967294 milliseconds.");
             }
 
             ct.ThrowIfCancellationRequested();
@@ -327,10 +358,24 @@ public sealed class Socks5Server : IAsyncDisposable
 
     private async Task HandleClientCoreAsync(Socket acceptedSocket, CancellationToken lifetimeToken, ProxyConnectionTracker? telemetry)
     {
+        IPEndPoint? clientEndPoint = acceptedSocket.RemoteEndPoint as IPEndPoint;
+        IPEndPoint? localEndPoint = acceptedSocket.LocalEndPoint as IPEndPoint;
         await using var client = new TcpSocks5Connection(acceptedSocket);
         using var setupCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         setupCts.CancelAfter(HandshakeTimeout);
-        await Socks5Session.HandleAsync(client, _connector, setupCts, lifetimeToken, Log, _counters, telemetry).ConfigureAwait(false);
+        await Socks5Session.HandleAsync(
+            client,
+            _connector,
+            setupCts,
+            lifetimeToken,
+            Log,
+            _counters,
+            telemetry,
+            udpConnector: UdpConnector,
+            clientEndPoint: clientEndPoint,
+            localEndPoint: localEndPoint,
+            udpMaxFlows: UdpMaxFlowsPerAssociation,
+            udpFlowIdleTimeout: UdpFlowIdleTimeout).ConfigureAwait(false);
     }
 
     private void CloseListener()

@@ -240,11 +240,18 @@ internal sealed class TestServer : IAsyncDisposable
     public static async Task<TestServer> StartAsync(
         Socks5Connector connector,
         TimeSpan? handshakeTimeout = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        Socks5UdpConnector? udpConnector = null,
+        IPAddress? listenAddress = null,
+        int udpMaxFlows = Socks5UdpAssociation.DefaultMaxFlows,
+        TimeSpan? udpFlowIdleTimeout = null)
     {
-        var server = new Socks5Server(new IPEndPoint(IPAddress.Loopback, 0), connector, log)
+        var server = new Socks5Server(new IPEndPoint(listenAddress ?? IPAddress.Loopback, 0), connector, log)
         {
             HandshakeTimeout = handshakeTimeout ?? TimeSpan.FromSeconds(30),
+            UdpConnector = udpConnector,
+            UdpMaxFlowsPerAssociation = udpMaxFlows,
+            UdpFlowIdleTimeout = udpFlowIdleTimeout ?? Socks5UdpAssociation.DefaultFlowIdleTimeout,
         };
         try
         {
