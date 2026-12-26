@@ -20,17 +20,37 @@
 
 以 root 身份运行的 TUN 子进程通过 `TSUBASA_ELEVATION_DATA_DIR` 交接继续使用发起用户的上述目录，而不是 root 的家目录。
 
+## 预设方案
+
+预设是一组客户端档案与服务端初始配置的默认值，由 `ClientPresets` 与 `SharePresets` 共用定义。`setup server` 与 `profile create` 默认使用 `recommended`；`upstream-compatible` 的别名是 `basic`（解析时忽略大小写与首尾空白）。
+
+| 项目 | `recommended`（默认） | `upstream-compatible` / `basic` |
+| --- | --- | --- |
+| 客户端 `carrier` | `auto` | `auto` |
+| 客户端与服务端 `obfsPrefix` | `tls` | `off` |
+| `fecGeneration` / `fecRepairs` | `16` / `0` | `16` / `0` |
+| `harq` / `reorder` | `false` / `false` | `false` / `false` |
+| 默认 `lookName` | 无 | 无 |
+| 默认档案名 | `recommended-v1` | `basic-v1` |
+| `setup server` 的 `postQuantum` | `require` | `auto` |
+
+推荐服务端要求混合后量子（PQ）会话，并使用 TLS 记录混淆。旧版本对端，或未启用 TLS 混淆的对端，不会与推荐服务端建立连接；这时应在服务端使用 `--preset upstream-compatible`（别名 `basic`）或显式匹配 `--pq auto` 与 `obfsPrefix=off`。显式的 `--carrier`/`--transport` 和 `--pq` 会覆盖预设值；客户端档案不保存 PQ 策略。已有的显式配置不被预设改写。
+
+推荐方案可以加入 QUIC Look 主机名。客户端用 `--look-name NAME` 或图形界面的 `lookName` 字段指定合法的 DNS 主机名（不能是 IP 地址）；设置后混淆自动关闭，`carrier=auto` 仍使用 UDP，显式 `udp` 也可，`fake-tcp` 会被拒绝。服务端的 `setup server --look-site HOST:PORT` 仅能与推荐预设一起使用：保存主机名与 DNS 解析得到的端点（优先 IPv4），强制关闭混淆，要求 UDP 兼容载体，并拒绝 `fake-tcp`、`upstream-compatible` 以及 `--pq off`。Look 站点只解析、不探测，也没有回退。客户端档案无需保存 Look 端点；对端地址由服务端配置决定。
+
+中继流模式不应用档案里的外层 FEC、HARQ 与重排字段，因此这些值在两种预设中保持相同的基线；它们仍用于直连 UDP 会话（`client`/`server`）。
+
 ## 服务端配置
 
-服务端配置是严格 JSON，最大 64 KiB，schema 为 `tsubasa-sharp.server.config`、`version=1`、`mode=relay`。未知或重复成员、缺失的必填字段、超出范围的值都会被拒绝，错误信息不回显配置内容。完整示例与安装说明见[服务端](server.md)。
+服务端配置是严格 JSON，最大 64 KiB，schema 为 `tsubasa-sharp.server.config`、`version=1`、`mode=relay`。未知或重复成员、缺失的必填字段、超出范围的值都会被拒绝，错误信息不回显配置内容。`setup server` 默认写入推荐预设：`obfsPrefix=tls`、基线 FEC/HARQ/重排、`postQuantum=require` 与名称 `recommended-v1`；通读原始配置时，可选 `postQuantum` 的默认值仍是 `auto`。完整示例与安装说明见[服务端](server.md)。
 
 - `listen`：`{host, port}`，`host` 为 IP 字面量、`*` 或 `localhost`，`port` 1..65535。`advertise`：`{host, port}`，`host` 必须是能写入分享 URI 的 IPv4/IPv6 字面量或主机名。
 - `name`、`password`：`password` 为 32..1024 字节的预共享密码。
 - `transport`（可选，默认 `auto`）：`udp`、`fake-tcp`、`auto`。
 - `fecGeneration`、`fecRepairs`、`harq`、`reorder`：中继必须为 `16`、`0`、`false`、`false`，否则 `serve` 报 `E_SERVE_PROFILE_UNSUPPORTED`。TSMS/1 流不使用外层 FEC、HARQ 或重排。
 - `obfsPrefix`：`off`、`tls`、`random`。`tls` 使用 `17 03 03` 记录头样式的 5 字节前缀，`random` 使用随机 5 字节前缀；客户端必须匹配。
-- `postQuantum`（可选，默认 `auto`）：`off` 不声明 CapPq，`auto` 在双方都支持时升级到 ML-KEM-768，`require` 要求升级成功。
-- `lookSite`（可选，`HOST:PORT`）：要求 `obfsPrefix=off` 且 `transport` 为 `udp` 或 `auto`；`lookShapePath`（可选）要求已设置 `lookSite`。形状文件为 `schemaVersion=1` 的校准 JSON，首个有效样本决定服务器首包数据报大小、类别与填充（默认两个 1250 字节数据报）；`afterMs` 会被校验但不会作为发送延迟生效。
+- `postQuantum`（可选，默认 `auto`）：`off` 不声明 CapPq，`auto` 在双方都支持时升级到 ML-KEM-768，`require` 要求升级成功。`setup server --preset recommended` 会显式写入 `require`；`upstream-compatible`/`basic` 写 `auto`，除非传入 `--pq`。
+- `lookSite`（可选，`HOST:PORT`）：要求 `obfsPrefix=off` 且 `transport` 为 `udp` 或 `auto`；`lookShapePath`（可选）要求已设置 `lookSite`。形状文件为 `schemaVersion=1` 的校准 JSON，首个有效样本决定服务器首包数据报大小、类别与填充（默认两个 1250 字节数据报）；`afterMs` 会被校验但不会作为发送延迟生效。`setup server --look-site HOST:PORT` 只在推荐预设下写入该字段，并强制关闭混淆、拒绝 fake-TCP 与 `--pq off`；它解析 DNS 但不探测对端。Look/QUIC 尚未经过上游互操作实测。
 - `vpn`（可选）：三层 VPN 网关配置，字段全部必填：`forwarder`（`"userspace"`）、`clientNetworks`、`allowedNetworks`、`localAddresses`（最多 256 项、唯一、非空）、`mtu`、`maxPacketBytes`、`maxSessions`、`enableIcmpEcho`。`clientNetworks` 是分配给客户端的网段，`allowedNetworks` 限定可转发的目标网段，`localAddresses` 是网关拥有的地址，`enableIcmpEcho` 决定是否回应发往网关地址的 ICMP echo。转发范围只按这些允许列表确定。
 
 ## 分享 URI 与导出格式
@@ -47,7 +67,7 @@
 
 ```json
 {
-  "name": "office",
+  "name": "recommended-v1",
   "serverHost": "vpn.example.com",
   "serverPort": 443,
   "passwordEnvironmentVariable": "TSUBASA_PASSWORD",
@@ -55,10 +75,13 @@
   "fecRepairs": 0,
   "harq": false,
   "reorder": false,
-  "obfsPrefix": "off",
+  "obfsPrefix": "tls",
   "carrier": "auto"
 }
 ```
+
+
+这是 `recommended` 预设生成的默认档案形态，未设置 Look 主机名。若加入 `lookName`，必须同时将 `obfsPrefix` 设为 `off`，且 `carrier` 不能为 `fake-tcp`；`upstream-compatible`/`basic` 则生成关闭混淆的旧版基线。
 
 | 字段 | 规则 |
 | --- | --- |
@@ -73,15 +96,15 @@
 | `upstreamStreams` | 可选，默认 `false`；为 `true` 时 `socks5` 与普通 TUN 选择 `CapStream`（上游风格流层），否则使用 TSMS/1；Layer 3 会拒绝启用它的配置档案 |
 | `lookName` | 可选；合法 DNS 主机名（ASCII 字母、数字、连字符、点；标签 1..63 字符，总长不超过 253，不能是 IP 地址）。要求 `obfsPrefix=off`，且载体不能为 `fake-tcp` |
 
-应用内置的配置档案模板 **Basic** 使用生成数 16、修复数 0、HARQ 与重排关闭、混淆关闭；**DefaultLossy** 使用生成数 16、修复数 8，其余相同。中继服务端不应用这些外层 FEC/重排设置；它们只对直连 UDP 会话（`client`/`server`）生效。
+`profile create` 与桌面应用的新档案默认使用 `recommended` 预设；`upstream-compatible`（别名 `basic`）恢复旧版基线：混淆关闭、载体自动、FEC 16/0、关闭 HARQ/重排、无 Look 主机名。已有档案保持原值，不会因预设变更自动迁移。中继服务端不应用这些外层 FEC/重排设置；它们只对直连 UDP 会话（`client`/`server`）生效。
 
-配置档案目录由桌面应用、移动应用（各自设备上）与 `tsubasa-sharp profile` 共用。活动指针记录配置档案 ID；损坏或指向不存在的档案时报告 `missingProfile`、`invalidProfile` 或 `invalidActiveFile`。`profile use` 以原子写入切换指针，不启动流量；`socks5 --profile PATH` 与 `tun --profile PATH` 只使用给的路径。`profile import` 保存分享中的协议选项但不保存密码；`profile export --share-uri` 才从环境变量读取密码并生成完整 URI。`profile delete` 删除活动档案后指针保持不变并显示缺失状态。
+配置档案目录由桌面应用、移动应用（各自设备上）与 `tsubasa-sharp profile` 共用。活动指针记录配置档案 ID；损坏或指向不存在的档案时报告 `missingProfile`、`invalidProfile` 或 `invalidActiveFile`。`profile create` 按预设新建档案但不读取、保存或打印密码，当前无活动档案时会激活新档案。`profile use` 以原子写入切换指针，不启动流量；`socks5 --profile PATH` 与 `tun --profile PATH` 只使用给的路径。`profile import` 保存分享中的协议选项但不保存密码；`profile export --share-uri` 才从环境变量读取密码并生成完整 URI。`profile delete` 删除活动档案后指针保持不变并显示缺失状态。
 
-桌面应用的配置档案编辑器负责 `carrier`、`upstreamStreams` 与 `lookName`；捕获相关字段不在配置档案中，而在下一节的捕获首选项。
+桌面应用的新档案编辑器首先显示名称、服务器地址、端口、口令环境变量与“初始方案”，其余字段位于“显示高级连接选项”下。该选择器只对新档案可见；编辑既有档案时隐藏且不会被静默覆盖。高级字段可编辑 `carrier`、`upstreamStreams`、`lookName`、FEC、HARQ 等连接选项；存在非默认高级设置或校验错误时编辑区会自动展开。捕获相关字段不在配置档案中，而在下一节的捕获首选项。
 
 ## 桌面捕获首选项
 
-桌面应用的设置页把捕获首选项保存在应用数据目录的 `capture.json`（版本 1）。文件包含 `version: 1` 与以下驼峰命名字段，不含密码或环境变量值。文件**不存在**时使用当前平台的默认捕获设置；现有文件为空、过大、不可读、格式错误、是目录或含非法值时会被报告为无效：设置页显示警告，启动或重启被阻止，不会静默退回明文 UDP、系统代理或其他默认捕获。保存有效选项或选择捕获模式会重写有效文件并清除警告。写入使用临时文件加原子替换。捕获模式的切换是串行的：启动过程中切换模式、在启动因无效首选项而被阻止期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的辅助程序；重试会等上一个辅助程序退出并清理。
+桌面应用的设置页把捕获首选项保存在应用数据目录的 `capture.json`（版本 1）。文件包含 `version: 1` 与以下驼峰命名字段，不含密码或环境变量值。文件**不存在**时使用当前平台的默认捕获设置；现有文件为空、过大、不可读、格式错误、是目录或含非法值时会被报告为无效：设置页显示警告，启动或重启被阻止，不会静默退回明文 UDP、系统代理或其他默认捕获。保存有效选项或选择捕获模式会重写有效文件并清除警告。写入使用临时文件加原子替换。设置页默认收起接口、MTU、DNS、规则与适配器选项，通过“显示高级 TUN 选项”展开；已保存的捕获首选项无效时会自动展开。捕获模式单选项按平台可用性显示，高级选项不改变原始配置文件的校验规则。捕获模式的切换是串行的：启动过程中切换模式、在启动因无效首选项而被阻止期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的辅助程序；重试会等上一个辅助程序退出并清理。
 
 | 字段 | 默认值与含义 |
 | --- | --- |
