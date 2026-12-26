@@ -9,6 +9,7 @@ using TsubasaSharp.FakeTcp;
 using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Streams;
+using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.Protocol.Tests;
 
@@ -119,6 +120,61 @@ public sealed class RelayL3DatagramTests
             Assert.Equal(0, await relayTask.WaitAsync(TimeSpan.FromSeconds(15)));
             // Peer shutdown closes the server rail so the gateway session loop observes null and exits.
             Assert.Equal(0, gateway.GetSnapshot().ActiveSessions);
+        }
+    }
+
+    [Fact]
+    public async Task TunConnector_UsesNegotiatedDatagramRailForControlAndWholeRawPackets()
+    {
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SamplePassword);
+        await using L3VpnGateway gateway = CreateGateway();
+        TunnelDatagramRailOptions railOptions = ResilientRail();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, cts.Token, transport: CarrierSelectionMode.Udp,
+            vpnGateway: gateway,
+            l3DatagramHandler: (control, packets, ct) => gateway.RunSessionAsync(control, packets, ct),
+            l3DatagramRailOptions: railOptions));
+        try
+        {
+            await Task.Delay(150, cts.Token);
+            await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
+                new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+                options: new RelayStreamClientOptions
+                {
+                    Carrier = CarrierSelectionMode.Udp,
+                    HandshakeTimeout = TimeSpan.FromSeconds(10),
+                    L3Datagrams = railOptions,
+                }, ct: cts.Token);
+            L3VpnDatagramSessionTransport? transport = await TunCommand.DefaultL3VpnRelayTransportConnectorAsync(client, cts.Token);
+            Assert.NotNull(transport);
+            await using (transport)
+            {
+                L3VpnClientSession session = await L3VpnClientSession.ConnectAsync(transport.ControlStream, transport.Packets, new L3VpnClientOptions
+                {
+                    IPv4Address = ClientV4,
+                    Mtu = 1400,
+                }, cts.Token);
+                Assert.Equal(1, gateway.GetSnapshot().ActiveSessions);
+                byte[] request = BuildIcmpEcho(ClientV4, GatewayV4, 0x5252, 7, new byte[400]);
+                Assert.True(await session.SendPacketAsync(request, cts.Token));
+                byte[]? reply = await session.ReadPacketAsync(cts.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+                Assert.NotNull(reply);
+                Assert.True(L3VpnPacketCodec.TryParse(reply!, out L3VpnPacket parsed, out string? error), error);
+                Assert.Equal(GatewayV4, parsed.Source);
+                Assert.Equal(ClientV4, parsed.Destination);
+                Assert.Equal((byte)1, parsed.Protocol);
+                Assert.Equal((byte)0, reply![parsed.TransportOffset]);
+                Assert.Equal((byte)0, reply[parsed.TransportOffset + 1]);
+                await session.CloseAsync(cts.Token);
+            }
+            Assert.True(client.L3DatagramChannel!.IsClosed);
+        }
+        finally
+        {
+            cts.Cancel();
+            Assert.Equal(0, await relayTask.WaitAsync(TimeSpan.FromSeconds(15)));
         }
     }
 

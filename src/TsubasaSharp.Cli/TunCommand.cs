@@ -443,9 +443,26 @@ internal static class TunCommand
             obfs = obfsStyle is { } style ? new ObfsCodec(psk, style) : null;
             var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
             ObfsCodec? capturedObfs = obfs;
-            // The negotiated Layer 3 datagram rail options are added by the relay transport worker;
-            // this dictionary-free options object stays the single place the relay client is configured.
-            var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier, UseUpstreamStreams = profile.UpstreamStreams, LookName = profile.LookName, PostQuantum = parsed.PostQuantum };
+            // TUN always offers the negotiated Layer 3 datagram rail. The profile's protection
+            // settings apply to every whole raw-IP packet on both UDP and fake-TCP carriers.
+            var l3RailOptions = new TunnelDatagramRailOptions
+            {
+                FecGeneration = profile.FecGeneration,
+                FecRepairs = profile.FecRepairs,
+                Harq = profile.Harq,
+                Reorder = profile.Reorder ? ReorderConfig.Default : null,
+            };
+            l3RailOptions.Validate();
+            var relayOptions = new RelayStreamClientOptions
+            {
+                Carrier = profile.Carrier,
+                UseUpstreamStreams = profile.UpstreamStreams,
+                LookName = profile.LookName,
+                PostQuantum = parsed.PostQuantum,
+                // Upstream-stream profiles use CapStream instead of TSMS/1, so they cannot open
+                // the Layer 3 control mux. Auto mode then uses client-local termination; require fails closed.
+                L3Datagrams = profile.UpstreamStreams ? null : l3RailOptions,
+            };
             ValueTask<RelayStreamClient> RelayClientFactory(CancellationToken ct) =>
                 RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: ct);
             ValueTask<L3VpnDatagramSessionTransport?> L3VpnTransportFactory(CancellationToken ct) =>
@@ -566,18 +583,24 @@ internal static class TunCommand
     /// <summary>
     /// Default relay-to-transport connector. When the authenticated relay does not negotiate the Layer 3
     /// VPN capability, the server has no gateway: returning null lets --l3 auto select client-local
-    /// termination. When the server does offer Layer 3, raw IP may travel only on the negotiated datagram
-    /// rail; this build does not yet contain that client rail, so it refuses instead of using the legacy
-    /// reliable stream. Integration note: after merging the relay datagram rail, open the control stream
-    /// with <c>relay.OpenL3VpnAsync</c>, take the negotiated <c>relay.L3DatagramChannel</c> (never null for
-    /// an offered gateway) and return an <see cref="L3VpnDatagramSessionTransport"/> with that stream, that
-    /// channel and <c>Owner = relay</c>; enable the rail in RelayStreamClientOptions above.
+    /// termination. When the server does offer Layer 3, raw IP travels only on the negotiated datagram
+    /// rail: the reserved TSMS/1 stream carries the TSLV/1 hello/ack/bye control exchange while every raw
+    /// IP packet uses the shared FEC/HARQ/reorder-capable channel on the selected carrier. The relay client
+    /// owns the control stream and channel and is disposed last by the returned transport.
     /// </summary>
-    internal static ValueTask<L3VpnDatagramSessionTransport?> DefaultL3VpnRelayTransportConnectorAsync(RelayStreamClient relay, CancellationToken cancellationToken)
+    internal static async ValueTask<L3VpnDatagramSessionTransport?> DefaultL3VpnRelayTransportConnectorAsync(RelayStreamClient relay, CancellationToken cancellationToken)
     {
         if (!relay.SupportsL3Vpn)
-            return ValueTask.FromResult<L3VpnDatagramSessionTransport?>(null);
-        throw new InvalidOperationException("The server offers the Layer 3 VPN gateway, but this client build does not carry the negotiated Layer 3 datagram channel. Raw IP packets are never sent over the legacy reliable stream; update the client or use the HTTP/SOCKS5 proxy.");
+            return null;
+        if (!relay.SupportsL3Datagrams || relay.L3DatagramChannel is not { } packets)
+            throw new InvalidOperationException("The server offers the Layer 3 VPN gateway but did not negotiate the Layer 3 datagram channel. Raw IP packets are never sent over the legacy reliable stream.");
+        var control = await relay.OpenL3VpnAsync(cancellationToken).ConfigureAwait(false);
+        return new L3VpnDatagramSessionTransport
+        {
+            ControlStream = control,
+            Packets = packets,
+            Owner = relay,
+        };
     }
 
     /// <summary>

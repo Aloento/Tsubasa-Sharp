@@ -40,8 +40,9 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
         writer.WriteLine("  tsubasa-sharp http --listen HOST:PORT --server HOST:PORT --password PW [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
         writer.WriteLine("  tsubasa-sharp http --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
-        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
-        writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
+        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--relay-ip IP] [--l3 auto|require] [--ipv6 [auto|off|require]]");
+        writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter] [--l3-address IP] [--l3-ipv6-address IP]");
+        writer.WriteLine("      [--pq off|auto|require] [--linux-dns-backend resolvectl|resolvconf] [--control] [--stop-on-stdin-eof] [--run-seconds N]");
         writer.WriteLine("  tsubasa-sharp version [--json]");
         writer.WriteLine("  tsubasa-sharp --version [--json]                 (same as version --json)");
         writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]");

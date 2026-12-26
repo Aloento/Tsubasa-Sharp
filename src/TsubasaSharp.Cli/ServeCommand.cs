@@ -6,6 +6,7 @@ using TsubasaSharp.Crypto;
 using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Look;
 using TsubasaSharp.Obfs;
+using TsubasaSharp.Protocol;
 using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.Cli;
@@ -64,6 +65,19 @@ internal static class ServeCommand
         await using L3VpnGateway? l3Gateway = gatewayOptions is null
             ? null
             : new L3VpnGateway(gatewayOptions, l3Forwarder);
+        // The public gateway uses the shared relay rail: control messages stay on the reserved
+        // TSMS/1 stream and every whole raw-IP packet is carried as a protected datagram.
+        var l3RailOptions = l3Gateway is null ? null : new TunnelDatagramRailOptions
+        {
+            FecGeneration = config.Profile.FecGeneration,
+            FecRepairs = config.Profile.FecRepairs,
+            Harq = config.Profile.Harq,
+            Reorder = config.Profile.Reorder ? ReorderConfig.Default : null,
+        };
+        l3RailOptions?.Validate();
+        RelayL3DatagramSessionHandler? l3DatagramHandler = l3Gateway is null
+            ? null
+            : (control, packets, ct) => l3Gateway.RunSessionAsync(control, packets, ct);
 
         byte[] psk = PasswordKeyDerivation.DerivePsk(config.Profile.Password);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -101,7 +115,7 @@ internal static class ServeCommand
             Task<int> relay;
             try
             {
-                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs, config.Transport, config.PostQuantum, config.LookSite, lookShape, l3Gateway);
+                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs, config.Transport, config.PostQuantum, config.LookSite, lookShape, l3Gateway, l3DatagramHandler: l3DatagramHandler, l3DatagramRailOptions: l3RailOptions);
             }
             catch (Exception ex)
             {

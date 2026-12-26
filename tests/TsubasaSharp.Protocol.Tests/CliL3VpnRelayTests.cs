@@ -144,11 +144,13 @@ public sealed class CliL3VpnRelayTests
             byte[] psk = PasswordKeyDerivation.DerivePsk(password);
             await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
                 new IPEndPoint(IPAddress.Loopback, port), psk,
-                options: new RelayStreamClientOptions { HandshakeTimeout = TimeSpan.FromSeconds(10) }, ct: cts.Token);
+                options: new RelayStreamClientOptions { HandshakeTimeout = TimeSpan.FromSeconds(10), L3Datagrams = new TunnelDatagramRailOptions() }, ct: cts.Token);
             Assert.True(client.SupportsL3Vpn);
+            Assert.True(client.SupportsL3Datagrams);
+            Assert.NotNull(client.L3DatagramChannel);
 
             await using MuxStream stream = await client.OpenL3VpnAsync(cts.Token);
-            L3VpnClientSession session = await L3VpnClientSession.ConnectAsync(stream, new L3VpnClientOptions
+            L3VpnClientSession session = await L3VpnClientSession.ConnectAsync(stream, client.L3DatagramChannel!, new L3VpnClientOptions
             {
                 IPv4Address = IPAddress.Parse("10.111.222.1"),
                 IPv6Address = IPAddress.Parse("fd74:7375:6261::1"),
