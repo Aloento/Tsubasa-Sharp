@@ -1,10 +1,9 @@
 using System.Net;
-using TsubasaSharp.Protocol;
 
-namespace TsubasaSharp.Cli;
+namespace TsubasaSharp.Protocol;
 
-internal delegate void TunnelWireSink(ReadOnlySpan<byte> wire);
-internal delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
+public delegate void TunnelWireSink(ReadOnlySpan<byte> wire);
+public delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
 
 /// <summary>
 /// Builds DATA/FRAG inner frames within the 1200-byte wire budget and, when FEC
@@ -14,7 +13,7 @@ internal delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
 /// With HARQ enabled, sealed sources are retained for NACK answers and every
 /// FEC frame carries the upstream-compatible FieldFEC declaration.
 /// </summary>
-internal sealed class TunnelDatagramSender
+public sealed class TunnelDatagramSender
 {
     public const int MaxWireDatagram = 1200;
     public const int MaxDataPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.DataHeaderSize;
@@ -308,7 +307,7 @@ internal sealed class TunnelDatagramSender
 /// Accept and the NACK collector share a lock; the class is safe to call from a
 /// receive loop and a NACK scan loop concurrently.
 /// </summary>
-internal sealed class TunnelDatagramReceiver
+public sealed class TunnelDatagramReceiver
 {
     private readonly object _gate = new();
     private readonly FragmentReassembler _reassembler = new();
@@ -407,6 +406,19 @@ internal sealed class TunnelDatagramReceiver
             for (int i = 0; i < messages.Count; i++) sink(messages[i]);
             return messages.Count;
         }
+    }
+
+    /// <summary>
+    /// Routes plaintext that the owning transport already authenticated and opened through this
+    /// session. A relay receive loop opens every wire datagram once, then dispatches between the
+    /// tunnel frame lanes; calling Accept again would re-open and fail the replay filter.
+    /// The caller must only pass authenticated session plaintext. Never throws on malformed frames.
+    /// </summary>
+    public IReadOnlyList<byte[]> AcceptOpenedPlaintext(ReadOnlySpan<byte> plaintext)
+    {
+        if (plaintext.IsEmpty) return Array.Empty<byte[]>();
+        byte[] copy = plaintext.ToArray();
+        lock (_gate) return RouteOpenedPlaintextLocked(copy);
     }
 
     private IReadOnlyList<byte[]> RouteOpenedPlaintextLocked(byte[] plaintext)

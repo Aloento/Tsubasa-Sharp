@@ -1,7 +1,6 @@
 using System.Net.Sockets;
-using TsubasaSharp.Protocol;
 
-namespace TsubasaSharp.Cli;
+namespace TsubasaSharp.Protocol;
 
 /// <summary>
 /// Directional loss-adaptive controller for a plain v2 UDP tunnel. A side sends
@@ -15,7 +14,7 @@ namespace TsubasaSharp.Cli;
 /// with at most TriggerDeliveryPercent replies are required; zero replies and
 /// legacy peers (no arrival feedback) are inconclusive. Probe replies are paced.
 /// </summary>
-internal sealed class AdaptivePathMonitor
+public sealed class AdaptivePathMonitor
 {
     public const int DefaultRepairs = 8;
     public const int DefaultGeneration = 16;
@@ -46,6 +45,7 @@ internal sealed class AdaptivePathMonitor
     private readonly TunnelDatagramSender _sender;
     private readonly TunnelDatagramReceiver _receiver;
     private readonly string _role;
+    private readonly Action<string>? _log;
     private readonly TimeSpan _probeInterval;
     private readonly TimeSpan _responseTimeout;
     private readonly TimeSpan _responseSpacing;
@@ -70,13 +70,15 @@ internal sealed class AdaptivePathMonitor
         string role,
         TimeSpan? probeInterval = null,
         TimeSpan? responseTimeout = null,
-        TimeSpan? responseSpacing = null)
+        TimeSpan? responseSpacing = null,
+        Action<string>? log = null)
     {
         ArgumentNullException.ThrowIfNull(sender);
         ArgumentNullException.ThrowIfNull(receiver);
         _sender = sender;
         _receiver = receiver;
         _role = role;
+        _log = log;
         _probeInterval = probeInterval ?? DefaultProbeInterval;
         _responseTimeout = responseTimeout ?? DefaultResponseTimeout;
         _responseSpacing = responseSpacing ?? DefaultResponseSpacing;
@@ -134,7 +136,7 @@ internal sealed class AdaptivePathMonitor
             if (_senderEnabled)
             {
                 Triggers++;
-                CliLog.Info(_role, $"adaptive fec enabled gen={DefaultGeneration},repairs={DefaultRepairs} harq=on peer=on");
+                _log?.Invoke($"adaptive fec enabled gen={DefaultGeneration},repairs={DefaultRepairs} harq=on peer=on");
             }
         }
 
@@ -145,7 +147,7 @@ internal sealed class AdaptivePathMonitor
             if (_receiver.ReceivedFec)
             {
                 _signalPending = false;
-                CliLog.Info(_role, "adaptive fec signal confirmed peer=on");
+                _log?.Invoke("adaptive fec signal confirmed peer=on");
             }
             else if (now >= _nextSignalAt)
             {
@@ -174,7 +176,7 @@ internal sealed class AdaptivePathMonitor
                 if (!_loggedClean)
                 {
                     _loggedClean = true;
-                    CliLog.Info(_role, $"adaptive probe clean replies={_replies}/{expected} peerReceived={_peerRequestsReceived} keeping basic");
+                    _log?.Invoke($"adaptive probe clean replies={_replies}/{expected} peerReceived={_peerRequestsReceived} keeping basic");
                 }
                 _nextRoundAt = now + _probeInterval;
             }
@@ -183,7 +185,7 @@ internal sealed class AdaptivePathMonitor
                 _severeStreak++;
                 if (_severeStreak < TriggerConsecutiveRounds)
                 {
-                    CliLog.Info(_role, $"adaptive probe severe replies={_replies}/{expected} peerReceived={_peerRequestsReceived} confirming ({_severeStreak}/{TriggerConsecutiveRounds})");
+                    _log?.Invoke($"adaptive probe severe replies={_replies}/{expected} peerReceived={_peerRequestsReceived} confirming ({_severeStreak}/{TriggerConsecutiveRounds})");
                     _nextRoundAt = now + SevereRetryDelay;
                 }
                 else
@@ -194,7 +196,7 @@ internal sealed class AdaptivePathMonitor
                     _signalPending = true;
                     SendAdaptiveSignal(now);
                     Triggers++;
-                    CliLog.Info(_role, $"adaptive fec requested peer=on replies={_replies}/{expected} peerReceived={_peerRequestsReceived} consecutive={_severeStreak}");
+                    _log?.Invoke($"adaptive fec requested peer=on replies={_replies}/{expected} peerReceived={_peerRequestsReceived} consecutive={_severeStreak}");
                     return;
                 }
             }
@@ -296,7 +298,7 @@ internal sealed class AdaptivePathMonitor
                 catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
                 {
                     if (ct.IsCancellationRequested) break;
-                    CliLog.Info(_role, $"adaptive probe skipped: {ex.Message}");
+                    _log?.Invoke($"adaptive probe skipped: {ex.Message}");
                 }
             }
         }

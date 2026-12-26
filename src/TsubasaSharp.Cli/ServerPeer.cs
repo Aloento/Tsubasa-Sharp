@@ -304,7 +304,7 @@ internal sealed class ServerPeer
         Task flusher = _sender.FlushLoopAsync(pair.Token);
         Task nacks = NackLoopAsync(pair.Token);
         Task releases = ReorderLoopAsync(pair.Token);
-        AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(_sender, _receiver, "server") : null;
+        AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(_sender, _receiver, "server", log: message => CliLog.Info("server", message)) : null;
         Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
         Task controls = ControlLoopAsync(pair.Token);
         try
