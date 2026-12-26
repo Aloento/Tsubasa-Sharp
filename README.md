@@ -6,9 +6,19 @@
 
 Tsubasa-Sharp is a self-hosted network tunnel for your own server. Run the relay where clients can reach it, then connect with the desktop app, Android or iOS app, or the `tsubasa-sharp` command line. Traffic enters through a local proxy or TUN capture and travels in encrypted sessions to the relay, which opens outbound connections on your behalf.
 
-<p align="center"><img src="assets/screenshots/dashboard-en.png" alt="Tsubasa-Sharp desktop dashboard" width="900" /></p>
+## Screenshots
 
-*Desktop dashboard. The [Client guide](docs/en/client.md#desktop-app) describes profiles, capture modes and settings.*
+<p align="center"><img src="assets/screenshots/dashboard-en.png" alt="Tsubasa-Sharp desktop dashboard" width="900" /></p>
+<p align="center"><em>Dashboard: check connection status and start or stop the tunnel.</em></p>
+
+<p align="center"><img src="assets/screenshots/profiles-en.png" alt="Tsubasa-Sharp profiles page" width="900" /></p>
+<p align="center"><em>Profiles: manage servers, starting presets and advanced connection options.</em></p>
+
+<p align="center"><img src="assets/screenshots/profiles-new-en.png" alt="Tsubasa-Sharp new profile editor" width="900" /></p>
+<p align="center"><em>New profile: pick a starting setup, then fill in the everyday connection fields.</em></p>
+
+<p align="center"><img src="assets/screenshots/settings-en.png" alt="Tsubasa-Sharp settings page" width="900" /></p>
+<p align="center"><em>Settings: choose the capture mode and expand advanced TUN options when needed. The <a href="docs/en/client.md#desktop-app">Client guide</a> covers every view.</em></p>
 
 ## Install
 

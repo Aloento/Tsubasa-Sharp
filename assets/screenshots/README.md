@@ -14,7 +14,7 @@ Native 1920×1040 frames of the Tsubasa-Sharp Avalonia desktop client (v1.0.0, A
 
 | File | Caption | What it shows |
 | --- | --- | --- |
-| [dashboard-en.png](dashboard-en.png), [dashboard-zh.png](dashboard-zh.png) | Dashboard / 仪表盘 | Fresh v1 dashboard: stopped session state, active Home Edge profile, connection-password panel, local proxy endpoint placeholder, first traffic metric cards |
+| [dashboard-en.png](dashboard-en.png), [dashboard-zh.png](dashboard-zh.png) | Dashboard / 仪表盘 | Fresh v1 dashboard: stopped session state, active Home Edge profile, connection password panel, local proxy endpoint placeholder, first traffic metric cards |
 | [profiles-en.png](profiles-en.png), [profiles-zh.png](profiles-zh.png) | Nodes & profiles / 节点与档案 | Profile catalog with Home Edge active, inline details for the selected profile, import/new/reload and edit/probe/export/delete actions |
 | [profiles-new-en.png](profiles-new-en.png), [profiles-new-zh.png](profiles-new-zh.png) | New profile editor / 新建档案 | Starting setup selector at Recommended with recommended-v1 defaults (127.0.0.1:443), blank password, collapsed advanced connection options, catalog below |
 | [settings-en.png](settings-en.png), [settings-zh.png](settings-zh.png) | Settings / 设置 | Language and theme cards, capture method TUN with advanced TUN options collapsed, elevation notice, Updates and About |

@@ -8,6 +8,15 @@ Clients create a local entry point and carry its traffic to a relay or direct se
 
 The Avalonia desktop app is a self-contained CoreCLR build for Windows x64/arm64, Linux x64/arm64 and macOS arm64. The archive includes the CLI under `cli/` and a matching `gvisor-helper` next to the app executable; Windows builds also carry Wintun, and win-x64 additionally carries WinDivert. Install it per-user with the desktop one-liner from the [README Install section](../../README.md#install), or download the archive from Releases and run its bundled installer. The **Dashboard** starts and stops the selected profile. **Profiles** creates, edits, imports, deletes and shares profiles. **Settings** persists capture preferences and update controls. The app does not have a separate relay-server management UI.
 
+<p align="center"><img src="../../assets/screenshots/profiles-en.png" alt="Profiles page" width="900" /></p>
+<p align="center">Profile list and active profile</p>
+
+<p align="center"><img src="../../assets/screenshots/profiles-new-en.png" alt="New profile editor" width="900" /></p>
+<p align="center">New profile: starting setup and common fields</p>
+
+<p align="center"><img src="../../assets/screenshots/settings-en.png" alt="Settings page" width="900" /></p>
+<p align="center">Settings: capture method and advanced TUN options</p>
+
 The macOS installer defaults to prefix `~/.local` and the CLI command `~/.local/bin/tsubasa-sharp`. The installed app auto-detects that default installation outside its bundle. With a custom `--prefix`, start the app with `TSUBASA_CLI_PATH` set to the installed CLI executable.
 
 ### Profiles
