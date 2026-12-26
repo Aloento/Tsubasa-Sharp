@@ -179,8 +179,20 @@ public sealed class CliSessionReplacementIntegrationTests
 
     private static int GetFreeUdpPort()
     {
-        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        return ((IPEndPoint)socket.LocalEndPoint!).Port;
+        // Avoid handing back an ephemeral port that another parallel test runtime can immediately reuse.
+        for (int attempt = 0; attempt < 256; attempt++)
+        {
+            int candidate = Random.Shared.Next(20000, 32700);
+            try
+            {
+                using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                socket.Bind(new IPEndPoint(IPAddress.Loopback, candidate));
+                return candidate;
+            }
+            catch (SocketException)
+            {
+            }
+        }
+        throw new InvalidOperationException("Could not reserve a UDP test port.");
     }
 }
