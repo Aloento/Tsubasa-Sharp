@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build, sign, check and verify planned update feed documents (tsubasa.update-feed v1).
+"""Build, sign, check and verify update feed documents (tsubasa.update-feed v1).
 
-The update feed is a signed planning/integration artifact for a future in-app
-updater. No Avalonia application in this repository consumes it yet. The feed
+The feed is a signed metadata document for the desktop update check and staging
+flow and for the CLI update commands; it does not install updates. The feed
 reuses the Rollout signature envelope: canonical JSON of the document without its
 top-level "signature" member, signed with ECDSA P-256/SHA-256 (IEEE P1363 r||s,
 base64) and verified with a separately distributed public key.
