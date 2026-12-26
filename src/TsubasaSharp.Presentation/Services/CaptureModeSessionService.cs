@@ -386,7 +386,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         if (_platform != OSPlatform.Linux && normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf)
             return Failure("The resolvconf Linux DNS backend is only supported on Linux.");
         // Windows-only adapter creation and Linux-only resolver settings are cleared elsewhere.
-        normalized = normalized.NormalizeForPlatform(_platform);
+        try { normalized = normalized.NormalizeForPlatform(_platform); }
+        catch (ArgumentException ex) { return Failure(ex.Message); }
 
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try

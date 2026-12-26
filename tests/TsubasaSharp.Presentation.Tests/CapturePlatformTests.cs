@@ -171,4 +171,31 @@ public sealed class CapturePlatformServiceTests
         Assert.Equal(ClientCaptureMode.Tun, service.Preferences.Mode);
         Assert.Equal([true, false], proxy.Calls);
     }
+
+    [Fact]
+    public async Task MacOs_UpdateMapsLegacyInterface_ReturnsFailureForInvalid_AndUiShowsPersistedName()
+    {
+        var stored = new CapturePreferences { Mode = ClientCaptureMode.Tun, InterfaceName = "utun" };
+        var (service, store, _) = Create(OSPlatform.OSX, stored);
+        await using var running = service;
+        using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
+
+        settings.InterfaceName = "tsubasa0";
+        Assert.True(await settings.SaveCaptureOptionsAsync());
+        Assert.Equal("utun", settings.InterfaceName);
+        Assert.Equal("utun", store.Current.InterfaceName);
+
+        int saves = store.Saves;
+        settings.InterfaceName = "tun0";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Equal(saves, store.Saves);
+        Assert.True(settings.HasCaptureError);
+        Assert.Equal("tun0", settings.InterfaceName);
+        Assert.Equal("utun", service.Preferences.InterfaceName);
+
+        ClientCaptureControlResult direct = await service.UpdateCapturePreferencesAsync(stored with { InterfaceName = "tun0" });
+        Assert.False(direct.Succeeded);
+        Assert.Contains("utun", direct.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(saves, store.Saves);
+    }
 }
