@@ -95,6 +95,21 @@ public sealed class PacingShaper
         return true;
     }
 
+    /// <summary>
+    /// Reserves one packet for latency-sensitive work, permitting a limited negative token balance.
+    /// Later refills repay the debt before ordinary work can spend tokens again.
+    /// </summary>
+    public bool TryReserveBorrowing(long nowMilliseconds, double rateBytesPerSecond, int bytes, int maximumBorrowBytes)
+    {
+        if (!_primed || bytes <= 0) return true;
+        Refill(nowMilliseconds, rateBytesPerSecond);
+        if (_tokens >= bytes) { _tokens -= bytes; return true; }
+        double deficit = bytes - _tokens;
+        if (deficit > Math.Max(0, maximumBorrowBytes)) return false;
+        _tokens = -deficit;
+        return true;
+    }
+
     /// <summary>Returns the unused part of a reservation when the built packet was shorter.</summary>
     public void Refund(int bytes)
     {

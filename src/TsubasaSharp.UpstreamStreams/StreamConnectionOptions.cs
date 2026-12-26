@@ -20,6 +20,12 @@ public sealed class StreamConnectionOptions
     /// <summary>Optional monotonic millisecond clock (defaults to Environment.TickCount64); used by Tick to age unacknowledged packets.</summary>
     public Func<long>? NowMilliseconds { get; init; }
 
+    /// <summary>
+    /// Optional send scheduler supplied for this connection. The default is a bounded latency-first
+    /// scheduler. Do not share a scheduler instance between connections if their path ids are unrelated.
+    /// </summary>
+    public IStreamSendScheduler? SendScheduler { get; init; }
+
     internal void Validate()
     {
         if (StreamWindow == 0) throw new ArgumentOutOfRangeException(nameof(StreamWindow), "the stream window must be positive");
