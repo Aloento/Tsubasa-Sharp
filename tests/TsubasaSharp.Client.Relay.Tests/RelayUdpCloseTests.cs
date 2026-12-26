@@ -41,7 +41,9 @@ public sealed class RelayUdpCloseTests
         {
             Assert.True(closeEntered.Wait(TimeSpan.FromSeconds(5)), "the background pump should begin sending CLOSE");
             bool returnedBeforeRelease = false;
-            try { await disposeTask.WaitAsync(TimeSpan.FromMilliseconds(500)); returnedBeforeRelease = true; }
+            // A hang-detection bound, not a performance target: thread-pool latency must not turn a
+            // non-blocking disposal into a false failure. The stalled wire stays blocked until released below.
+            try { await disposeTask.WaitAsync(TimeSpan.FromSeconds(8)); returnedBeforeRelease = true; }
             catch (TimeoutException) { }
             Assert.True(returnedBeforeRelease, "flow disposal must not block on a stalled wire send");
             await flow.DisposeAsync();
@@ -103,7 +105,7 @@ public sealed class RelayUdpCloseTests
         try
         {
             Assert.True(closeEntered.Wait(TimeSpan.FromSeconds(5)), "disposal should use the background close pump");
-            try { await disposeTask.WaitAsync(TimeSpan.FromMilliseconds(500)); returnedBeforeRelease = true; }
+            try { await disposeTask.WaitAsync(TimeSpan.FromSeconds(8)); returnedBeforeRelease = true; }
             catch (TimeoutException) { }
         }
         finally

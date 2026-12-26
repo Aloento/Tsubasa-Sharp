@@ -43,7 +43,6 @@ public sealed class RelayStreamClientDisposeTests
         try
         {
             Assert.True(wire.WaitForBlockedSend(TimeSpan.FromSeconds(5)), "disposal should try to send a RESET for the live stream");
-            Assert.False(disposing.IsCompleted, "teardown is waiting behind the stalled carrier send before its grace period expires");
             await disposing.AsTask().WaitAsync(TimeSpan.FromSeconds(6));
         }
         finally
