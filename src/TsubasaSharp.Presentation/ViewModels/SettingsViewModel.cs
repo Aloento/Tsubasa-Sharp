@@ -128,6 +128,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         SelectTunCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.Tun), () => CanChangeCaptureMode && IsTunAvailable);
         SelectSystemProxyCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.SystemProxy), () => CanChangeCaptureMode);
         SelectNoCaptureCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.None), () => CanChangeCaptureMode);
+        SelectMixedProxyProtocolCommand = new AsyncRelayCommand(() => SelectCaptureProtocolAsync(ClientProxyProtocol.Mixed), () => CanSelectProxyProtocolMixed);
+        SelectHttpProxyProtocolCommand = new AsyncRelayCommand(() => SelectCaptureProtocolAsync(ClientProxyProtocol.HttpOnly), () => CanSelectProxyProtocolHttp);
+        SelectSocks5ProxyProtocolCommand = new AsyncRelayCommand(() => SelectCaptureProtocolAsync(ClientProxyProtocol.Socks5Only), () => CanSelectProxyProtocolSocks5);
         SaveCaptureOptionsCommand = new AsyncRelayCommand(SaveCaptureOptionsAsync, () => CanChangeCaptureOptions);
         ToggleCaptureAdvancedCommand = new RelayCommand(ToggleCaptureAdvanced, () => HasCaptureControl && IsCaptureTun);
         ElevationCommand = new AsyncRelayCommand(RequestElevationAsync, () => CanRequestElevation);
@@ -160,6 +163,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand SelectTunCommand { get; }
     public AsyncRelayCommand SelectSystemProxyCommand { get; }
     public AsyncRelayCommand SelectNoCaptureCommand { get; }
+    public AsyncRelayCommand SelectMixedProxyProtocolCommand { get; }
+    public AsyncRelayCommand SelectHttpProxyProtocolCommand { get; }
+    public AsyncRelayCommand SelectSocks5ProxyProtocolCommand { get; }
     public AsyncRelayCommand SaveCaptureOptionsCommand { get; }
     public RelayCommand ToggleCaptureAdvancedCommand { get; }
     public AsyncRelayCommand ElevationCommand { get; }
@@ -267,6 +273,67 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool IsCaptureSystemProxy => _captureControl?.Preferences.Mode == ClientCaptureMode.SystemProxy;
     public bool IsCaptureNone => _captureControl?.Preferences.Mode == ClientCaptureMode.None;
     public bool IsCaptureTunSelected => HasCaptureControl && IsCaptureTun;
+
+    /// <summary>Protocols only apply to the ordinary proxy; the default TUN form stays uncluttered.</summary>
+    public bool IsProxyProtocolSelectorVisible => HasCaptureControl && !IsCaptureTun;
+    public ClientProxyProtocol SelectedProxyProtocol => _captureControl?.Preferences.ProxyProtocol ?? ClientProxyProtocol.Mixed;
+    public bool IsProxyProtocolMixedSelected => HasCaptureControl && SelectedProxyProtocol == ClientProxyProtocol.Mixed;
+    public bool IsProxyProtocolHttpSelected => HasCaptureControl && SelectedProxyProtocol == ClientProxyProtocol.HttpOnly;
+    public bool IsProxyProtocolSocks5Selected => HasCaptureControl && SelectedProxyProtocol == ClientProxyProtocol.Socks5Only;
+    public bool IsProxyProtocolMixedAvailable => CanUseProxyProtocol(ClientProxyProtocol.Mixed);
+    public bool IsProxyProtocolHttpAvailable => CanUseProxyProtocol(ClientProxyProtocol.HttpOnly);
+    public bool IsProxyProtocolSocks5Available => CanUseProxyProtocol(ClientProxyProtocol.Socks5Only);
+    public bool CanSelectProxyProtocolMixed => CanChangeCaptureMode && IsProxyProtocolSelectorVisible && IsProxyProtocolMixedAvailable;
+    public bool CanSelectProxyProtocolHttp => CanChangeCaptureMode && IsProxyProtocolSelectorVisible && IsProxyProtocolHttpAvailable;
+    public bool CanSelectProxyProtocolSocks5 => CanChangeCaptureMode && IsProxyProtocolSelectorVisible && IsProxyProtocolSocks5Available;
+    public string ProxyProtocolTitle => _loc[LocKeys.SettingsCaptureProtocolTitle];
+    public string ProxyProtocolHint => _loc[LocKeys.SettingsCaptureProtocolHint];
+    public string ProxyProtocolSecurityHint => _loc[LocKeys.SettingsCaptureProtocolSecurityHint];
+    public bool HasProxyProtocolUnavailableHint => ProxyProtocolUnavailableHint.Length > 0;
+
+    /// <summary>Explains disabled protocol choices; shown in addition to the selected option's own hint.</summary>
+    public string ProxyProtocolUnavailableHint
+    {
+        get
+        {
+            if (_captureControl is null || !IsProxyProtocolSelectorVisible) return string.Empty;
+            if (!IsProxyProtocolMixedAvailable) return _loc[LocKeys.SettingsCaptureProtocolUnavailable];
+            if (!IsProxyProtocolHttpAvailable) return _loc[LocKeys.SettingsCaptureProtocolHttpUnavailable];
+            if (!IsProxyProtocolSocks5Available) return _loc[LocKeys.SettingsCaptureProtocolSocks5Unavailable];
+            return string.Empty;
+        }
+    }
+
+    /// <summary>Explains the selected listener and why an unavailable choice cannot be enabled.</summary>
+    public string ProxyProtocolOptionHint
+    {
+        get
+        {
+            if (_captureControl is null || !IsProxyProtocolSelectorVisible) return string.Empty;
+            ClientCaptureMode mode = _captureControl.Preferences.Mode;
+            ClientProxyProtocol protocol = SelectedProxyProtocol;
+            if (!_captureControl.IsProxyProtocolSupported(protocol, mode))
+            {
+                if (mode == ClientCaptureMode.SystemProxy && _captureControl.IsProxyProtocolSupported(ClientProxyProtocol.Mixed, mode))
+                {
+                    if (protocol == ClientProxyProtocol.HttpOnly) return _loc[LocKeys.SettingsCaptureProtocolHttpUnavailable];
+                    if (protocol == ClientProxyProtocol.Socks5Only) return _loc[LocKeys.SettingsCaptureProtocolSocks5Unavailable];
+                }
+                return _loc[LocKeys.SettingsCaptureProtocolUnavailable];
+            }
+            return protocol switch
+            {
+                ClientProxyProtocol.Mixed => _loc[LocKeys.SettingsCaptureProtocolMixedHint],
+                ClientProxyProtocol.HttpOnly => _loc[mode == ClientCaptureMode.SystemProxy
+                    ? LocKeys.SettingsCaptureProtocolHttpSystemHint : LocKeys.SettingsCaptureProtocolHttpLocalHint],
+                ClientProxyProtocol.Socks5Only => _loc[LocKeys.SettingsCaptureProtocolSocks5LocalHint],
+                _ => _loc[LocKeys.SettingsCaptureProtocolUnavailable],
+            };
+        }
+    }
+
+    private bool CanUseProxyProtocol(ClientProxyProtocol protocol) =>
+        _captureControl is not null && _captureControl.IsProxyProtocolSupported(protocol, _captureControl.Preferences.Mode);
     public bool IsElevated => _captureControl?.IsElevated ?? false;
     /// <summary>An existing capture.json was unreadable or invalid; saving valid options replaces it and clears this state.</summary>
     public bool HasInvalidStoredCapturePreferences => _captureControl?.HasInvalidStoredPreferences ?? false;
@@ -360,6 +427,45 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         try
         {
             ClientCaptureControlResult result = await _captureControl.SetCaptureModeAsync(mode).ConfigureAwait(true);
+            if (!result.Succeeded)
+                _captureError = result.ErrorMessage ?? _loc[LocKeys.SettingsCaptureErrorTitle];
+            return result.Succeeded;
+        }
+        catch (Exception ex)
+        {
+            _captureError = ex.Message;
+            return false;
+        }
+        finally
+        {
+            _captureBusy = false;
+            NotifyCapture();
+        }
+    }
+
+    /// <summary>
+    /// Saves one of the ordinary proxy listener roles immediately. The service validates mode, platform
+    /// and system-backend role compatibility; unavailable options are disabled in the UI and rejected here.
+    /// </summary>
+    public async Task<bool> SelectCaptureProtocolAsync(ClientProxyProtocol protocol)
+    {
+        if (_captureControl is null || _captureBusy || !CanChangeCaptureMode || !IsProxyProtocolSelectorVisible)
+            return false;
+        ClientCaptureMode mode = _captureControl.Preferences.Mode;
+        if (!_captureControl.IsProxyProtocolSupported(protocol, mode))
+            return false;
+        CapturePreferences previous = _captureControl.Preferences;
+        if (previous.ProxyProtocol == protocol)
+            return true;
+        _captureBusy = true;
+        _captureError = null;
+        _elevationError = null;
+        _captureSaved = false;
+        NotifyCapture();
+        try
+        {
+            ClientCaptureControlResult result = await _captureControl
+                .UpdateCapturePreferencesAsync(previous with { ProxyProtocol = protocol }).ConfigureAwait(true);
             if (!result.Succeeded)
                 _captureError = result.ErrorMessage ?? _loc[LocKeys.SettingsCaptureErrorTitle];
             return result.Succeeded;
@@ -470,6 +576,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         SelectTunCommand.NotifyCanExecuteChanged();
         SelectSystemProxyCommand.NotifyCanExecuteChanged();
         SelectNoCaptureCommand.NotifyCanExecuteChanged();
+        SelectMixedProxyProtocolCommand.NotifyCanExecuteChanged();
+        SelectHttpProxyProtocolCommand.NotifyCanExecuteChanged();
+        SelectSocks5ProxyProtocolCommand.NotifyCanExecuteChanged();
         SaveCaptureOptionsCommand.NotifyCanExecuteChanged();
         ToggleCaptureAdvancedCommand.NotifyCanExecuteChanged();
         ElevationCommand.NotifyCanExecuteChanged();

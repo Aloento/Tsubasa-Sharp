@@ -11,6 +11,11 @@ namespace TsubasaSharp.Presentation;
 public interface ISystemProxySessionControl
 {
     bool IsSystemProxySupported { get; }
+    /// <summary>
+    /// OS proxy roles the backend can program for the same endpoint. Defaults to HTTP and HTTPS for
+    /// existing lightweight session controls; coordinator-backed sessions report the backend's real roles.
+    /// </summary>
+    SystemProxyEndpointRole SupportedProxyRoles => SystemProxyEndpointRole.Http | SystemProxyEndpointRole.Https;
     Task<ClientCaptureControlResult> SetSystemProxyEnabledAsync(bool enabled, CancellationToken ct = default);
 }
 
@@ -35,6 +40,8 @@ public sealed class ClientSessionCoordinatorService : IClientSessionService, ISy
     public IReadOnlyList<ClientSessionLogEntry> Logs => _coordinator.Logs;
 
     public bool IsSystemProxySupported => _coordinator.IsSystemProxySupported;
+
+    public SystemProxyEndpointRole SupportedProxyRoles => _coordinator.SupportedProxyRoles;
 
     public Task<ClientSessionSnapshot> StartAsync(ClientProfile profile, CancellationToken ct = default) =>
         _coordinator.StartAsync(profile, ct);

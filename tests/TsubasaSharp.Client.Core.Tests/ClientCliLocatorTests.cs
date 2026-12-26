@@ -136,6 +136,8 @@ public sealed class ClientCliLocatorTests
                 profilePath,
                 "--listen",
                 "127.0.0.1:0",
+                "--protocol",
+                "mixed",
                 "--control",
             },
             arguments);
@@ -164,6 +166,8 @@ public sealed class ClientCliLocatorTests
                 profilePath,
                 "--listen",
                 "127.0.0.1:0",
+                "--protocol",
+                "mixed",
                 "--control",
             },
             arguments);
@@ -231,5 +235,52 @@ public sealed class ClientCliLocatorTests
             "app", "bin", "src", "TsubasaSharp.Cli", "bin", "Debug", "net11.0", "tsubasa-sharp.exe"));
 
         Assert.Equal(Path.GetFullPath(canonicalRepository), ClientCliLocator.Locate(context).ResolvedPath);
+    }
+
+    [Theory]
+    [InlineData(ClientProxyProtocol.Mixed, "mixed")]
+    [InlineData(ClientProxyProtocol.HttpOnly, "http")]
+    [InlineData(ClientProxyProtocol.Socks5Only, "socks5")]
+    public void BuildEngineArguments_ProtocolSelection_IsExplicitBeforeControl(ClientProxyProtocol protocol, string token)
+    {
+        using var temp = new TempTestDirectory();
+        string cli = temp.CreateFile(Path.Combine("cli folder", "tsubasa-sharp.exe"));
+        ClientCliExecutable executable = ClientCliLocator.Locate(new ClientCliSearchContext
+        {
+            ExplicitCliPath = cli,
+            DotnetHostPath = "dotnet-fixture",
+        });
+
+        string[] arguments = executable.BuildEngineArguments("profile folder/profile.json", protocol).ToArray();
+
+        Assert.Equal(
+            new[]
+            {
+                "socks5",
+                "--profile",
+                "profile folder/profile.json",
+                "--listen",
+                "127.0.0.1:0",
+                "--protocol",
+                token,
+                "--control",
+            },
+            arguments);
+        Assert.DoesNotContain("--proxy-username", arguments);
+        Assert.DoesNotContain("--proxy-passphrase", arguments);
+    }
+
+    [Fact]
+    public void BuildEngineArguments_UndefinedProtocol_RejectsInsteadOfLaunchingAmbiguously()
+    {
+        using var temp = new TempTestDirectory();
+        string cli = temp.CreateFile(Path.Combine("cli", "tsubasa-sharp.exe"));
+        ClientCliExecutable executable = ClientCliLocator.Locate(new ClientCliSearchContext
+        {
+            ExplicitCliPath = cli,
+            DotnetHostPath = "dotnet-fixture",
+        });
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => executable.BuildEngineArguments("profile.json", (ClientProxyProtocol)99));
     }
 }

@@ -12,18 +12,20 @@ public sealed record ClientCliExecutable
     /// <summary>Full path of the located CLI executable or .dll.</summary>
     public required string ResolvedPath { get; init; }
 
-    /// <summary>Builds the literal argument list for <c>socks5 --profile ... --listen 127.0.0.1:0 --control</c>.</summary>
+    /// <summary>Builds the literal argument list for <c>socks5 --profile ... --listen 127.0.0.1:0 --protocol mixed|http|socks5 --control</c>.</summary>
     /// <param name="profilePath">Temporary profile path; passed as one argument even when it contains spaces.</param>
-    public IReadOnlyList<string> BuildEngineArguments(string profilePath)
+    public IReadOnlyList<string> BuildEngineArguments(string profilePath, ClientProxyProtocol protocol = ClientProxyProtocol.Mixed)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profilePath);
-        var arguments = new List<string>(LeadingArguments.Count + 6);
+        var arguments = new List<string>(LeadingArguments.Count + 8);
         arguments.AddRange(LeadingArguments);
         arguments.Add("socks5");
         arguments.Add("--profile");
         arguments.Add(profilePath);
         arguments.Add("--listen");
         arguments.Add("127.0.0.1:0");
+        arguments.Add("--protocol");
+        arguments.Add(ClientProxyProtocolRules.ToCliToken(protocol));
         arguments.Add("--control");
         return arguments.AsReadOnly();
     }

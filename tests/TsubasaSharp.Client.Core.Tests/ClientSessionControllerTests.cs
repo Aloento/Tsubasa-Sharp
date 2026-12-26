@@ -63,7 +63,7 @@ public sealed class ClientSessionControllerTests
         Assert.Contains(' ', request.ProfilePath);
         Assert.Equal(profile.PasswordEnvironmentVariable, request.PasswordEnvironmentVariable);
         Assert.Equal(
-            new[] { "socks5", "--profile", request.ProfilePath, "--listen", "127.0.0.1:0", "--control" },
+            new[] { "socks5", "--profile", request.ProfilePath, "--listen", "127.0.0.1:0", "--protocol", "mixed", "--control" },
             request.Arguments.ToArray());
         Assert.True(File.Exists(request.ProfilePath));
         Assert.Equal(profile, new ProfileStore(request.ProfilePath).Load());
@@ -108,6 +108,45 @@ public sealed class ClientSessionControllerTests
         Assert.Equal(TimeSpan.FromMilliseconds(600), process.LastStopGracePeriod);
         Assert.False(File.Exists(request.ProfilePath));
         Assert.False(Directory.Exists(Path.GetDirectoryName(request.ProfilePath)!));
+    }
+
+    [Fact]
+    public async Task Start_ResolvesProxyProtocolProviderForEveryLaunch()
+    {
+        using var temp = new TempTestDirectory();
+        var host = new FakeEngineHost();
+        string cliPath = temp.CreateFakeCli();
+        ClientProxyProtocol selected = ClientProxyProtocol.HttpOnly;
+        await using var controller = new ClientSessionController(
+            MakeOptions(host, temp, cliPath, proxyProtocolProvider: () => selected));
+
+        Task<ClientSessionSnapshot> firstStart = controller.StartAsync(MakeProfile());
+        FakeEngineProcess firstProcess = await host.NextProcessAsync();
+        firstProcess.EmitReady("127.0.0.1:43111");
+        await firstStart;
+
+        ClientEngineStartInfo firstRequest = host.Requests[0];
+        int firstProtocolIndex = firstRequest.Arguments.ToList().IndexOf("--protocol");
+        Assert.True(firstProtocolIndex > 0);
+        Assert.Equal("http", firstRequest.Arguments[firstProtocolIndex + 1]);
+        Assert.Equal("--control", firstRequest.Arguments[firstProtocolIndex + 2]);
+        Assert.Equal(ClientConnectionState.Connected, controller.Snapshot.State);
+        await controller.StopAsync();
+
+        selected = ClientProxyProtocol.Socks5Only;
+        Task<ClientSessionSnapshot> secondStart = controller.StartAsync(MakeProfile());
+        FakeEngineProcess secondProcess = await host.NextProcessAsync();
+        secondProcess.EmitReady("127.0.0.1:43112");
+        await secondStart;
+
+        Assert.Equal(2, host.Requests.Count);
+        ClientEngineStartInfo secondRequest = host.Requests[1];
+        int secondProtocolIndex = secondRequest.Arguments.ToList().IndexOf("--protocol");
+        Assert.True(secondProtocolIndex > 0);
+        Assert.Equal("socks5", secondRequest.Arguments[secondProtocolIndex + 1]);
+        Assert.Equal("--control", secondRequest.Arguments[secondProtocolIndex + 2]);
+        Assert.DoesNotContain(secondRequest.Arguments, argument => argument.Contains("password", StringComparison.OrdinalIgnoreCase));
+        await controller.StopAsync();
     }
 
     [Fact]

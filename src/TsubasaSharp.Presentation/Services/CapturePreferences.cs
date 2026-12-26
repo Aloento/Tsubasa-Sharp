@@ -9,13 +9,24 @@ namespace TsubasaSharp.Presentation;
 /// <summary>
 /// Persisted capture preferences. <see cref="Mode"/> defaults to TUN on Windows, Linux and macOS: TUN is one
 /// complete Layer 3 VPN and takes its IPv6 and DNS policy from the server handshake. System proxy uses the
-/// ordinary proxy with global HTTP/HTTPS and a local SOCKS5 listener; none leaves the system alone.
+/// ordinary proxy with the OS-supported proxy roles at one loopback mixed listener; none runs the ordinary
+/// proxy on loopback without changing the system configuration. <see cref="ProxyProtocol"/> selects the
+/// local listener role where the capture mode and OS can honour it.
 /// The remaining fields only name and size the desktop TUN interface. No credential, token or password is
 /// ever stored here.
 /// </summary>
 public sealed record CapturePreferences
 {
     public ClientCaptureMode Mode { get; init; } = ClientCaptureMode.Tun;
+
+    /// <summary>
+    /// Listener role for the ordinary proxy: mixed serves HTTP and SOCKS5, http serves HTTP only and
+    /// socks5 serves SOCKS5 only. System capture keeps the default mixed listener on every desktop;
+    /// Windows can additionally use an HTTP-only listener because its backend programs only HTTP/HTTPS.
+    /// Linux and macOS system backends also program SOCKS to the same endpoint and therefore require mixed.
+    /// SOCKS5-only is never valid with system capture, and TUN ignores this preference.
+    /// </summary>
+    public ClientProxyProtocol ProxyProtocol { get; init; } = ClientProxyProtocol.Mixed;
 
     /// <summary>
     /// Ask the Windows TUN host to create its own Wintun adapter and remove it when the device is
@@ -59,12 +70,31 @@ public sealed record CapturePreferences
         };
 
     /// <summary>
+    /// Whether <paramref name="protocol"/> is valid for a capture <paramref name="mode"/> on <paramref name="platform"/>.
+    /// Local-only capture supports every protocol; TUN ignores the selector and retains it for a later switch.
+    /// System capture on Windows accepts mixed or HTTP-only; Linux, macOS and unknown platforms accept mixed only.
+    /// </summary>
+    public static bool IsProxyProtocolSupported(ClientProxyProtocol protocol, ClientCaptureMode mode, OSPlatform platform)
+    {
+        if (!Enum.IsDefined(protocol) || !Enum.IsDefined(mode)) return false;
+        if (mode != ClientCaptureMode.SystemProxy) return true;
+        return protocol switch
+        {
+            ClientProxyProtocol.Mixed => true,
+            ClientProxyProtocol.HttpOnly => platform == OSPlatform.Windows,
+            _ => false,
+        };
+    }
+
+    /// <summary>
     /// Validates and normalizes stored preferences for a platform, replacing an unsupported mode with
     /// the platform default and clearing Windows-only options on other platforms.
     /// </summary>
     public CapturePreferences NormalizeForPlatform(OSPlatform platform)
     {
         CapturePreferences normalized = Normalize();
+        if (!IsProxyProtocolSupported(normalized.ProxyProtocol, normalized.Mode, platform))
+            throw new ArgumentException("The selected local proxy protocol cannot be combined with this capture mode on this platform.", nameof(ProxyProtocol));
         string interfaceName = normalized.InterfaceName;
         if (platform == OSPlatform.OSX)
         {
@@ -96,6 +126,10 @@ public sealed record CapturePreferences
     {
         if (!Enum.IsDefined(Mode))
             throw new ArgumentException("Unsupported capture mode.", nameof(Mode));
+        if (!Enum.IsDefined(ProxyProtocol))
+            throw new ArgumentException("Unsupported local proxy protocol.", nameof(ProxyProtocol));
+        if (Mode == ClientCaptureMode.SystemProxy && ProxyProtocol == ClientProxyProtocol.Socks5Only)
+            throw new ArgumentException("A SOCKS5-only listener cannot back system proxy capture. Choose Mixed or keep the proxy local.", nameof(ProxyProtocol));
         if (Mtu is < TunOptionValidation.MinimumMtu or > TunOptionValidation.MaximumMtu)
             throw new ArgumentException($"MTU must be an integer from {TunOptionValidation.MinimumMtu} to {TunOptionValidation.MaximumMtu}.", nameof(Mtu));
         string interfaceName = (InterfaceName ?? string.Empty).Trim();
@@ -252,6 +286,7 @@ public static class CapturePreferencesJson
             writer.WriteStartObject();
             writer.WriteNumber("version", FormatVersion);
             writer.WriteString("mode", ToToken(normalized.Mode));
+            writer.WriteString("proxyProtocol", ClientProxyProtocolRules.ToPreferenceToken(normalized.ProxyProtocol));
             writer.WriteBoolean("createWintunAdapter", normalized.CreateWintunAdapter);
             writer.WriteNumber("mtu", normalized.Mtu);
             writer.WriteString("interfaceName", normalized.InterfaceName);
@@ -296,12 +331,25 @@ public static class CapturePreferencesJson
                     _ => throw new FormatException("Unknown capture mode."),
                 };
             }
+            ClientProxyProtocol proxyProtocol = ClientProxyProtocol.Mixed;
+            if (root.TryGetProperty("proxyProtocol", out JsonElement protocolElement))
+            {
+                if (protocolElement.ValueKind != JsonValueKind.String) return null;
+                proxyProtocol = protocolElement.GetString() switch
+                {
+                    "mixed" => ClientProxyProtocol.Mixed,
+                    "http" => ClientProxyProtocol.HttpOnly,
+                    "socks5" => ClientProxyProtocol.Socks5Only,
+                    _ => throw new FormatException("Unknown local proxy protocol."),
+                };
+            }
             // Version 1 files from before adapter creation omit this flag. New sessions on Windows
             // create their own adapter; other platforms never use it.
             bool createAdapter = ReadBoolean(root, "createWintunAdapter", CapturePreferences.DefaultForPlatform(CapturePreferences.CurrentPlatform).CreateWintunAdapter);
             return new CapturePreferences
             {
                 Mode = mode,
+                ProxyProtocol = proxyProtocol,
                 CreateWintunAdapter = createAdapter,
                 Mtu = ReadInt32(root, "mtu", TunOptionValidation.DefaultMtu),
                 InterfaceName = ReadString(root, "interfaceName", TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform)),
@@ -389,6 +437,8 @@ public interface ICaptureModeSessionControl
     bool HasInvalidStoredPreferences { get; }
     Task<ClientCaptureControlResult> SetCaptureModeAsync(ClientCaptureMode mode, CancellationToken ct = default);
     Task<ClientCaptureControlResult> UpdateCapturePreferencesAsync(CapturePreferences preferences, CancellationToken ct = default);
+    /// <summary>Whether the protocol selector can be used for the mode on this desktop and with the current system proxy backend.</summary>
+    bool IsProxyProtocolSupported(ClientProxyProtocol protocol, ClientCaptureMode mode);
     Task<ElevationRequestResult> RequestElevationAsync(CancellationToken ct = default);
 }
 
