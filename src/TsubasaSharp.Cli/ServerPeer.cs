@@ -10,14 +10,19 @@ internal sealed class ServerPeer
 {
     private readonly Session _session;
     private readonly IPEndPoint _clientEndpoint;
-    private readonly Socket _upstream;
+    private Socket? _upstream;
+    private readonly object _upstreamGate = new();
+    private CancellationTokenSource? _upstreamReadCts;
+    private CancellationTokenSource? _runCts;
+    private readonly CancellationTokenSource _stopCts = new();
     private readonly TunnelDatagramSender _sender;
     private readonly TunnelDatagramReceiver _receiver;
     private readonly bool _harq;
     private readonly bool _adaptive;
     private readonly object _deliveryGate = new();
     private readonly TimeSpan _reorderTick;
-    private readonly TunnelMessageSink _forwardToUpstream;
+    private readonly TunnelMessageSink _deferToUpstream;
+    private readonly List<byte[]> _deferredUpstream = new();
     private readonly bool _fastReceive;
     private readonly Action<byte[], IPEndPoint> _sendWire;
     private readonly MultipathSession _multipath;
@@ -51,7 +56,7 @@ internal sealed class ServerPeer
         int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
         byte[] fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
         _receiver = new TunnelDatagramReceiver(harq || adaptive, null, fields, reorder, null, _multipath);
-        _forwardToUpstream = ForwardOneToUpstream;
+        _deferToUpstream = DeferToUpstream;
         _fastReceive = !harq && reorder is null;
         _reorderTick = reorder is null
             ? TimeSpan.FromMilliseconds(5)
@@ -72,6 +77,62 @@ internal sealed class ServerPeer
 
     public void Start(CancellationToken ct) => Completion = RunAsync(ct);
 
+    public Session Session => _session;
+    public MultipathSession Multipath => _multipath;
+
+    /// <summary>Stops the upstream loop and FEC/control timers without closing the upstream socket, so a replacement session can adopt it.</summary>
+    public async Task StopAsync()
+    {
+        _stopCts.Cancel();
+        try
+        {
+            await Completion.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Returns the upstream socket and clears ownership; only call after <see cref="StopAsync"/> has completed.</summary>
+    public Socket? DetachUpstream()
+    {
+        lock (_upstreamGate)
+        {
+            Socket? socket = _upstream;
+            _upstream = null;
+            return socket;
+        }
+    }
+
+    /// <summary>Replaces this peer's upstream socket and wakes the upstream read loop on the new socket.</summary>
+    public void AdoptUpstream(Socket adopted)
+    {
+        ArgumentNullException.ThrowIfNull(adopted);
+        lock (_upstreamGate)
+        {
+            Socket? previous = _upstream;
+            CancellationTokenSource? previousRead = _upstreamReadCts;
+            _upstream = adopted;
+            _upstreamReadCts = _runCts is { IsCancellationRequested: false } running
+                ? CancellationTokenSource.CreateLinkedTokenSource(running.Token)
+                : null;
+            previousRead?.Cancel();
+            previousRead?.Dispose();
+            previous?.Dispose();
+        }
+    }
+
+    /// <summary>Hands buffered application messages to the current upstream socket after placement checks.</summary>
+    public void FlushDeferredUpstream()
+    {
+        if (_deferredUpstream.Count == 0) return;
+        byte[][] messages = _deferredUpstream.ToArray();
+        _deferredUpstream.Clear();
+        ForwardToUpstream(messages);
+    }
+
+    private void DeferToUpstream(ReadOnlySpan<byte> message) => _deferredUpstream.Add(message.ToArray());
+
     private void SendPathWire(byte[] wire, byte path)
     {
         _sendWire(wire, _multipath.RemoteEndpoint(path) ?? _clientEndpoint);
@@ -84,7 +145,7 @@ internal sealed class ServerPeer
         {
             try
             {
-                _receiver.AcceptFast(_session, datagram, _forwardToUpstream, remote);
+                _receiver.AcceptFast(_session, datagram, _deferToUpstream, remote);
                 if (_adaptive)
                 {
                     IReadOnlyList<NackEntry> fastNacks = _receiver.TakeReceivedNacks();
@@ -117,7 +178,7 @@ internal sealed class ServerPeer
             {
                 return;
             }
-            ForwardToUpstream(messages);
+            foreach (byte[] message in messages) _deferredUpstream.Add(message);
             nacks = _receiver.TakeReceivedNacks();
         }
         if (_receiver.RecoveredSymbols != recovered)
@@ -135,9 +196,12 @@ internal sealed class ServerPeer
 
     private void ForwardOneToUpstream(ReadOnlySpan<byte> message)
     {
+        Socket? upstream;
+        lock (_upstreamGate) upstream = _upstream;
+        if (upstream is null) return;
         try
         {
-            _upstream.Send(message, SocketFlags.None);
+            upstream.Send(message, SocketFlags.None);
         }
         catch (Exception ex) when (ex is SocketException or ObjectDisposedException)
         {
@@ -153,7 +217,13 @@ internal sealed class ServerPeer
 
     private async Task RunAsync(CancellationToken ct)
     {
-        using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct, _stopCts.Token);
+        lock (_upstreamGate)
+        {
+            _runCts = pair;
+            _upstreamReadCts?.Dispose();
+            _upstreamReadCts = CancellationTokenSource.CreateLinkedTokenSource(pair.Token);
+        }
         Task flusher = _sender.FlushLoopAsync(pair.Token);
         Task nacks = NackLoopAsync(pair.Token);
         Task releases = ReorderLoopAsync(pair.Token);
@@ -165,10 +235,30 @@ internal sealed class ServerPeer
             var buffer = new byte[65535];
             while (true)
             {
+                Socket? upstream;
+                CancellationToken readToken;
+                lock (_upstreamGate)
+                {
+                    upstream = _upstream;
+                    readToken = _upstreamReadCts?.Token ?? pair.Token;
+                }
+                if (upstream is null) break;
                 int n;
                 try
                 {
-                    n = await _upstream.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, pair.Token).ConfigureAwait(false);
+                    n = await upstream.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, readToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!pair.IsCancellationRequested)
+                {
+                    continue;
+                }
+                catch (ObjectDisposedException) when (!pair.IsCancellationRequested)
+                {
+                    continue;
+                }
+                catch (SocketException ex) when (!pair.IsCancellationRequested && ex.SocketErrorCode is SocketError.OperationAborted or SocketError.Interrupted)
+                {
+                    continue;
                 }
                 catch (SocketException ex) when (!pair.IsCancellationRequested && ex.SocketErrorCode == SocketError.ConnectionReset)
                 {
@@ -192,6 +282,12 @@ internal sealed class ServerPeer
         finally
         {
             pair.Cancel();
+            lock (_upstreamGate)
+            {
+                _runCts = null;
+                _upstreamReadCts?.Dispose();
+                _upstreamReadCts = null;
+            }
             try { await Task.WhenAll(flusher, nacks, releases, probing, controls).ConfigureAwait(false); }
             catch (OperationCanceledException) when (pair.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("server", $"session {_session.SessionId:x8}: fec loop: {ex.Message}"); }
@@ -285,6 +381,14 @@ internal sealed class ServerPeer
     public void Dispose()
     {
         _session.Dispose();
-        _upstream.Dispose();
+        _stopCts.Cancel();
+        Socket? upstream;
+        lock (_upstreamGate)
+        {
+            upstream = _upstream;
+            _upstream = null;
+        }
+        upstream?.Dispose();
+        _stopCts.Dispose();
     }
 }
