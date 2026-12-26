@@ -207,6 +207,17 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     public uint InitialSequenceNumber => _endpoint.InitialSequenceNumber;
     public DatagramTcpState State => _endpoint.State;
 
+    /// <summary>
+    /// Whether the established peer negotiated Cap312. Set this after the session
+    /// handshake; it defaults to false. A complete TLS application-data record sent
+    /// with <c>lastInRun: false</c> omits PSH only while this is true.
+    /// </summary>
+    public bool UsesCap312
+    {
+        get => _endpoint.UsesCap312;
+        set => _endpoint.UsesCap312 = value;
+    }
+
     /// <summary>The next sequence number this end will emit.</summary>
     public uint SendSequence => _endpoint.SendSequence;
 
@@ -468,7 +479,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Sends one datagram as a single PSH+ACK segment (at most the family's maximum
+    /// Sends one datagram as the final segment of its push run (at most the family's maximum
     /// payload: <see cref="Ipv6Tcp.MaxPayload"/> for IPv6, <see cref="Ipv4Tcp.MaxPayload"/> for
     /// IPv4) and advances the sequence number. Never
     /// waits for an ACK, a window or a timer, never queues and never retransmits.
@@ -477,7 +488,16 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     /// <see cref="ArgumentException"/>/<see cref="ArgumentOutOfRangeException"/> for an
     /// empty or oversized datagram. A raw transport failure propagates as-is.
     /// </summary>
-    public int Send(ReadOnlySpan<byte> datagram)
+    public int Send(ReadOnlySpan<byte> datagram) => Send(datagram, lastInRun: true);
+
+    /// <summary>
+    /// Sends one datagram and advances the sequence number. With <see cref="UsesCap312"/>
+    /// set, a non-final complete TLS application-data record is sent ACK-only so adjacent
+    /// records form one PSH-delimited push run; other data and every final segment retain
+    /// PSH+ACK. Nothing is acknowledged, queued or retransmitted. The return value is the
+    /// payload length written; the exception contract matches <see cref="Send(ReadOnlySpan{byte})"/>.
+    /// </summary>
+    public int Send(ReadOnlySpan<byte> datagram, bool lastInRun)
     {
         if (datagram.Length == 0)
             throw new ArgumentException("a fake-TCP datagram must contain at least one byte", nameof(datagram));
@@ -489,7 +509,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
 
         int required = (_isIpv6 ? Ipv6Tcp.HeaderOverhead : Ipv4Tcp.HeaderOverhead) + datagram.Length;
         byte[] scratch = DatagramTcpSendScratch.Get(required);
-        if (!_endpoint.TrySend(datagram, scratch, out int written))
+        if (!_endpoint.TrySend(datagram, lastInRun, scratch, out int written))
             throw ClosedOrNotEstablishedException();
 
         if (Volatile.Read(ref _disposed) != 0)

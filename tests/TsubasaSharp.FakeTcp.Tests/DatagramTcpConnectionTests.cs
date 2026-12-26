@@ -645,4 +645,35 @@ public sealed class DatagramTcpConnectionTests
         Assert.Same(socket.CleanupError, connection.CleanupError);
         Assert.Equal(0, time.PendingTimerCount);
     }
+
+    [Fact]
+    public void Connection_SendPushRun_DefersPushOnlyForNonFinalCompleteTlsRecordsWhenCap312Enabled()
+    {
+        InMemoryLink link = new();
+        link.Handshake();
+        Assert.False(link.Connection.UsesCap312);
+        byte[] record = [23, 3, 3, 0, 6, 1, 2, 3, 4, 5, 6];
+        link.Connection.UsesCap312 = true;
+        Assert.True(link.Connection.UsesCap312);
+
+        Assert.Equal(record.Length, link.Connection.Send(record, lastInRun: false));
+        ParsedTcpPacket first = DatagramTcpTestKit.Parse(link.FromClient[link.FromClient.Count - 1]);
+        Assert.Equal(TcpFlags.Ack, first.Flags);
+        Assert.Equal(record, first.Payload.ToArray());
+        Assert.Equal(record, Assert.Single(link.DeliveredToServer));
+
+        Assert.Equal(record.Length, link.Connection.Send(record, lastInRun: true));
+        ParsedTcpPacket last = DatagramTcpTestKit.Parse(link.FromClient[link.FromClient.Count - 1]);
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, last.Flags);
+
+        Assert.Equal(record.Length, link.Connection.Send(record));
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, DatagramTcpTestKit.Parse(link.FromClient[link.FromClient.Count - 1]).Flags);
+
+        Assert.Equal("not-a-record"u8.Length, link.Connection.Send("not-a-record"u8, lastInRun: false));
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, DatagramTcpTestKit.Parse(link.FromClient[link.FromClient.Count - 1]).Flags);
+
+        link.Connection.UsesCap312 = false;
+        Assert.Equal(record.Length, link.Connection.Send(record, lastInRun: false));
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, DatagramTcpTestKit.Parse(link.FromClient[link.FromClient.Count - 1]).Flags);
+    }
 }

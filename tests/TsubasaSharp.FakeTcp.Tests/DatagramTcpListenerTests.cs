@@ -605,4 +605,34 @@ public sealed class DatagramTcpListenerTests
         Assert.Throws<ArgumentException>(() => DatagramTcpListener.Bind(4443, 1, localAddress: IPAddress.Parse("::ffff:127.0.0.1")));
         Assert.Throws<ArgumentException>(() => DatagramTcpListener.Bind(4443, 1, localAddress: IPAddress.Parse("fe80::1%1")));
     }
+
+    [Fact]
+    public void Listener_SendPushRun_DefersPushOnlyForNegotiatedCap312TlsRecords()
+    {
+        using Harness h = new();
+        DatagramTcpEndpoint peer = h.OpenPeer(41010);
+        byte[] record = [23, 3, 3, 0, 6, 1, 2, 3, 4, 5, 6];
+        Assert.False(h.Listener.SetPeerUsesCap312(new Ipv4EndPoint(TestHelpers.ClientIp, 49992), true));
+        Assert.True(h.Listener.SetPeerUsesCap312(peer.LocalEndPoint, true));
+
+        Assert.True(h.Listener.SendTo(peer.LocalEndPoint, record, lastInRun: false));
+        Assert.Equal(TcpFlags.Ack, DatagramTcpTestKit.Parse(h.SentSnapshot()[^1].Packet).Flags);
+
+        Assert.True(h.Listener.SendTo(peer.LocalEndPoint, record, lastInRun: true));
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, DatagramTcpTestKit.Parse(h.SentSnapshot()[^1].Packet).Flags);
+
+        Assert.True(h.Listener.SendTo(peer.LocalEndPoint, record));
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, DatagramTcpTestKit.Parse(h.SentSnapshot()[^1].Packet).Flags);
+
+        Assert.True(h.Listener.SendTo(peer.LocalEndPoint, "not-a-record"u8, lastInRun: false));
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, DatagramTcpTestKit.Parse(h.SentSnapshot()[^1].Packet).Flags);
+
+        Assert.True(h.Listener.SetPeerUsesCap312(peer.LocalIPEndPoint, false));
+        Assert.True(h.Listener.SendTo(peer.LocalIPEndPoint, record, lastInRun: false));
+        Assert.Equal(TcpFlags.Ack | TcpFlags.Psh, DatagramTcpTestKit.Parse(h.SentSnapshot()[^1].Packet).Flags);
+
+        Assert.True(h.Listener.SetPeerUsesCap312(peer.LocalIPEndPoint, true));
+        Assert.True(h.Listener.SendTo(peer.LocalIPEndPoint, record, lastInRun: false));
+        Assert.Equal(TcpFlags.Ack, DatagramTcpTestKit.Parse(h.SentSnapshot()[^1].Packet).Flags);
+    }
 }

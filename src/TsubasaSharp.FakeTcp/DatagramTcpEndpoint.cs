@@ -161,7 +161,7 @@ public sealed class DatagramTcpEndpoint
     /// <summary>
     /// Whether the established peer negotiated Cap312. Set this after the session
     /// handshake when short headers and push-run omission are available. It is false by
-    /// default, preserving the legacy PSH+ACK data segment behavior.
+    /// default, so non-Cap312 flows retain PSH+ACK data segments.
     /// </summary>
     public bool UsesCap312
     {

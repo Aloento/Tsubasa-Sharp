@@ -300,20 +300,37 @@ public sealed class DatagramTcpListener : IDisposable
 
     /// <summary>
     /// Sends one datagram to the established peer identified by its remote IPv4 endpoint.
-    /// Wraps the payload as one PSH+ACK segment with no ACK wait, window, queue or
+    /// Wraps the payload as the final segment of its push run with no ACK wait, window, queue or
     /// retransmission. Returns false when the peer is unknown or not established (the
     /// upstream "peer not established" / "no such peer" errors), throws for invalid
     /// payload sizes or after disposal, and lets raw send failures propagate.
     /// </summary>
     public bool SendTo(Ipv4EndPoint peer, ReadOnlySpan<byte> datagram) =>
-        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram);
+        SendTo(peer, datagram, lastInRun: true);
+
+    /// <summary>
+    /// IPv4 form that marks whether this datagram ends a push run. With peer Cap312
+    /// enabled, a complete TLS application-data record and <paramref name="lastInRun"/>
+    /// false is sent ACK-only so adjacent records share one PSH-delimited run; other
+    /// data and the final segment retain PSH+ACK.
+    /// </summary>
+    public bool SendTo(Ipv4EndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun) =>
+        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram, lastInRun);
 
     /// <summary>IPv6 form of <see cref="SendTo(Ipv4EndPoint, ReadOnlySpan{byte})"/>; up to <see cref="Ipv6Tcp.MaxPayload"/> bytes.</summary>
     public bool SendTo(Ipv6EndPoint peer, ReadOnlySpan<byte> datagram) =>
-        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram);
+        SendTo(peer, datagram, lastInRun: true);
+
+    /// <summary>IPv6 form of <see cref="SendTo(Ipv4EndPoint, ReadOnlySpan{byte}, bool)"/>.</summary>
+    public bool SendTo(Ipv6EndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun) =>
+        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram, lastInRun);
 
     /// <summary>Family-neutral form of <see cref="SendTo(Ipv4EndPoint, ReadOnlySpan{byte})"/> using a received <see cref="DatagramTcpDatagram.RemoteIPEndPoint"/>.</summary>
-    public bool SendTo(IPEndPoint peer, ReadOnlySpan<byte> datagram)
+    public bool SendTo(IPEndPoint peer, ReadOnlySpan<byte> datagram) =>
+        SendTo(peer, datagram, lastInRun: true);
+
+    /// <summary>Family-neutral form that marks whether this datagram ends a push run.</summary>
+    public bool SendTo(IPEndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun)
     {
         ArgumentNullException.ThrowIfNull(peer);
         TcpAddress address = peer.AddressFamily switch
@@ -322,10 +339,51 @@ public sealed class DatagramTcpListener : IDisposable
             AddressFamily.InterNetworkV6 => TcpAddress.From(Ipv6Address.FromIPAddress(peer.Address)),
             _ => throw new ArgumentException("the peer endpoint must be IPv4 or IPv6", nameof(peer)),
         };
-        return SendTo(new TcpFlowEndPoint(address, (ushort)peer.Port), datagram);
+        return SendTo(new TcpFlowEndPoint(address, (ushort)peer.Port), datagram, lastInRun);
     }
 
-    private bool SendTo(TcpFlowEndPoint peer, ReadOnlySpan<byte> datagram)
+    /// <summary>
+    /// Records whether an established peer negotiated Cap312. It defaults to false;
+    /// call after session negotiation. Returns false when the peer is unknown or has a
+    /// different address family.
+    /// </summary>
+    public bool SetPeerUsesCap312(Ipv4EndPoint peer, bool usesCap312) =>
+        SetPeerUsesCap312(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), usesCap312);
+
+    /// <summary>IPv6 form of <see cref="SetPeerUsesCap312(Ipv4EndPoint, bool)"/>.</summary>
+    public bool SetPeerUsesCap312(Ipv6EndPoint peer, bool usesCap312) =>
+        SetPeerUsesCap312(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), usesCap312);
+
+    /// <summary>Family-neutral form of <see cref="SetPeerUsesCap312(Ipv4EndPoint, bool)"/>.</summary>
+    public bool SetPeerUsesCap312(IPEndPoint peer, bool usesCap312)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        TcpAddress address = peer.AddressFamily switch
+        {
+            AddressFamily.InterNetwork => TcpAddress.From(Ipv4Address.FromIPAddress(peer.Address)),
+            AddressFamily.InterNetworkV6 => TcpAddress.From(Ipv6Address.FromIPAddress(peer.Address)),
+            _ => throw new ArgumentException("the peer endpoint must be IPv4 or IPv6", nameof(peer)),
+        };
+        return SetPeerUsesCap312(new TcpFlowEndPoint(address, (ushort)peer.Port), usesCap312);
+    }
+
+    private bool SetPeerUsesCap312(TcpFlowEndPoint peer, bool usesCap312)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            throw ListenerClosedException();
+        if (peer.Address.AddressFamily != _family)
+            return false;
+        Peer? entry;
+        lock (_gate)
+        {
+            if (!_peers.TryGetValue(peer, out entry))
+                return false;
+        }
+        entry.Endpoint.UsesCap312 = usesCap312;
+        return true;
+    }
+
+    private bool SendTo(TcpFlowEndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun)
     {
         if (datagram.Length == 0)
             throw new ArgumentException("a fake-TCP datagram must contain at least one byte", nameof(datagram));
@@ -348,7 +406,7 @@ public sealed class DatagramTcpListener : IDisposable
 
         int headerOverhead = peer.Address.IsIpv6 ? Ipv6Tcp.HeaderOverhead : Ipv4Tcp.HeaderOverhead;
         byte[] scratch = DatagramTcpSendScratch.Get(headerOverhead + datagram.Length);
-        if (!entry.Endpoint.TrySend(datagram, scratch, out int written))
+        if (!entry.Endpoint.TrySend(datagram, lastInRun, scratch, out int written))
             return false;
         if (Volatile.Read(ref _disposed) != 0)
             return false;
