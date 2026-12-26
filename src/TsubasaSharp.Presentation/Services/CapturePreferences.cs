@@ -131,12 +131,31 @@ public sealed record CapturePreferences
     public CapturePreferences NormalizeForPlatform(OSPlatform platform)
     {
         CapturePreferences normalized = Normalize();
+        string interfaceName = normalized.InterfaceName;
+        if (platform == OSPlatform.OSX)
+        {
+            // Older builds persisted the generic Linux/Windows default on every platform. Migrate
+            // that value to the macOS default; other names must be accepted by the utun host.
+            if (string.Equals(interfaceName, TunOptionValidation.DefaultInterfaceName, StringComparison.Ordinal))
+                interfaceName = TunOptionValidation.DefaultMacInterfaceName;
+            if (!IsValidMacInterfaceName(interfaceName))
+                throw new ArgumentException("macOS interface name must be utun, auto, or an explicit utun0..utun65534 unit without leading zeros.", nameof(InterfaceName));
+        }
         return normalized with
         {
             Mode = IsModeSupported(normalized.Mode, platform) ? normalized.Mode : DefaultForPlatform(platform).Mode,
             LinuxDnsBackend = platform == OSPlatform.Linux ? normalized.LinuxDnsBackend : TunLinuxDnsBackend.Resolvectl,
             CreateWintunAdapter = platform == OSPlatform.Windows && normalized.CreateWintunAdapter,
+            InterfaceName = interfaceName,
         };
+    }
+
+    private static bool IsValidMacInterfaceName(string name)
+    {
+        if (name is "utun" or "auto") return true;
+        if (!name.StartsWith("utun", StringComparison.Ordinal) || name.Length is <= 4 or > 14) return false;
+        if (!int.TryParse(name.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out int unit) || unit is < 0 or > 65534) return false;
+        return string.Equals(name, "utun" + unit.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     /// <summary>Returns a trimmed, normalized copy and validates the active DNS protocol and advanced TUN options.</summary>
@@ -578,25 +597,40 @@ public static class CapturePreferencesJson
         }
     }
 
-    private static bool ReadBoolean(JsonElement root, string name, bool fallback) =>
-        root.TryGetProperty(name, out JsonElement element) && element.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? element.GetBoolean()
-            : fallback;
+    // A missing property keeps its legacy default. A property that is present with the wrong JSON type is
+    // corrupt input, not an omission: silently substituting a default could turn an encrypted or restricted
+    // configuration into a different launch policy while still reporting the file as valid.
+    private static bool ReadBoolean(JsonElement root, string name, bool fallback)
+    {
+        if (!root.TryGetProperty(name, out JsonElement element)) return fallback;
+        if (element.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new FormatException($"Property '{name}' must be a boolean.");
+        return element.GetBoolean();
+    }
 
-    private static string ReadString(JsonElement root, string name, string fallback) =>
-        root.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.String
-            ? element.GetString() ?? fallback
-            : fallback;
+    private static string ReadString(JsonElement root, string name, string fallback)
+    {
+        if (!root.TryGetProperty(name, out JsonElement element)) return fallback;
+        if (element.ValueKind != JsonValueKind.String)
+            throw new FormatException($"Property '{name}' must be a string.");
+        return element.GetString() ?? throw new FormatException($"Property '{name}' must be a string.");
+    }
 
-    private static int ReadInt32(JsonElement root, string name, int fallback) =>
-        root.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out int value)
-            ? value
-            : fallback;
+    private static int ReadInt32(JsonElement root, string name, int fallback)
+    {
+        if (!root.TryGetProperty(name, out JsonElement element)) return fallback;
+        if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out int value))
+            throw new FormatException($"Property '{name}' must be a 32-bit integer.");
+        return value;
+    }
 
-    private static int? ReadOptionalInt(JsonElement root, string name) =>
-        root.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out int value)
-            ? value
-            : null;
+    private static int? ReadOptionalInt(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out JsonElement element) || element.ValueKind == JsonValueKind.Null) return null;
+        if (element.ValueKind != JsonValueKind.Number || !element.TryGetInt32(out int value))
+            throw new FormatException($"Property '{name}' must be a 32-bit integer or null.");
+        return value;
+    }
 
     private static string ReadStringStrict(JsonElement root, string name, string fallback)
     {

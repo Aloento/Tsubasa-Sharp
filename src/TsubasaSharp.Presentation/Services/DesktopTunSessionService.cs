@@ -60,6 +60,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
     private long _revision;
     private long _generation;
     private bool _disposed;
+    private bool _stopRestoreUnconfirmed;
 
     public DesktopTunSessionService(DesktopTunSessionOptions? options = null)
     {
@@ -125,7 +126,11 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 return PublishFailure(profile, TunElevationMessages.Required, generation: 0);
 
             long generation;
-            lock (_stateLock) generation = ++_generation;
+            lock (_stateLock)
+            {
+                generation = ++_generation;
+                _stopRestoreUnconfirmed = false;
+            }
             string modeText = preferences.UseManagedNetstack ? "managed netstack" : "gVisor netstack";
             Publish(s => FreshSnapshot(ClientConnectionState.Connecting, profile) with
             {
@@ -251,16 +256,18 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         ArgumentNullException.ThrowIfNull(executable);
         ArgumentException.ThrowIfNullOrWhiteSpace(profilePath);
         ArgumentNullException.ThrowIfNull(preferences);
-        CapturePreferences normalized = preferences.Normalize();
+        OSPlatform targetPlatform = platform ?? CapturePreferences.CurrentPlatform;
+        CapturePreferences normalized = preferences.NormalizeForPlatform(targetPlatform);
         var arguments = new List<string>(executable.LeadingArguments.Count + 40);
         arguments.AddRange(executable.LeadingArguments);
         arguments.Add("tun");
         arguments.Add("--profile");
         arguments.Add(profilePath);
         arguments.Add("--control");
+        // ProcessClientEngineHost closes stdin to ask the child to stop before it escalates to a kill.
+        arguments.Add("--stop-on-stdin-eof");
         arguments.Add("--netstack");
         arguments.Add(normalized.UseManagedNetstack ? "managed" : "gvisor");
-        OSPlatform targetPlatform = platform ?? CapturePreferences.CurrentPlatform;
         if (targetPlatform == OSPlatform.Windows && normalized.CreateWintunAdapter) arguments.Add("--create-adapter");
         if (normalized.EnableIpv6) arguments.Add("--ipv6");
         if (normalized.RulesPath.Length > 0)
@@ -365,6 +372,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             lock (_stateLock) run = _run;
             if (run is null)
             {
+                if (_stopRestoreUnconfirmed) return Snapshot;
                 if (Snapshot.State is ClientConnectionState.Error or ClientConnectionState.Connecting or ClientConnectionState.Connected)
                     PublishStoppedSnapshot(run: null);
                 return Snapshot;
@@ -395,7 +403,17 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             {
             }
             await CleanupRunAsync(run).ConfigureAwait(false);
-            if (Snapshot.State != ClientConnectionState.Disconnected) PublishStoppedSnapshot(run);
+            // MonitorExit publishes a normal stop result before setting ExitFinished. If it did
+            // not finish within the wait above, never turn an unknown helper state into "Stopped".
+            if (!run.ExitFinished.Task.IsCompletedSuccessfully)
+            {
+                PublishStopUnconfirmed(run, run.Process.ExitCode);
+            }
+            else if (run.TimedOut)
+            {
+                if (run.Process.ExitCode == 0) PublishStoppedSnapshot(run, 0);
+                else PublishStopUnconfirmed(run, run.Process.ExitCode);
+            }
             return Snapshot;
         }
         finally
@@ -644,7 +662,8 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         {
             if (stopping && !timedOut)
             {
-                PublishStoppedSnapshot(run, exitCode);
+                if (exitCode == 0) PublishStoppedSnapshot(run, exitCode);
+                else PublishStopUnconfirmed(run, exitCode);
             }
             else if (!timedOut)
             {
@@ -704,6 +723,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         lock (_stateLock)
         {
             if (_run is not null && !ReferenceEquals(_run, run)) return;
+            if (run.ExitOutcomePublished) return;
             DateTimeOffset now = _time.GetUtcNow();
             _snapshot = new ClientSessionSnapshot(++_revision, ClientConnectionState.Error, run.Profile, null, null, message, 0, 0, 0, 0, null, null, now)
             {
@@ -717,6 +737,36 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 ConnectionRows = Array.Empty<ClientConnectionRow>(),
             };
             AppendLogLocked(ClientSessionLogLevel.Error, message);
+            run.ExitOutcomePublished = true;
+        }
+        RaiseChanged();
+    }
+
+    private void PublishStopUnconfirmed(EngineRun run, int? exitCode)
+    {
+        lock (_stateLock)
+        {
+            if (run.ExitOutcomePublished) return;
+            if (_run is not null && !ReferenceEquals(_run, run)) return;
+            string detail = string.IsNullOrWhiteSpace(run.LastErrorLine) ? string.Empty : " " + run.LastErrorLine;
+            string message = exitCode is { } code
+                ? $"The TUN engine stopped with exit code {code.ToString(CultureInfo.InvariantCulture)} instead of a clean shutdown; OS routes or DNS may not have been restored.{detail}"
+                : $"The TUN engine did not report a clean exit after the stop request (exit code unknown); OS routes or DNS may not have been restored.{detail}";
+            DateTimeOffset now = _time.GetUtcNow();
+            _snapshot = new ClientSessionSnapshot(++_revision, ClientConnectionState.Error, run.Profile, null, null, message, 0, 0, 0, 0, null, null, now)
+            {
+                Lifecycle = ClientLifecycleState.Error,
+                CaptureMode = ClientCaptureMode.Tun,
+                CaptureState = ClientCaptureState.Failed,
+                CaptureRoles = SystemProxyEndpointRole.None,
+                CaptureError = message,
+                Health = ClientSessionHealth.Unknown,
+                SessionGeneration = run.Generation,
+                ConnectionRows = Array.Empty<ClientConnectionRow>(),
+            };
+            AppendLogLocked(ClientSessionLogLevel.Error, message);
+            run.ExitOutcomePublished = true;
+            _stopRestoreUnconfirmed = true;
         }
         RaiseChanged();
     }
@@ -726,6 +776,13 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         lock (_stateLock)
         {
             if (run is not null && _run is not null && !ReferenceEquals(_run, run)) return;
+            if (run is not null)
+            {
+                if (run.ExitOutcomePublished && !run.StopOutcomeUnconfirmed) return;
+                run.ExitOutcomePublished = true;
+                run.StopOutcomeUnconfirmed = false;
+            }
+            _stopRestoreUnconfirmed = false;
             _snapshot = IdleSnapshot(_options.PreferencesProvider?.Invoke() ?? CapturePreferences.Default, ++_revision, _generation);
             AppendLogLocked(ClientSessionLogLevel.Info, run is null
                 ? "TUN session stopped."
@@ -835,6 +892,8 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         public TaskCompletionSource<bool> ExitFinished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public volatile string? LastErrorLine;
         public int CleanedUp;
+        public bool ExitOutcomePublished;
+        public bool StopOutcomeUnconfirmed;
         private volatile bool _intentionalStop;
         public bool IntentionalStop { get => _intentionalStop; set => _intentionalStop = value; }
         private volatile bool _timedOut;

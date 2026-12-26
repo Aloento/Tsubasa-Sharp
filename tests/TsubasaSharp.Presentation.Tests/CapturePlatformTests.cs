@@ -66,6 +66,20 @@ public sealed class CapturePlatformTests
     }
 
     [Fact]
+    public void MacOsInterfaceNames_MigrateLegacyDefault_AndFollowCanonicalUtunRules()
+    {
+        Assert.Equal("utun", new CapturePreferences { InterfaceName = "tsubasa0" }.NormalizeForPlatform(OSPlatform.OSX).InterfaceName);
+        Assert.Equal("tsubasa0", new CapturePreferences { InterfaceName = "tsubasa0" }.NormalizeForPlatform(OSPlatform.Linux).InterfaceName);
+        foreach (string valid in new[] { "utun", "auto", "utun0", "utun12", "utun65534" })
+            Assert.Equal(valid, new CapturePreferences { InterfaceName = valid }.NormalizeForPlatform(OSPlatform.OSX).InterfaceName);
+        foreach (string invalid in new[] { "eth0", "tun0", "utun01", "utun65535", "utun1x", "utun-1" })
+        {
+            var bad = new CapturePreferences { InterfaceName = invalid };
+            Assert.Throws<ArgumentException>(() => bad.NormalizeForPlatform(OSPlatform.OSX));
+        }
+    }
+
+    [Fact]
     public void Default_MatchesCurrentPlatformCapability()
     {
         Assert.Equal(

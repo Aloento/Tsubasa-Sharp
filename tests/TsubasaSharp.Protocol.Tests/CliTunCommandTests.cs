@@ -35,6 +35,7 @@ public sealed partial class CliServerProductTests
         Assert.Contains("--linux-dns-backend resolvectl|resolvconf", help.Stdout);
         Assert.Contains("--system-dns", help.Stdout);
         Assert.Contains("--run-seconds", help.Stdout);
+        Assert.Contains("--stop-on-stdin-eof", help.Stdout);
         Assert.Contains("MATCH,DIRECT is accepted only", help.Stdout);
         Assert.Contains("Non-MATCH DIRECT is refused", help.Stdout);
         Assert.Contains("resolvconf is Linux-only", help.Stdout);
@@ -308,6 +309,12 @@ public sealed partial class CliServerProductTests
         Assert.Equal(new[] { "10.111.222.2" }, parsed.SystemDnsServers!.Select(static a => a.ToString()).ToArray());
         Assert.Equal(120, parsed.RunSeconds);
 
+        TunCliOptions defaultStdin = TunCommand.Parse(new[] { "--profile", "profile.json" });
+        Assert.False(defaultStdin.StopOnStdinEof);
+        TunCliOptions optInStdin = TunCommand.Parse(new[] { "--profile", "profile.json", "--stop-on-stdin-eof" });
+        Assert.True(optInStdin.StopOnStdinEof);
+        Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--stop-on-stdin-eof=1" }));
+
         foreach (string invalid in new[] { "bogus", "0", "99", "1", "" })
             Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--linux-dns-backend", invalid }));
         foreach (string invalid in new[] { "0", "-1", "86401", "abc", "1.5", "" })
@@ -397,6 +404,30 @@ public sealed partial class CliServerProductTests
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "lwip"]));
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "managed", "--gvisor-helper", "helper"]));
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--ipv6", "true"]));
+    }
+
+    [Fact]
+    public async Task Tun_StdinWatcher_StopsOnlyOnEofOrItsOwnCancellation()
+    {
+        using var eofSession = new CancellationTokenSource();
+        await TunCommand.WatchStandardInputEofAsync(new StringReader("ignored stdin data\n"), eofSession, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(eofSession.IsCancellationRequested);
+
+        using var liveSession = new CancellationTokenSource();
+        using var readCancellation = new CancellationTokenSource();
+        Task watch = TunCommand.WatchStandardInputEofAsync(new SilentTextReader(), liveSession, readCancellation.Token);
+        await readCancellation.CancelAsync();
+        await watch.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(liveSession.IsCancellationRequested);
+    }
+
+    private sealed class SilentTextReader : TextReader
+    {
+        public override async ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
     }
 
     private sealed class CliTunFakePlatform : ITunnelPlatform
