@@ -703,19 +703,19 @@ internal static class StreamRelayRuntime
             or SocketError.NetworkReset
             or SocketError.NetworkUnreachable;
 
-    private static byte[] BuildStreamFrame(ReadOnlySpan<byte> packet)
+    private static byte[] BuildStreamFrame(ReadOnlySpan<byte> packet, uint token = 0)
     {
         if (packet.Length > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(packet), "STREAM payload exceeds 65535 bytes");
         var frame = new byte[StreamHeaderSize + packet.Length];
         frame[0] = (byte)TunnelFrameType.Stream;
         BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(1), (ushort)packet.Length);
-        BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(3), 0);
+        BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(3), token);
         packet.CopyTo(frame.AsSpan(StreamHeaderSize));
         return frame;
     }
 
     /// <summary>Extracts the real STREAM payload using the outer v2 header (type, len u16, token u32) and ignores zero padding.</summary>
-    private static bool TryGetStreamPayload(byte[] frame, out ReadOnlySpan<byte> payload)
+    private static bool TryGetStreamPayload(byte[] frame, out ReadOnlySpan<byte> payload, out uint token)
     {
         if (frame.Length >= StreamHeaderSize && frame[0] == (byte)TunnelFrameType.Stream)
         {
@@ -723,10 +723,12 @@ internal static class StreamRelayRuntime
             if (length <= frame.Length - StreamHeaderSize)
             {
                 payload = frame.AsSpan(StreamHeaderSize, length);
+                token = BinaryPrimitives.ReadUInt32BigEndian(frame.AsSpan(3));
                 return true;
             }
         }
         payload = default;
+        token = 0;
         return false;
     }
 
@@ -764,6 +766,9 @@ internal static class StreamRelayRuntime
         private readonly Action<byte[], IPEndPoint> _sendWire;
         private readonly StreamMux? _mux;
         private readonly StreamConnection? _upstream;
+        private readonly LinkReportTracker? _linkReports;
+        private uint _upstreamStreamToken;
+        private byte _lastLinkPath;
         private readonly RelayDatagramServerSession? _udp;
         private readonly L3VpnGateway? _vpnGateway;
         private readonly HashSet<Task> _serves = new();
@@ -788,9 +793,18 @@ internal static class StreamRelayRuntime
                 throw new ArgumentOutOfRangeException(nameof(postQuantumExchangeTimeout), "post-quantum exchange timeout must be positive or infinite");
             bool useUpstream = (session.NegotiatedCapabilities & ProtocolV2.CapStream) != 0;
             bool useTsm = (session.NegotiatedCapabilities & ProtocolV2.CapTsm) != 0;
+            // The upstream link asks for delivery reports on its own stream sessions and treats a
+            // path without them as silent. Attach them to stream datagrams, and answer FlagWant
+            // with a report-only datagram from HandleWireDatagram.
+            if (useUpstream) _linkReports = new LinkReportTracker();
             Action<ReadOnlyMemory<byte>> sendPacket = packet =>
             {
-                byte[] frame = BuildStreamFrame(packet.Span);
+                byte[] frame = BuildStreamFrame(packet.Span, Volatile.Read(ref _upstreamStreamToken));
+                if (_linkReports is not null)
+                {
+                    byte[] fields = _linkReports.TakeFields();
+                    if (fields.Length != 0) frame = TunnelFrameCodec.JoinFields(frame, fields);
+                }
                 byte[] wire = session.Send(frame);
                 sendWire(wire, clientEndpoint);
             };
@@ -861,7 +875,21 @@ internal static class StreamRelayRuntime
             {
                 SessionOpenResult opened = _session.Open(datagram);
                 if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) return;
-                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
+                byte[] openedPlaintext = opened.Plaintext;
+                bool wantsReport = _linkReports is not null && _linkReports.ObserveInbound(openedPlaintext, opened.Header, datagram.Length);
+                if (_linkReports is not null) _lastLinkPath = opened.Header.Path;
+                if (wantsReport)
+                {
+                    // FlagWant is the upstream link's keepalive question: answer it at once with what
+                    // has arrived on that path, even when no stream data is going the other way.
+                    byte[] reportFields = _linkReports!.TakeFieldsForPath(opened.Header.Path);
+                    if (reportFields.Length != 0)
+                    {
+                        byte[] answer = _session.Send(TunnelFrameCodec.BuildNone(fields: reportFields), opened.Header.Path);
+                        _sendWire(answer, _clientEndpoint);
+                    }
+                }
+                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(openedPlaintext);
                 if (!parsed.Success || parsed.Split is null) return;
                 // A cancelled peer task disposes its session while the listener loop may already be
                 // delivering this datagram. Receiving and its autoreplies then race disposal; drop the
@@ -870,10 +898,13 @@ internal static class StreamRelayRuntime
                 {
                     _udp?.HandleFrame(parsed.Split.FrameBytes);
                 }
-                else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
+                else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload, out uint streamToken))
                 {
                     if (_upstream is not null)
                     {
+                        // Upstream's client discards server STREAM frames whose token differs from
+                        // the one it chose; our own clients send zero and accept any token.
+                        Volatile.Write(ref _upstreamStreamToken, streamToken);
                         _upstream.ReceivePacket(payload);
                     }
                     else
@@ -988,6 +1019,12 @@ internal static class StreamRelayRuntime
             {
                 while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
                 {
+                    byte[] dueFields = _linkReports?.TakeDueFields() ?? Array.Empty<byte>();
+                    if (dueFields.Length != 0)
+                    {
+                        byte[] due = _session.Send(TunnelFrameCodec.BuildNone(fields: dueFields), _lastLinkPath);
+                        _sendWire(due, _clientEndpoint);
+                    }
                     try { _upstream!.Tick(); }
                     catch (ObjectDisposedException) { break; }
                 }
