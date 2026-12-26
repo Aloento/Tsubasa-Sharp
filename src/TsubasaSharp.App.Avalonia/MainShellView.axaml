@@ -118,7 +118,7 @@
                     </StackPanel>
                 </Border>
 
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="14" RowSpacing="14">
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="14">
                     <Border Classes="card">
                         <StackPanel Spacing="5">
                             <TextBlock Classes="label" Text="{ui:Loc Dashboard.Metric.Active}" />
