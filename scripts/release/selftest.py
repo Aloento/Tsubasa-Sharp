@@ -2178,6 +2178,8 @@ def macos_installer_validates_stages_and_rolls_back():
         preserved_backups = list((restore_prefix / "share").glob(".tsubasa-cli-backup.*"))
         assert len(preserved_backups) == 1, preserved_backups
         assert "old-cli" in (preserved_backups[0] / "old" / "tsubasa-sharp").read_text(encoding="utf-8")
+        assert str(preserved_backups[0] / "old") in restore_failed.stderr, restore_failed.stderr
+        assert "backup retained" in restore_failed.stderr, restore_failed.stderr
 
 
 @test

@@ -182,6 +182,12 @@ rollback() {
   if [ "$committed" -eq 1 ] || [ "$app_restore_failed" -eq 0 ]; then
     [ -n "$backup_app_root" ] && rm -rf "$backup_app_root"
   fi
+  if [ "$cli_restore_failed" -eq 1 ] && [ -n "$backup_cli" ]; then
+    echo "install.zsh: failed to restore the previous CLI; backup retained at $backup_cli (move it back to $share_dir after resolving the error)" >&2
+  fi
+  if [ "$app_restore_failed" -eq 1 ] && [ -n "$backup_app" ]; then
+    echo "install.zsh: failed to restore the previous app bundle; backup retained at $backup_app (move it back to $app_dest after resolving the error)" >&2
+  fi
   exit "$exit_status"
 }
 trap rollback EXIT
