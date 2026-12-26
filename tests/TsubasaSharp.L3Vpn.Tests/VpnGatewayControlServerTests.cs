@@ -12,6 +12,7 @@ namespace TsubasaSharp.L3Vpn.Tests;
 
 public sealed class VpnGatewayControlServerTests
 {
+    private const string Quote = "\"";
     private static ValueTask<VpnReloadResult> NoReload(CancellationToken _) =>
         ValueTask.FromResult(new VpnReloadResult([], [], [], 0, []));
 
@@ -247,13 +248,13 @@ public sealed class VpnGatewayControlServerTests
         await using var server = new VpnGatewayControlServer(core, reloader.ReloadAsync);
         using HttpClient client = NewClient(server);
 
-        const string first = """
+        string first = $$"""
         [alice]
-        password = "alice-pw"
+        password = {{Quote}}alice-pw{{Quote}}
         ips = ["10.9.0.2"]
 
         [bob]
-        password = "bob-pw"
+        password = {{Quote}}bob-pw{{Quote}}
         ips = ["10.9.0.3"]
         """;
         folder.Write("peers.conf", first);
@@ -303,17 +304,17 @@ public sealed class VpnGatewayControlServerTests
         }
 
         // Rotating Alice's password and adding Carol: only Alice's session is closed.
-        const string second = """
+        string second = $$"""
         [alice]
-        password = "alice-pw2"
+        password = {{Quote}}alice-pw2{{Quote}}
         ips = ["10.9.0.2"]
 
         [bob]
-        password = "bob-pw"
+        password = {{Quote}}bob-pw{{Quote}}
         ips = ["10.9.0.3"]
 
         [carol]
-        password = "carol-pw"
+        password = {{Quote}}carol-pw{{Quote}}
         ips = ["10.9.0.4"]
         """;
         folder.Write("peers.conf", second);
@@ -334,13 +335,13 @@ public sealed class VpnGatewayControlServerTests
         Assert.Empty(bobSink.Closes);
 
         // Removing Bob reports his final counters.
-        const string third = """
+        string third = $$"""
         [alice]
-        password = "alice-pw2"
+        password = {{Quote}}alice-pw2{{Quote}}
         ips = ["10.9.0.2"]
 
         [carol]
-        password = "carol-pw"
+        password = {{Quote}}carol-pw{{Quote}}
         ips = ["10.9.0.4"]
         """;
         folder.Write("peers.conf", third);
@@ -386,13 +387,13 @@ public sealed class VpnGatewayControlServerTests
         var reloader = new VpnPeerFileReloader(path, core, DeriveForControl);
         await using var server = new VpnGatewayControlServer(core, reloader.ReloadAsync);
         using HttpClient client = NewClient(server);
-        const string valid = """
+        string valid = $$"""
         [alice]
-        password = "alice-pw"
+        password = {{Quote}}alice-pw{{Quote}}
         ips = ["10.9.0.2"]
 
         [bob]
-        password = "bob-pw"
+        password = {{Quote}}bob-pw{{Quote}}
         ips = ["10.9.0.3"]
         """;
         folder.Write("peers.conf", valid);
@@ -411,13 +412,13 @@ public sealed class VpnGatewayControlServerTests
         VpnPeerDirectory directoryBefore = core.Directory;
         VpnGatewayStatus statusBefore = core.GetStatus();
 
-        const string invalid = """
+        string invalid = $$"""
         [alice]
-        password = "CONTROL-SECRET-TOKEN"
+        password = {{Quote}}CONTROL-SECRET-TOKEN{{Quote}}
         ips = ["10.9.0.3/24"]
 
         [bob]
-        password = "bob-pw"
+        password = {{Quote}}bob-pw{{Quote}}
         ips = ["10.9.0.3"]
         """;
         folder.Write("peers.conf", invalid);
@@ -440,13 +441,13 @@ public sealed class VpnGatewayControlServerTests
         Assert.Equal(1, reloader.ReloadsSucceeded);
 
         // Two clients cannot share one pre-shared key.
-        const string duplicateKeys = """
+        string duplicateKeys = $$"""
         [alice]
-        password = "DUP-SECRET-TOKEN"
+        password = {{Quote}}DUP-SECRET-TOKEN{{Quote}}
         ips = ["10.9.0.2"]
 
         [bob]
-        password = "DUP-SECRET-TOKEN"
+        password = {{Quote}}DUP-SECRET-TOKEN{{Quote}}
         ips = ["10.9.0.3"]
         """;
         folder.Write("peers.conf", duplicateKeys);

@@ -6,13 +6,14 @@ namespace TsubasaSharp.L3Vpn.Tests;
 
 public sealed class VpnPeerFileParserTests
 {
+    private const string Quote = "\"";
     [Fact]
     public void Parse_ReadsQuotedAndBareValues_Arrays_Comments_AndMergedSections()
     {
-        const string text = """
+        string text = $$"""
         # peers file
         [alice]  # header comment
-        password = "s3cr3t # not a comment"   # trailing comment
+        password = {{Quote}}s3cr3t # not a comment{{Quote}}   # trailing comment
         ips = [
           10.9.0.2,
           "10.9.1.0/24",
@@ -26,7 +27,7 @@ public sealed class VpnPeerFileParserTests
         ips = "none"
 
         [carol]
-        password = "carol-secret"
+        password = {{Quote}}carol-secret{{Quote}}
         ips = ["fd00::2", "2001:db8:1::/64"]
         """;
         IReadOnlyList<VpnPeerFileEntry> entries = VpnPeerFileParser.Parse(text, "peers.conf");

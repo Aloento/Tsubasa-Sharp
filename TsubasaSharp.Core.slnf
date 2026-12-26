@@ -19,6 +19,8 @@
       "tests/TsubasaSharp.Config.Tests/TsubasaSharp.Config.Tests.csproj",
       "src/TsubasaSharp.UpstreamStreams/TsubasaSharp.UpstreamStreams.csproj",
       "tests/TsubasaSharp.UpstreamStreams.Tests/TsubasaSharp.UpstreamStreams.Tests.csproj",
+      "src/TsubasaSharp.RelayPaths/TsubasaSharp.RelayPaths.csproj",
+      "tests/TsubasaSharp.RelayPaths.Tests/TsubasaSharp.RelayPaths.Tests.csproj",
       "src/TsubasaSharp.Look/TsubasaSharp.Look.csproj",
       "tests/TsubasaSharp.Look.Tests/TsubasaSharp.Look.Tests.csproj",
       "src/TsubasaSharp.NetemBench/TsubasaSharp.NetemBench.csproj",

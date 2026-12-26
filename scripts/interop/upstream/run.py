@@ -1243,11 +1243,11 @@ def run_vpn_multi_client_upstream_to_our_gateway(h: "Harness", sc: Scenario) -> 
                 "\n".join(
                     [
                         "[alpha]",
-                        f'password = "{password_a}"',
+                        f'password = {json.dumps(password_a)}',
                         'ips = ["10.9.0.2"]',
                         "",
                         "[beta]",
-                        f'password = "{password_b}"',
+                        f'password = {json.dumps(password_b)}',
                         'ips = ["10.10.0.3"]',
                         "",
                     ]
@@ -1850,7 +1850,7 @@ class Harness:
     def write_yamabiko_config(self, sc_name: str, password: str, exit_port: int, socks_port: int) -> Path:
         path = self.run_dir / f"{sc_name}--yamabiko.toml"
         lines = [
-            f'password = "{password}"',
+            f'password = {json.dumps(password)}',
             f'exits = ["main=127.0.0.1:{exit_port}"]',
             f'socks-listen = "127.0.0.1:{socks_port}"',
             "verbose = true",

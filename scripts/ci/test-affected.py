@@ -48,9 +48,9 @@ class AffectedComponentsTests(unittest.TestCase):
     def test_client_core_change_triggers_every_dependent(self) -> None:
         self.assertComponents(("src/TsubasaSharp.Client.Core/ClientOptions.cs",), {"core", "desktop", "android", "ios", "checks"})
 
-    def test_data_plane_dependency_triggers_cli_mobile_and_core_tests(self) -> None:
+    def test_packet_runtime_dependencies_stay_in_core_tests(self) -> None:
         for path in ("src/TsubasaSharp.Dns/DnsClient.cs", "src/TsubasaSharp.Tun.Runtime/TunRuntime.cs"):
-            self.assertComponents((path,), {"core", "android", "ios", "checks"})
+            self.assertComponents((path,), {"core", "checks"})
 
     def test_linked_app_sources_trigger_their_core_test_projects(self) -> None:
         self.assertComponents(("src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs",), {"core", "ios", "checks"})
@@ -74,7 +74,7 @@ class AffectedComponentsTests(unittest.TestCase):
 
     def test_native_crypto_and_rule_data_follow_the_graph(self) -> None:
         self.assertComponents(("native/linux-x64/libtsubasa_awslc.so",), {"core", "android", "ios", "checks"})
-        self.assertComponents(("data/rule-data/manifest.json",), {"core", "android", "ios", "docs", "checks"})
+        self.assertComponents(("data/rule-data/manifest.json",), {"core", "docs", "checks"})
 
     def test_wintun_windows_payload_triggers_cli_and_desktop_only(self) -> None:
         for path in (
@@ -143,10 +143,12 @@ class AffectedComponentsTests(unittest.TestCase):
         ios_extension = "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Extension/TsubasaSharp.App.iOS.Extension.csproj"
         self.assertIn("src/TsubasaSharp.SystemProxy/TsubasaSharp.SystemProxy.csproj", edges["app:desktop"])
         self.assertNotIn(tun_runtime, edges["app:desktop"])
-        self.assertIn(tun_runtime, edges["app:android"])
+        self.assertIn("src/TsubasaSharp.Presentation/TsubasaSharp.Presentation.csproj", edges["app:android"])
         self.assertIn("src/TsubasaSharp.Presentation/TsubasaSharp.Presentation.csproj", edges["app:ios"])
         self.assertIn(ios_extension, edges["app:ios"])
-        self.assertIn(tun_runtime, edges[ios_extension])
+        self.assertIn("src/TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj", edges[ios_extension])
+        self.assertNotIn(tun_runtime, edges["app:android"])
+        self.assertNotIn(tun_runtime, edges[ios_extension])
         self.assertNotIn(tun_runtime, edges["app:ios"])
 
     def test_git_diff_between_identical_commits_is_empty(self) -> None:

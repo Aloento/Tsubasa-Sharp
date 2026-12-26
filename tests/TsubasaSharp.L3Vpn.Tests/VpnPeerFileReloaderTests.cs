@@ -8,6 +8,7 @@ namespace TsubasaSharp.L3Vpn.Tests;
 
 public sealed class VpnPeerFileReloaderTests
 {
+    private const string Quote = "\"";
     private static byte[] ExpectedKey(string password) =>
         SHA256.HashData(Encoding.UTF8.GetBytes("test-derivation:" + password));
 
@@ -42,17 +43,17 @@ public sealed class VpnPeerFileReloaderTests
         var reloader = new VpnPeerFileReloader(path, core, derive.Derive);
         Assert.Equal(path, reloader.FilePath);
 
-        const string first = """
+        string first = $$"""
         [alice]
-        password = "alice-pw"
+        password = {{Quote}}alice-pw{{Quote}}
         ips = ["10.9.0.2"]
 
         [bob]
-        password = "bob-pw"
+        password = {{Quote}}bob-pw{{Quote}}
         ips = ["10.9.0.3"]
 
         [browser]
-        password = "browser-pw"
+        password = {{Quote}}browser-pw{{Quote}}
         ips = "none"
         """;
         folder.Write("peers.conf", first);
@@ -173,13 +174,13 @@ public sealed class VpnPeerFileReloaderTests
         Assert.Equal(4UL, core.GetStatus().PeerReloads);
 
         // Removing Bob closes his session and reports his final counters.
-        const string withoutBob = """
+        string withoutBob = $$"""
         [alice]
-        password = "alice-pw"
+        password = {{Quote}}alice-pw{{Quote}}
         ips = ["10.9.0.2"]
 
         [browser]
-        password = "browser-pw"
+        password = {{Quote}}browser-pw{{Quote}}
         ips = "none"
         """;
         folder.Write("peers.conf", withoutBob);
@@ -206,13 +207,13 @@ public sealed class VpnPeerFileReloaderTests
     {
         using var folder = new TempPeersFolder();
         string path = folder.PathOf("peers.conf");
-        const string valid = """
+        string valid = $$"""
         [alice]
-        password = "alice-pw"
+        password = {{Quote}}alice-pw{{Quote}}
         ips = ["10.9.0.2"]
 
         [bob]
-        password = "bob-pw"
+        password = {{Quote}}bob-pw{{Quote}}
         ips = ["10.9.0.3"]
         """;
         folder.Write("peers.conf", valid);

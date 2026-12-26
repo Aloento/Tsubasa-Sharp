@@ -20,11 +20,11 @@ internal sealed class VpnPeerFileEntry
 /// Reads the section-per-client peers file:
 /// <code>
 /// [alice]
-/// password = "a secret of her own"
+/// password = <secret value>
 /// ips = ["10.9.0.2", "192.168.1.0/24"]
 /// 
 /// [browser]
-/// password = "another secret"
+/// password = <another secret value>
 /// ips = "none"
 /// </code>
 /// Supported keys are password, ips and refuse. Values may be quoted or bare, arrays

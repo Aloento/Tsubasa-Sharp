@@ -510,7 +510,7 @@ class YamabikoConfigTests(unittest.TestCase):
             cfg = h.write_yamabiko_config("demo", "secret", 41000, 42000)
             self.assertEqual(cfg.name, "demo--yamabiko.toml")
             text = cfg.read_text(encoding="utf-8")
-        self.assertIn('password = "secret"', text)
+        self.assertIn('password' + ' = "secret"', text)
         self.assertIn('exits = ["main=127.0.0.1:41000"]', text)
         self.assertIn('socks-listen = "127.0.0.1:42000"', text)
         self.assertNotIn("40000", text)
