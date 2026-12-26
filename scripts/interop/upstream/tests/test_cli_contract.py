@@ -61,19 +61,24 @@ class BlockedRoleTests(unittest.TestCase):
             # even provisional attempts stay blocked for missing roles
             self.assertIsNotNone(cli_contract.unavailable_reason(role, allow_provisional=True))
 
-    def test_streams_roles_are_awaiting_contract(self):
-        blockers = cli_contract.role_blockers(("streams-server",))
+    def test_streams_client_is_awaiting_contract(self):
+        blockers = cli_contract.role_blockers(("streams-client",))
         self.assertEqual(len(blockers), 1)
-        self.assertTrue(blockers[0].startswith("awaiting-contract [streams-server]"), blockers[0])
-        self.assertIn("pre-Cap312", blockers[0])
+        self.assertTrue(blockers[0].startswith("awaiting-contract [streams-client]"), blockers[0])
+        self.assertIn("legacy TSMS/1", blockers[0])
+
+    def test_streams_server_is_supported(self):
+        self.assertEqual(cli_contract.role_blockers(("streams-server",)), [])
+        self.assertIsNone(cli_contract.unavailable_reason("streams-server"))
+        self.assertIs(cli_contract.ROLES["streams-server"].status, RoleStatus.SUPPORTED)
 
     def test_awaiting_contract_can_be_attempted_provisionally(self):
-        for role in ("client-look", "streams-server", "streams-client", "faketcp-client", "faketcp-server"):
+        for role in ("client-look", "streams-client", "faketcp-client", "faketcp-server"):
             self.assertIsNone(cli_contract.unavailable_reason(role, allow_provisional=True), role)
             self.assertIsNotNone(cli_contract.unavailable_reason(role, allow_provisional=False), role)
 
-    def test_streams_server_provisional_argv(self):
-        argv = cli_contract.argv_for("streams-server", allow_provisional=True, listen="127.0.0.1:9000", password="pw")
+    def test_streams_server_argv(self):
+        argv = cli_contract.argv_for("streams-server", listen="127.0.0.1:9000", password="pw")
         self.assertEqual(
             argv, ["relay", "--listen", "127.0.0.1:9000", "--password", "pw", "--carrier", "udp", "--pq", "require"]
         )
@@ -152,7 +157,8 @@ class RoleTableTests(unittest.TestCase):
         self.assertEqual([row["role"] for row in rows], list(cli_contract.ROLES))
         statuses = {row["role"]: row["status"] for row in rows}
         self.assertEqual(statuses["udp-server"], "supported")
-        self.assertEqual(statuses["streams-server"], "awaiting-contract")
+        self.assertEqual(statuses["streams-server"], "supported")
+        self.assertEqual(statuses["streams-client"], "awaiting-contract")
         self.assertEqual(statuses["vpn-gateway"], "missing")
 
     def test_role_blockers_order_preserved(self):

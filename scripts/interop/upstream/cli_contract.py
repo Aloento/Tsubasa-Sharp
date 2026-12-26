@@ -101,17 +101,13 @@ ROLES: dict[str, RoleSpec] = {
         ),
         RoleSpec(
             "streams-server",
-            RoleStatus.AWAITING_CONTRACT,
+            RoleStatus.SUPPORTED,
             "relay",
             (
                 "relay", "--listen", "{listen}", "--password", "{password}",
                 "--carrier", "udp", "--pq", "require",
             ),
-            feature="latest upstream streams server (CapStream/CapDatagram/Cap310/Cap312)",
-            reason=(
-                "the current `relay` command serves the pre-Cap312 upstream stream wire and "
-                "advertises private capabilities; awaiting the latest stream core and frozen CLI contract"
-            ),
+            feature="latest upstream streams server (CapStream/CapPq/Cap312 compact stream wire); CapDatagram and Cap310 are still missing",
         ),
         RoleSpec(
             "streams-client",
@@ -123,9 +119,9 @@ ROLES: dict[str, RoleSpec] = {
             ),
             feature="latest upstream streams client behind our local SOCKS5 proxy",
             reason=(
-                "the current `socks5` command defaults to a legacy session framing and speaks the pre-Cap312 "
-                "upstream stream wire only when a profile selects it; awaiting the latest streams "
-                "implementation and frozen CLI contract"
+                "the current `socks5` command defaults to the legacy TSMS/1 stream mode and has no CLI "
+                "option to select upstream streams (only a profile can); it exits when the relay does not "
+                "negotiate the legacy stream capability; awaiting the latest streams client and frozen CLI contract"
             ),
         ),
         RoleSpec(

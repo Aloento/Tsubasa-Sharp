@@ -99,7 +99,7 @@ Our-side commands are adapted in one table so a CLI change is a one-file edit. S
 | `udp-client` | supported | `client --listen {listen} --server {server} --password {password} --pq require` |
 | `client-obfs` | supported | `client ... --obfs` |
 | `client-look` | awaiting-contract | `client ... --look quic --look-name {look_name}` |
-| `streams-server` | awaiting-contract | `relay --listen {listen} --password {password} --carrier udp --pq require` |
+| `streams-server` | supported | `relay --listen {listen} --password {password} --carrier udp --pq require` |
 | `streams-client` | awaiting-contract | `socks5 --listen {listen} --server {server} --password {password} --protocol socks5 --pq require` |
 | `faketcp-client` | awaiting-contract | `client ... --transport faketcp` |
 | `faketcp-server` | awaiting-contract | `server ... --transport faketcp` |

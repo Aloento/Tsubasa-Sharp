@@ -466,10 +466,10 @@ class HarnessLogicTests(unittest.TestCase):
 
     def test_awaiting_contract_role_is_a_fail(self):
         h = self.bare_harness()
-        h.run_scenario(Scenario(name="blocked-streams", summary="", roles=("streams-server",)))
+        h.run_scenario(Scenario(name="blocked-streams", summary="", roles=("streams-client",)))
         result = h.results[-1]
         self.assertEqual(result["status"], "FAIL")
-        self.assertIn("awaiting-contract [streams-server]", result["detail"])
+        self.assertIn("awaiting-contract [streams-client]", result["detail"])
 
     def test_unknown_gate_is_a_harness_failure(self):
         h = self.bare_harness()
