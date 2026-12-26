@@ -38,7 +38,7 @@ Packaging and supply-chain details are in [packaging/README.md](../../packaging/
 | Desktop app | x64, arm64 | x64, arm64 | arm64 | — | — |
 | Normal TUN capture | `wintun.dll` + elevation, x64/arm64 | `iproute2`, `resolvectl` or `resolvconf`, privileges | `utun`, elevation or networking entitlement | `VpnService` | `NEPacketTunnelProvider` after suitable signing |
 | TUN gVisor TCP helper | bundled, default | bundled, default | bundled, default | in-process managed stack | in-process managed stack |
-| TUN IPv6 (`--ipv6`) | dual-stack host support | dual-stack host support | CLI host support | dual-stack default | extension IPv6 configuration; runtime unvalidated |
+| TUN IPv6 (`--ipv6`) | normal TUN dual-stack host support | normal TUN dual-stack host support | not supported in normal TUN | dual-stack default | extension IPv6 configuration; runtime unvalidated |
 | Fake-TCP carrier | x64 only, WinDivert, Administrator | x64/arm64 raw sockets | unsupported | rejected when unsupported | rejected when unsupported |
 | System proxy capture | WinINet roles | supported desktop backend | supported desktop backend | n/a | n/a |
 | Direct UDP multipath (`--paths`, `--carry`) | yes | yes | CLI arm64 | no separate CLI | no separate CLI |
