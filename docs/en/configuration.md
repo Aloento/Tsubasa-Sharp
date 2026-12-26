@@ -4,6 +4,28 @@
 
 This page lists the persisted formats read by the server and desktop app: server JSON, client profiles, share documents, desktop capture preferences, TUN rules and the recovery journal. Passwords never belong in a profile, capture file or diagnostic export. Keep generated server configuration and secret shares owner-only.
 
+## Presets
+
+Tsubasa-Sharp ships two starting points for new client profiles and new server configurations. Both are created from a profile: `setup server` writes the same profile values into its share, and `profile create` stores them in the catalog.
+
+| Setting | `recommended` (default) | `upstream-compatible` (alias `basic`) |
+| --- | --- | --- |
+| Default profile name | `recommended-v1` | `basic-v1` |
+| `carrier` | `auto` (UDP first, then fake-TCP where supported) | `auto` |
+| `obfsPrefix` | `tls` (TLS-record outer obfuscation) | `off` |
+| `fecGeneration` / `fecRepairs` | `16` / `0` | `16` / `0` |
+| `harq` / `reorder` | `false` / `false` | `false` / `false` |
+| `lookName` | off | off |
+| Server `postQuantum` via `setup server` | `require` | `auto` |
+
+`recommended` is the default for `setup server`, `profile create` and a new profile in the desktop app. It turns on TLS-record outer obfuscation and, on the server, requires the hybrid ML-KEM upgrade. Clients that do not offer CapPq, older clients, or clients configured with obfuscation off cannot connect to a `recommended` relay; use `upstream-compatible` or `--pq auto` on the server and matching obfuscation on clients when compatibility matters. The relay still accepts `postQuantum: auto` through `serve` and explicit configuration. Client profiles do not store a post-quantum policy; the effective policy is chosen by the command or relay configuration. These are defaults for unreliable, high-interference or high-loss networks, not a guarantee of performance.
+
+`upstream-compatible` (the accepted alias `basic` restores the earlier baseline) selects `obfsPrefix: off`, no Look name, `carrier: auto`, FEC `16/0`, HARQ/reorder off and a server `postQuantum` of `auto`. Explicit CLI flags override the preset's fields: `--carrier` and `--look-name` for `profile create`, and `--pq` for `setup server`. A Look name is not accepted with `upstream-compatible`, and fake-TCP is rejected whenever a Look name is set; otherwise an explicit carrier is honored.
+
+Optional Look in the recommended preset: a profile with a valid `lookName` turns `obfsPrefix` off and requires a UDP-compatible carrier. `carrier: auto` stays UDP for Look; explicit `fake-tcp` is rejected, as is a Look name on the upstream-compatible preset. `setup server --look-site HOST:PORT` sets the Look name in the generated share to `HOST` and stores the resolved `lookSite` endpoint in the server config, forces obfuscation off and requires a UDP-compatible transport. It rejects fake-TCP, the upstream-compatible preset and `--pq off`; the relay stays hybrid-PQ. The endpoint is resolved during setup but is not probed, and there is no fallback site. `setup server` without `--look-site` creates no Look fields.
+
+FEC, HARQ and reorder remain at baseline values in relay stream mode, which does not apply them; `serve` requires `16/0/false/false`. Presets apply only when creating a new server configuration or client profile. Existing explicit configurations keep their values and are never rewritten by a preset.
+
 ## Server configuration
 
 `serve --config PATH` reads one strict JSON object of at most 64 KiB, schema `tsubasa-sharp.server.config` version 1. Unknown, duplicate or missing required properties fail validation. Default path is `/etc/tsubasa-sharp/server.json` on Linux and a per-user local-application-data path on Windows and macOS. `setup server` writes this format with mode 0600 on Unix.
@@ -16,18 +38,18 @@ This page lists the persisted formats read by the server and desktop app: server
   "transport": "auto",
   "listen": { "host": "*", "port": 443 },
   "advertise": { "host": "vpn.example.com", "port": 443 },
-  "name": "basic-v1",
+  "name": "recommended-v1",
   "password": "use-your-own-strong-password",
   "fecGeneration": 16,
   "fecRepairs": 0,
   "harq": false,
   "reorder": false,
-  "obfsPrefix": "off",
-  "postQuantum": "auto"
+  "obfsPrefix": "tls",
+  "postQuantum": "require"
 }
 ```
 
-The password shown is a placeholder; never copy it into a real deployment. Use `setup server` to generate a random one or edit it privately.
+This example shows the `recommended` preset written by `setup server`. The password shown is a placeholder; never copy it into a real deployment. Use `setup server` to generate a random one or edit it privately.
 
 | Field | Values and behavior |
 | --- | --- |
@@ -37,13 +59,13 @@ The password shown is a placeholder; never copy it into a real deployment. Use `
 | `advertise` | `{ "host", "port" }` used in the share endpoint. Host may be a DNS name or IP; port is the client-facing port. |
 | `name`, `password` | Relay name and shared secret. Password is `32..1024` UTF-8 bytes. It is stored in plaintext in this owner-only file. |
 | `fecGeneration`, `fecRepairs`, `harq`, `reorder` | Relay configuration requires the baseline values `16`, `0`, `false`, `false`. Relay sessions do not apply outer FEC/HARQ/reorder. They are still part of the share schema so setup and clients use one profile model. |
-| `obfsPrefix` | `off`, `random` or `tls`. `off` is the default. Match it on clients; it uses unauthenticated PSK AES-CTR wrapping. |
-| `postQuantum` | Optional `auto` (default when omitted), `off` or `require`. Controls CapPq offering and mandatory upgrade. |
-| `lookSite` | Optional QUIC Look endpoint, serialized as `HOST:PORT`. Host is resolved when configuration loads, preferring IPv4. Requires `obfsPrefix` off and UDP/auto transport. Non-Look datagrams are forwarded to this real UDP site under validation and budgets. |
+| `obfsPrefix` | `off`, `random` or `tls`. Omitted means `off`; the `recommended` setup preset writes `tls`. Match it on clients; it uses unauthenticated PSK AES-CTR wrapping. |
+| `postQuantum` | Optional `auto` (default when omitted), `off` or `require`. Controls CapPq offering and mandatory upgrade. `setup server` writes `require` for `recommended` and `auto` for `upstream-compatible`/`basic`. |
+| `lookSite` | Optional QUIC Look endpoint, serialized as `HOST:PORT`. Host is resolved when configuration loads, preferring IPv4. Requires `obfsPrefix` off and UDP/auto transport. Non-Look datagrams are forwarded to this real UDP site under validation and budgets. `setup server --look-site HOST:PORT` writes this field, sets the Look name in the generated share and turns obfuscation off (see [Presets](#presets)). |
 | `lookShapePath` | Optional path to a Look shape file. Requires `lookSite`. Shape schema version 1; see [Protocol](protocol.md#carriers). |
 | `vpn` | Optional Layer 3 gateway object described below; absent by default. |
 
-`setup server` creates no Look or VPN fields. Add them deliberately and restart `serve`; the config file is re-read only at startup. Its JSON status never exposes the password. Do not rely on a changed `server.json` taking effect in a running service.
+`setup server` creates no VPN fields and no Look fields unless `--look-site HOST:PORT` is passed. Add them deliberately and restart `serve`; the config file is re-read only at startup. Its JSON status never exposes the password. Do not rely on a changed `server.json` taking effect in a running service.
 
 ### Layer 3 gateway object
 
@@ -74,7 +96,7 @@ The desktop app and `tsubasa-sharp profile` share a persistent catalog under the
 
 Profile IDs match `[a-z0-9][a-z0-9-]{0,39}`, are at most 64 entries in a catalog, and cannot use reserved Windows device names. New IDs default to the GUI's slug of the share name; `profile import --id ID` overrides it. `profile use`/`activate` validates the target before changing the pointer. Deleting the active profile leaves the pointer in place, which then reports `missingProfile`. A broken active pointer is reported by `list` without making the listing fail; `show` of a broken active profile exits `1`.
 
-A version-1 client profile contains:
+New profiles created by `profile create` or the desktop editor start from the [recommended preset](#presets) unless another preset is selected; `upstream-compatible` (alias `basic`) restores the earlier baseline. A version-1 client profile contains:
 
 | Field | Accepted values |
 | --- | --- |
@@ -123,7 +145,7 @@ The desktop app persists normalized `CapturePreferences` in `capture.json` under
 | `journalPath` | Optional recovery-journal path. |
 | `wintunDllPath` | Optional Windows `wintun.dll` path; cleared on other platforms. |
 
-Mode, netstack, IPv6, Windows adapter controls and DNS settings are exposed on the Settings page; profile carrier/upstream-stream/Look fields belong to the profile editor. The app does not expose `--password`, `--gvisor-helper`, `--run-seconds`, `--l3-vpn`, some socket/DIRECT protection tuning, or arbitrary extra CLI arguments. It maps active preferences into the child process without shell interpolation. Settings take effect on the next Start/restart.
+Mode, netstack, IPv6, Windows adapter controls and DNS settings are exposed on the Settings page; TUN-specific fields are collapsed under **Show/Hide advanced TUN options**, platform-gated and expanded automatically when invalid stored preferences need attention. Profile carrier/upstream-stream/Look fields belong to the profile editor. The app does not expose `--password`, `--gvisor-helper`, `--run-seconds`, `--l3-vpn`, some socket/DIRECT protection tuning, or arbitrary extra CLI arguments. It maps active preferences into the child process without shell interpolation. Settings take effect on the next Start/restart.
 
 Normalization clears platform-only fields on other OSes. A missing file uses platform defaults. An existing `capture.json` that is empty, oversized, unreadable, malformed, a directory or contains invalid values is reported Invalid and is not applied. The Settings/capture card shows a warning, and Start/Restart returns Error/Failed without launching any backend or applying capture; it does not silently fall back to defaults, plaintext UDP or a system proxy. Saving valid options or selecting a capture mode rewrites a valid file and clears the warning. Saving invalid input is rejected and the prior file remains. The file never contains a password, token or credential. Capture transitions are serialized so a mode change during a start, a preference update during a gated start or a retry after a readiness timeout waits for the previous helper to exit and clean up. See [Client](client.md#tun-settings) for operational behavior.
 

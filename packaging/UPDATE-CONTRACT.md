@@ -145,9 +145,13 @@ project `RuntimeIdentifiers` (`android-arm64;android-x64`).
 GitHub Release assets also include the self-signed iOS IPA (and an Apple-signed
 IPA when the complete optional signing configuration is present), the four
 one-click server install scripts (English and Simplified Chinese, PowerShell
-and shell), release notes, signing material and checksums. Only the 11
-artifacts in the table above are listed in `update-feed.json`; neither iOS
-artifact and no standalone installer script is part of the update feed.
+and shell), the four bootstrap entry scripts `install.ps1`, `install.sh`,
+`install.zsh` and `install-server.zsh`, release notes, signing material and
+checksums. Those bootstrap scripts resolve a release, verify its archive
+against `SHA256SUMS` and invoke an installer from the verified archive; they
+are discovery helpers, not update-feed installers. Only the 11 artifacts in
+the table above are listed in `update-feed.json`; neither iOS artifact and no
+standalone installer script is part of the update feed.
 
 ## 4. Feed endpoint and file contract
 
