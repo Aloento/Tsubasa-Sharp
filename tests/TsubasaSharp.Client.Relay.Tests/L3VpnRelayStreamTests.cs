@@ -1,3 +1,4 @@
+using TsubasaSharp.Carrier;
 using System.Net;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.L3Vpn;
@@ -41,7 +42,10 @@ public sealed class L3VpnRelayStreamTests
                 stream.AcceptOpen();
                 await gateway.RunSessionAsync(stream, ct).ConfigureAwait(false);
             });
-        await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(relay.EndPoint, psk);
+        // Legacy stream VPN is explicit fixed-carrier TSMS/1; auto proxy sessions negotiate
+        // upstream streams and live carrier migration instead.
+        await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
+            relay.EndPoint, psk, options: new RelayStreamClientOptions { Carrier = CarrierSelectionMode.Udp });
 
         Assert.True(client.SupportsL3Vpn);
         Assert.True((client.NegotiatedCapabilities & L3VpnProtocol.Capability) == L3VpnProtocol.Capability);

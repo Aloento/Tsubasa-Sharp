@@ -60,7 +60,7 @@ public sealed class RelayCarrierCapabilityTests
     public void PrivateCapabilities_StayAboveUpstream312Bits_InEveryCarrierMode()
     {
         const ulong upstreamLowBits = 0xffffUL;
-        Assert.Equal(0UL, (ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability) & upstreamLowBits);
+        Assert.Equal(0UL, (ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability | RelayLiveCarrierProtocol.Capability) & upstreamLowBits);
         var modes = new[]
         {
             new RelayStreamClientOptions(),
@@ -74,6 +74,10 @@ public sealed class RelayCarrierCapabilityTests
                 bool upstream = RelayStreamClient.RequiredCapabilities(options, carrier) == ProtocolV2.CapStream;
                 ulong expectedPublic = ProtocolV2.CapPq | (upstream ? ProtocolV2.CapStream : 0UL);
                 Assert.Equal(expectedPublic, RelayStreamClient.OfferedCapabilities(options, carrier) & upstreamLowBits);
+                ulong autoOffered = RelayStreamClient.OfferedCapabilities(options, carrier, autoSelection: options.Carrier == CarrierSelectionMode.Auto);
+                Assert.Equal(0UL, autoOffered & ~upstreamLowBits & ~(RelayLiveCarrierProtocol.Capability | ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability));
+                if (options.Carrier == CarrierSelectionMode.Auto && !options.UseUpstreamStreams && options.L3Datagrams is null)
+                    Assert.Equal(0UL, autoOffered & upstreamLowBits & ~(ProtocolV2.CapPq | ProtocolV2.CapStream));
             }
         }
     }

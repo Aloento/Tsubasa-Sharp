@@ -63,9 +63,11 @@ public sealed class CliL3VpnRelayTests
         try
         {
             await Task.Delay(100, cts.Token);
+            // The legacy stream VPN is explicit fixed-carrier TSMS/1. Auto mode now negotiates
+            // the upstream stream protocol and (when advertised) live carrier migration.
             await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
                 new IPEndPoint(IPAddress.Loopback, port), psk,
-                options: new RelayStreamClientOptions { HandshakeTimeout = TimeSpan.FromSeconds(10) }, ct: cts.Token);
+                options: new RelayStreamClientOptions { Carrier = TsubasaSharp.Carrier.CarrierSelectionMode.Udp, HandshakeTimeout = TimeSpan.FromSeconds(10) }, ct: cts.Token);
             Assert.True(client.SupportsL3Vpn);
 
             await using MuxStream stream = await client.OpenL3VpnAsync(cts.Token);

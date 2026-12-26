@@ -17,18 +17,20 @@ namespace TsubasaSharp.Client.Relay;
 /// Reusable relay stream client: v2 handshake over a selected datagram carrier (UDP or fake-TCP), optional
 /// outer obfuscation, reliable streams over STREAM (0x0F) tunnel frames, and the negotiated relay UDP
 /// datagram extension (0x10 outer frames) when the peer advertises <see cref="RelayDatagramProtocol.Capability"/>.
-/// Streams use the upstream Tsubasa protocol when <see cref="RelayStreamClientOptions.UseUpstreamStreams"/> is
-/// enabled (capability <see cref="ProtocolV2.CapStream"/>) and TsubasaSharp's TSMS/1 otherwise
-/// (capability <see cref="ProtocolV2.CapTsm"/>); the two are distinct multiplexers and the client never
-/// offers both for the same connection.
+/// Streams use the upstream Tsubasa protocol (capability <see cref="ProtocolV2.CapStream"/>) when
+/// selected by <see cref="RelayStreamClientOptions.UseUpstreamStreams"/>, the fake-TCP default, or the
+/// peer's choice from the auto dual offer; fixed UDP and the L3 datagram opt-in use TsubasaSharp TSMS/1
+/// (capability <see cref="ProtocolV2.CapTsm"/>). The two are distinct multiplexers and only one is used at a time.
 /// </summary>
 /// <remarks>
-/// The client owns the connected UDP socket or fake-TCP connection, the <see cref="Session"/>, the
-/// multiplexer and its receive loop. Carrier policy is fixed at connect time: auto tries UDP
-/// first and may use fake-TCP when runtime capability detection succeeds; it never migrates a live session
-/// between carriers. The caller owns the <see cref="ObfsCodec"/> (which must outlive the client) and every
-/// stream returned by <see cref="OpenTcpAsync"/> or <see cref="OpenStreamAsync"/>. Target host names are
-/// forwarded to the relay verbatim and are never resolved locally.
+/// The client owns the active UDP socket or fake-TCP connection, the <see cref="Session"/>, the
+/// multiplexer/rail and their receive loops. Auto mode tries UDP first, may use fake-TCP when runtime
+/// capability detection succeeds, and—only when the relay advertises the private live-carrier capability—
+/// measures delivered traffic bidirectionally, runs authenticated liveness probes, and can migrate an
+/// established session between UDP and fake-TCP without replacing the Session, mux, or L3 rail state.
+/// Fixed UDP and fixed fake-TCP modes never migrate. The caller owns the <see cref="ObfsCodec"/> (which
+/// must outlive the client) and every stream returned by <see cref="OpenTcpAsync"/> or
+/// <see cref="OpenStreamAsync"/>. Target host names are forwarded to the relay verbatim.
 /// </remarks>
 public sealed class RelayStreamClient : IAsyncDisposable
 {
@@ -45,19 +47,52 @@ public sealed class RelayStreamClient : IAsyncDisposable
     internal static ulong RequiredCapabilities(RelayStreamClientOptions options, CarrierKind carrier) =>
         UsesUpstreamStreamsOnCarrier(options, carrier) ? ProtocolV2.CapStream : ProtocolV2.CapTsm;
 
-    internal static ulong OfferedCapabilities(RelayStreamClientOptions options, CarrierKind carrier)
+    // Auto mode with the default stream policy offers both reliable stream protocols on its
+    // initial UDP handshake. A peer that knows only TSMS/1 selects it; a peer that knows both
+    // (including an upstream v2 peer, which knows only CapStream) selects the upstream protocol.
+    // The constructor then uses the negotiated protocol. Fixed UDP keeps TSMS/1, fixed fake-TCP
+    // keeps upstream streams, and the L3 datagram opt-in keeps the TSMS/1 control mux.
+    private static bool AutoDualStreamOffer(RelayStreamClientOptions options, CarrierKind carrier) =>
+        options.Carrier == CarrierSelectionMode.Auto && options.LookName is null && carrier == CarrierKind.Udp &&
+        !options.UseUpstreamStreams && options.L3Datagrams is null;
+
+    internal static ulong OfferedCapabilities(RelayStreamClientOptions options, CarrierKind carrier, bool autoSelection = false)
     {
         bool upstream = UsesUpstreamStreamsOnCarrier(options, carrier);
-        return RequiredCapabilities(options, carrier) | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
-            (upstream ? 0 : L3VpnProtocol.Capability) |
+        bool dual = autoSelection && AutoDualStreamOffer(options, carrier);
+        ulong streamCapabilities = dual ? ProtocolV2.CapTsm | ProtocolV2.CapStream : RequiredCapabilities(options, carrier);
+        ulong offer = streamCapabilities | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
+            (!upstream && !dual ? L3VpnProtocol.Capability : 0) |
             (options.L3Datagrams is not null && !upstream ? TunnelDatagramProtocol.Capability : 0);
+        if (autoSelection && options.Carrier == CarrierSelectionMode.Auto && options.LookName is null)
+            offer |= RelayLiveCarrierProtocol.Capability;
+        return offer;
     }
 
-    private readonly IRelayWireTransport _wire;
-    private readonly CarrierKind _selectedCarrier;
+    private volatile IRelayWireTransport _wire;
     private readonly Session _session;
     private readonly IPEndPoint _remoteEndPoint;
     private readonly ObfsCodec? _obfs;
+    private readonly TimeProvider _timeProvider;
+    private readonly object _dispatchGate = new();
+    private readonly SemaphoreSlim _switchGate = new(1, 1);
+    private CancellationTokenSource _activeWireStop;
+    private RelayLiveCarrierController? _liveCarrier;
+    private Task _liveStartTask = Task.CompletedTask;
+    private TaskCompletionSource<bool>? _switchAckSignal;
+    private readonly object _pingGate = new();
+    private TaskCompletionSource<bool>? _pingReplySignal;
+    private uint _pingSequence;
+    private int _pingReplies;
+    private int _pingSent;
+    private long _pingStartTimestamp;
+    private long _pingFirstReplyTimestamp;
+    private long _controlSequence;
+    private long _outboundSinceMeasure;
+    private long _udpDeliveredBytes;
+    private long _fakeDeliveredBytes;
+    private readonly object _retiredReceiveGate = new();
+    private readonly List<Task> _retiredReceiveTasks = new();
     private readonly StreamMux? _mux;
     private readonly StreamConnection? _upstream;
     private readonly RelayDatagramClient _udp;
@@ -78,10 +113,11 @@ public sealed class RelayStreamClient : IAsyncDisposable
     internal RelayStreamClient(IRelayWireTransport wire, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider, TunnelDatagramRailOptions? l3DatagramOptions = null)
     {
         _wire = wire;
-        _selectedCarrier = wire.Carrier;
         _session = session;
         _obfs = obfs;
+        _timeProvider = timeProvider;
         _remoteEndPoint = new IPEndPoint(remoteEndPoint.Address, remoteEndPoint.Port);
+        _activeWireStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         SessionId = session.SessionId;
         NegotiatedCapabilities = session.NegotiatedCapabilities;
         _upstream = (session.NegotiatedCapabilities & ProtocolV2.CapStream) != 0
@@ -94,6 +130,17 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             _l3Rail = TunnelDatagramChannel.Create(session, SendSealedRailWire, l3DatagramOptions, "client");
             _l3Packets = new RelayL3DatagramChannel(_l3Rail);
+        }
+        if ((session.NegotiatedCapabilities & RelayLiveCarrierProtocol.Capability) == RelayLiveCarrierProtocol.Capability &&
+            remoteEndPoint.AddressFamily == AddressFamily.InterNetwork && FakeTcpCapabilities.Probe().Supported)
+        {
+            _liveCarrier = new RelayLiveCarrierController(
+                SwitchCarrierAsync,
+                MeasureCarrierAsync,
+                ProbeFakeTcpReachabilityAsync,
+                TakeDeliveredBytes,
+                timeProvider,
+                fakeTcpSupported: true);
         }
     }
 
@@ -131,8 +178,15 @@ public sealed class RelayStreamClient : IAsyncDisposable
     /// </summary>
     public IL3VpnDatagramChannel? L3DatagramChannel => _l3Packets;
 
-    /// <summary>The carrier selected for this connection: UDP or fake-TCP. It never changes for the lifetime of the client.</summary>
-    public CarrierKind SelectedCarrier => _selectedCarrier;
+    /// <summary>The carrier currently selected for sending: UDP or fake-TCP. In auto mode this can change live with the negotiated relay; fixed modes never change it.</summary>
+    public CarrierKind SelectedCarrier => _wire.Carrier;
+
+    /// <summary>The live auto-carrier coordinator snapshot, or null when this connection is fixed or the relay did not negotiate live carrier migration.</summary>
+    public CarrierSnapshot? CarrierState => _liveCarrier?.Snapshot;
+
+    internal RelayLiveCarrierController? LiveCarrierForTests => _liveCarrier;
+    internal Task LiveStartTaskForTests => _liveStartTask;
+    internal ValueTask TickCarrierForTests(CancellationToken ct = default) => _liveCarrier?.TickAsync(ct) ?? ValueTask.CompletedTask;
 
     /// <summary>The relay endpoint the handshake was sent to. A copy is returned; mutating it does not affect the client.</summary>
     public IPEndPoint RemoteEndPoint => new(_remoteEndPoint.Address, _remoteEndPoint.Port);
@@ -214,7 +268,11 @@ public sealed class RelayStreamClient : IAsyncDisposable
             (wire, session) = await ConnectWithCarrierAsync(server, pskCopy, obfs, options, ct).ConfigureAwait(false);
             bool upstreamStreams = UsesUpstreamStreamsOnCarrier(options, wire.Carrier);
             ulong required = RequiredCapabilities(options, wire.Carrier);
-            if ((session.NegotiatedCapabilities & required) != required)
+            bool dualOffer = AutoDualStreamOffer(options, wire.Carrier) && options.Carrier == CarrierSelectionMode.Auto;
+            bool streamNegotiated = dualOffer
+                ? (session.NegotiatedCapabilities & (ProtocolV2.CapStream | ProtocolV2.CapTsm)) != 0
+                : (session.NegotiatedCapabilities & required) == required;
+            if (!streamNegotiated)
                 throw new InvalidOperationException(upstreamStreams
                     ? $"relay did not negotiate the upstream stream capability (negotiated=0x{session.NegotiatedCapabilities:x})"
                     : $"relay did not negotiate the TSMS/1 stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
@@ -556,7 +614,16 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
         }
-        _receiveTask = Task.Run(ReceiveLoopAsync);
+        _receiveTask = Task.Run(() => ReceiveLoopAsync(_wire, _activeWireStop.Token));
+        if (_liveCarrier is not null)
+        {
+            RelayLiveCarrierController live = _liveCarrier;
+            _liveStartTask = Task.Run(async () =>
+            {
+                try { await live.StartAsync().ConfigureAwait(false); }
+                catch (Exception ex) { SignalFault(ex); }
+            });
+        }
         if (_upstream is not null) _tickTask = Task.Run(TickLoopAsync);
     }
 
@@ -748,6 +815,15 @@ public sealed class RelayStreamClient : IAsyncDisposable
         Task watchdog = AbortStalledSendAsync(watchdogCancellation.Token);
         try
         {
+            try
+            {
+                if (_liveCarrier is not null)
+                {
+                    await _liveCarrier.DisposeAsync().ConfigureAwait(false);
+                    await _liveStartTask.ConfigureAwait(false);
+                }
+            }
+            catch (Exception) { }
             // Local streams fail immediately and best-effort RESET frames notify the relay while the
             // receive loop and socket are still usable. Only then is the socket torn down.
             try { if (_mux is not null) await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
@@ -758,11 +834,17 @@ public sealed class RelayStreamClient : IAsyncDisposable
             // a send stalls, so this wait is bounded.
             try { await _udp.ClosePumpCompletion.ConfigureAwait(false); } catch (Exception) { }
             try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
+            try { _activeWireStop.Cancel(); } catch (ObjectDisposedException) { }
             try { _wire.Dispose(); } catch (Exception) { }
             try { if (_l3Packets is not null) await _l3Packets.CloseAsync().ConfigureAwait(false); } catch (Exception) { }
             try { await _receiveTask.ConfigureAwait(false); } catch (Exception) { }
+            Task[] retired;
+            lock (_retiredReceiveGate) retired = _retiredReceiveTasks.ToArray();
+            try { await Task.WhenAll(retired).ConfigureAwait(false); } catch (Exception) { }
             try { await _tickTask.ConfigureAwait(false); } catch (Exception) { }
             _session.Dispose();
+            _activeWireStop.Dispose();
+            _switchGate.Dispose();
         }
         finally
         {
@@ -779,6 +861,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         // The graceful path is still inside a best-effort send. Abort the carrier so a blocked
         // reliable send wakes with a transport error and teardown can finish.
         try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
+        try { _activeWireStop.Cancel(); } catch (ObjectDisposedException) { }
         try { _wire.Dispose(); } catch (Exception) { }
     }
 
@@ -859,16 +942,29 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private void SendSealedLocked(byte[] sealedFrame)
     {
+        IRelayWireTransport wire = _wire;
         byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
         try
         {
-            _wire.Send(wireData);
+            wire.Send(wireData);
+            AddDeliveredBytes(wire.Carrier, sealedFrame.Length);
+            Interlocked.Add(ref _outboundSinceMeasure, sealedFrame.Length);
         }
-        catch (SocketException ex) when (_wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
+        catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
         {
             // A stale ICMP unreachable indication is not a stream failure; TSMS/rail repairs retransmit.
         }
     }
+
+    private void AddDeliveredBytes(CarrierKind carrier, int bytes)
+    {
+        if (carrier == CarrierKind.Udp) Interlocked.Add(ref _udpDeliveredBytes, bytes);
+        else Interlocked.Add(ref _fakeDeliveredBytes, bytes);
+    }
+
+    private ulong TakeDeliveredBytes(CarrierKind carrier) => carrier == CarrierKind.Udp
+        ? (ulong)Math.Max(0, Interlocked.Exchange(ref _udpDeliveredBytes, 0))
+        : (ulong)Math.Max(0, Interlocked.Exchange(ref _fakeDeliveredBytes, 0));
 
     private void SignalFault(Exception fault)
     {
@@ -881,32 +977,32 @@ public sealed class RelayStreamClient : IAsyncDisposable
         try { _wire.Dispose(); } catch (ObjectDisposedException) { }
     }
 
-    private async Task ReceiveLoopAsync()
+    private async Task ReceiveLoopAsync(IRelayWireTransport wire, CancellationToken wireToken)
     {
         Exception? loopFault = null;
         var buffer = new byte[UdpBufferSize];
         try
         {
-            while (!_stop.IsCancellationRequested)
+            while (!wireToken.IsCancellationRequested)
             {
                 int n;
                 try
                 {
-                    n = await _wire.ReceiveAsync(buffer.AsMemory(), _stop.Token).ConfigureAwait(false);
+                    n = await wire.ReceiveAsync(buffer.AsMemory(), wireToken).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+                catch (OperationCanceledException) when (wireToken.IsCancellationRequested)
                 {
                     break;
                 }
-                catch (SocketException) when (_stop.IsCancellationRequested)
+                catch (SocketException) when (wireToken.IsCancellationRequested)
                 {
                     break;
                 }
-                catch (ObjectDisposedException) when (_stop.IsCancellationRequested)
+                catch (ObjectDisposedException) when (wireToken.IsCancellationRequested)
                 {
                     break;
                 }
-                catch (SocketException ex) when (_wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
+                catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
                 {
                     continue;
                 }
@@ -923,29 +1019,42 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) continue;
                 ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
                 if (!parsed.Success || parsed.Split is null) continue;
-                if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
+                if (parsed.Split.Type == RelayLiveCarrierProtocol.FrameType &&
+                    RelayLiveCarrierProtocol.TryParse(parsed.Split.FrameBytes, out byte controlKind, out uint controlSequence))
                 {
-                    if (SupportsRelayDatagram) _udp.HandleFrame(parsed.Split.FrameBytes);
+                    HandleLiveControl(controlKind, controlSequence);
+                    continue;
                 }
-                else if (_l3Rail is not null && TunnelDatagramProtocol.IsRailFrame(parsed.Split.FrameBytes))
+                lock (_dispatchGate)
                 {
-                    _l3Rail.RouteOpenedPlaintext(opened.Plaintext);
-                }
-                else if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
-                {
-                    if (_upstream is not null) _upstream.ReceivePacket(payload);
-                    else _mux!.ReceivePacket(payload);
+                    if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
+                    {
+                        if (SupportsRelayDatagram) _udp.HandleFrame(parsed.Split.FrameBytes);
+                    }
+                    else if (_l3Rail is not null && TunnelDatagramProtocol.IsRailFrame(parsed.Split.FrameBytes))
+                    {
+                        _l3Rail.RouteOpenedPlaintext(opened.Plaintext);
+                    }
+                    else if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
+                    {
+                        if (_upstream is not null) _upstream.ReceivePacket(payload);
+                        else _mux!.ReceivePacket(payload);
+                    }
+                    AddDeliveredBytes(wire.Carrier, opened.Plaintext.Length);
                 }
             }
         }
-        catch (Exception) when (_stop.IsCancellationRequested)
+        catch (Exception) when (wireToken.IsCancellationRequested)
         {
-            // Shutdown won the race with a socket/codec error. A send-path fault is recorded in _fault.
+            // Shutdown or a planned carrier retirement won the race with a socket/codec error.
         }
         catch (Exception ex)
         {
             loopFault = ex;
         }
+
+        // A standby loop and a retired carrier may exit for any reason without faulting the client.
+        if (!ReferenceEquals(_wire, wire)) return;
 
         Exception? terminal;
         lock (_stateGate)
@@ -959,12 +1068,279 @@ public sealed class RelayStreamClient : IAsyncDisposable
         try { _upstream?.Close(); } catch (Exception) { }
         try { if (_mux is not null) await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
         try { _stop.Cancel(); } catch (Exception) { }
+        try { _activeWireStop.Cancel(); } catch (ObjectDisposedException) { }
         try { _wire.Dispose(); } catch (ObjectDisposedException) { }
         try { if (_l3Packets is not null) await _l3Packets.CloseAsync().ConfigureAwait(false); } catch (Exception) { }
         _session.Dispose();
         if (terminal is null) _completion.TrySetResult();
         else _completion.TrySetException(terminal);
         RaiseFaulted(terminal);
+    }
+
+    private void HandleLiveControl(byte kind, uint sequence)
+    {
+        if (kind == RelayLiveCarrierProtocol.PingReply)
+        {
+            lock (_pingGate)
+            {
+                if (sequence != _pingSequence) return;
+                if (_pingFirstReplyTimestamp == 0) _pingFirstReplyTimestamp = _timeProvider.GetTimestamp();
+                _pingReplies++;
+                if (_pingReplies >= _pingSent) _pingReplySignal?.TrySetResult(true);
+            }
+        }
+        else if (kind == RelayLiveCarrierProtocol.SwitchAck)
+        {
+            Volatile.Read(ref _switchAckSignal)?.TrySetResult(true);
+        }
+    }
+
+    private void RetireReceiveTask(Task task)
+    {
+        if (task.IsCompleted) return;
+        lock (_retiredReceiveGate) _retiredReceiveTasks.Add(task);
+        _ = task.ContinueWith(
+            static (completed, state) =>
+            {
+                var client = (RelayStreamClient)state!;
+                lock (client._retiredReceiveGate) client._retiredReceiveTasks.Remove(completed);
+            },
+            this,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private async ValueTask<IRelayWireTransport> CreateCarrierWireAsync(CarrierKind target, TimeSpan dialTimeout, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (target == CarrierKind.Udp)
+        {
+            var socket = new Socket(_remoteEndPoint.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+            try
+            {
+                socket.Connect(_remoteEndPoint);
+                return new UdpRelayWire(socket);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        }
+        if (target != CarrierKind.FakeTcp)
+            throw new ArgumentOutOfRangeException(nameof(target));
+        if (!FakeTcpCapabilities.Probe().Supported)
+            throw new PlatformNotSupportedException("fake-TCP carrier is unavailable: " + FakeTcpCapabilities.Probe().Detail);
+        if (_remoteEndPoint.AddressFamily != AddressFamily.InterNetwork)
+            throw new PlatformNotSupportedException("fake-TCP carrier requires an IPv4 relay endpoint.");
+        (Ipv4Address localAddress, ushort localPort) = ResolveFakeTcpLocalEndpoints(_remoteEndPoint);
+        Ipv4Address serverAddress = Ipv4Address.FromIPAddress(_remoteEndPoint.Address);
+        Span<byte> sequenceBytes = stackalloc byte[4];
+        RandomNumberGenerator.Fill(sequenceBytes);
+        uint initialSequenceNumber = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(sequenceBytes);
+        DatagramTcpConnection connection = DatagramTcpConnection.Dial(
+            new Ipv4EndPoint(serverAddress, (ushort)_remoteEndPoint.Port),
+            dialTimeout,
+            initialSequenceNumber,
+            new DatagramTcpConnectionOptions
+            {
+                LocalAddress = localAddress,
+                LocalPort = localPort,
+                TimeProvider = _timeProvider,
+            });
+        return new FakeTcpRelayWire(connection);
+    }
+
+    private void SendControlOnWire(IRelayWireTransport wire, byte[] plaintextFrame)
+    {
+        lock (_sendGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _stop.IsCancellationRequested) throw new ObjectDisposedException(nameof(RelayStreamClient));
+            byte[] sealedFrame = _session.Send(plaintextFrame);
+            byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
+            wire.Send(wireData);
+        }
+    }
+
+    private async ValueTask<bool> SwitchCarrierAsync(CarrierKind target, CancellationToken ct)
+    {
+        await _switchGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_wire.Carrier == target) return true;
+            if (Volatile.Read(ref _disposed) != 0 || _stop.IsCancellationRequested) return false;
+
+            IRelayWireTransport? candidate = null;
+            CancellationTokenSource? candidateStop = null;
+            Task? candidateLoop = null;
+            try
+            {
+                candidate = await CreateCarrierWireAsync(target, TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
+                candidateStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                CancellationToken candidateToken = candidateStop.Token;
+                IRelayWireTransport candidateWire = candidate;
+                candidateLoop = Task.Run(() => ReceiveLoopAsync(candidateWire, candidateToken), CancellationToken.None);
+                var ackSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref _switchAckSignal, ackSignal);
+                uint sequence = unchecked((uint)Interlocked.Increment(ref _controlSequence));
+                DateTimeOffset deadline = _timeProvider.GetUtcNow().Add(TimeSpan.FromSeconds(3));
+                bool acknowledged = false;
+                while (!acknowledged && _timeProvider.GetUtcNow() < deadline && !ct.IsCancellationRequested)
+                {
+                    try { SendControlOnWire(candidateWire, RelayLiveCarrierProtocol.Build(RelayLiveCarrierProtocol.SwitchRequest, sequence)); }
+                    catch (Exception) { break; }
+                    using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    Task delay = Task.Delay(150, delayCts.Token);
+                    Task completed = await Task.WhenAny(ackSignal.Task, delay).ConfigureAwait(false);
+                    try { delayCts.Cancel(); } catch (ObjectDisposedException) { }
+                    if (completed == ackSignal.Task && await ackSignal.Task.ConfigureAwait(false))
+                    {
+                        acknowledged = true;
+                        break;
+                    }
+                }
+                ct.ThrowIfCancellationRequested();
+                if (!acknowledged) return false;
+
+                IRelayWireTransport oldWire;
+                CancellationTokenSource oldStop;
+                lock (_sendGate)
+                {
+                    if (Volatile.Read(ref _disposed) != 0 || _stop.IsCancellationRequested) return false;
+                    oldWire = _wire;
+                    _wire = candidate;
+                    candidate = null;
+                    oldStop = _activeWireStop;
+                    _activeWireStop = candidateStop;
+                    candidateStop = null;
+                }
+                Task oldLoop = _receiveTask;
+                _receiveTask = candidateLoop;
+                candidateLoop = null;
+                RetireReceiveTask(oldLoop);
+                try { oldStop.Cancel(); } catch (ObjectDisposedException) { }
+                oldStop.Dispose();
+                try { oldWire.Dispose(); } catch (Exception) { }
+                return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            finally
+            {
+                Volatile.Write(ref _switchAckSignal, null);
+                if (candidate is not null)
+                {
+                    try { candidate.Dispose(); } catch (Exception) { }
+                }
+                if (candidateStop is not null)
+                {
+                    try { candidateStop.Cancel(); } catch (ObjectDisposedException) { }
+                }
+                if (candidateLoop is not null)
+                {
+                    try { await candidateLoop.ConfigureAwait(false); } catch (Exception) { }
+                }
+                try { candidateStop?.Dispose(); } catch (Exception) { }
+            }
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
+    }
+
+    private async ValueTask<RelayCarrierPingResult> MeasureCarrierAsync(CarrierKind carrier, CancellationToken ct)
+    {
+        IRelayWireTransport wire = _wire;
+        // Recovery sampling may ask about the other carrier while Blocked. Reporting it as not
+        // silent lets the coordinator request SwitchCarrierAsync, which performs the real wire
+        // handshake and fails cleanly if that carrier is still unreachable.
+        if (wire.Carrier != carrier) return new RelayCarrierPingResult(0, false, false);
+        if (Interlocked.Exchange(ref _outboundSinceMeasure, 0) == 0)
+            return new RelayCarrierPingResult(0, false, false);
+
+        const int sent = 2;
+        var signal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        uint sequence = unchecked((uint)Interlocked.Increment(ref _controlSequence));
+        lock (_pingGate)
+        {
+            _pingSequence = sequence;
+            _pingReplies = 0;
+            _pingSent = sent;
+            _pingFirstReplyTimestamp = 0;
+            _pingStartTimestamp = _timeProvider.GetTimestamp();
+            _pingReplySignal = signal;
+        }
+        try
+        {
+            for (int i = 0; i < sent; i++)
+            {
+                try { SendControlOnWire(wire, RelayLiveCarrierProtocol.Build(RelayLiveCarrierProtocol.PingRequest, sequence)); }
+                catch (Exception) { }
+            }
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
+            Task delay = Task.Delay(250, timeoutCts.Token);
+            await Task.WhenAny(signal.Task, delay).ConfigureAwait(false);
+            try { timeoutCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception) { }
+
+        int replies;
+        long rttNanoseconds = 0;
+        lock (_pingGate)
+        {
+            replies = _pingReplies;
+            if (_pingFirstReplyTimestamp != 0)
+            {
+                double seconds = _timeProvider.GetElapsedTime(_pingStartTimestamp, _pingFirstReplyTimestamp).TotalSeconds;
+                rttNanoseconds = (long)(seconds * 1_000_000_000d);
+            }
+            if (ReferenceEquals(_pingReplySignal, signal)) _pingReplySignal = null;
+        }
+        return new RelayCarrierPingResult(rttNanoseconds, Lossy: replies < sent, Silent: replies == 0);
+    }
+
+    private async ValueTask<bool> ProbeFakeTcpReachabilityAsync(CancellationToken ct)
+    {
+        if (!FakeTcpCapabilities.Probe().Supported || _remoteEndPoint.AddressFamily != AddressFamily.InterNetwork) return false;
+        DatagramTcpConnection? connection = null;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            (Ipv4Address localAddress, ushort localPort) = ResolveFakeTcpLocalEndpoints(_remoteEndPoint);
+            Ipv4Address serverAddress = Ipv4Address.FromIPAddress(_remoteEndPoint.Address);
+            Span<byte> sequenceBytes = stackalloc byte[4];
+            RandomNumberGenerator.Fill(sequenceBytes);
+            uint initialSequenceNumber = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(sequenceBytes);
+            connection = await Task.Run(() => DatagramTcpConnection.Dial(
+                new Ipv4EndPoint(serverAddress, (ushort)_remoteEndPoint.Port),
+                TimeSpan.FromMilliseconds(500),
+                initialSequenceNumber,
+                new DatagramTcpConnectionOptions
+                {
+                    LocalAddress = localAddress,
+                    LocalPort = localPort,
+                    TimeProvider = _timeProvider,
+                }), ct).ConfigureAwait(false);
+            return connection.IsEstablished && !ct.IsCancellationRequested;
+        }
+        catch (OperationCanceledException) { return false; }
+        catch (Exception) { return false; }
+        finally
+        {
+            try { connection?.Dispose(); } catch (Exception) { }
+        }
     }
 
     private void RaiseFaulted(Exception? fault)
@@ -1065,7 +1441,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 overallCts.Token.ThrowIfCancellationRequested();
-                ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(OfferedCapabilities(options, wire.Carrier), options.PostQuantum);
+                ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(
+                    OfferedCapabilities(options, wire.Carrier, options.Carrier == CarrierSelectionMode.Auto && options.LookName is null), options.PostQuantum);
                 var initiator = new HandshakeInitiator(psk, ProtocolConstants.Version, ProtocolConstants.Version, advertisedCapabilities, time, options.PostQuantum);
                 byte[] init = initiator.CreateInit();
                 try

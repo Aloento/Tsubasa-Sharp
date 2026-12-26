@@ -243,6 +243,9 @@ public sealed class RelayL3DatagramTests
     public void FakeTcpHandshakePolicy_AllowsOnlyExplicitL3DatagramOptInForTsm()
     {
         Assert.True(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapStream, l3DatagramEnabled: false));
+        Assert.True(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(
+            ProtocolV2.CapStream | ProtocolV2.CapTsm | RelayLiveCarrierProtocol.Capability,
+            l3DatagramEnabled: false));
         Assert.False(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapTsm, l3DatagramEnabled: true));
         Assert.False(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapTsm | L3VpnProtocol.Capability, l3DatagramEnabled: true));
         Assert.False(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapTsm | TunnelDatagramProtocol.Capability, l3DatagramEnabled: true));
