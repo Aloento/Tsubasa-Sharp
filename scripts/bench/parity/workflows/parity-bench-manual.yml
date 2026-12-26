@@ -57,7 +57,7 @@ jobs:
     timeout-minutes: 120
     env:
       UPSTREAM_REPO: https://github.com/AFK-in-RL/tsubasa.git
-      UPSTREAM_PIN: 808c8d6b231d4e1fc29f75843717d72ce63227ff
+      UPSTREAM_PIN: 0fcb1e03fa8871aedeba6797a397129bd3f711ff
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -72,7 +72,7 @@ jobs:
       - name: Set up Go for the pinned upstream
         uses: actions/setup-go@v5
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.5"
           cache: false
       - name: Ensure netem tooling (ubuntu-latest, passwordless sudo)
         run: |

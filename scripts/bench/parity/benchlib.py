@@ -15,7 +15,7 @@ from typing import Any, Iterable, Sequence
 
 SCHEMA_ADAPTER = "tsubasa-parity-adapter/1"
 SCHEMA_RUN = "tsubasa-parity-run/1"
-PINNED_UPSTREAM_COMMIT = "808c8d6b231d4e1fc29f75843717d72ce63227ff"
+PINNED_UPSTREAM_COMMIT = "0fcb1e03fa8871aedeba6797a397129bd3f711ff"
 
 VALID_CARRIERS = ("udp", "fake-tcp", "auto")
 BASE_SETTINGS = ("base", "fec", "adaptive")

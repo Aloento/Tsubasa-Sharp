@@ -7,7 +7,7 @@ existing CI or release workflows, and it never copies upstream source into this 
 
 * Upstream reference (read-only, PolyForm Noncommercial - reference/interoperate only):
   `https://github.com/AFK-in-RL/tsubasa` at
-  `808c8d6b231d4e1fc29f75843717d72ce63227ff`.
+  `0fcb1e03fa8871aedeba6797a397129bd3f711ff` (upstream 312.25 plus its following performance fixes).
 * Harness: Python 3 standard library only. `workload.py` is copied nowhere and has no
   product dependencies; `parity_bench.py` is the only entry point.
 * The harness **does not encode pass/fail thresholds**. It writes machine-readable
@@ -32,7 +32,7 @@ existing CI or release workflows, and it never copies upstream source into this 
 
 * **Loopback suite** (`--suite loopback`): Linux/macOS/Windows host; no root needed.
   Needs a .NET SDK matching `global.json` and a way to build the pinned upstream
-  binaries (Go 1.27.3 for upstream's `go.mod`). It only gives a host-loopback
+  binaries (Go 1.27.5 for upstream's `go.mod`). It only gives a host-loopback
   no-impairment throughput/CPU baseline. It is **not** cross-network weak-network evidence.
 * **Netem suite** (`--suite netem`): Linux, root (or `sudo`), `ip`/`tc` (iproute2),
   `iptables` (for forwarding counters / the UDP-block carrier fault), `sysctl`,
