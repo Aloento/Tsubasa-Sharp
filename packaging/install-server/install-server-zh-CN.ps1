@@ -121,8 +121,42 @@ function Save-ReleaseFile {
     while ($true) {
         $attempt++
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $OutFile -ErrorAction Stop
-            return
+            $current = $Url
+            for ($hop = 0; $hop -le 6; $hop++) {
+                $request = [System.Net.HttpWebRequest]::Create($current)
+                $request.Method = 'GET'
+                $request.AllowAutoRedirect = $false
+                $request.UserAgent = 'tsubasa-sharp-installer'
+                $request.Timeout = 30000
+                $response = $null
+                try {
+                    $response = $request.GetResponse()
+                } catch [System.Net.WebException] {
+                    if ($null -ne $_.Exception.Response) { $response = $_.Exception.Response }
+                    else { throw }
+                }
+                try {
+                    $status = [int]$response.StatusCode
+                    if ($status -ge 300 -and $status -lt 400) {
+                        $location = [string]$response.Headers['Location']
+                        if (-not $location) { throw "Redirect from $current has no Location header while downloading $Label" }
+                        $next = [Uri]::new([Uri]::new($current), $location)
+                        Assert-ReleaseUrl $next.AbsoluteUri "$Label redirect"
+                        if ($hop -ge 6) { throw "Too many redirects while downloading $Label" }
+                        $current = $next.AbsoluteUri
+                        continue
+                    }
+                    if ($status -lt 200 -or $status -ge 300) { throw "Unexpected HTTP $status while downloading $Label" }
+                    $body = $response.GetResponseStream()
+                    try {
+                        $file = [IO.File]::Create($OutFile)
+                        try { $body.CopyTo($file) } finally { $file.Dispose() }
+                    } finally { $body.Dispose() }
+                    return
+                } finally {
+                    $response.Close()
+                }
+            }
         } catch {
             if ($attempt -ge 3) { throw "下载失败（已尝试 $attempt 次）：$Label ($Url)：$($_.Exception.Message)" }
             Start-Sleep -Seconds $attempt
@@ -218,6 +252,11 @@ try {
     Expand-Archive -LiteralPath $localArchive -DestinationPath $stage -Force
     $installer = Join-Path $stage 'install-server.ps1'
     if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "压缩包中没有 install-server.ps1：$archiveLeaf" }
+    $versionFile = Join-Path $stage 'VERSION'
+    if (-not (Test-Path -LiteralPath $versionFile -PathType Leaf)) { throw "压缩包中没有 VERSION：$archiveLeaf" }
+    $archiveVersion = ([IO.File]::ReadAllText($versionFile)).Trim()
+    Assert-SemVer $archiveVersion
+    if ($archiveVersion -ne $Version) { throw "压缩包内 VERSION（$archiveVersion）与请求版本 $Version 不一致" }
     Write-Host "正在运行压缩包内的安装脚本（版本 $Version）..."
     $installArgs = @{ InstallDir = $InstallDir; Port = $Port; NoTask = $NoService; NoStart = $NoStart }
     if ($Listen) { $installArgs['Listen'] = $Listen }

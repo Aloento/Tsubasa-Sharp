@@ -106,8 +106,42 @@ function Save-ReleaseFile {
     while ($true) {
         $attempt++
         try {
-            Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $OutFile -ErrorAction Stop
-            return
+            $current = $Url
+            for ($hop = 0; $hop -le 6; $hop++) {
+                $request = [System.Net.HttpWebRequest]::Create($current)
+                $request.Method = 'GET'
+                $request.AllowAutoRedirect = $false
+                $request.UserAgent = 'tsubasa-sharp-installer'
+                $request.Timeout = 30000
+                $response = $null
+                try {
+                    $response = $request.GetResponse()
+                } catch [System.Net.WebException] {
+                    if ($null -ne $_.Exception.Response) { $response = $_.Exception.Response }
+                    else { throw }
+                }
+                try {
+                    $status = [int]$response.StatusCode
+                    if ($status -ge 300 -and $status -lt 400) {
+                        $location = [string]$response.Headers['Location']
+                        if (-not $location) { throw "Redirect from $current has no Location header while downloading $Label" }
+                        $next = [Uri]::new([Uri]::new($current), $location)
+                        Assert-ReleaseUrl $next.AbsoluteUri "$Label redirect"
+                        if ($hop -ge 6) { throw "Too many redirects while downloading $Label" }
+                        $current = $next.AbsoluteUri
+                        continue
+                    }
+                    if ($status -lt 200 -or $status -ge 300) { throw "Unexpected HTTP $status while downloading $Label" }
+                    $body = $response.GetResponseStream()
+                    try {
+                        $file = [IO.File]::Create($OutFile)
+                        try { $body.CopyTo($file) } finally { $file.Dispose() }
+                    } finally { $body.Dispose() }
+                    return
+                } finally {
+                    $response.Close()
+                }
+            }
         } catch {
             if ($attempt -ge 3) { throw "Download failed after $attempt attempts: $Label ($Url): $($_.Exception.Message)" }
             Start-Sleep -Seconds $attempt

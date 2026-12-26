@@ -58,8 +58,19 @@ validate_url() {
     https://?*) return 0 ;;
     http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*|http://\[::1\]|http://\[::1\][:/]*) return 0 ;;
   esac
-  die "$label must use https (plain http is allowed only for loopback test servers): $url"
+die "$label must use https (plain http is allowed only for loopback test servers): $url"
 }
+
+curl_fetch() {
+  local url=$1
+  shift
+  case "$url" in
+    http://*) curl --proto '=http,https' --proto-redir '=http,https' "$@" "$url" ;;
+    *) curl --proto '=https' --proto-redir '=https' "$@" "$url" ;;
+  esac
+}
+
+
 
 normalize_version() {
   local raw=$1 value=${1#v}
@@ -134,7 +145,7 @@ trap 'exit 143' TERM
 
 REQUESTED_VERSION=${REQUESTED_VERSION#v}
 if [ "$REQUESTED_VERSION" = "latest" ]; then
-  latest_url=$(curl -fsSIL -o /dev/null -w "%{url_effective}" "$LATEST_URL" || true)
+  latest_url=$(curl_fetch "$LATEST_URL" -fsSIL -o /dev/null -w "%{url_effective}" || true)
   case "$latest_url" in */v?*) ;; *) die "cannot resolve the latest release version from $LATEST_URL (got: $latest_url); pass --version" ;; esac
   VERSION=$(normalize_version "${latest_url##*/}") || exit 1
 else
@@ -147,8 +158,8 @@ release_url="$RELEASE_BASE/v$VERSION"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/tsubasa-client-install.XXXXXX")
 
 say "Downloading $asset from release v$VERSION..."
-curl -fsSL --retry 3 -o "$WORK/$asset" "$release_url/$asset" || die "download failed: $asset"
-curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$release_url/SHA256SUMS" || die "download failed: SHA256SUMS"
+curl_fetch "$release_url/$asset" -fsSL --retry 3 -o "$WORK/$asset" || die "download failed: $asset"
+curl_fetch "$release_url/SHA256SUMS" -fsSL --retry 3 -o "$WORK/SHA256SUMS" || die "download failed: SHA256SUMS"
 verify_archive "$WORK/$asset" "$WORK/SHA256SUMS"
 
 mkdir -p "$WORK/payload"

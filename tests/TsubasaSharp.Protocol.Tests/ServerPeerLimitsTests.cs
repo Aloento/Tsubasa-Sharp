@@ -107,10 +107,11 @@ public sealed class ServerPeerLimitsTests
 
             using Socket socket2 = NewUdpSocket();
             socket2.Connect(serverEndpoint);
-            using Session client2 = await HandshakeAsync(socket2, Psk, 0, timeout.Token);
-            Assert.NotEqual(client1.SessionId, client2.SessionId);
-            byte[] rejectedPayload = "over-capacity-session"u8.ToArray();
-            await socket2.SendAsync(client2.Send(TunnelFrameCodec.BuildData(rejectedPayload, 0), 0), SocketFlags.None, timeout.Token);
+            // The refused dialer must not receive a successful handshake response: it has no
+            // session slot, so confirming one would black-hole its traffic until the dial timeout.
+            var rejectedInitiator = new HandshakeInitiator(Psk, capabilities: 0);
+            await socket2.SendAsync(rejectedInitiator.CreateInit(), SocketFlags.None, timeout.Token);
+            await AssertNoHandshakeResponseAsync(socket2, timeout.Token);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await ReceiveUpstreamAsync(upstream, 250, timeout.Token));
 
             Assert.Equal(0, Volatile.Read(ref closed));
@@ -254,11 +255,11 @@ public sealed class ServerPeerLimitsTests
             // peer exists for this over-capacity session, the malformed frame must not produce a close.
             using Socket socket2 = NewUdpSocket();
             socket2.Connect(relayEndpoint);
-            using Session client2 = await HandshakeAsync(socket2, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq, timeout.Token);
-            Assert.NotEqual(client1.SessionId, client2.SessionId);
-            byte[] rejected = client2.SendInitial(MalformedKem);
-            await socket2.SendAsync(rejected, SocketFlags.None, timeout.Token);
-            await Task.Delay(400, timeout.Token);
+            // Refuse admission before sending the success response. No peer exists for this
+            // over-capacity session, so a later malformed frame cannot produce a close either.
+            var rejectedInitiator = new HandshakeInitiator(Psk, capabilities: ProtocolV2.CapTsm | ProtocolV2.CapPq);
+            await socket2.SendAsync(rejectedInitiator.CreateInit(), SocketFlags.None, timeout.Token);
+            await AssertNoHandshakeResponseAsync(socket2, timeout.Token);
             Assert.Equal(0, Volatile.Read(ref closed));
             Assert.Equal(1, tracker.Count);
             Assert.False(relayTask.IsCompleted, $"relay stopped after refusing an over-capacity peer: {Describe(relayTask)}");
@@ -294,6 +295,15 @@ public sealed class ServerPeerLimitsTests
         HandshakeInitiatorResult result = initiator.Finish(buffer.AsSpan(0, received));
         Assert.True(result.Succeeded, "v2 handshake did not complete");
         return result.Session ?? throw new InvalidOperationException("handshake returned no session");
+    }
+
+    private static async Task AssertNoHandshakeResponseAsync(Socket socket, CancellationToken ct)
+    {
+        using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        window.CancelAfter(TimeSpan.FromMilliseconds(350));
+        var buffer = new byte[4096];
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await socket.ReceiveAsync(buffer, SocketFlags.None, window.Token));
+        Assert.False(ct.IsCancellationRequested);
     }
 
     private static async Task<byte[]> ReceiveUpstreamAsync(Socket upstream, int timeoutMs, CancellationToken ct)

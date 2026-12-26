@@ -32,6 +32,8 @@ curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/ins
 
 The bootstrap scripts resolve the latest stable release, download the archive and `SHA256SUMS`, verify the checksum and call the bundled installer. They also accept an offline archive beside the script when run as downloaded files.
 
+Bootstraps follow redirects explicitly: HTTPS is required and a redirect to plain HTTP is refused (only validated loopback development URLs may use HTTP). When an archive is selected, its embedded `VERSION` must match the requested or inferred version before any installer runs. The Linux server wrapper also refuses to run over an existing rollout ledger and points to the signed upgrade workflow.
+
 - Windows: the installer creates the auto-start LocalSystem service `TsubasaSharpServer` under `%ProgramData%\Tsubasa-Sharp\server`. It needs an elevated shell. The localized `install-server-zh-CN.ps1` works when run as a downloaded file; for a bare `irm ... | iex` use the English wrapper above. Pass `-NoService` (or compatibility alias `-NoTask`) to stage files for the current user without registering a service.
 - Linux: the script installs a versioned NativeAOT payload, enables the hardened `tsubasa-sharp.service`, bootstraps the signed rollout record and keeps the configuration under `/etc/tsubasa-sharp`. Never rerun the bootstrap installer over an existing rollout; use the signed upgrade flow in [Server](server.md#upgrading-and-rollback).
 - macOS: the server CLI script installs the CLI and a starter configuration under your user directories, prints the foreground `serve` command and installs no launchd daemon. No `sudo` is needed. Supervise `serve` yourself or unpack the arm64 server CLI archive manually.

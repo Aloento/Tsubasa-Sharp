@@ -1660,6 +1660,8 @@ def server_installer_powershell_wrappers_forward_skip_verify():
     for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
         text = (packaging / "install-server" / name).read_text(encoding="utf-8")
         assert "if ($SkipVerify) { $installArgs['SkipVerify'] = $true }" in text, name
+        assert text.count("$request.AllowAutoRedirect = $false") >= 2, name
+        assert 'Assert-ReleaseUrl $next.AbsoluteUri "$Label redirect"' in text, name
     powershell = _powershell_prefix()
     if not powershell:
         raise _SkipTest("PowerShell is unavailable")
@@ -1678,6 +1680,7 @@ def server_installer_powershell_wrappers_forward_skip_verify():
             ])
             with zipfile.ZipFile(archive, "w") as client:
                 client.writestr("install-server.ps1", inner)
+                client.writestr("VERSION", "9.9.9")
             sums_path = case_dir / "SHA256SUMS"
             sums_path.write_text(archive_utils.sha256_file(archive) + "  " + archive_name + "\n", encoding="utf-8")
             record = case_dir / "record.json"
@@ -1706,6 +1709,20 @@ def server_installer_powershell_wrappers_forward_skip_verify():
             assert explicit.returncode == 0, f"{name}: {explicit.stdout}\n{explicit.stderr}"
             seen = json.loads(record.read_text(encoding="utf-8-sig"))
             assert seen == {"SkipVerify": True, "Port": 443, "NoService": True, "NoStart": False}, (name, seen)
+            record.unlink()
+            wrong_archive = case_dir / "tsubasa-sharp-8.8.8-win-x64.zip"
+            with zipfile.ZipFile(wrong_archive, "w") as client:
+                client.writestr("install-server.ps1", inner)
+                client.writestr("VERSION", "1.2.3")
+            wrong = _run_command(powershell + [
+                "-File", str(packaging / "install-server" / name),
+                "-ArchivePath", str(wrong_archive), "-Rid", "win-x64",
+                "-InstallDir", str(case_dir / "wrong-installed"), "-NoTask", "-NoStart", "-SkipVerify",
+            ], env=env)
+            assert wrong.returncode != 0, f"{name}: mismatched VERSION was accepted: {wrong.stdout}"
+            assert not record.exists(), f"{name}: inner installer ran with mismatched VERSION"
+            combined = wrong.stdout + wrong.stderr
+            assert "1.2.3" in combined and "8.8.8" in combined, (name, combined)
 
 
 @test
@@ -1718,6 +1735,8 @@ def server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_roll
         assert "&& $SUDO bash ./install.sh )" in text, name
         assert 'if $SUDO test -e "$ROLLOUT_STATE"; then' in text, name
         assert "upgrade --manifest" in text, name
+        assert "ROLLOUT_STATE=/var/lib/tsubasa-sharp/rollout/state.json" in text, name
+        assert "TSB_TEST_ROLLOUT_STATE" not in text, name
     if os.name != "posix":
         raise _SkipTest("requires a POSIX host with bash")
     bash = shutil.which("bash")
@@ -1743,8 +1762,11 @@ def server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_roll
                 archive = case_dir / archive_name
                 fake_install = case_dir / "fake-install.sh"
                 fake_install.write_text("#!/bin/sh\nprintf '%s' \"$*\" > \"$TSB_TEST_RECORD\"\n", encoding="utf-8")
+                version_file = case_dir / "VERSION"
+                version_file.write_text("9.9.9\n", encoding="utf-8")
                 with tarfile.open(archive, "w:gz") as server:
                     server.add(fake_install, arcname="install.sh")
+                    server.add(version_file, arcname="VERSION")
                 sums_path = case_dir / "SHA256SUMS"
                 sums_path.write_text(archive_utils.sha256_file(archive) + "  " + archive_name + "\n", encoding="utf-8")
                 record = case_dir / "record.txt"
@@ -1752,9 +1774,18 @@ def server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_roll
                 env["PATH"] = str(fake_bin) + os.pathsep + env.get("PATH", "")
                 env["TSB_TEST_RECORD"] = str(record)
                 rollout_state = case_dir / "rollout-state.json"
-                env["TSB_TEST_ROLLOUT_STATE"] = str(rollout_state)
+                # Production always checks the real ledger path. Tests patch only their own
+                # private copy so the environment cannot redirect a real installation guard.
+                wrapper_copy = case_dir / ("under-test-" + name)
+                wrapper_copy.write_text(
+                    (packaging / "install-server" / name).read_text(encoding="utf-8").replace(
+                        "ROLLOUT_STATE=/var/lib/tsubasa-sharp/rollout/state.json",
+                        "ROLLOUT_STATE=" + shlex.quote(str(rollout_state).replace("\\", "/")),
+                    ),
+                    encoding="utf-8",
+                )
                 base = [
-                    bash, str(packaging / "install-server" / name),
+                    bash, str(wrapper_copy),
                     "--version", "9.9.9", "--rid", "linux-x64", "--archive", str(archive), "--no-service",
                 ]
                 good = _run_command(base, env=env)
@@ -1775,12 +1806,64 @@ def server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_roll
                 assert existing.returncode != 0, f"{name}: existing rollout ledger was not rejected: {existing.stdout}"
                 assert not record.exists(), f"{name}: inner installer ran despite an existing rollout ledger"
                 assert "upgrade" in existing.stderr and "rollout" in existing.stderr, (name, existing.stderr)
+                rollout_state.unlink()
+
+                mismatched = case_dir / "mismatched"
+                mismatched.mkdir()
+                wrong_archive = mismatched / "tsubasa-sharp-8.8.8-linux-x64.tar.gz"
+                wrong_version = mismatched / "VERSION"
+                wrong_version.write_text("1.2.3\n", encoding="utf-8")
+                with tarfile.open(wrong_archive, "w:gz") as server:
+                    server.add(fake_install, arcname="install.sh")
+                    server.add(wrong_version, arcname="VERSION")
+                wrong = _run_command([
+                    bash, str(wrapper_copy), "--version", "8.8.8", "--rid", "linux-x64",
+                    "--archive", str(wrong_archive), "--no-service", "--skip-verify",
+                ], env=env)
+                assert wrong.returncode != 0, f"{name}: mismatched VERSION was accepted: {wrong.stdout}"
+                assert not record.exists(), f"{name}: inner installer ran with mismatched VERSION"
+                combined = wrong.stdout + wrong.stderr
+                assert "1.2.3" in combined and "8.8.8" in combined, (name, combined)
+
+                # An explicit --version pins the target even when a supplied archive has a noncanonical name.
+                custom_archive = case_dir / "custom-server.tar.gz"
+                shutil.copyfile(archive, custom_archive)
+                custom = _run_command([
+                    bash, str(wrapper_copy), "--version", "9.9.9", "--rid", "linux-x64",
+                    "--archive", str(custom_archive), "--no-service", "--skip-verify",
+                ], env=env)
+                assert custom.returncode == 0, f"{name}: explicit version was not honored: {custom.stdout}\n{custom.stderr}"
+                assert record.read_text(encoding="utf-8") == "--skip-verify", name
 
 
 
 @test
 def release_installer_layout_and_payload_static_checks():
     packaging = package_desktop.PACKAGING_DIR
+    shell_downloads = (
+        packaging / "bootstrap" / "install.sh",
+        packaging / "bootstrap" / "install.zsh",
+        packaging / "bootstrap" / "install-server.zsh",
+        packaging / "install-server" / "install-server-en.sh",
+        packaging / "install-server" / "install-server-zh-CN.sh",
+    )
+    for script_path in shell_downloads:
+        text = script_path.read_text(encoding="utf-8")
+        assert "curl_fetch() {" in text, script_path.name
+        assert "curl --proto '=https' --proto-redir '=https'" in text, script_path.name
+        assert 'curl_fetch "$LATEST_URL"' in text, script_path.name
+        assert "Invoke-WebRequest" not in text, script_path.name
+        assert "=$(curl -fsS" not in text and "\ncurl -fsS" not in text, script_path.name
+    for ps_name in ("bootstrap/install.ps1", "install-server/install-server-en.ps1", "install-server/install-server-zh-CN.ps1"):
+        ps_text = (packaging / ps_name).read_text(encoding="utf-8")
+        assert ps_text.count("$request.AllowAutoRedirect = $false") >= 2, ps_name
+        assert 'Assert-ReleaseUrl $next.AbsoluteUri "$Label redirect"' in ps_text, ps_name
+        assert "$request.GetResponse()" in ps_text, ps_name
+    chinese_ps = packaging / "install-server" / "install-server-zh-CN.ps1"
+    assert chinese_ps.read_bytes().startswith(b"\xef\xbb\xbf"), f"{chinese_ps.name}: Windows PowerShell 5.1 requires the UTF-8 BOM"
+    mac_server = (packaging / "bootstrap" / "install-server.zsh").read_text(encoding="utf-8")
+    assert mac_server.count("mv -f -h --") == 3, mac_server.count("mv -f -h --")
+    assert "mv -f --" not in mac_server
     locator = (REPO_ROOT / "src" / "TsubasaSharp.App.Avalonia" / "BundledCliLocator.cs").read_text(encoding="utf-8")
     assert "TryFind(string? baseDirectory, bool isWindows, bool isMacOS, string? homeDirectory)" in locator
     assert "if (isMacOS && !string.IsNullOrWhiteSpace(homeDirectory))" in locator
@@ -2466,7 +2549,7 @@ def bootstrap_windows_server_ps_wrappers_latest_verify_and_piped_install():
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         asset_name = f"tsubasa-sharp-{version}-{rid}.zip"
-        archive = _zip_fixture({"install-server.ps1": _fake_ps_server_recorder()})
+        archive = _zip_fixture({"install-server.ps1": _fake_ps_server_recorder(), "VERSION": version.encode("utf-8")})
         routes = _release_fixture_routes(version, {asset_name: archive})
         scripts = {
             name: (packaging / "install-server" / name).read_bytes()
@@ -2563,7 +2646,7 @@ def bootstrap_posix_linux_desktop_and_server_wrappers_download_verify_and_pipe()
         server_asset = f"tsubasa-sharp-{version}-{rid}.tar.gz"
         routes = _release_fixture_routes(version, {
             desktop_asset: _tar_gz_fixture({"install.sh": _fake_posix_recorder()}),
-            server_asset: _tar_gz_fixture({"install.sh": _fake_posix_recorder()}),
+            server_asset: _tar_gz_fixture({"install.sh": _fake_posix_recorder(), "VERSION": version.encode("utf-8")}),
         })
         sums_path = f"/releases/download/v{version}/SHA256SUMS"
         with _local_release_server(routes) as (base, state):
@@ -2572,7 +2655,7 @@ def bootstrap_posix_linux_desktop_and_server_wrappers_download_verify_and_pipe()
             env["TSUBASA_RELEASE_BASE_URL"] = f"{base}/releases/download"
             env["TSUBASA_LATEST_URL"] = f"{base}/releases/latest"
             env.pop("TSUBASA_VERSION", None)
-            env["TSB_TEST_ROLLOUT_STATE"] = str(root / "missing-rollout-state.json")
+            missing_rollout_state = shlex.quote(str(root / "missing-rollout-state.json").replace("\\", "/"))
             desktop_script = packaging / "bootstrap" / "install.sh"
             record = root / "desktop-latest.args"
             env["TSB_TEST_RECORD"] = str(record)
@@ -2616,7 +2699,11 @@ def bootstrap_posix_linux_desktop_and_server_wrappers_download_verify_and_pipe()
                 wrapper = packaging / "install-server" / name
                 # Set positional arguments inside the piped script instead of after a
                 # bash `--` separator, which some Windows bash shims do not consume.
-                server_input = "set -- --no-service\n" + wrapper.read_text(encoding="utf-8")
+                wrapper_text = wrapper.read_text(encoding="utf-8").replace(
+                    "ROLLOUT_STATE=/var/lib/tsubasa-sharp/rollout/state.json",
+                    f"ROLLOUT_STATE={missing_rollout_state}",
+                )
+                server_input = "set -- --no-service\n" + wrapper_text
                 server = _run_command([bash, "-s"], env=env, cwd=root, input_text=server_input)
                 assert server.returncode == 0, f"{name}: {server.stdout}\n{server.stderr}"
                 assert record.is_file(), (name, server.stdout, server.stderr)
@@ -2630,7 +2717,11 @@ def bootstrap_posix_linux_desktop_and_server_wrappers_download_verify_and_pipe()
             state["routes"][sums_path] = (200, {}, ("0" * 64 + "  " + server_asset + "\n").encode("utf-8"))
             record = root / "server-bad-sum.args"
             env["TSB_TEST_RECORD"] = str(record)
-            bad_server = _run_command([bash, "-s"], env=env, cwd=root, input_text="set -- --no-service\n" + (packaging / "install-server" / "install-server-en.sh").read_text(encoding="utf-8"))
+            bad_wrapper = (packaging / "install-server" / "install-server-en.sh").read_text(encoding="utf-8").replace(
+                "ROLLOUT_STATE=/var/lib/tsubasa-sharp/rollout/state.json",
+                f"ROLLOUT_STATE={missing_rollout_state}",
+            )
+            bad_server = _run_command([bash, "-s"], env=env, cwd=root, input_text="set -- --no-service\n" + bad_wrapper)
             assert bad_server.returncode != 0, "a checksum mismatch must fail the Linux server wrapper"
             assert not record.exists(), "the server installer ran after a checksum mismatch"
             assert "SHA-256 mismatch" in bad_server.stdout + bad_server.stderr, bad_server.stdout + bad_server.stderr

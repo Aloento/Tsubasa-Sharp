@@ -20,7 +20,7 @@ else
   HAVE_SCRIPT_FILE=0
 fi
 REPO=Aloento/Tsubasa-Sharp
-ROLLOUT_STATE=${TSB_TEST_ROLLOUT_STATE:-/var/lib/tsubasa-sharp/rollout/state.json}
+ROLLOUT_STATE=/var/lib/tsubasa-sharp/rollout/state.json
 SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
 REQUESTED_VERSION=${TSUBASA_VERSION:-latest}
 RELEASE_BASE=${TSUBASA_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}
@@ -50,6 +50,17 @@ validate_url() {
   esac
   die "$label 必须使用 https（只有回环测试服务器允许明文 http）：$url"
 }
+
+curl_fetch() {
+  local url=$1
+  shift
+  case "$url" in
+    http://*) curl --proto '=http,https' --proto-redir '=http,https' "$@" "$url" ;;
+    *) curl --proto '=https' --proto-redir '=https' "$@" "$url" ;;
+  esac
+}
+
+
 
 usage() {
   cat <<EOF
@@ -156,18 +167,19 @@ if [ -n "$ARCHIVE" ]; then
   [ -f "$ARCHIVE" ] || die "找不到压缩包：$ARCHIVE"
   if [ -z "$VERSION" ]; then
     base=${ARCHIVE##*/}
-    if [ "$base" = "tsubasa-sharp-$REQUESTED_VERSION-$RID.tar.gz" ]; then
+    if [ "$REQUESTED_VERSION" != latest ]; then
       VERSION=$REQUESTED_VERSION
     else
       VERSION=${base#tsubasa-sharp-}
       VERSION=${VERSION%-$RID.tar.gz}
+      [ "$VERSION" != "$base" ] || die "无法从 $base 推断版本；请传 --version"
+      printf "%s" "$VERSION" | grep -Eq "$SEMVER_RE" || die "无法从 $base 推断有效版本；请传 --version"
     fi
-    [ "$VERSION" != "$base" ] || die "无法从 $base 推断版本；请传 --version"
   fi
 else
   command -v curl >/dev/null 2>&1 || die "下载发布需要 curl"
   if [ "$REQUESTED_VERSION" = latest ]; then
-    latest_url=$(curl -fsSIL -o /dev/null -w "%{url_effective}" "$LATEST_URL" || true)
+    latest_url=$(curl_fetch "$LATEST_URL" -fsSIL -o /dev/null -w "%{url_effective}" || true)
     case "$latest_url" in */v?*) ;; *) die "无法从 $LATEST_URL 解析最新发布版本（得到：$latest_url）；请传 --version" ;; esac
     VERSION=${latest_url##*/}
     VERSION=${VERSION#v}
@@ -178,8 +190,8 @@ else
   asset="tsubasa-sharp-$VERSION-$RID.tar.gz"
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/tsubasa-server-install.XXXXXX")
   say "正在从发布 v$VERSION 下载 $asset..."
-  curl -fsSL --retry 3 -o "$WORK/$asset" "$RELEASE_BASE/v$VERSION/$asset" || die "下载失败：$asset"
-  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$RELEASE_BASE/v$VERSION/SHA256SUMS" || die "下载失败：SHA256SUMS"
+  curl_fetch "$RELEASE_BASE/v$VERSION/$asset" -fsSL --retry 3 -o "$WORK/$asset" || die "下载失败：$asset"
+  curl_fetch "$RELEASE_BASE/v$VERSION/SHA256SUMS" -fsSL --retry 3 -o "$WORK/SHA256SUMS" || die "下载失败：SHA256SUMS"
   ARCHIVE=$WORK/$asset
 fi
 
@@ -212,6 +224,10 @@ fi
 mkdir -p "$WORK/payload"
 tar -xzf "$ARCHIVE" -C "$WORK/payload"
 [ -f "$WORK/payload/install.sh" ] || die "压缩包中没有 install.sh：$base"
+[ -f "$WORK/payload/VERSION" ] || die "压缩包中没有 VERSION：$base"
+archive_version=$(tr -d "\r\n" < "$WORK/payload/VERSION")
+printf "%s" "$archive_version" | grep -Eq "$SEMVER_RE" || die "压缩包内 VERSION 不是有效的语义化版本：$base"
+[ "$archive_version" = "$VERSION" ] || die "压缩包内 VERSION（$archive_version）与请求版本 $VERSION 不一致"
 
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif command -v sudo >/dev/null 2>&1; then SUDO=sudo; else die "需要 root 权限，但找不到 sudo"; fi
 

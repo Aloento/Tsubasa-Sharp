@@ -76,8 +76,19 @@ validate_url() {
     https://?*) return 0 ;;
     http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*|http://\[::1\]|http://\[::1\][:/]*) return 0 ;;
   esac
-  die "$label must use https (plain http is allowed only for loopback test servers): $url"
+die "$label must use https (plain http is allowed only for loopback test servers): $url"
 }
+
+curl_fetch() {
+  local url=$1
+  shift
+  case "$url" in
+    http://*) curl --proto '=http,https' --proto-redir '=http,https' "$@" "$url" ;;
+    *) curl --proto '=https' --proto-redir '=https' "$@" "$url" ;;
+  esac
+}
+
+
 
 normalize_version() {
   local raw=$1 value=${1#v}
@@ -140,7 +151,7 @@ restore_links_and_release() {
       if [ -n "$OLD_CURRENT" ]; then
         local tmp="$CURRENT_PATH.rollback.$$"
         rm -f -- "$tmp"
-        if ln -s "$OLD_CURRENT" "$tmp" 2>/dev/null; then mv -f -- "$tmp" "$CURRENT_PATH" 2>/dev/null || true; fi
+        if ln -s "$OLD_CURRENT" "$tmp" 2>/dev/null; then mv -f -h -- "$tmp" "$CURRENT_PATH" 2>/dev/null || true; fi
       else
         rm -f -- "$CURRENT_PATH" 2>/dev/null || true
       fi
@@ -211,7 +222,7 @@ trap 'exit 143' TERM
 
 if [ -z "$REQUESTED_VERSION" ]; then die "--version must not be empty"; fi
 if [ "$REQUESTED_VERSION" = "latest" ]; then
-  latest_url=$(curl -fsSIL -o /dev/null -w "%{url_effective}" "$LATEST_URL" || true)
+  latest_url=$(curl_fetch "$LATEST_URL" -fsSIL -o /dev/null -w "%{url_effective}" || true)
   case "$latest_url" in */v?*) ;; *) die "cannot resolve the latest release version from $LATEST_URL (got: $latest_url); pass --version" ;; esac
   VERSION=$(normalize_version "${latest_url##*/}") || exit 1
 else
@@ -224,8 +235,8 @@ release_url="$RELEASE_BASE/v$VERSION"
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/tsubasa-server-install.XXXXXX")
 
 say "Downloading $asset from release v$VERSION..."
-curl -fsSL --retry 3 -o "$WORK/$asset" "$release_url/$asset" || die "download failed: $asset"
-curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$release_url/SHA256SUMS" || die "download failed: SHA256SUMS"
+curl_fetch "$release_url/$asset" -fsSL --retry 3 -o "$WORK/$asset" || die "download failed: $asset"
+curl_fetch "$release_url/SHA256SUMS" -fsSL --retry 3 -o "$WORK/SHA256SUMS" || die "download failed: SHA256SUMS"
 verify_release_archive "$WORK/$asset" "$WORK/SHA256SUMS"
 
 payload="$WORK/payload"
@@ -308,7 +319,7 @@ ROLLBACK_ARMED=1
 current_tmp="$server_root/.current.$$"
 rm -f -- "$current_tmp"
 ln -s "releases/$VERSION" "$current_tmp"
-if ! mv -f -- "$current_tmp" "$CURRENT_PATH"; then
+if ! mv -f -h -- "$current_tmp" "$CURRENT_PATH"; then
   say "Could not update $CURRENT_PATH; restoring previous files."
   restore_links_and_release
   die "could not activate $CURRENT_PATH"
@@ -320,7 +331,7 @@ if [ ! -e "$BIN_LINK" ]; then
   cmd_tmp="$PREFIX/bin/.tsubasa-sharp-server.$$"
   rm -f -- "$cmd_tmp"
   ln -s "$BIN_TARGET" "$cmd_tmp"
-  if ! mv -f -- "$cmd_tmp" "$BIN_LINK"; then
+  if ! mv -f -h -- "$cmd_tmp" "$BIN_LINK"; then
     say "Could not create $BIN_LINK; restoring previous files."
     restore_links_and_release
     die "could not create the command link $BIN_LINK"

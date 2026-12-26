@@ -737,11 +737,8 @@ public sealed class CliProfileCommandTests
         Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com" }));
         Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--preset", "legacy" }));
         Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--carrier", "quic" }));
-        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--look-name", "192.0.2.1" }));
-        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--look-name", "edge.example.com", "--carrier", "fake-tcp" }));
-        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--preset", "upstream-compatible", "--look-name", "edge.example.com" }));
-        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--env", "lowercase" }));
-        Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:443", "--name", " bad " }));
+        // Preset compatibility and field validation are operation errors in CreateAsync,
+        // not parser usage errors; see Create_InvalidPresetOptions_ReportJsonOperationErrorAndWriteNothing.
         Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "node", "--server", "example.com:443" }));
         Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "create", "--server", "example.com:0" }));
         Assert.Throws<CommandLineException>(() => ProfileCommand.Parse(new[] { "list", "--preset", "recommended" }));
@@ -768,7 +765,7 @@ public sealed class CliProfileCommandTests
     }
 
     [Fact]
-    public async Task CliProcess_CreateRejectsInvalidPresetUsageWithoutWritingCatalog()
+    public async Task CliProcess_CreateReportsInvalidPresetAsOperationErrorWithoutWritingCatalog()
     {
         using var dir = new TempDir();
         string catalogDir = Path.Combine(dir.Path, "profiles");
@@ -777,10 +774,37 @@ public sealed class CliProfileCommandTests
             "profile", "create", "--server", "example.com:443", "--preset", "upstream-compatible",
             "--look-name", "edge.example.com", "--dir", catalogDir,
         });
-        Assert.Equal(2, result.ExitCode);
+        Assert.Equal(1, result.ExitCode);
         Assert.Equal(string.Empty, result.Stdout);
-        Assert.Contains("--help", result.Stderr, StringComparison.Ordinal);
+        Assert.Contains("E_PROFILE_PRESET_INVALID", result.Stderr, StringComparison.Ordinal);
         Assert.False(Directory.Exists(catalogDir));
+    }
+
+    [Fact]
+    public async Task Create_InvalidPresetOptions_ReportJsonOperationErrorAndWriteNothing()
+    {
+        using var dir = new TempDir();
+        string catalogDir = Path.Combine(dir.Path, "profiles");
+        string[][] invalid =
+        [
+            ["create", "--server", "example.com:443", "--look-name", "192.0.2.1", "--dir", catalogDir, "--json"],
+            ["create", "--server", "example.com:443", "--look-name", "edge.example.com", "--carrier", "fake-tcp", "--dir", catalogDir, "--json"],
+            ["create", "--server", "example.com:443", "--preset", "upstream-compatible", "--look-name", "edge.example.com", "--dir", catalogDir, "--json"],
+            ["create", "--server", "example.com:443", "--env", "lowercase", "--dir", catalogDir, "--json"],
+            ["create", "--server", "example.com:443", "--name", " bad ", "--dir", catalogDir, "--json"],
+        ];
+        foreach (string[] args in invalid)
+        {
+            CommandResult result = await RunProfileAsync(args);
+            Assert.Equal(1, result.ExitCode);
+            Assert.Equal(string.Empty, result.Stderr);
+            using JsonDocument error = JsonDocument.Parse(result.Stdout);
+            Assert.Equal("tsubasa-sharp.profile.error", error.RootElement.GetProperty("schema").GetString());
+            Assert.False(error.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Equal("create", error.RootElement.GetProperty("command").GetString());
+            Assert.Equal("E_PROFILE_PRESET_INVALID", error.RootElement.GetProperty("code").GetString());
+            Assert.False(Directory.Exists(catalogDir));
+        }
     }
 
 
