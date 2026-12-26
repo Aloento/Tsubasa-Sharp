@@ -5,6 +5,8 @@
       "src/TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj",
       "src/TsubasaSharp.Benchmarks/TsubasaSharp.Benchmarks.csproj",
       "tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj",
+      "src/TsubasaSharp.Transport/TsubasaSharp.Transport.csproj",
+      "tests/TsubasaSharp.Transport.Tests/TsubasaSharp.Transport.Tests.csproj",
       "src/TsubasaSharp.Protocol/TsubasaSharp.Protocol.csproj",
       "src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj",
       "tests/TsubasaSharp.Protocol.Tests/TsubasaSharp.Protocol.Tests.csproj",
