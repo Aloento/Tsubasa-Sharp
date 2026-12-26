@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using TsubasaSharp.Client.Core;
@@ -48,16 +49,21 @@ internal static class ServeCommand
                 "Use fecGeneration=16, fecRepairs=0, harq=false and reorder=false, or use the direct 'server' command for the UDP tunnel.");
         }
 
-        await using L3VpnUserspaceForwarder? l3Forwarder = config.Vpn is null
+        L3VpnGatewayOptions? gatewayOptions = config.Vpn?.ToGatewayOptions();
+        await using L3VpnUserspaceForwarder? l3Forwarder = gatewayOptions is null || config.Vpn is null
             ? null
             : new L3VpnUserspaceForwarder(new L3VpnUserspaceForwarderOptions
             {
-                AllowedNetworks = config.Vpn.ToGatewayOptions().AllowedNetworks,
+                AllowedNetworks = gatewayOptions.AllowedNetworks,
                 MaxPacketBytes = config.Vpn.MaxPacketBytes,
+                ClientNetworks = gatewayOptions.ClientNetworks,
+                LocalAddresses = gatewayOptions.LocalAddresses,
+                DnsUpstream = (config.Vpn.DnsUpstream ?? ServerVpnConfigFile.DefaultDnsUpstream)
+                    .Select(static value => IPAddress.Parse(value)).ToArray(),
             });
-        await using L3VpnGateway? l3Gateway = config.Vpn is null
+        await using L3VpnGateway? l3Gateway = gatewayOptions is null
             ? null
-            : new L3VpnGateway(config.Vpn.ToGatewayOptions(), l3Forwarder);
+            : new L3VpnGateway(gatewayOptions, l3Forwarder);
 
         byte[] psk = PasswordKeyDerivation.DerivePsk(config.Profile.Password);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

@@ -64,6 +64,7 @@ public sealed class TunDataPlane : IAsyncDisposable
     private readonly GvisorNetstackOptions? _gvisor;
     private readonly L3VpnTunnelOptions? _l3Vpn;
     private readonly Func<CancellationToken, ValueTask<RelayStreamClient>>? _l3RelayFactory;
+    private L3VpnClientConnection? _l3Connection;
     private readonly ITunDevice _device;
     private readonly IDirectTcpConnector? _directConnector;
     private readonly IProxyTcpConnector? _proxyConnector;
@@ -76,14 +77,6 @@ public sealed class TunDataPlane : IAsyncDisposable
     private int _disposed;
     private long _runFailures;
     private long _cleanupFailures;
-    private int _l3Active;
-    private int _l3Mtu;
-    private int _l3MaxPacketBytes;
-    private long _l3PacketsToRelay;
-    private long _l3PacketsFromRelay;
-    private long _l3BytesToRelay;
-    private long _l3BytesFromRelay;
-    private long _l3LocalDrops;
 
     /// <summary>Creates and wires a data plane. No loop starts until <see cref="StartAsync"/> or <see cref="RunAsync"/>.</summary>
     /// <exception cref="ArgumentException">Neither a router nor a rule engine was supplied, or both a proxy connector and relay factory were supplied.</exception>
@@ -92,12 +85,14 @@ public sealed class TunDataPlane : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(options);
         if (options.ProxyTcpConnector is not null && options.RelayClientFactory is not null)
             throw new ArgumentException("ProxyTcpConnector and RelayClientFactory are mutually exclusive.", nameof(options));
-        bool l3Mode = options.L3Vpn is not null;
+        if (options.L3Vpn is not null && options.L3VpnConnection is not null)
+            throw new ArgumentException("L3Vpn and L3VpnConnection are mutually exclusive.", nameof(options));
+        bool l3Mode = options.L3Vpn is not null || options.L3VpnConnection is not null;
         if (l3Mode)
         {
-            options.L3Vpn!.Validate();
-            if (options.RelayClientFactory is null)
-                throw new ArgumentException("L3Vpn requires RelayClientFactory.", nameof(options));
+            options.L3Vpn?.Validate();
+            if (options.L3VpnConnection is null && options.RelayClientFactory is null)
+                throw new ArgumentException("L3Vpn requires RelayClientFactory or L3VpnConnection.", nameof(options));
             if (options.GvisorNetstack is not null)
                 throw new ArgumentException("L3Vpn cannot be combined with GvisorNetstack.", nameof(options));
         }
@@ -212,6 +207,7 @@ public sealed class TunDataPlane : IAsyncDisposable
             _gvisor = options.GvisorNetstack;
             _l3Vpn = options.L3Vpn;
             _l3RelayFactory = l3Mode ? options.RelayClientFactory : null;
+            _l3Connection = options.L3VpnConnection;
             _device = device;
             _directConnector = directTcp;
             _proxyConnector = proxyTcp;
@@ -301,17 +297,25 @@ public sealed class TunDataPlane : IAsyncDisposable
             Disposed = disposed,
             CleanupFailures = Interlocked.Read(ref _cleanupFailures),
             RunFailures = Interlocked.Read(ref _runFailures),
-            L3Vpn = new L3VpnTunnelSnapshot
-            {
-                Active = Volatile.Read(ref _l3Active) != 0,
-                NegotiatedMtu = Volatile.Read(ref _l3Mtu),
-                MaxPacketBytes = Volatile.Read(ref _l3MaxPacketBytes),
-                PacketsToRelay = Interlocked.Read(ref _l3PacketsToRelay),
-                PacketsFromRelay = Interlocked.Read(ref _l3PacketsFromRelay),
-                BytesToRelay = Interlocked.Read(ref _l3BytesToRelay),
-                BytesFromRelay = Interlocked.Read(ref _l3BytesFromRelay),
-                LocalDrops = Interlocked.Read(ref _l3LocalDrops),
-            },
+            L3Vpn = CreateL3Snapshot(),
+        };
+    }
+
+    private L3VpnTunnelSnapshot CreateL3Snapshot()
+    {
+        L3VpnClientConnection? connection = Volatile.Read(ref _l3Connection);
+        if (connection is null)
+            return default;
+        return new L3VpnTunnelSnapshot
+        {
+            Active = connection.IsPumping,
+            NegotiatedMtu = connection.NegotiatedMtu,
+            MaxPacketBytes = connection.MaxPacketBytes,
+            PacketsToRelay = connection.PacketsToRelay,
+            PacketsFromRelay = connection.PacketsFromRelay,
+            BytesToRelay = connection.BytesToRelay,
+            BytesFromRelay = connection.BytesFromRelay,
+            LocalDrops = connection.LocalDrops,
         };
     }
 
@@ -379,7 +383,7 @@ public sealed class TunDataPlane : IAsyncDisposable
         {
             try
             {
-                if (_l3Vpn is not null)
+                if (_l3Vpn is not null || _l3Connection is not null)
                     await RunL3VpnAsync(_l3Vpn, cancellationToken).ConfigureAwait(false);
                 else if (_gvisor is not null)
                     await RunGvisorAsync(_gvisor, cancellationToken).ConfigureAwait(false);
@@ -406,57 +410,30 @@ public sealed class TunDataPlane : IAsyncDisposable
     public Exception? LastRunError { get; private set; }
 
     /// <summary>
-    /// Opt-in Layer 3 path: negotiate a TSLV/1 session on the reserved relay stream and exchange whole
-    /// raw IP packets between the TUN device and the authenticated gateway stream. No TCP/UDP flow
-    /// proxy, fake-IP, DNS interception or protected-destination filter is applied to these packets;
-    /// address admission and network allowlists are enforced by the gateway.
+    /// Layer 3 path: establish (or use an already established) TSLV/1 connection on the reserved
+    /// relay stream and exchange whole raw IP packets between the TUN device and the authenticated
+    /// gateway. No TCP/UDP flow proxy, fake-IP, DNS interception or protected-destination filter is
+    /// applied to these packets; address admission and network allowlists are enforced by the gateway.
     /// </summary>
-    private async Task RunL3VpnAsync(L3VpnTunnelOptions tunnel, CancellationToken cancellationToken)
+    private async Task RunL3VpnAsync(L3VpnTunnelOptions? tunnel, CancellationToken cancellationToken)
     {
-        Func<CancellationToken, ValueTask<RelayStreamClient>> factory = _l3RelayFactory!;
-        RelayStreamClient? relay = null;
-        Stream? stream = null;
-        L3VpnClientSession? session = null;
+        L3VpnClientConnection connection = _l3Connection
+            ?? await ConnectL3VpnAsync(tunnel!, cancellationToken).ConfigureAwait(false);
         try
         {
-            relay = await factory(cancellationToken).ConfigureAwait(false);
-            stream = await relay.OpenL3VpnAsync(cancellationToken).ConfigureAwait(false);
-            session = await L3VpnClientSession.ConnectAsync(stream, tunnel.Client, cancellationToken).ConfigureAwait(false);
-            int maxPacketBytes = Math.Min(tunnel.MaxPacketBytes, session.MaxPacketBytes);
-            Volatile.Write(ref _l3Mtu, session.Mtu);
-            Volatile.Write(ref _l3MaxPacketBytes, maxPacketBytes);
-            Volatile.Write(ref _l3Active, 1);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task upload = PumpL3DeviceToSessionAsync(_device, session, maxPacketBytes, linked.Token);
-            Task download = PumpL3SessionToDeviceAsync(session, _device, maxPacketBytes, linked.Token);
-            Task first = await Task.WhenAny(upload, download).ConfigureAwait(false);
-            bool sendBye = ReferenceEquals(first, upload) && upload.IsCompletedSuccessfully;
-            await linked.CancelAsync().ConfigureAwait(false);
-            if (sendBye)
-                await CloseL3VpnSessionBestEffortAsync(session).ConfigureAwait(false);
-            try
-            {
-                await Task.WhenAll(upload, download).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && linked.IsCancellationRequested)
-            {
-                // One direction ended normally; the paired pump was cancelled by this loop.
-            }
+            await connection.PumpAsync(_device, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            Volatile.Write(ref _l3Active, 0);
-            if (session is not null)
-                await CloseL3VpnSessionBestEffortAsync(session).ConfigureAwait(false);
-            if (stream is not null)
-            {
-                try { await stream.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
-            }
-            if (relay is not null)
-            {
-                try { await relay.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
-            }
+            await connection.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    private async Task<L3VpnClientConnection> ConnectL3VpnAsync(L3VpnTunnelOptions tunnel, CancellationToken cancellationToken)
+    {
+        L3VpnClientConnection connection = await L3VpnClientConnection.ConnectAsync(_l3RelayFactory!, tunnel, cancellationToken).ConfigureAwait(false);
+        Volatile.Write(ref _l3Connection, connection);
+        return connection;
     }
 
     /// <summary>
@@ -470,48 +447,6 @@ public sealed class TunDataPlane : IAsyncDisposable
     {
         using var timeout = new CancellationTokenSource(L3VpnCloseTimeout);
         await session.CloseAsync(timeout.Token).ConfigureAwait(false);
-    }
-
-    private async Task PumpL3DeviceToSessionAsync(ITunDevice device, L3VpnClientSession session, int maxPacketBytes, CancellationToken cancellationToken)
-    {
-        var buffer = new byte[maxPacketBytes];
-        while (true)
-        {
-            int read = await device.ReadPacketAsync(buffer, cancellationToken).ConfigureAwait(false);
-            if (read == 0)
-                return;
-            if (read < 0)
-            {
-                Interlocked.Increment(ref _l3LocalDrops);
-                continue;
-            }
-            bool accepted = await session.SendPacketAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-            if (!accepted)
-            {
-                Interlocked.Increment(ref _l3LocalDrops);
-                continue;
-            }
-            Interlocked.Increment(ref _l3PacketsToRelay);
-            Interlocked.Add(ref _l3BytesToRelay, read);
-        }
-    }
-
-    private async Task PumpL3SessionToDeviceAsync(L3VpnClientSession session, ITunDevice device, int maxPacketBytes, CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            byte[]? packet = await session.ReadPacketAsync(cancellationToken).ConfigureAwait(false);
-            if (packet is null)
-                return;
-            if (packet.Length > maxPacketBytes)
-            {
-                Interlocked.Increment(ref _l3LocalDrops);
-                continue;
-            }
-            await device.WritePacketAsync(packet, cancellationToken).ConfigureAwait(false);
-            Interlocked.Increment(ref _l3PacketsFromRelay);
-            Interlocked.Add(ref _l3BytesFromRelay, packet.Length);
-        }
     }
 
     /// <summary>Flow router placeholder for Layer 3 mode, where the raw packet path bypasses FlowRouter.</summary>
@@ -643,6 +578,19 @@ public sealed class TunDataPlane : IAsyncDisposable
         lock (_gate)
             cts = _runCts;
         CancelQuietly(cts);
+
+        L3VpnClientConnection? l3Connection = Volatile.Read(ref _l3Connection);
+        if (l3Connection is not null)
+        {
+            try
+            {
+                await l3Connection.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                Interlocked.Increment(ref _cleanupFailures);
+            }
+        }
 
         if (_terminator is not null)
         {

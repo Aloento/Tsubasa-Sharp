@@ -8,6 +8,7 @@ using TsubasaSharp.Client.Core;
 using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Share;
+using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.Cli;
 
@@ -77,7 +78,9 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
                 PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
                 Password = profile.Password,
             };
-        return new ServerConfigFile(effective, listen.Address, listen.Port, transport, vpn, postQuantum, lookSite, lookShapePath);
+        // A server config created without an explicit vpn block gets the default Layer 3 gateway so
+        // plain "serve" and setup-generated configs are Layer 3 ready out of the box.
+        return new ServerConfigFile(effective, listen.Address, listen.Port, transport, vpn ?? ServerVpnConfigFile.CreateDefault(), postQuantum, lookSite, lookShapePath);
     }
 
     public static ServerConfigFile Load(string path)
@@ -240,7 +243,10 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         bool harq = RequireBool(values, "harq", "harq");
         bool reorder = RequireBool(values, "reorder", "reorder");
         ObfsPrefix obfs = ParseObfsPrefix(RequireString(values, "obfsPrefix", "obfsPrefix"));
-        ServerVpnConfigFile? vpn = values.TryGetValue("vpn", out JsonElement vpnElement) ? ParseVpn(vpnElement) : null;
+        // Configs written before the vpn block existed are upgraded to the same default gateway.
+        ServerVpnConfigFile vpn = values.TryGetValue("vpn", out JsonElement vpnElement)
+            ? ParseVpn(vpnElement)
+            : ServerVpnConfigFile.CreateDefault();
         PostQuantumPolicy postQuantum = values.TryGetValue("postQuantum", out _)
             ? ParsePostQuantum(RequireString(values, "postQuantum", "postQuantum"))
             : PostQuantumPolicy.Opportunistic;
@@ -426,16 +432,21 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         "forwarder", "clientNetworks", "allowedNetworks", "localAddresses", "mtu",
         "maxPacketBytes", "maxSessions", "enableIcmpEcho",
     ];
+    private static readonly string[] OptionalVpnProperties = ["enableIpv6", "dnsUpstream"];
 
     private static ServerVpnConfigFile ParseVpn(JsonElement element)
     {
-        Dictionary<string, JsonElement> values = ReadObject(element, VpnProperties, "vpn");
+        Dictionary<string, JsonElement> values = ReadObject(element, VpnProperties, "vpn", OptionalVpnProperties);
         string forwarder = RequireString(values, "forwarder", "vpn.forwarder");
         if (forwarder != ServerVpnConfigFile.UserspaceForwarder)
             throw Invalid("vpn.forwarder must be 'userspace'.");
         string[] clientNetworks = RequireStringArray(values["clientNetworks"], "vpn.clientNetworks", 256);
         string[] allowedNetworks = RequireStringArray(values["allowedNetworks"], "vpn.allowedNetworks", 256);
         string[] localAddresses = RequireStringArray(values["localAddresses"], "vpn.localAddresses", 256);
+        bool enableIpv6 = !values.TryGetValue("enableIpv6", out _) || RequireBool(values, "enableIpv6", "vpn.enableIpv6");
+        string[]? dnsUpstream = values.TryGetValue("dnsUpstream", out JsonElement dnsElement)
+            ? RequireStringArray(dnsElement, "vpn.dnsUpstream", 8)
+            : null;
         var vpn = new ServerVpnConfigFile(
             clientNetworks,
             allowedNetworks,
@@ -444,10 +455,12 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             RequireInt(values, "mtu", "vpn.mtu"),
             RequireInt(values, "maxPacketBytes", "vpn.maxPacketBytes"),
             RequireInt(values, "maxSessions", "vpn.maxSessions"),
-            RequireBool(values, "enableIcmpEcho", "vpn.enableIcmpEcho"));
+            RequireBool(values, "enableIcmpEcho", "vpn.enableIcmpEcho"),
+            enableIpv6,
+            dnsUpstream);
         try
         {
-            vpn.ToGatewayOptions().Validate();
+            vpn.Validate();
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {
@@ -468,6 +481,8 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         writer.WriteNumber("maxPacketBytes", vpn.MaxPacketBytes);
         writer.WriteNumber("maxSessions", vpn.MaxSessions);
         writer.WriteBoolean("enableIcmpEcho", vpn.EnableIcmpEcho);
+        writer.WriteBoolean("enableIpv6", vpn.EnableIpv6);
+        if (vpn.DnsUpstream is not null) WriteStringArray(writer, "dnsUpstream", vpn.DnsUpstream);
         writer.WriteEndObject();
     }
 
@@ -507,9 +522,41 @@ internal sealed record ServerVpnConfigFile(
     int Mtu = L3VpnProtocol.DefaultMtu,
     int MaxPacketBytes = L3VpnProtocol.MaxPacketBytes,
     int MaxSessions = 64,
-    bool EnableIcmpEcho = true)
+    bool EnableIcmpEcho = true,
+    bool EnableIpv6 = true,
+    IReadOnlyList<string>? DnsUpstream = null)
 {
     public const string UserspaceForwarder = "userspace";
+
+    public static readonly string[] DefaultClientNetworks = ["10.111.222.0/24", "fd74:7375:6261::/64"];
+    public static readonly string[] DefaultAllowedNetworks = ["0.0.0.0/0", "::/0"];
+    /// <summary>Tunnel peer addresses used as the in-tunnel DNS sinks: IPv4 .2 and IPv6 ::2 of the default prefixes.</summary>
+    public static readonly string[] DefaultLocalAddresses = ["10.111.222.2", "fd74:7375:6261::2"];
+    public static readonly string[] DefaultDnsUpstream = ["1.1.1.1", "9.9.9.9"];
+
+    /// <summary>
+    /// Default gateway: broad public IPv4/IPv6 allowlists, the default client identities, IPv6 enabled and
+    /// the tunnel peer addresses (10.111.222.2 / fd74:7375:6261::2) owned as DNS sinks. Server-local,
+    /// loopback, link-local and client-overlay destinations are still refused by the userspace forwarder.
+    /// </summary>
+    public static ServerVpnConfigFile CreateDefault() => new(
+        DefaultClientNetworks,
+        DefaultAllowedNetworks,
+        DefaultLocalAddresses,
+        UserspaceForwarder,
+        L3VpnProtocol.DefaultMtu,
+        L3VpnProtocol.MaxPacketBytes,
+        64,
+        EnableIcmpEcho: true,
+        EnableIpv6: true,
+        DnsUpstream: DefaultDnsUpstream);
+
+    public void Validate()
+    {
+        ToGatewayOptions().Validate();
+        L3VpnDnsSinkOptions dns = new() { UpstreamServers = (DnsUpstream ?? DefaultDnsUpstream).Select(IPAddress.Parse).ToArray() };
+        dns.Validate();
+    }
 
     public L3VpnGatewayOptions ToGatewayOptions() => new()
     {
@@ -520,5 +567,6 @@ internal sealed record ServerVpnConfigFile(
         MaxPacketBytes = MaxPacketBytes,
         MaxSessions = MaxSessions,
         EnableIcmpEcho = EnableIcmpEcho,
+        EnableIpv6 = EnableIpv6,
     };
 }

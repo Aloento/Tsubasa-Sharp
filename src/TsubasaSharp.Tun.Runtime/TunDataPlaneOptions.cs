@@ -107,9 +107,17 @@ public sealed class TunDataPlaneOptions
     public IClock? Clock { get; init; }
 
     /// <summary>
-    /// When set, the data plane runs the opt-in raw-IP Layer 3 tunnel instead of the proxy pipeline.
+    /// When set, the data plane runs the raw-IP Layer 3 tunnel instead of the proxy pipeline.
     /// Requires <see cref="RelayClientFactory"/>; the relay client is owned by this tunnel loop.
-    /// The device is still owned by the data plane and disposed during shutdown.
+    /// Mutually exclusive with <see cref="L3VpnConnection"/>.
     /// </summary>
     public L3VpnTunnelOptions? L3Vpn { get; init; }
+
+    /// <summary>
+    /// An already negotiated Layer 3 connection (see <see cref="L3VpnClientConnection.ConnectAsync"/>).
+    /// The data plane runs the raw-IP path on it without opening a relay session itself and owns
+    /// (and disposes) the connection during shutdown. Mutually exclusive with <see cref="L3Vpn"/> and
+    /// with <see cref="GvisorNetstack"/>.
+    /// </summary>
+    public L3VpnClientConnection? L3VpnConnection { get; init; }
 }

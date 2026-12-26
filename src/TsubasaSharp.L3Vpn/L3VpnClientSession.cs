@@ -29,10 +29,16 @@ public sealed class L3VpnClientSession
 
     public IPAddress IPv4Address => _ipv4;
     public IPAddress? IPv6Address => _ipv6;
+    /// <summary>True only when the server acknowledged the offered IPv6 identity.</summary>
+    public bool Ipv6Negotiated => _ipv6 is not null;
     public int Mtu { get; }
     public int MaxPacketBytes { get; }
 
-    /// <summary>Performs the hello/ack handshake. A refusal throws <see cref="L3VpnRejectedException"/>.</summary>
+    /// <summary>
+    /// Performs the hello/ack handshake. A refusal throws <see cref="L3VpnRejectedException"/>.
+    /// In <see cref="L3VpnIpv6Mode.Auto"/> the IPv6 identity is offered as optional and the server
+    /// may acknowledge without it; <see cref="L3VpnIpv6Mode.Require"/> fails when IPv6 is denied.
+    /// </summary>
     public static async ValueTask<L3VpnClientSession> ConnectAsync(Stream stream, L3VpnClientOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -41,7 +47,8 @@ public sealed class L3VpnClientSession
         cancellationToken.ThrowIfCancellationRequested();
         var reader = new L3VpnFrameReader(stream);
         var writer = new L3VpnFrameWriter(stream);
-        byte[] helloPayload = L3VpnWire.EncodeHello(options.IPv4Address, options.IPv6Address, options.Mtu);
+        bool optional = options.Ipv6Mode == L3VpnIpv6Mode.Auto && options.IPv6Address is not null;
+        byte[] helloPayload = L3VpnWire.EncodeHello(options.IPv4Address, options.IPv6Address, options.Mtu, optional);
         await writer.WriteAsync(L3VpnFrameType.Hello, helloPayload, cancellationToken).ConfigureAwait(false);
         L3VpnFrame? response = await reader.ReadAsync(L3VpnProtocol.MaxPacketBytes, cancellationToken).ConfigureAwait(false);
         if (response is null) throw new EndOfStreamException("The Layer 3 VPN server closed the stream during the handshake.");
@@ -56,10 +63,17 @@ public sealed class L3VpnClientSession
             throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The server did not acknowledge the hello.");
         if (!L3VpnWire.TryDecodeHelloAck(frame.Payload, out L3VpnHelloAck ack, out string? error))
             throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, error ?? "The hello acknowledgement is invalid.");
-        if (!ack.IPv4.Equals(options.IPv4Address)
-            || (ack.IPv6 is null) != (options.IPv6Address is null)
-            || (ack.IPv6 is not null && !ack.IPv6.Equals(options.IPv6Address)))
-            throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The acknowledged addresses do not match the declared client identity.");
+        if (!ack.IPv4.Equals(options.IPv4Address))
+            throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The acknowledged IPv4 address does not match the declared client identity.");
+        if (ack.IPv6 is not null)
+        {
+            if (options.IPv6Address is null || options.Ipv6Mode == L3VpnIpv6Mode.Disabled || !ack.IPv6.Equals(options.IPv6Address))
+                throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The acknowledged IPv6 address does not match the declared client identity.");
+        }
+        else if (options.Ipv6Mode == L3VpnIpv6Mode.Require)
+        {
+            throw new L3VpnProtocolException(L3VpnRejectCode.AddressNotAllowed, "The server did not grant the required IPv6 identity.");
+        }
         if (ack.Mtu < L3VpnProtocol.MinMtu || ack.Mtu > options.Mtu)
             throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The negotiated MTU is invalid for this client.");
         if (ack.MaxPacketBytes is < L3VpnProtocol.MinPacketBytes or > L3VpnProtocol.MaxPacketBytes)
