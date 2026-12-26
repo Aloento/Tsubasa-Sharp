@@ -306,6 +306,34 @@ public sealed class DatagramTcpIpv6Tests
     }
 
     [Fact]
+    public async Task Connection_Dial_Ipv6_TransportClosedDuringHandshake_FailsWithTransportErrorAndReleases()
+    {
+        ManualTimeProvider time = new();
+        FakeRawTcpSocket6 socket = new();
+        socket.SendHandler = (_, _) => { };
+        DatagramTcpConnectionOptions options = new()
+        {
+            LocalIPAddress = TestHelpers.ClientIp6.ToIPAddress(),
+            LocalPort = 40000,
+            HandshakeRetryInterval = TimeSpan.FromSeconds(10),
+            TimeProvider = time,
+            SocketFactory6 = (_, _) => socket,
+        };
+        Task<DatagramTcpConnection> dialing = Task.Run(() => DatagramTcpConnection.Dial(
+            new Ipv6EndPoint(TestHelpers.ServerIp6, 443), TimeSpan.FromSeconds(30), 0x11223344, options));
+        Assert.True(SpinWait.SpinUntil(() => socket.SentPackets.Count >= 1, TimeSpan.FromSeconds(5)));
+        Assert.True(SpinWait.SpinUntil(() => time.PendingTimerCount > 0, TimeSpan.FromSeconds(5)));
+        IOException failure = new("raw IPv6 receive exploded");
+        socket.SimulateTransportClosed(failure);
+        IOException error = await Assert.ThrowsAsync<IOException>(() => dialing.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Contains("transport failed", error.Message, StringComparison.Ordinal);
+        Assert.Contains("raw IPv6 receive exploded", error.Message, StringComparison.Ordinal);
+        Assert.Same(failure, error.InnerException);
+        Assert.True(socket.IsClosed);
+        Assert.Equal(1, socket.DisposeCount);
+    }
+
+    [Fact]
     public void Dial_Ipv6_RejectsMismatchedOptionsAndMappedEndpoints_BeforeCreatingASocket()
     {
         int factoryCalls = 0;

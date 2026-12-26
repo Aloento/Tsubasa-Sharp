@@ -657,7 +657,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         {
             _transportClosed = 1;
             _receiveClosed = true;
-            _transportError ??= _rawSocket?.ReceiveError;
+            _transportError ??= _rawSocket?.ReceiveError ?? _rawSocket6?.ReceiveError;
             SignalLocked();
         }
     }
@@ -723,7 +723,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
 
     private Exception TransportClosedException()
     {
-        Exception? error = _rawSocket?.ReceiveError ?? Volatile.Read(ref _transportError);
+        Exception? error = _rawSocket?.ReceiveError ?? _rawSocket6?.ReceiveError ?? Volatile.Read(ref _transportError);
         return error is null
             ? new IOException("fake-TCP datagram connection transport closed")
             : new IOException($"fake-TCP datagram connection transport failed: {error.Message}", error);
@@ -731,7 +731,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
 
     private Exception ReceiveClosedExceptionLocked()
     {
-        Exception? error = _rawSocket?.ReceiveError ?? _transportError;
+        Exception? error = _rawSocket?.ReceiveError ?? _rawSocket6?.ReceiveError ?? _transportError;
         if (error is not null)
             return new IOException($"fake-TCP datagram connection transport failed: {error.Message}", error);
         if (_transportClosed != 0)
