@@ -157,6 +157,12 @@ public sealed class TunPipelineOptions
     public bool AllowIpv6 { get; init; }
     /// <summary>Intercept UDP destination port 53 and hand it to <see cref="IDnsInterceptor"/>.</summary>
     public bool InterceptDns { get; init; } = true;
+    /// <summary>
+    /// Allow loopback, link-local and other non-public destinations to reach the configured direct
+    /// transport. Leave false for ordinary client TUNs; only an embedding gateway that already
+    /// enforces an explicit destination allowlist should set it.
+    /// </summary>
+    public bool AllowProtectedDestinations { get; init; }
     /// <summary>Hop limit for synthesized DNS replies.</summary>
     public byte ReplyHopLimit { get; init; } = 64;
     public UdpNatOptions Nat { get; init; } = new();

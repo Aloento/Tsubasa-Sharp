@@ -5,12 +5,13 @@ using System.Text;
 using System.Text.Json;
 using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Share;
 
 namespace TsubasaSharp.Cli;
 
 /// <summary>Strict v1 server configuration shared by setup and serve. Instances contain a password: never log them.</summary>
-internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAddress, int ListenPort, CarrierSelectionMode Transport = CarrierSelectionMode.Auto)
+internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAddress, int ListenPort, CarrierSelectionMode Transport = CarrierSelectionMode.Auto, ServerVpnConfigFile? Vpn = null)
 {
     public const string Schema = "tsubasa-sharp.server.config";
     public const int Version = 1;
@@ -19,9 +20,9 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
     private static readonly string[] RootProperties =
     [
         "schema", "version", "mode", "transport", "listen", "advertise", "name", "password",
-        "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix",
+        "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "vpn",
     ];
-    private static readonly string[] OptionalRootProperties = ["transport"];
+    private static readonly string[] OptionalRootProperties = ["transport", "vpn"];
 
     private static readonly string[] EndpointProperties = ["host", "port"];
 
@@ -31,7 +32,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
 
     public string AdvertiseText => Profile.FormatServerEndpoint();
 
-    public static ServerConfigFile Create(ShareProfile profile, IPEndPoint listen, CarrierSelectionMode transport = CarrierSelectionMode.Auto)
+    public static ServerConfigFile Create(ShareProfile profile, IPEndPoint listen, CarrierSelectionMode transport = CarrierSelectionMode.Auto, ServerVpnConfigFile? vpn = null)
     {
         ValidateProfile(profile);
         if (listen.Port is < 1 or > 65535)
@@ -54,7 +55,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
                 PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
                 Password = profile.Password,
             };
-        return new ServerConfigFile(effective, listen.Address, listen.Port, transport);
+        return new ServerConfigFile(effective, listen.Address, listen.Port, transport, vpn);
     }
 
     public static ServerConfigFile Load(string path)
@@ -133,6 +134,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             writer.WriteBoolean("harq", Profile.Harq);
             writer.WriteBoolean("reorder", Profile.Reorder);
             writer.WriteString("obfsPrefix", ObfsPrefixToText(Profile.ObfsPrefix));
+            if (Vpn is not null) WriteVpn(writer, Vpn);
             writer.WriteEndObject();
         });
     }
@@ -213,6 +215,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         bool harq = RequireBool(values, "harq", "harq");
         bool reorder = RequireBool(values, "reorder", "reorder");
         ObfsPrefix obfs = ParseObfsPrefix(RequireString(values, "obfsPrefix", "obfsPrefix"));
+        ServerVpnConfigFile? vpn = values.TryGetValue("vpn", out JsonElement vpnElement) ? ParseVpn(vpnElement) : null;
 
         var profile = new ShareProfile
         {
@@ -227,7 +230,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             Password = password,
             Carrier = transport,
         };
-        return Create(profile, new IPEndPoint(listenAddress, listenPort), transport);
+        return Create(profile, new IPEndPoint(listenAddress, listenPort), transport, vpn);
     }
 
     private static IPAddress ParseListenHostOnly(string host)
@@ -323,5 +326,104 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         _ => throw Invalid("transport must be udp, fake-tcp or auto."),
     };
 
+    private static readonly string[] VpnProperties =
+    [
+        "forwarder", "clientNetworks", "allowedNetworks", "localAddresses", "mtu",
+        "maxPacketBytes", "maxSessions", "enableIcmpEcho",
+    ];
+
+    private static ServerVpnConfigFile ParseVpn(JsonElement element)
+    {
+        Dictionary<string, JsonElement> values = ReadObject(element, VpnProperties, "vpn");
+        string forwarder = RequireString(values, "forwarder", "vpn.forwarder");
+        if (forwarder != ServerVpnConfigFile.UserspaceForwarder)
+            throw Invalid("vpn.forwarder must be 'userspace'.");
+        string[] clientNetworks = RequireStringArray(values["clientNetworks"], "vpn.clientNetworks", 256);
+        string[] allowedNetworks = RequireStringArray(values["allowedNetworks"], "vpn.allowedNetworks", 256);
+        string[] localAddresses = RequireStringArray(values["localAddresses"], "vpn.localAddresses", 256);
+        var vpn = new ServerVpnConfigFile(
+            clientNetworks,
+            allowedNetworks,
+            localAddresses,
+            forwarder,
+            RequireInt(values, "mtu", "vpn.mtu"),
+            RequireInt(values, "maxPacketBytes", "vpn.maxPacketBytes"),
+            RequireInt(values, "maxSessions", "vpn.maxSessions"),
+            RequireBool(values, "enableIcmpEcho", "vpn.enableIcmpEcho"));
+        try
+        {
+            vpn.ToGatewayOptions().Validate();
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            throw Invalid("vpn configuration is invalid: " + ex.Message);
+        }
+        return vpn;
+    }
+
+    private static void WriteVpn(Utf8JsonWriter writer, ServerVpnConfigFile vpn)
+    {
+        writer.WritePropertyName("vpn");
+        writer.WriteStartObject();
+        writer.WriteString("forwarder", vpn.Forwarder);
+        WriteStringArray(writer, "clientNetworks", vpn.ClientNetworks);
+        WriteStringArray(writer, "allowedNetworks", vpn.AllowedNetworks);
+        WriteStringArray(writer, "localAddresses", vpn.LocalAddresses);
+        writer.WriteNumber("mtu", vpn.Mtu);
+        writer.WriteNumber("maxPacketBytes", vpn.MaxPacketBytes);
+        writer.WriteNumber("maxSessions", vpn.MaxSessions);
+        writer.WriteBoolean("enableIcmpEcho", vpn.EnableIcmpEcho);
+        writer.WriteEndObject();
+    }
+
+    private static void WriteStringArray(Utf8JsonWriter writer, string name, IReadOnlyList<string> values)
+    {
+        writer.WritePropertyName(name);
+        writer.WriteStartArray();
+        foreach (string value in values) writer.WriteStringValue(value);
+        writer.WriteEndArray();
+    }
+
+    private static string[] RequireStringArray(JsonElement element, string field, int maxCount)
+    {
+        if (element.ValueKind != JsonValueKind.Array) throw Invalid(field + " must be an array of strings.");
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonElement item in element.EnumerateArray())
+        {
+            if (result.Count >= maxCount) throw Invalid($"{field} may contain at most {maxCount} entries.");
+            if (item.ValueKind != JsonValueKind.String) throw Invalid(field + " must be an array of strings.");
+            string value = item.GetString()!;
+            if (string.IsNullOrWhiteSpace(value)) throw Invalid(field + " entries must not be empty.");
+            if (!seen.Add(value)) throw Invalid(field + " must not contain duplicate entries.");
+            result.Add(value);
+        }
+        return result.ToArray();
+    }
+
     private static CliOperationException Invalid(string message) => new("E_SERVER_CONFIG_INVALID", message);
+}
+/// <summary>Strict optional server-side L3 VPN configuration. Only the userspace forwarder is available.</summary>
+internal sealed record ServerVpnConfigFile(
+    IReadOnlyList<string> ClientNetworks,
+    IReadOnlyList<string> AllowedNetworks,
+    IReadOnlyList<string> LocalAddresses,
+    string Forwarder = ServerVpnConfigFile.UserspaceForwarder,
+    int Mtu = L3VpnProtocol.DefaultMtu,
+    int MaxPacketBytes = L3VpnProtocol.MaxPacketBytes,
+    int MaxSessions = 64,
+    bool EnableIcmpEcho = true)
+{
+    public const string UserspaceForwarder = "userspace";
+
+    public L3VpnGatewayOptions ToGatewayOptions() => new()
+    {
+        ClientNetworks = ClientNetworks.Select(L3VpnCidr.Parse).ToArray(),
+        AllowedNetworks = AllowedNetworks.Select(L3VpnCidr.Parse).ToArray(),
+        LocalAddresses = LocalAddresses.Select(IPAddress.Parse).ToArray(),
+        Mtu = Mtu,
+        MaxPacketBytes = MaxPacketBytes,
+        MaxSessions = MaxSessions,
+        EnableIcmpEcho = EnableIcmpEcho,
+    };
 }

@@ -204,7 +204,7 @@ public sealed class TunPipeline : ITcpPacketSink
             return true;
         }
 
-        if (ProtectedDestination.IsProtected(ip.Destination))
+        if (!_options.AllowProtectedDestinations && ProtectedDestination.IsProtected(ip.Destination))
         {
             Counters.RecordPacketIn(packet.Length);
             Counters.RecordDrop(DropReason.Protected);
@@ -259,7 +259,7 @@ public sealed class TunPipeline : ITcpPacketSink
             return;
         }
 
-        if (ProtectedDestination.IsProtected(ip.Destination))
+        if (!_options.AllowProtectedDestinations && ProtectedDestination.IsProtected(ip.Destination))
         {
             Counters.RecordDrop(DropReason.Protected);
             return;

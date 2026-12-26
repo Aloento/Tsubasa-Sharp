@@ -7,6 +7,7 @@ using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.FakeTcp;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Socks5;
@@ -210,10 +211,11 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, L3VpnGateway? vpnGateway = null)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities);
+        ulong relayCapabilities = RelayCapabilities | (vpnGateway is null ? 0 : L3VpnProtocol.Capability);
+        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, relayCapabilities);
         var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
         var tasks = new List<Task>();
@@ -310,7 +312,7 @@ internal static class StreamRelayRuntime
                             {
                                 try
                                 {
-                                    peer = new RelayPeer(session, remote, send);
+                                    peer = new RelayPeer(session, remote, send, vpnGateway);
                                     peers.Add(sid, peer);
                                 }
                                 catch (Exception ex)
@@ -351,7 +353,7 @@ internal static class StreamRelayRuntime
                 (null, not null) => "fake-tcp",
                 _ => "udp",
             };
-            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{relayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token l3vpn={(vpnGateway is null ? "off" : "on")} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
 
             if (wire is not null)
             {
@@ -540,13 +542,15 @@ internal static class StreamRelayRuntime
         private readonly Action<byte[], IPEndPoint> _sendWire;
         private readonly StreamMux _mux;
         private readonly RelayDatagramServerSession? _udp;
+        private readonly L3VpnGateway? _vpnGateway;
         private readonly HashSet<Task> _serves = new();
 
-        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire)
+        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway)
         {
             _session = session;
             _clientEndpoint = clientEndpoint;
             _sendWire = sendWire;
+            _vpnGateway = vpnGateway;
             _mux = new StreamMux(
                 packet =>
                 {
@@ -650,6 +654,38 @@ internal static class StreamRelayRuntime
 
         private async Task ServeAcceptedAsync(MuxStream stream, CancellationToken ct)
         {
+            if (string.Equals(stream.TargetHost, L3VpnProtocol.StreamHost, StringComparison.Ordinal) && stream.TargetPort == L3VpnProtocol.StreamPort)
+            {
+                if (_vpnGateway is null || (_session.NegotiatedCapabilities & L3VpnProtocol.Capability) != L3VpnProtocol.Capability)
+                {
+                    TryReject(stream, StreamRejectReason.Refused);
+                    try { await stream.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or StreamResetException) { }
+                    return;
+                }
+                bool vpnAccepted = false;
+                try
+                {
+                    stream.AcceptOpen();
+                    vpnAccepted = true;
+                    await _vpnGateway.RunSessionAsync(stream, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                }
+                catch (Exception ex)
+                {
+                    if (!vpnAccepted) TryReject(stream, StreamRejectReason.Refused);
+                    else await TryResetAsync(stream).ConfigureAwait(false);
+                    CliLog.Info("relay", $"stream id={stream.Id} l3vpn closed: {ex.Message}");
+                }
+                finally
+                {
+                    try { await stream.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception ex) { CliLog.Error("relay", $"stream id={stream.Id}: l3vpn stream cleanup: {ex.Message}"); }
+                }
+                return;
+            }
             if (string.Equals(stream.TargetHost, HealthProbeHost, StringComparison.Ordinal) && stream.TargetPort == HealthProbePort)
             {
                 // Liveness probes are answered by the relay itself; they must never dial or touch DNS.

@@ -15,6 +15,7 @@
     <ProjectReference Include="../TsubasaSharp.Rules/TsubasaSharp.Rules.csproj" />
     <ProjectReference Include="../TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj" />
     <ProjectReference Include="../TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
+    <ProjectReference Include="../TsubasaSharp.L3Vpn/TsubasaSharp.L3Vpn.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.Tun.Runtime.Tests" />
