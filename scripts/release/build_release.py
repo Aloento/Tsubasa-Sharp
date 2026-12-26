@@ -69,6 +69,11 @@ INSTALLER_FILES = (
     "install-server-en.ps1", "install-server-zh-CN.ps1",
     "install-server-en.sh", "install-server-zh-CN.sh",
 )
+# Release-root one-click entry scripts. They verify and download an archive, then run the
+# bundled installer; the four server-wrapper asset names above stay unchanged.
+BOOTSTRAP_FILES = (
+    "install.ps1", "install.sh", "install.zsh", "install-server.zsh",
+)
 MODE_PROVIDED = "provided-key"
 MODE_DEMO = "ephemeral-demo"
 PUBLIC_KEY_FILE = "release-signing-public.pem"
@@ -473,11 +478,14 @@ def _readme_text(
         "  apksigner-verify.txt, android-signing.json, signing-info.txt   Android signing evidence",
         f"  {ios_ipa_name(version)}   ad-hoc signed iOS IPA (no Apple Developer account)",
         "",
-        "One-click server installers (download the matching server archive unless it sits next",
-        "to the script, verify SHA256SUMS, install, create the config if missing, install the",
-        "background service and print next steps):",
-        "  install-server-en.ps1, install-server-zh-CN.ps1   Windows x64/arm64",
-        "  install-server-en.sh, install-server-zh-CN.sh     Linux x64/arm64",
+        "One-click installers at the release root (resolve the latest release or a pinned",
+        "TSUBASA_VERSION, verify the archive against SHA256SUMS, then run the bundled installer):",
+        "  install.ps1             Windows x64/arm64 desktop client (per-user, no admin)",
+        "  install.sh              Linux x64/arm64 desktop client (per-user, no admin)",
+        "  install.zsh             macOS arm64 desktop client (per-user, no admin)",
+        "  install-server.zsh      macOS arm64 server CLI (per-user, no launchd; prints serve command)",
+        "  install-server-en.ps1, install-server-zh-CN.ps1   Windows x64/arm64 server",
+        "  install-server-en.sh, install-server-zh-CN.sh     Linux x64/arm64 server",
         "",
         "Manifests and verification:",
         f"  {ROLLOUT_FILE}    signed Rollout manifest for the Linux x64 CLI tarball",
@@ -496,14 +504,18 @@ def _readme_text(
         "",
         "Install notes",
         "-------------",
-        "  Windows server: run install-server-en.ps1 (or install-server-zh-CN.ps1) from an elevated",
-        "    PowerShell; it creates the config and installs and starts the auto-start Windows service",
+        "  Windows server: from an elevated PowerShell, irm <release>/install-server-en.ps1 | iex,",
+        "    or download and run install-server-en.ps1 / install-server-zh-CN.ps1 with powershell -File.",
+        "    It creates the config and installs and starts the auto-start Windows service",
         "    TsubasaSharpServer (display Tsubasa-Sharp Server) under LocalSystem.",
-        "  Linux server:   run install-server-en.sh / install-server-zh-CN.sh with sudo; it uses",
-        "    systemd and enables tsubasa-sharp.service.",
-        "  Windows client: extract the win-x64/win-arm64 client zip and run install.ps1.",
-        "  macOS client:   extract the osx-arm64 client tar.gz and run zsh install.zsh.",
-        "  Linux client:   extract the linux-x64/linux-arm64 client tar.gz and run ./install.sh.",
+        "  Linux server:   curl -fsSL <release>/install-server-en.sh | sudo bash (or pipe",
+        "    install-server-zh-CN.sh), or run a downloaded wrapper with sudo bash; it uses systemd",
+        "    and enables tsubasa-sharp.service.",
+        "  Windows client: irm <release>/install.ps1 | iex (no admin), or extract the zip and run install.ps1.",
+        "  macOS client:   curl -fsSL <release>/install.zsh | zsh, or extract the tar.gz and run zsh install.zsh.",
+        "  Linux client:   curl -fsSL <release>/install.sh | bash, or extract the tar.gz and run ./install.sh.",
+        "  macOS server:   curl -fsSL <release>/install-server.zsh | zsh installs an arm64 CLI and config",
+        "                  per-user, then prints the foreground serve command (no launchd service).",
         "  Android:        sideload the APK; trust the signer certificate in <apk>.cert.pem/.cert.der.",
         "  iOS:            the IPA is ad-hoc signed for sideloading/re-signing only; not App Store.",
         "",
@@ -561,6 +573,7 @@ def _notes_markdown(
         f"- Android universal APK: `{android_apk_name(version)}`",
         f"- iOS self-signed IPA: `{ios_ipa_name(version)}` (ad-hoc signed; no Apple Developer account)",
         "- Server installers: `install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, `install-server-zh-CN.sh`",
+        "- Desktop one-click entry scripts: `install.ps1` (Windows), `install.sh` (Linux), `install.zsh` (macOS); macOS server CLI: `install-server.zsh`",
         f"- Integrity: `SHA256SUMS`, per-asset `.sha256` files, `SIGNING.txt`, `README.txt`, `{BUNDLE_FILE}`",
         f"- Signed documents: `{FEED_FILE}`, `{ROLLOUT_FILE}`, `{PUBLIC_KEY_FILE}`",
         f"- Verifiers: `release-tools-{version}.zip`",
@@ -578,12 +591,14 @@ def _notes_markdown(
         "",
         "## Install",
         "",
-        "- **Server (Windows):** from an elevated PowerShell run `powershell -ExecutionPolicy Bypass -File .\\install-server-en.ps1` (or `install-server-zh-CN.ps1`). Downloads and verifies this release, creates the config, installs and starts the auto-start Windows service `TsubasaSharpServer` (display name `Tsubasa-Sharp Server`) under LocalSystem and prints next steps. `-NoService` stages files and config only; `-NoStart` registers without starting. Existing legacy Scheduled Tasks are retired during migration.",
-        "- **Server (Linux):** `sudo bash install-server-en.sh` (or `install-server-zh-CN.sh`). Verifies the release, installs the versioned payload, creates `/etc/tsubasa-sharp/server.json` if missing, runs `rollout bootstrap` and enables the systemd unit `tsubasa-sharp.service`.",
-        "- **Desktop client:** Windows zip -> `install.ps1`; macOS tar.gz -> `zsh install.zsh`; Linux tar.gz -> `./install.sh`.",
+        "- **Server (Windows):** from an elevated PowerShell one-liner `irm <release>/install-server-en.ps1 | iex`. The downloaded `install-server-en.ps1` / `install-server-zh-CN.ps1` also work with `powershell -ExecutionPolicy Bypass -File ...`; run the localized file as a file so Windows PowerShell 5.1 honors its UTF-8 BOM. The installer downloads and verifies this release, creates the config, installs and starts the auto-start Windows service `TsubasaSharpServer` (display name `Tsubasa-Sharp Server`) under LocalSystem and prints next steps. `-NoService` stages files and config only; `-NoStart` registers without starting. Existing legacy Scheduled Tasks are retired during migration.",
+        "- **Server (Linux):** `curl -fsSL <release>/install-server-en.sh | sudo bash` (or pipe `install-server-zh-CN.sh`), or run a downloaded wrapper with `sudo bash`. It verifies the release, installs the versioned payload, creates `/etc/tsubasa-sharp/server.json` if missing, runs `rollout bootstrap` and enables the systemd unit `tsubasa-sharp.service`.",
+        "- **Desktop client one-liners:** `irm <release>/install.ps1 | iex` (Windows, no admin), `curl -fsSL <release>/install.zsh | zsh` (macOS arm64), or `curl -fsSL <release>/install.sh | bash` (Linux). Each resolves the latest release or a pinned `TSUBASA_VERSION`, verifies the archive against `SHA256SUMS`, and runs the bundled per-user installer.",
+        "- **macOS server CLI:** `curl -fsSL <release>/install-server.zsh | zsh` installs the arm64 server archive per-user and creates a server config when missing (the config holds the share secret), then prints the foreground `serve` command. No launchd service is installed; run it under your own supervisor. The default new-config port is 8443.",
+        "- **Manual archive paths:** Windows zip -> `install.ps1`; macOS tar.gz -> `zsh install.zsh`; Linux tar.gz -> `./install.sh`.",
         f"- **Android:** `adb install {android_apk_name(version)}` or sideload the APK.",
         "- **iOS:** the IPA is ad-hoc signed (`codesign --force --sign -`) for manual sideloading or re-signing. Stock devices may need a sideload tool or your own signing identity; no Apple account, provisioning profile or App Store distribution is involved.",
-        "- The one-click scripts also work offline: put `SHA256SUMS` and the matching server archive beside the script.",
+        "- The server wrapper scripts (`install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, `install-server-zh-CN.sh`) also work offline: put `SHA256SUMS` and the matching server archive beside the wrapper. The desktop bootstrap scripts always download from a release URL.",
         "",
         "## Verification",
         "",
@@ -734,6 +749,9 @@ def build_release(
     installer_sources: dict[str, Path] = {}
     for name in INSTALLER_FILES:
         installer_sources[name] = _require_file(PACKAGING_DIR / "install-server" / name)
+    bootstrap_sources: dict[str, Path] = {}
+    for name in BOOTSTRAP_FILES:
+        bootstrap_sources[name] = _require_file(PACKAGING_DIR / "bootstrap" / name)
 
     key, key_id, mode = _select_signing_key()
     public_key = key.public_key
@@ -756,6 +774,10 @@ def build_release(
     for name, source in installer_sources.items():
         shutil.copyfile(source, out / name)
         if name.endswith(".sh"):
+            (out / name).chmod(0o755)
+    for name, source in bootstrap_sources.items():
+        shutil.copyfile(source, out / name)
+        if name.endswith(".sh") or name.endswith(".zsh"):
             (out / name).chmod(0o755)
     tools_zip = _stage_tools(out, version)
 
