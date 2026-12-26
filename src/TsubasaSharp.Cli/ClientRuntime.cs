@@ -182,7 +182,7 @@ internal sealed class TunnelPeer
         // Continuous adaptation publishes FieldFEC declarations and enables HARQ itself.
         // Fixed HARQ retains its explicit signaling fields.
         _fields = !adaptive && harq
-            ? FecFieldConfig.Build(fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs, harq: true, keep: true)
+            ? FecFieldConfig.Build(fecRepairs, harq: true, keep: true)
             : Array.Empty<byte>();
         _reorderTick = reorder is null
             ? TimeSpan.FromMilliseconds(5)
@@ -269,7 +269,6 @@ internal sealed class TunnelPeer
                 _fecGeneration,
                 _adaptive ? false : _harq,
                 !_adaptive && _obfs is null && _multipath is null ? SendWireFast : null,
-                false,
                 _multipath,
                 _multipath is null ? null : SendWireOnPath)
             {

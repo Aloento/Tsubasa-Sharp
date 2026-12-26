@@ -67,7 +67,7 @@ internal sealed class ServerPeer
         // Continuous adaptation publishes FieldFEC declarations and enables HARQ itself.
         // Fixed HARQ retains its explicit signaling fields.
         byte[] fields = !adaptive && harq
-            ? FecFieldConfig.Build(fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs, harq: true, keep: true)
+            ? FecFieldConfig.Build(fecRepairs, harq: true, keep: true)
             : Array.Empty<byte>();
         _receiver = new TunnelDatagramReceiver(harq || adaptive, null, fields, reorder, null, _multipath);
         _deferToUpstream = DeferToUpstream;
@@ -82,7 +82,6 @@ internal sealed class ServerPeer
             fecGeneration,
             adaptive ? false : harq,
             adaptive || sendWireFast is null ? null : wire => sendWireFast(wire, _multipath.RemoteEndpoint(0) ?? _clientEndpoint),
-            false,
             _multipath,
             SendPathWire)
         {

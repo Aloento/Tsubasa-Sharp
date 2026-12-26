@@ -2,11 +2,11 @@ namespace TsubasaSharp.Protocol;
 
 /// <summary>
 /// Tuning for the loss-resilient relay datagram rail (<see cref="TunnelDatagramChannel"/>).
-/// The defaults are the zero-loss baseline: no outer FEC, no HARQ, no reordering and no adaptive
-/// probing, so the relay sends the same single encrypted DATA datagram per packet as a direct
-/// basic tunnel. FEC/HARQ/reorder/adaptive are enabled only by explicit tuning. The eight-tuple
-/// of defaults is intentionally the same as the direct CLI tunnel defaults for these switches
-/// (protection off; see individual properties).
+/// The defaults are the zero-loss baseline: no outer FEC, no HARQ and no reordering, so the
+/// relay sends the same single encrypted DATA datagram per packet as a direct basic tunnel.
+/// FEC/HARQ/reorder/adaptive FEC are enabled only by explicit tuning. The defaults are
+/// intentionally the same as the direct CLI tunnel defaults for these switches (protection off;
+/// see individual properties).
 /// </summary>
 public sealed record TunnelDatagramRailOptions
 {
@@ -14,23 +14,16 @@ public sealed record TunnelDatagramRailOptions
     public int FecRepairs { get; init; }
 
     /// <summary>Outer-FEC generation size in source frames. Range 1..256. Default 16 (the upstream-compatible generation).</summary>
-    public int FecGeneration { get; init; } = AdaptivePathMonitor.DefaultGeneration;
+    public int FecGeneration { get; init; } = 16;
 
     /// <summary>Retain sealed generations and answer authenticated NACKs with fresh repairs. Requires <see cref="FecRepairs"/> above zero.</summary>
     public bool Harq { get; init; }
 
     /// <summary>
-    /// Measure delivery with the legacy delivery-probe latch and switch fixed FEC+HARQ on after
-    /// loss is observed. This mode starts at zero protection and cannot be combined with
-    /// <see cref="ContinuousAdaptive"/>.
-    /// </summary>
-    public bool Adaptive { get; init; }
-
-    /// <summary>
     /// Enable continuous adaptive FEC and HARQ from the first datagram. Both directions publish
     /// FieldFEC declarations sized from measured finalized-generation loss; clean paths rest,
-    /// busy paths can widen, and no probe or fixed redundancy is needed. Use this instead of
-    /// <see cref="Adaptive"/> and fixed <see cref="FecRepairs"/> for lossy links.
+    /// busy paths can widen, and no fixed redundancy is needed. This cannot be combined with
+    /// fixed <see cref="FecRepairs"/> or explicit <see cref="Harq"/>.
     /// </summary>
     public bool ContinuousAdaptive { get; init; }
 
@@ -46,15 +39,6 @@ public sealed record TunnelDatagramRailOptions
     /// <summary>Periodic part-generation flush interval. Null keeps the rail default of 20 ms (same as <see cref="TunnelDatagramSender.FlushInterval"/>).</summary>
     public TimeSpan? FlushInterval { get; init; }
 
-    /// <summary>Adaptive probe round interval. Null keeps the <see cref="AdaptivePathMonitor"/> default.</summary>
-    public TimeSpan? AdaptiveProbeInterval { get; init; }
-
-    /// <summary>Adaptive reply collection timeout. Null keeps the <see cref="AdaptivePathMonitor"/> default.</summary>
-    public TimeSpan? AdaptiveResponseTimeout { get; init; }
-
-    /// <summary>Spacing between adaptive probe replies. Null keeps the <see cref="AdaptivePathMonitor"/> default. Zero sends each burst at once.</summary>
-    public TimeSpan? AdaptiveResponseSpacing { get; init; }
-
     /// <summary>Validates every tuning value before any queue, buffer or timer is allocated.</summary>
     public void Validate()
     {
@@ -64,20 +48,14 @@ public sealed record TunnelDatagramRailOptions
             throw new ArgumentOutOfRangeException(nameof(FecGeneration), FecGeneration, "FecGeneration must be in 1..256.");
         if (Harq && FecRepairs == 0)
             throw new ArgumentOutOfRangeException(nameof(Harq), "HARQ requires FecRepairs above zero.");
-        if (ContinuousAdaptive && (Adaptive || FecRepairs != 0 || Harq))
-            throw new ArgumentException("ContinuousAdaptive cannot be combined with Adaptive, FecRepairs or explicit Harq; it enables adaptive FEC and HARQ itself.");
+        if (ContinuousAdaptive && (FecRepairs != 0 || Harq))
+            throw new ArgumentException("ContinuousAdaptive cannot be combined with FecRepairs or explicit Harq; it enables adaptive FEC and HARQ itself.");
         if (InboundQueueCapacity is < 1 or > 1_000_000)
             throw new ArgumentOutOfRangeException(nameof(InboundQueueCapacity), "InboundQueueCapacity must be in 1..1000000.");
         if (OutboundQueueCapacity is < 1 or > 1_000_000)
             throw new ArgumentOutOfRangeException(nameof(OutboundQueueCapacity), "OutboundQueueCapacity must be in 1..1000000.");
         if (FlushInterval is { } flush && flush <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(FlushInterval), "FlushInterval must be positive when set.");
-        if (AdaptiveProbeInterval is { } probe && probe <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(AdaptiveProbeInterval), "AdaptiveProbeInterval must be positive when set.");
-        if (AdaptiveResponseTimeout is { } timeout && timeout <= TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(AdaptiveResponseTimeout), "AdaptiveResponseTimeout must be positive when set.");
-        if (AdaptiveResponseSpacing is { } spacing && spacing < TimeSpan.Zero)
-            throw new ArgumentOutOfRangeException(nameof(AdaptiveResponseSpacing), "AdaptiveResponseSpacing must not be negative.");
         if (Reorder is { } reorder)
         {
             if (reorder.Depth is < 1 or > ReorderBuffer.MaximumCapacity)

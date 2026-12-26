@@ -24,7 +24,6 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
 
     private readonly TunnelDatagramSender _sender;
     private readonly TunnelDatagramReceiver _receiver;
-    private readonly AdaptivePathMonitor? _adaptive;
     private readonly Channel<byte[]> _inbound;
     private readonly Channel<byte[]> _outbound;
     private readonly CancellationTokenSource _stop = new();
@@ -42,14 +41,12 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
     private TunnelDatagramChannel(
         TunnelDatagramSender sender,
         TunnelDatagramReceiver receiver,
-        AdaptivePathMonitor? adaptive,
         int inboundCapacity,
         int outboundCapacity,
         TimeSpan reorderInterval)
     {
         _sender = sender;
         _receiver = receiver;
-        _adaptive = adaptive;
         _reorderInterval = reorderInterval;
         _inbound = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(inboundCapacity)
         {
@@ -69,14 +66,13 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
 
     /// <summary>
     /// Creates a rail for <paramref name="session"/> using the one shared datagram rail code
-    /// (<see cref="TunnelDatagramSender"/> / <see cref="TunnelDatagramReceiver"/> /
-    /// <see cref="AdaptivePathMonitor"/>). The shared sender seals each complete wire datagram with
+    /// (<see cref="TunnelDatagramSender"/> / <see cref="TunnelDatagramReceiver"/>). The shared sender seals each complete wire datagram with
     /// <paramref name="session"/> before invoking <paramref name="sendWire"/>; that callback only
     /// applies outer obfs and sends the already sealed bytes on the selected carrier. It is invoked
-    /// from the channel's send loop (and from the NACK/adaptive answer path) and must not block.
+    /// from the channel's send loop (and from the NACK answer path) and must not block.
     /// <paramref name="role"/> is used
-    /// only for log messages. Call <see cref="Start"/> to run the send, flush, NACK, reorder and
-    /// adaptive loops. The channel takes ownership of <paramref name="session"/> send state for the
+    /// only for log messages. Call <see cref="Start"/> to run the send, flush, NACK and reorder
+    /// loops. The channel takes ownership of <paramref name="session"/> send state for the
     /// lifetime of the rail: no other writer may send on the same session while frames are routed here.
     /// </summary>
     public static TunnelDatagramChannel Create(
@@ -92,12 +88,11 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(role);
         options.Validate();
 
-        bool receiverHarq = options.Harq || options.Adaptive || options.ContinuousAdaptive;
-        int signalingRepairs = options.FecRepairs > 0 ? options.FecRepairs : AdaptivePathMonitor.DefaultRepairs;
+        bool receiverHarq = options.Harq || options.ContinuousAdaptive;
         // Continuous adaptation carries declarations on every outer frame; the fixed NACK
-        // signaling field is only for explicit fixed FEC and the probe-latch mode.
+        // signaling field is only for explicit fixed FEC.
         byte[] nackFields = !options.ContinuousAdaptive && receiverHarq
-            ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true)
+            ? FecFieldConfig.Build(options.FecRepairs, harq: true, keep: true)
             : Array.Empty<byte>();
         var receiver = new TunnelDatagramReceiver(receiverHarq, null, nackFields, options.Reorder);
         TimeSpan flushInterval = options.FlushInterval ?? TimeSpan.FromMilliseconds(options.ContinuousAdaptive ? 25 : 20);
@@ -107,8 +102,7 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
             options.FecRepairs,
             options.FecGeneration,
             options.Harq,
-            sendWireFast: null,
-            adaptive: options.Adaptive)
+            sendWireFast: null)
         {
             FlushInterval = flushInterval,
         };
@@ -120,26 +114,15 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
                     FlushInterval = flushInterval,
                     Harq = true,
                 }))
-                throw new InvalidOperationException("continuous adaptive FEC requires a sender without fixed FEC or probe-latch adaptation");
+                throw new InvalidOperationException("continuous adaptive FEC requires a sender without fixed FEC");
             sender.AttachAdaptivePeer(receiver);
         }
-        AdaptivePathMonitor? adaptive = sender.AdaptiveEnabled
-            ? new AdaptivePathMonitor(
-                sender,
-                receiver,
-                role,
-                options.AdaptiveProbeInterval,
-                options.AdaptiveResponseTimeout,
-                options.AdaptiveResponseSpacing,
-                log)
-            : null;
         TimeSpan reorderInterval = options.Reorder is { } reorder
             ? TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0))
             : TimeSpan.FromMilliseconds(5);
         return new TunnelDatagramChannel(
             sender,
             receiver,
-            adaptive,
             options.InboundQueueCapacity,
             options.OutboundQueueCapacity,
             reorderInterval);
@@ -150,9 +133,6 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
 
     /// <summary>Current datagram receiver; exposed for diagnostics and tests.</summary>
     public TunnelDatagramReceiver Receiver => _receiver;
-
-    /// <summary>The shared adaptive controller when <see cref="TunnelDatagramRailOptions.Adaptive"/> is set, otherwise null.</summary>
-    public AdaptivePathMonitor? AdaptiveMonitor => _adaptive;
 
     /// <summary>True after <see cref="Start"/> was called; repeated calls return the same task.</summary>
     public bool IsStarted => Volatile.Read(ref _started) != 0;
@@ -176,7 +156,7 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
     public Task Completion => _runner;
 
     /// <summary>
-    /// Starts the rail loops once (send, and only when configured: flush, NACK, reorder, adaptive).
+    /// Starts the rail loops once (send, and only when configured: flush, NACK, reorder).
     /// Cancelling <paramref name="ct"/> requests shutdown; it does not cancel the returned task.
     /// </summary>
     public Task Start(CancellationToken ct = default)
@@ -338,10 +318,9 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
     {
         CancellationToken token = _stop.Token;
         var loops = new List<Task>(5) { SendLoopAsync(token) };
-        if (_sender.FecEnabled || _sender.AdaptiveEnabled) loops.Add(_sender.FlushLoopAsync(token));
-        if (_receiver.HarqEnabled || _sender.AdaptiveEnabled) loops.Add(NackLoopAsync(token));
+        if (_sender.FecEnabled) loops.Add(_sender.FlushLoopAsync(token));
+        if (_receiver.HarqEnabled) loops.Add(NackLoopAsync(token));
         if (_receiver.ReorderEnabled) loops.Add(ReorderLoopAsync(token));
-        if (_adaptive is not null) loops.Add(_adaptive.RunAsync(token));
 
         Exception? failure = null;
         try

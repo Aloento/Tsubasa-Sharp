@@ -849,7 +849,6 @@ public sealed class MultipathProtocolTests
             4,
             false,
             null,
-            false,
             clientMp,
             (wire, path) => sent.Add((wire, path)));
         byte[] payload = TestData.Fill(0x5A, 1000);
