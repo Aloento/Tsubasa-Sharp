@@ -14,6 +14,10 @@ internal static class ClientRuntime
     public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, int paths = 1, int? carry = null, Action<MultipathSession>? onMultipathCreated = null)
     {
         using var app = UdpAppSocket.Bind(listen);
+        // The hot receive loop blocks on the socket instead of awaiting an async receive per
+        // datagram: a packet needs one socket read, and an async round trip through the thread
+        // pool costs far more CPU than the receive itself. The timeout bounds cancellation latency.
+        app.ReceiveTimeoutMilliseconds = 250;
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var peers = new Dictionary<string, TunnelPeer>(StringComparer.Ordinal);
         var tasks = new List<Task>();
@@ -24,22 +28,30 @@ internal static class ClientRuntime
         string reorderText = reorder is null ? "off" : reorder.Describe();
         ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(ProtocolV2.CapPq, postQuantum);
         CliLog.Info("client", $"ready listen={app.LocalEndPoint} server={server} capabilities=0x{advertisedCapabilities:x} fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
-        try
+        // The app receive loop blocks in a socket read; run it on a dedicated thread so this
+        // method still returns a task to in-process callers before the first datagram arrives.
+        Task appLoop = Task.Factory.StartNew(() =>
         {
             while (!ct.IsCancellationRequested)
             {
-                SocketReceiveFromResult received;
+                EndPoint receivedFrom = app.CreateAnyEndPoint();
+                int receivedBytes;
                 try
                 {
-                    received = await app.ReceiveFromAsync(buffer, app.CreateAnyEndPoint(), ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    break;
+                    receivedBytes = app.ReceiveFrom(buffer, ref receivedFrom);
                 }
                 catch (SocketException) when (ct.IsCancellationRequested)
                 {
                     break;
+                }
+                catch (ObjectDisposedException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    continue;
                 }
                 catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
                 {
@@ -49,7 +61,7 @@ internal static class ClientRuntime
                     continue;
                 }
 
-                var remote = (IPEndPoint)received.RemoteEndPoint;
+                var remote = (IPEndPoint)receivedFrom;
                 string key = remote.ToString();
                 if (!peers.TryGetValue(key, out var peer) || peer.Completion.IsCompleted)
                 {
@@ -60,12 +72,20 @@ internal static class ClientRuntime
                     tasks.Add(peer.Completion);
                 }
 
-                if (peer.TrySendFast(buffer.AsSpan(0, received.ReceivedBytes))) continue;
-                byte[] datagram = buffer.AsSpan(0, received.ReceivedBytes).ToArray();
+                if (peer.TrySendFast(buffer.AsSpan(0, receivedBytes))) continue;
+                if (!peer.IsReady)
+                {
+                    // A datagram that arrives while the handshake is still in flight is
+                    // dropped rather than queued: replaying a whole connection burst the
+                    // moment the session opens overflows the relay's receive buffer and
+                    // reads as a burst of loss to the peer's FEC controller.
+                    continue;
+                }
+                byte[] datagram = buffer.AsSpan(0, receivedBytes).ToArray();
                 bool accepted;
                 try
                 {
-                    accepted = await peer.EnqueueAsync(datagram, ct).ConfigureAwait(false);
+                    accepted = peer.EnqueueAsync(datagram, ct).GetAwaiter().GetResult();
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -73,6 +93,10 @@ internal static class ClientRuntime
                 }
                 if (!accepted) CliLog.Error("client", $"dropped datagram for {remote}: tunnel is closed");
             }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            await appLoop.ConfigureAwait(false);
         }
         finally
         {
@@ -128,6 +152,13 @@ internal sealed class TunnelOutboundQueue
 
 internal sealed class TunnelPeer
 {
+    // The await interval for the in-session key exchange: one RTT with headroom, so a
+    // lost key symbol is repeated before the user-visible handshake stalls.
+    private const int PostQuantumRetryMilliseconds = 100;
+    private const long LogThrottleMilliseconds = 500;
+    private long _lastRecoveredLogMs;
+    private long _lastAnsweredLogMs;
+
     private readonly IPEndPoint _serverEndpoint;
     private readonly IPEndPoint _appPeer;
     private readonly UdpAppSocket _appSocket;
@@ -153,6 +184,7 @@ internal sealed class TunnelPeer
     private readonly PostQuantumPolicy _postQuantum;
     private readonly Action<MultipathSession>? _onMultipathCreated;
     private TunnelDatagramSender? _directSender;
+    private volatile bool _ready;
 
     public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, int paths = 1, int? carry = null, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, Action<MultipathSession>? onMultipathCreated = null)
     {
@@ -214,6 +246,9 @@ internal sealed class TunnelPeer
 
     public Task Completion { get; private set; } = Task.CompletedTask;
 
+    /// <summary>The session is established and application datagrams can be sent.</summary>
+    public bool IsReady => _ready;
+
     public void Start(CancellationToken ct) => Completion = RunAsync(ct);
 
     public ValueTask<bool> EnqueueAsync(byte[] datagram, CancellationToken ct) => _outbound.WriteAsync(datagram, ct);
@@ -222,8 +257,8 @@ internal sealed class TunnelPeer
     /// Basic mode (no FEC/HARQ/reorder/obfs) sends an application datagram straight
     /// from the receive loop after the session is established. The view points into
     /// the caller's reusable socket buffer, so neither a copy nor a channel wake-up is
-    /// needed. If anything is still queued from the handshake or the peer is not ready,
-    /// fall back to the bounded queue so ordering and errors retain their old path.
+    /// needed. If anything is still queued, fall back to the bounded queue so ordering
+    /// and errors retain their old path (and every datagram in obfuscated sessions).
     /// </summary>
     public bool TrySendFast(ReadOnlySpan<byte> datagram)
     {
@@ -243,6 +278,7 @@ internal sealed class TunnelPeer
 
     private async Task RunAsync(CancellationToken ct)
     {
+        using TimerResolutionScope timerResolution = TimerResolutionScope.TryEnable();
         Session? session = null;
         try
         {
@@ -285,24 +321,33 @@ internal sealed class TunnelPeer
                     throw new InvalidOperationException("continuous adaptive FEC could not be enabled on a fresh tunnel sender");
                 datagramSender.AttachAdaptivePeer(_receiver);
             }
-            if (_fastReceive) Volatile.Write(ref _directSender, datagramSender);
+            // Direct send is safe in every obfs-free mode: the FEC sender serializes its own state
+            // under its gate, and a queued backlog still takes priority in TrySendFast.
+            if (_obfs is null) Volatile.Write(ref _directSender, datagramSender);
+            _ready = true;
             Task probing = Task.Delay(Timeout.InfiniteTimeSpan, pair.Token);
             Task sender = SendLoopAsync(datagramSender, pair.Token);
-            Task flusher = datagramSender.FlushLoopAsync(pair.Token);
-            Task receiver = ReceiveLoopAsync(session, datagramSender, pair.Token);
-            Task nacks = NackLoopAsync(datagramSender, pair.Token);
-            Task releases = ReleaseLoopAsync(pair.Token);
-            Task controls = ControlLoopAsync(pair.Token);
+            // The tunnel receive loop uses blocking socket reads on its own thread; one wake per
+            // datagram through the thread pool cost more CPU than the whole FEC encode.
+            Task receiver = Task.Factory.StartNew(
+                () => ReceiveLoop(session, datagramSender, pair.Token),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            // Flush/adaptive, HARQ scan, reorder release and control ticks share one local
+            // sleeper instead of three PeriodicTimer continuations through the thread pool.
+            Task periodic = Task.Factory.StartNew(
+                () => PeriodicLoop(datagramSender, pair.Token),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             try
             {
-                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases, probing, controls).ConfigureAwait(false);
+                Task first = await Task.WhenAny(sender, receiver, periodic, probing).ConfigureAwait(false);
                 await first.ConfigureAwait(false);
             }
             finally
             {
+                _ready = false;
                 Volatile.Write(ref _directSender, null);
                 pair.Cancel();
-                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases, probing, controls).ConfigureAwait(false); }
+                try { await Task.WhenAll(sender, receiver, periodic, probing).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
                 catch { /* the first completed task carried the real error */ }
             }
@@ -332,7 +377,12 @@ internal sealed class TunnelPeer
     private async Task<Session> EstablishAsync(CancellationToken ct)
     {
         var receiveBuffer = new byte[65535];
-        int intervalMs = 250;
+        // A response that arrives after its own attempt window is still usable: the
+        // relay already derived that session for the earlier initiator. Recent
+        // initiators stay alive so one lost response costs a retry interval instead
+        // of the whole backoff step the fresh initiator would wait for.
+        var previous = new Queue<HandshakeInitiator>();
+        int intervalMs = 150;
         int attempt = 0;
         while (true)
         {
@@ -365,13 +415,20 @@ internal sealed class TunnelPeer
                     }
                     HandshakeInitiatorResult result = initiator.Finish(response);
                     if (result.Succeeded && result.Session != null) return result.Session;
-                    if (result.IsRefusal)
+                    HandshakeInitiatorResult? terminal = result.IsRefusal || result.Error == HandshakeError.PostQuantumRequired ? result : null;
+                    foreach (HandshakeInitiator earlier in previous)
+                    {
+                        HandshakeInitiatorResult late = earlier.Finish(response);
+                        if (late.Succeeded && late.Session != null) return late.Session;
+                        if (terminal == null && (late.IsRefusal || late.Error == HandshakeError.PostQuantumRequired)) terminal = late;
+                    }
+                    if (terminal != null && terminal.IsRefusal)
                     {
                         throw new InvalidOperationException(
-                            $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, " +
-                            $"local {result.LocalMinVersion}..{result.LocalMaxVersion}");
+                            $"handshake refused: peer versions {terminal.PeerMinVersion}..{terminal.PeerMaxVersion}, " +
+                            $"local {terminal.LocalMinVersion}..{terminal.LocalMaxVersion}");
                     }
-                    if (result.Error == HandshakeError.PostQuantumRequired)
+                    if (terminal != null)
                         throw new InvalidOperationException("post-quantum key exchange is required by local policy but the peer did not negotiate CapPq");
                     // Wrong password, tamper, malformed, stale, or wrong-handshake replies are ignored until timeout.
                 }
@@ -389,6 +446,8 @@ internal sealed class TunnelPeer
             }
 
             CliLog.Info("client", $"handshake attempt {attempt} to {_serverEndpoint} for {_appPeer}: no usable response within {intervalMs} ms; retrying with a fresh init");
+            previous.Enqueue(initiator);
+            while (previous.Count > 3) previous.Dequeue();
             intervalMs = Math.Min(intervalMs * 2, 5000);
         }
     }
@@ -398,25 +457,6 @@ internal sealed class TunnelPeer
         await foreach (byte[] datagram in _outbound.Reader.ReadAllAsync(ct).ConfigureAwait(false))
         {
             sender.Send(datagram);
-        }
-    }
-
-    private async Task ControlLoopAsync(CancellationToken ct)
-    {
-        if (_multipath == null)
-        {
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            return;
-        }
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
-        try
-        {
-            SendControls();
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) SendControls();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
         }
     }
 
@@ -448,7 +488,7 @@ internal sealed class TunnelPeer
         var buffer = new byte[65535];
         long start = Environment.TickCount64;
         long deadline = start + (long)PostQuantumInitiatorDriver.DefaultTimeout.TotalMilliseconds;
-        long nextTick = start + PostQuantumInitiatorDriver.DefaultTickMilliseconds;
+        long nextTick = start + PostQuantumRetryMilliseconds;
         SendWireDatagrams(driver.Start());
         CliLog.Info("client", $"post-quantum exchange started for {_appPeer} with {_serverEndpoint}");
         while (!driver.IsComplete)
@@ -474,7 +514,7 @@ internal sealed class TunnelPeer
                 if (after >= nextTick)
                 {
                     SendWireDatagrams(driver.Tick());
-                    nextTick = after + PostQuantumInitiatorDriver.DefaultTickMilliseconds;
+                    nextTick = after + PostQuantumRetryMilliseconds;
                 }
                 continue;
             }
@@ -497,31 +537,57 @@ internal sealed class TunnelPeer
         CliLog.Info("client", $"post-quantum exchange complete for {_appPeer}: phase-1 keys installed");
     }
 
-    private async Task ReceiveLoopAsync(Session session, TunnelDatagramSender sender, CancellationToken ct)
+    private void ReceiveLoop(Session session, TunnelDatagramSender sender, CancellationToken ct)
     {
         if (_wires is null)
         {
-            await ReceiveOnSocketAsync(_wire, session, sender, ct).ConfigureAwait(false);
+            ReceiveOnSocket(_wire, session, sender, ct);
             return;
         }
-        Task[] loops = new Task[_wires.Length];
-        for (int i = 0; i < _wires.Length; i++)
-            loops[i] = ReceiveOnSocketAsync(_wires[i], session, sender, ct);
-        await Task.WhenAll(loops).ConfigureAwait(false);
+        if (_wires.Length == 1)
+        {
+            ReceiveOnSocket(_wires[0], session, sender, ct);
+            return;
+        }
+        Task[] extra = new Task[_wires.Length - 1];
+        for (int i = 1; i < _wires.Length; i++)
+        {
+            Socket pathSocket = _wires[i];
+            extra[i - 1] = Task.Factory.StartNew(
+                () => ReceiveOnSocket(pathSocket, session, sender, ct),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        ReceiveOnSocket(_wires[0], session, sender, ct);
+        Task.WaitAll(extra);
     }
 
-    private async Task ReceiveOnSocketAsync(Socket socket, Session session, TunnelDatagramSender sender, CancellationToken ct)
+    private void ReceiveOnSocket(Socket socket, Session session, TunnelDatagramSender sender, CancellationToken ct)
     {
         var buffer = new byte[65535];
         // Connected UDP sockets expose the server endpoint that datagrams on this path come from.
         IPEndPoint receivingRemote = (IPEndPoint)socket.RemoteEndPoint!;
+        // A short receive timeout lets the blocking read observe cancellation without touching
+        // the socket from another thread.
+        socket.ReceiveTimeout = 250;
         long recovered = _receiver.RecoveredSymbols;
-        while (true)
+        while (!ct.IsCancellationRequested)
         {
             int n;
             try
             {
-                n = await socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct).ConfigureAwait(false);
+                n = socket.Receive(buffer, SocketFlags.None);
+            }
+            catch (SocketException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (ObjectDisposedException) when (ct.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
+            {
+                continue;
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
             {
@@ -554,68 +620,101 @@ internal sealed class TunnelPeer
                 NackEntry[] received = nacks as NackEntry[] ?? nacks.ToArray();
                 int answered = sender.AnswerNack(received);
                 if (answered > 0)
-                    CliLog.Info("client", $"fec harq answered repairs={answered} entries={received.Length}");
+                {
+                    // Recovery logging stays useful in a lossy run without paying a
+                    // formatted line and a flushed console write per answered repair.
+                    long nowMs = Environment.TickCount64;
+                    if (nowMs - _lastAnsweredLogMs >= LogThrottleMilliseconds)
+                    {
+                        _lastAnsweredLogMs = nowMs;
+                        CliLog.Info("client", $"fec harq answered repairs={answered} entries={received.Length}");
+                    }
+                }
             }
             if (_receiver.RecoveredSymbols != recovered)
             {
                 recovered = _receiver.RecoveredSymbols;
-                CliLog.Info("client", $"fec recovered symbols={recovered}");
-            }
-        }
-    }
-
-    private async Task NackLoopAsync(TunnelDatagramSender sender, CancellationToken ct)
-    {
-        if (!_harq && !_adaptive)
-        {
-            // Like FlushLoopAsync, this task must not complete while HARQ is off:
-            // RunAsync uses WhenAny over these loops as the session lifetime.
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            return;
-        }
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
-        try
-        {
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-            {
-                TimeSpan now = TimeSpan.FromMilliseconds(Environment.TickCount64);
-                IReadOnlyList<NackEntry> entries = _receiver.CollectDueNacks(now);
-                if (entries.Count == 0) continue;
-                IReadOnlyList<byte[]> frames = _receiver.BuildNackFrames(entries);
-                sender.SendPlaintextFrames(frames);
-                CliLog.Info("client", $"fec harq nack entries={entries.Count} {HarqDiagnostics.Describe(entries)}");
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-    }
-
-    private async Task ReleaseLoopAsync(CancellationToken ct)
-    {
-        if (!_receiver.ReorderEnabled)
-        {
-            // Must stay pending while reorder is off: this task is part of RunAsync's WhenAny.
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            return;
-        }
-        using var timer = new PeriodicTimer(_reorderTick);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-            {
-                lock (_deliveryGate)
+                long nowMs = Environment.TickCount64;
+                if (nowMs - _lastRecoveredLogMs >= LogThrottleMilliseconds)
                 {
-                    IReadOnlyList<byte[]> released = _receiver.ReleaseDue();
-                    foreach (byte[] message in released)
-                        _appSocket.SendTo(message, _appPeer);
+                    _lastRecoveredLogMs = nowMs;
+                    CliLog.Info("client", $"fec recovered symbols={recovered}");
                 }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+    }
+
+    /// <summary>
+    /// One dedicated ticker for all periodic tunnel work: FEC flush plus continuous
+    /// adaptation, the HARQ NACK scan, reorder release and multipath control.
+    /// PeriodicTimer resumptions wake a thread-pool worker on every tick; at these
+    /// intervals that wake cost more CPU than the work itself, so the loop sleeps
+    /// locally on its own thread instead.
+    /// </summary>
+    private void PeriodicLoop(TunnelDatagramSender sender, CancellationToken ct)
+    {
+        bool hasFec = _adaptive || _fecRepairs > 0;
+        bool hasNack = _harq || _adaptive;
+        bool hasReorder = _receiver.ReorderEnabled;
+        bool hasControl = _multipath != null;
+        if (!hasFec && !hasNack && !hasReorder && !hasControl)
         {
+            using var idle = new ManualResetEventSlim(false);
+            idle.Wait(ct);
+            return;
+        }
+        long flushMs = Math.Max(1, (long)Math.Ceiling(sender.FlushInterval.TotalMilliseconds));
+        const long nackMs = 10;
+        long releaseMs = Math.Max(1, (long)Math.Ceiling(_reorderTick.TotalMilliseconds));
+        const long controlMs = 20;
+        long now = Environment.TickCount64;
+        long nextFlush = now + flushMs;
+        long nextNack = now + nackMs;
+        long nextRelease = now + releaseMs;
+        long nextControl = now;
+        while (!ct.IsCancellationRequested)
+        {
+            now = Environment.TickCount64;
+            if (hasFec && now >= nextFlush)
+            {
+                sender.Flush();
+                sender.StepAdaptiveFec();
+                nextFlush = now + flushMs;
+            }
+            if (hasNack && now >= nextNack)
+            {
+                IReadOnlyList<NackEntry> entries = _receiver.CollectDueNacks(TimeSpan.FromMilliseconds(now));
+                if (entries.Count > 0)
+                {
+                    IReadOnlyList<byte[]> frames = _receiver.BuildNackFrames(entries);
+                    sender.SendPlaintextFrames(frames);
+                    CliLog.Info("client", $"fec harq nack entries={entries.Count} {HarqDiagnostics.Describe(entries)}");
+                }
+                nextNack = now + nackMs;
+            }
+            if (hasReorder && now >= nextRelease)
+            {
+                lock (_deliveryGate)
+                {
+                    IReadOnlyList<byte[]> released = _receiver.ReleaseDue(TimeSpan.FromMilliseconds(now));
+                    foreach (byte[] message in released)
+                        _appSocket.SendTo(message, _appPeer);
+                }
+                nextRelease = now + releaseMs;
+            }
+            if (hasControl && now >= nextControl)
+            {
+                SendControls();
+                nextControl = now + controlMs;
+            }
+            long due = long.MaxValue;
+            if (hasFec) due = Math.Min(due, nextFlush);
+            if (hasNack) due = Math.Min(due, nextNack);
+            if (hasReorder) due = Math.Min(due, nextRelease);
+            if (hasControl) due = Math.Min(due, nextControl);
+            now = Environment.TickCount64;
+            long wait = due - now;
+            if (wait > 0) Thread.Sleep((int)Math.Min(wait, 50));
         }
     }
 }

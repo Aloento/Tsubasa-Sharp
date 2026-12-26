@@ -15,7 +15,7 @@ public delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
 /// </summary>
 public sealed class TunnelDatagramSender
 {
-    public const int MaxWireDatagram = 1200;
+    public const int MaxWireDatagram = 1452;
     public const int MaxDataPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.DataHeaderSize;
     public const int MaxFragmentPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.FragHeaderSize;
     /// <summary>Largest whole message accepted: an IPv6 maximum packet (40-byte header + 65535-byte payload). Messages above 65535 use extended fragments.</summary>
@@ -167,7 +167,7 @@ public sealed class TunnelDatagramSender
             AdaptiveFecController? controller = _adaptiveController;
             if (controller == null) return false;
             bool stirred = controller.IsStirred(now, got, of, rebuilt);
-            if (!stirred && controller.HasAdapted && now < controller.NextAdaptAt && !force) return false;
+            if (!stirred && !force && !controller.IsDue(now, sample)) return false;
             controller.Ask(now, sample, got, of, rebuilt, peerSourceK);
             _fields = FecFieldConfig.Build(controller.CurrentDeclaration!.Value);
             declarationFrame = SealFrameLocked(TunnelFrameCodec.BuildNone(0, _fields));
@@ -177,7 +177,7 @@ public sealed class TunnelDatagramSender
     }
 
     /// <summary>One auto-adaptation step for the flush loop when a receiver is attached.</summary>
-    private void StepAdaptive()
+    public void StepAdaptiveFec()
     {
         TunnelDatagramReceiver? peer = Volatile.Read(ref _adaptivePeer);
         AdaptiveFecController? controller = Volatile.Read(ref _adaptiveController);
@@ -377,7 +377,7 @@ public sealed class TunnelDatagramSender
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 Flush();
-                StepAdaptive();
+                StepAdaptiveFec();
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -536,6 +536,16 @@ public sealed class TunnelDatagramReceiver
 
     private IReadOnlyList<byte[]> RouteOpenedPlaintextLocked(byte[] plaintext)
     {
+        // Unfragmented DATA is the steady state: read its header and payload in place and
+        // copy only the delivered payload, instead of copying the whole frame twice.
+        if (plaintext.Length != 0 && (plaintext[0] & TunnelFrameCodec.FlagFields) == 0
+            && TunnelFrameCodec.TryParseDataView(plaintext, out uint viewSeq, out ReadOnlySpan<byte> viewPayload))
+        {
+            List<byte[]>? viewMessages = null;
+            List<byte[]>? viewScratch = _reorder != null ? new List<byte[]>(1) : null;
+            RoutePayload(viewSeq, viewPayload.ToArray(), _clock(), ref viewMessages, viewScratch);
+            return viewMessages == null ? Array.Empty<byte[]>() : viewMessages;
+        }
         ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(plaintext);
         if (!parsed.Success || parsed.Frame is not { } frame) return Array.Empty<byte[]>();
 
@@ -562,6 +572,12 @@ public sealed class TunnelDatagramReceiver
             List<byte[]>? reorderScratch = _reorder != null ? new List<byte[]>(1) : null;
             foreach (byte[] innerFrameBytes in innerFrames)
             {
+                if (innerFrameBytes.Length != 0 && (innerFrameBytes[0] & TunnelFrameCodec.FlagFields) == 0
+                    && TunnelFrameCodec.TryParseDataView(innerFrameBytes, out uint innerSeq, out ReadOnlySpan<byte> innerPayload))
+                {
+                    RoutePayload(innerSeq, innerPayload.ToArray(), now, ref messages, reorderScratch);
+                    continue;
+                }
                 ParsedPlaintext inner = TunnelFrameCodec.ParsePlaintext(innerFrameBytes);
                 if (!inner.Success || inner.Frame is not { } innerFrame || !innerFrame.IsKnownType) continue;
                 RouteInner(innerFrame, now, ref messages, reorderScratch);

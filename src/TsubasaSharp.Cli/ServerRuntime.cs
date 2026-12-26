@@ -15,7 +15,10 @@ internal static class ServerRuntime
     {
         if (maxSessions < 1)
             throw new ArgumentOutOfRangeException(nameof(maxSessions));
+        using TimerResolutionScope timerResolution = TimerResolutionScope.TryEnable();
         using var wire = UdpSupport.Bind(listen);
+        // The receive loop blocks synchronously; a short timeout bounds cancellation latency.
+        wire.ReceiveTimeout = 250;
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var sessions = new Dictionary<uint, ServerPeer>();
@@ -49,22 +52,32 @@ internal static class ServerRuntime
             try { RemoveAndDispose(peer); }
             catch (Exception ex) { CliLog.Error("server", $"session {sessionId:x8}: cleanup after peer completion failed: {ex.Message}"); }
         }
-        try
+        // Blocking receive on a dedicated thread: an async receive per datagram costs a
+        // thread-pool wake that dwarfs the work it feeds. RunAsync stays asynchronous even
+        // when its caller awaits the returned task in-process.
+        Task receiveLoop = Task.Factory.StartNew(() =>
         {
             while (!ct.IsCancellationRequested)
             {
-                SocketReceiveFromResult received;
+                EndPoint receivedFrom = UdpSupport.AnyEndPoint(listen);
+                int receivedBytes;
                 try
                 {
-                    received = await wire.ReceiveFromAsync(buffer, UdpSupport.AnyEndPoint(listen), ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    break;
+                    // Blocking receive: one wake per datagram and no thread-pool dispatch per packet.
+                    receivedBytes = wire.ReceiveFrom(buffer, SocketFlags.None, ref receivedFrom);
                 }
                 catch (SocketException) when (ct.IsCancellationRequested)
                 {
                     break;
+                }
+                catch (ObjectDisposedException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
+                {
+                    if (ct.IsCancellationRequested) break;
+                    continue;
                 }
                 catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
                 {
@@ -75,8 +88,8 @@ internal static class ServerRuntime
                     continue;
                 }
 
-                var remote = (IPEndPoint)received.RemoteEndPoint;
-                ReadOnlySpan<byte> datagram = buffer.AsSpan(0, received.ReceivedBytes);
+                var remote = (IPEndPoint)receivedFrom;
+                ReadOnlySpan<byte> datagram = buffer.AsSpan(0, receivedBytes);
                 if (obfs is not null)
                 {
                     if (!obfs.TryUnwrap(datagram, out byte[] unwrapped)) continue;
@@ -194,11 +207,15 @@ internal static class ServerRuntime
                             continue;
                         }
                         if (peer.IsDisposed) continue;
-                        try { await HandlePlacementsAsync(peer, sessions, sessionsGate, onSessionClosed).ConfigureAwait(false); }
+                        try { HandlePlacementsAsync(peer, sessions, sessionsGate, onSessionClosed).GetAwaiter().GetResult(); }
                         finally { if (!peer.IsDisposed) peer.FlushDeferredUpstream(); }
                     }
                 }
             }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            await receiveLoop.ConfigureAwait(false);
         }
         finally
         {

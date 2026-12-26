@@ -23,6 +23,15 @@ public sealed record FecAdaptiveOptions
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromMilliseconds(25);
     /// <summary>Residual-loss budget redundancy is sized for; 0 means 1e-3.</summary>
     public double ResidualTarget { get; init; } = FecResidualMath.DefaultTarget;
+    /// <summary>
+    /// Finalized symbols a sample needs before an ask is sized from it. A thinner
+    /// sample would only measure its own noise: at a few dozen symbols the Wilson
+    /// upper bound is nearly 1 and the first ask would be sized at the cap for
+    /// seconds. Until this many symbols exist the ask keeps the least redundancy,
+    /// and the controller asks again as soon as the sample reaches it instead of
+    /// waiting out the rest of the interval. 0 sizes from any non-empty sample.
+    /// </summary>
+    public int FirstSampleSymbols { get; init; } = 384;
     /// <summary>Ask for and answer HARQ. Takes effect only when both ends run it.</summary>
     public bool Harq { get; init; }
 
@@ -44,6 +53,7 @@ public sealed record FecAdaptiveOptions
             throw new ArgumentException("MinRedundancy exceeds MaxRedundancy");
         if (double.IsNaN(ResidualTarget) || ResidualTarget < 0 || ResidualTarget >= 1)
             throw new ArgumentOutOfRangeException(nameof(ResidualTarget));
+        ArgumentOutOfRangeException.ThrowIfNegative(FirstSampleSymbols);
     }
 }
 
@@ -70,6 +80,7 @@ public sealed class AdaptiveFecController
     private readonly FecAdaptiveOptions _options;
     private readonly FecCalmController _calm;
     private TimeSpan _nextAdaptAt;
+    private bool _awaitingSizingSample;
 
     public AdaptiveFecController(OuterFecSender sender, FecAdaptiveOptions? options = null)
     {
@@ -134,12 +145,22 @@ public sealed class AdaptiveFecController
     }
 
     /// <summary>
-    /// Re-evaluates the ask when the adaptation interval elapsed. Returns true if
-    /// this call asked (and installed a new FieldFEC declaration on the sender).
+    /// True when an ask is due at <paramref name="now"/>: the interval elapsed, or
+    /// the first ask is still waiting for enough symbols to size from and this
+    /// sample has reached them. Callers that gate an ask themselves (for example
+    /// to fold it into their own tick loop) use this instead of the interval alone.
+    /// </summary>
+    public bool IsDue(TimeSpan now, FecLossSample sample) =>
+        !HasAdapted || now >= _nextAdaptAt ||
+        (_awaitingSizingSample && sample.Symbols >= _options.FirstSampleSymbols);
+
+    /// <summary>
+    /// Re-evaluates the ask when it is due. Returns true if this call asked (and
+    /// installed a new FieldFEC declaration on the sender).
     /// </summary>
     public bool Tick(TimeSpan now, FecLossSample sample, ulong got, ulong of, ulong rebuilt, int peerSourceK, bool force = false)
     {
-        if (!force && HasAdapted && now < _nextAdaptAt) return false;
+        if (!force && !IsDue(now, sample)) return false;
         Ask(now, sample, got, of, rebuilt, peerSourceK);
         return true;
     }
@@ -166,7 +187,7 @@ public sealed class AdaptiveFecController
         {
             declaration = new FecDeclaration(minR, 0, flags | FecDeclarationFlags.Rest, DeclarationVersion);
         }
-        else if (symbols == 0)
+        else if (symbols == 0 || symbols < _options.FirstSampleSymbols)
         {
             flags |= FecDeclarationFlags.Keep;
             if (level == FecCalmLevel.Wide) flags |= FecDeclarationFlags.Wide;
@@ -183,6 +204,7 @@ public sealed class AdaptiveFecController
         _sender.SetDeclaration(declaration);
         LastAdaptAt = now;
         HasAdapted = true;
+        _awaitingSizingSample = level != FecCalmLevel.Rest && _options.FirstSampleSymbols > 0 && symbols < _options.FirstSampleSymbols;
         _nextAdaptAt = now + _options.EffectiveAdaptInterval;
         return declaration;
     }

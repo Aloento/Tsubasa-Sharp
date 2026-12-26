@@ -372,7 +372,7 @@ public class OuterFecHarqTests
         int repairs = 0;
         foreach (byte[] wire in captured)
         {
-            Assert.InRange(wire.Length, 1, 1200);
+            Assert.InRange(wire.Length, 1, TunnelDatagramSender.MaxWireDatagram);
             SessionOpenResult opened = server.Open(wire);
             Assert.Equal(SessionOpenStatus.Ok, opened.Status);
             ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext!);

@@ -329,4 +329,54 @@ public sealed class AdaptiveFecPolicyTests
         Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(380)));
         Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(700)));
     }
+    [Fact]
+    public void Controller_SizesFirstAskFromEnoughSymbols_NotFromASampleTooThinToSize()
+    {
+        var options = new FecAdaptiveOptions { MaxGeneration = 16, MaxRedundancy = 16, Harq = true };
+        Assert.Equal(384, options.FirstSampleSymbols);
+        OuterFecSender sender = AdaptiveFecController.CreateSender(options, 1000, OuterFecHarqOptions.Default);
+        var controller = new AdaptiveFecController(sender, options);
+        TimeSpan t0 = TimeSpan.Zero;
+        FecDeclaration initial = controller.Ask(t0, FecLossSample.None, 0, 0, 0, 0);
+        Assert.True(initial.Keep);
+        Assert.Equal(1, initial.Redundancy);
+
+        // A thin sample would ask for nearly the cap, so it still keeps the least
+        // redundancy and does not spend a full interval before looking again.
+        var thin = new FecLossSample(0.1, 16);
+        Assert.False(controller.Tick(t0 + TimeSpan.FromMilliseconds(100), thin, 0, 16, 0, 16));
+        Assert.True(controller.CurrentDeclaration!.Value.Keep);
+        Assert.Equal(1, sender.RepairCount);
+
+        // The first sample that is wide enough sizes the ask at once, inside the interval.
+        var sized = new FecLossSample(0.1, options.FirstSampleSymbols);
+        int expected = controller.RepairsForSample(sized, 16);
+        Assert.InRange(expected, 2, 10);
+        Assert.True(controller.Tick(t0 + TimeSpan.FromMilliseconds(200), sized, 0, 400, 0, 16));
+        FecDeclaration asked = controller.CurrentDeclaration!.Value;
+        Assert.False(asked.Keep);
+        Assert.Equal(expected, asked.Redundancy);
+        Assert.Equal(100_000, asked.LossPpm);
+        Assert.Equal(t0 + TimeSpan.FromMilliseconds(200) + options.EffectiveAdaptInterval, controller.NextAdaptAt);
+
+        // With the sample sizing the ask, the next look waits for the interval again.
+        Assert.False(controller.Tick(t0 + TimeSpan.FromMilliseconds(300), sized, 0, 500, 0, 16));
+        Assert.False(controller.Tick(t0 + TimeSpan.FromMilliseconds(2099), sized, 0, 600, 0, 16));
+        Assert.True(controller.Tick(t0 + TimeSpan.FromMilliseconds(2200), sized, 0, 700, 0, 16));
+    }
+
+    [Fact]
+    public void Controller_ThinSampleNeverSizesEvenAfterAnEarlierSizedAsk()
+    {
+        var options = new FecAdaptiveOptions { MaxGeneration = 8, MaxRedundancy = 8, Harq = true };
+        OuterFecSender sender = AdaptiveFecController.CreateSender(options, 1000, OuterFecHarqOptions.Default);
+        var controller = new AdaptiveFecController(sender, options);
+        TimeSpan t0 = TimeSpan.Zero;
+        Assert.True(controller.Ask(t0, new FecLossSample(0.1, 1000), 0, 1000, 0, 8).Redundancy > 1);
+        // The counters decayed back to a handful of symbols: do not size from that noise.
+        FecDeclaration thin = controller.Ask(t0 + TimeSpan.FromSeconds(2), new FecLossSample(0.125, 16), 0, 1016, 0, 8);
+        Assert.True(thin.Keep);
+        Assert.Equal(1, thin.Redundancy);
+    }
 }
+
