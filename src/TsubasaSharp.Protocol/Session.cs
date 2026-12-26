@@ -142,6 +142,25 @@ public sealed class Session : IDisposable
         InstallPhaseOneKeys(keys.ClientToServer, keys.ServerToClient);
     }
 
+    /// <summary>
+    /// Drops the phase-0 receive keys after phase-1 keys are installed. A hybrid
+    /// session that begins under phase 1 calls this so phase-0 packets are
+    /// refused instead of accepted under superseded keys. Idempotent once phase 1
+    /// is installed.
+    /// </summary>
+    public void DiscardPhaseZeroKeys()
+    {
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            if (_phaseKeys[1] == null)
+                throw new InvalidOperationException("phase-1 keys must be installed before phase-0 keys can be discarded");
+            DirectionKeys? zero = _phaseKeys[0];
+            _phaseKeys[0] = null;
+            zero?.Dispose();
+        }
+    }
+
     /// <summary>Seals one packet under the current send phase and that (phase, path) next packet number.</summary>
     public byte[] Send(ReadOnlySpan<byte> plaintext, byte path = 0)
     {

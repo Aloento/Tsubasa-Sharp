@@ -61,6 +61,10 @@ internal static class QuicClientInitial
     }
 
     public static byte[][] Assemble(ReadOnlySpan<byte> hello, ReadOnlySpan<byte> dcid, ReadOnlySpan<byte> scid, int datagramSize)
+        => Assemble(hello, dcid, scid, datagramSize, 0);
+
+    /// <summary>Builds a fresh Initial flight for the same ClientHello starting at <paramref name="firstPacketNumber"/>.</summary>
+    public static byte[][] Assemble(ReadOnlySpan<byte> hello, ReadOnlySpan<byte> dcid, ReadOnlySpan<byte> scid, int datagramSize, int firstPacketNumber)
     {
         if (datagramSize < LookShapeLimits.MinClientDatagramSize)
             throw new ArgumentOutOfRangeException(nameof(datagramSize), datagramSize, "A client Initial datagram must be at least 1200 bytes.");
@@ -80,12 +84,12 @@ internal static class QuicClientInitial
         int maxDatagrams = hello.Length / (room - 16) + 2;
         var output = new List<byte[]>();
         int offset = 0;
-        byte packetNumber = 0;
+        int packetNumber = firstPacketNumber;
         bool first = true;
         while (first || offset < hello.Length)
         {
             first = false;
-            if (output.Count >= maxDatagrams || packetNumber == byte.MaxValue && offset < hello.Length)
+            if (output.Count >= maxDatagrams || packetNumber > byte.MaxValue)
                 throw new InvalidOperationException("ClientHello did not fit the bounded Initial flight.");
 
             int remaining = hello.Length - offset;
@@ -104,7 +108,7 @@ internal static class QuicClientInitial
                 throw new InvalidOperationException("CRYPTO frame exceeds Initial room.");
             offset += take;
 
-            output.Add(SealClientInitial(clientKeys, dcid, scid, packetNumber, frames.WrittenSpan, datagramSize));
+            output.Add(SealClientInitial(clientKeys, dcid, scid, (byte)packetNumber, frames.WrittenSpan, datagramSize));
             packetNumber++;
         }
 
