@@ -244,6 +244,22 @@ public sealed class StreamChannel
         if (_resetSent || _resetReceived) return false;
         if (IsLocal && _openPending) return true;
         if (_control.Count > 0) return true;
+        return HasBulkSendableLocked();
+    }
+
+    /// <summary>True when this channel has a control frame that should be isolated from bulk data.</summary>
+    internal bool HasPriorityControlLocked()
+    {
+        if (_resetControlPending) return true;
+        if (_resetSent || _resetReceived) return false;
+        if (IsLocal && _openPending) return true;
+        return _control.Count > 0;
+    }
+
+    /// <summary>True when stream data or a FIN can be sent, ignoring control frames.</summary>
+    internal bool HasBulkSendableLocked()
+    {
+        if (_resetSent || _resetReceived) return false;
         if (_pending.Count > 0)
         {
             ulong peerRoom = _peerMax > _sendOffset ? _peerMax - _sendOffset : 0;
@@ -253,6 +269,48 @@ public sealed class StreamChannel
             if (peerRoom > 0 && connRoom > 0) return true;
         }
         return _finQueued && !_finSent && _pending.Count == 0 && _sendOffset == _finOffset;
+    }
+
+    /// <summary>Appends at most one queued control frame (reset, open, or flow-control update).</summary>
+    internal bool TryFillPriorityControlLocked(WireWriter writer, int maxPacket)
+    {
+        int before = writer.Length;
+        if (_resetControlPending)
+        {
+            new ResetFrame(Id, _resetCode).EncodeTo(writer);
+            if (writer.Length > maxPacket)
+            {
+                writer.Truncate(before);
+                return false;
+            }
+            _resetControlPending = false;
+            return true;
+        }
+        if (_resetSent || _resetReceived) return false;
+        if (IsLocal && _openPending)
+        {
+            new OpenFrame(Id, Address).EncodeTo(writer);
+            if (writer.Length > maxPacket)
+            {
+                writer.Truncate(before);
+                return false;
+            }
+            _openPending = false;
+            return true;
+        }
+        if (_control.Count > 0)
+        {
+            StreamFrame frame = _control.Peek();
+            frame.EncodeTo(writer);
+            if (writer.Length > maxPacket)
+            {
+                writer.Truncate(before);
+                return false;
+            }
+            _control.Dequeue();
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Appends at most one frame to the packet being built; rolls back the writer on failure.</summary>
@@ -294,6 +352,14 @@ public sealed class StreamChannel
             return true;
         }
 
+        return TryFillBulkPacketLocked(writer, maxPacket);
+    }
+
+    /// <summary>Appends stream data or FIN only; control frames remain queued for the priority path.</summary>
+    internal bool TryFillBulkPacketLocked(WireWriter writer, int maxPacket)
+    {
+        if (_resetSent || _resetReceived) return false;
+        int before = writer.Length;
         int fixedLength = 2 + Uvarint.EncodedLength(Id) + Uvarint.EncodedLength(_sendOffset);
         ulong peerRoom = _peerMax > _sendOffset ? _peerMax - _sendOffset : 0;
         ulong connRoom = _connection.ConnectionPeerMaximum > _connection.ConnectionSent
