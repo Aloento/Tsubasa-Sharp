@@ -348,16 +348,28 @@ public sealed class CliRelayCarrierTests
 
     private static int GetFreeTcpPort()
     {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        try
+        // Relay ports need both TCP and UDP. On Windows a TCP-only probe can land inside a
+        // reserved/excluded UDP port range, which later fails UDP bind with AccessDenied.
+        for (int attempt = 0; attempt < 64; attempt++)
         {
-            return ((IPEndPoint)listener.LocalEndpoint).Port;
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            try
+            {
+                using var udp = new UdpClient(new IPEndPoint(IPAddress.Loopback, port));
+                return port;
+            }
+            catch (SocketException)
+            {
+                // Try another ephemeral TCP port.
+            }
+            finally
+            {
+                listener.Stop();
+            }
         }
-        finally
-        {
-            listener.Stop();
-        }
+        throw new InvalidOperationException("Could not find a loopback port free for both TCP and UDP.");
     }
 
     private static async Task<CliResult> RunCliAsync(string[] args)
