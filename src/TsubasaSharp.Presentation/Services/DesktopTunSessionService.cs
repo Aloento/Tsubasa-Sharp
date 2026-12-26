@@ -378,16 +378,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 return Snapshot;
             }
             run.IntentionalStop = true;
-            if (!run.TimedOut)
-            {
-                Publish(s => s with
-                {
-                    Lifecycle = ClientLifecycleState.Stopping,
-                    CaptureState = ClientCaptureState.Restoring,
-                    CaptureRoles = SystemProxyEndpointRole.None,
-                    Health = ClientSessionHealth.Unknown,
-                }, "Stopping TUN engine and restoring OS routes/DNS.");
-            }
+            PublishStopping(run);
 
             try { await run.Process.StopAsync(_options.StopGrace, CancellationToken.None).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException or System.ComponentModel.Win32Exception)
@@ -420,6 +411,30 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         {
             _gate.Release();
         }
+    }
+
+    /// <summary>
+    /// Marks the current helper as stopping only while it has no terminal outcome yet. The exit
+    /// monitor publishes under the same lock; without this check a Stop click landing during its
+    /// cleanup could overwrite an already-published Error or Stopped snapshot with Stopping.
+    /// </summary>
+    private void PublishStopping(EngineRun run)
+    {
+        lock (_stateLock)
+        {
+            if (run.TimedOut || run.ExitOutcomePublished) return;
+            _snapshot = _snapshot with
+            {
+                Revision = ++_revision,
+                UpdatedAt = _time.GetUtcNow(),
+                Lifecycle = ClientLifecycleState.Stopping,
+                CaptureState = ClientCaptureState.Restoring,
+                CaptureRoles = SystemProxyEndpointRole.None,
+                Health = ClientSessionHealth.Unknown,
+            };
+            AppendLogLocked(ClientSessionLogLevel.Info, "Stopping TUN engine and restoring OS routes/DNS.");
+        }
+        RaiseChanged();
     }
 
     public async Task<ClientSessionSnapshot> RestartAsync(ClientProfile profile, CancellationToken ct = default)
@@ -766,6 +781,9 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             };
             AppendLogLocked(ClientSessionLogLevel.Error, message);
             run.ExitOutcomePublished = true;
+            // A clean helper exit discovered later may still replace this unconfirmed snapshot with
+            // Stopped; an unexpected error without this marker stays terminal.
+            run.StopOutcomeUnconfirmed = true;
             _stopRestoreUnconfirmed = true;
         }
         RaiseChanged();

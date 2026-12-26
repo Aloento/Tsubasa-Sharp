@@ -1097,6 +1097,7 @@ internal sealed class ScriptedEngineProcess : IClientEngineProcess
     public int StopCalls;
     public TimeSpan LastGrace;
     public Func<ScriptedEngineProcess, TimeSpan, Task>? OnStop;
+    public Func<ValueTask>? OnDisposeAsync;
 
     public void Emit(string line) => _output.Writer.TryWrite(line);
     public void EmitError(string line) => _error.Writer.TryWrite(line);
@@ -1149,7 +1150,7 @@ internal sealed class ScriptedEngineProcess : IClientEngineProcess
         return Task.CompletedTask;
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => OnDisposeAsync?.Invoke() ?? ValueTask.CompletedTask;
 }
 
 internal sealed class RecordingEngineHost : IClientEngineHost
@@ -1608,6 +1609,35 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.Contains("DeviceOpenFailed", failed.ErrorMessage);
         Assert.Contains("Could not find 'wintun.dll'", failed.ErrorMessage);
         Assert.Equal(ClientCaptureState.Failed, failed.CaptureState);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Stop_DuringUnexpectedExitCleanup_DoesNotReplaceTerminalErrorWithStopping()
+    {
+        var (service, host) = Create();
+        var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await service.StartAsync(Profile);
+        await EmitReadyAsync(host);
+        await WaitUntilAsync(() => service.Snapshot.IsProtected, "ready state");
+        ScriptedEngineProcess process = host.Process!;
+        process.OnDisposeAsync = () => new ValueTask(releaseCleanup.Task);
+        process.Exit(7);
+        await WaitUntilAsync(() => service.Snapshot.State == ClientConnectionState.Error, "unexpected exit mapping");
+
+        // The exit monitor has published Error but is still cleaning up, so StopAsync can still
+        // observe this run. Its optimistic Stopping state must not erase the terminal outcome.
+        Task<ClientSessionSnapshot> stopping = service.StopAsync();
+        await WaitUntilAsync(() => process.StopCalls >= 1, "stop request while exit cleanup is held");
+        Assert.Equal(ClientConnectionState.Error, service.Snapshot.State);
+        releaseCleanup.TrySetResult();
+        ClientSessionSnapshot result = await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(ClientConnectionState.Error, result.State);
+        Assert.Equal(ClientLifecycleState.Error, result.Lifecycle);
+        Assert.Equal(ClientCaptureState.Failed, result.CaptureState);
+        Assert.Contains("exited unexpectedly", result.ErrorMessage);
+        Assert.DoesNotContain(service.Logs, entry => entry.Message.Contains("Stopping TUN engine", StringComparison.Ordinal));
         await service.DisposeAsync();
     }
 
