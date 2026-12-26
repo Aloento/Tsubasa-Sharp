@@ -420,7 +420,7 @@ class Harness:
     def run_base(self, name: str) -> None:
         echo = UdpEcho()
         procs: list[dict[str, object]] = []
-        password = "interop-" + secrets.token_hex(12)
+        passphrase = "interop-" + secrets.token_hex(12)
         payload = (b"tsubasa-v1-interop-base-" + secrets.token_bytes(self.args.base_payload_bytes))[
             : self.args.base_payload_bytes
         ]
@@ -440,8 +440,8 @@ class Harness:
                         f"127.0.0.1:{server_port}",
                         "--upstream",
                         f"127.0.0.1:{echo.port}",
-                        "--password",
-                        password,
+                        "--passphrase",
+                        passphrase,
                         "--basic",
                         "--pq",
                         "require",
@@ -467,8 +467,8 @@ class Harness:
                         "-paths",
                         "1",
                         "-obfs=false",
-                        "-password",
-                        password,
+                        "-passphrase",
+                        passphrase,
                         "-v",
                     ],
                     self.work,
@@ -496,8 +496,8 @@ class Harness:
                         "-transport",
                         "udp",
                         "-obfs=false",
-                        "-password",
-                        password,
+                        "-passphrase",
+                        passphrase,
                         "-v",
                     ],
                     self.work,
@@ -512,8 +512,8 @@ class Harness:
                         f"127.0.0.1:{app_port}",
                         "--server",
                         f"127.0.0.1:{server_port}",
-                        "--password",
-                        password,
+                        "--passphrase",
+                        passphrase,
                         "--basic",
                         "--pq",
                         "require",
@@ -590,7 +590,7 @@ class Harness:
         self.record(name, ok, detail)
 
     def run_streams_reverse(self, name: str) -> None:
-        password = "interop-" + secrets.token_hex(12)
+        passphrase = "interop-" + secrets.token_hex(12)
         relay_port = free_port("udp")
         relay = self.start_process(
             "streams-upstream-client-to-our-relay-our-relay",
@@ -600,8 +600,8 @@ class Harness:
                 "relay",
                 "--listen",
                 f"127.0.0.1:{relay_port}",
-                "--password",
-                password,
+                "--passphrase",
+                passphrase,
                 "--carrier",
                 "udp",
             ],
@@ -620,8 +620,8 @@ class Harness:
                         self.upstream_stream_client,
                         "-server",
                         f"127.0.0.1:{relay_port}",
-                        "-password",
-                        password,
+                        "-passphrase",
+                        passphrase,
                         "-size",
                         str(self.args.payload_bytes),
                         "-timeout",
