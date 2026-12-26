@@ -104,6 +104,6 @@ CI 仅由 `.github/workflows/ci.yml` 与 `release.yml` 两个工作流组成。`
 ## 验证范围
 
 - 通过：与协议、密码学、配置、分享、规则、DNS、TUN 组件、TUN 宿主、更新、发布回滚、客户端/中继、桌面呈现等对应的单元测试；Windows 与 Ubuntu 的核心测试矩阵；gVisor 辅助程序的构建与 linux-x64 冒烟；iOS 的 83 个应用侧测试与 149 项扩展静态检查。
-- **未经运行时验证**：Android `VpnService` 引擎未在实体硬件上验证；iOS 扩展未在设备或完整 Xcode 发布流程中运行；提权后的 TUN 在 Windows（UAC）与 Linux（pkexec）上的完整系统路由/DNS 变更只在单元测试与模拟环境中验证，macOS 的 osascript 提权未验证；`tun` 使用 fake-TCP 载体的组合未做运行时验证；TUN 的受管 netstack、IPv6 真实系统变更与恢复也仅经单元/模拟验证。
+- **未经运行时验证**：Android `VpnService` 引擎未在实体硬件上验证；iOS 扩展未在设备或完整 Xcode 发布流程中运行；提权后的 TUN 在 Windows（UAC）与 Linux（pkexec）上的完整系统路由/DNS 变更只在单元测试与模拟环境中验证，macOS 则没有 TUN 主机实现，也不提供捕获提权；`tun` 使用 fake-TCP 载体的组合未做运行时验证；TUN 的受管 netstack、IPv6 真实系统变更与恢复也仅经单元/模拟验证。
 - 上游互通脚本位于 `scripts/interop` 等目录作为参考，但**不在 CI 中运行**；发布文档中关于上游的声明限于基础 v2 UDP 数据报会话。
 - 发布的 IPA/APK 不被应用商店分发；提权 TUN 与 Android VPN 路径的验证请在你的环境自行完成。

@@ -27,7 +27,7 @@ Tsubasa-Sharp 把防火墙、DNS 与操作系统服务管理留给您和您的�
 `tun` 在修改系统路由与 DNS 前，把原始设置写入恢复日志（默认当前用户本地应用数据 `TsubasaSharp/tunnel-host.journal.json`，`--journal PATH` 可覆盖）。日志 schema 2 保存 IPv6 相关设置，读取 schema 1 时 IPv6 视为关闭。正常停止（包括 `--run-seconds` 到期）会恢复路由、DNS 与代理设置并清理日志；失败时返回 `E_TUN_RESTORE_PENDING` 并保留待恢复记录。
 
 - **TUN 崩溃或未正常恢复后**，不要先删除待恢复日志或手动改写路由。重新运行**同一个** `tun` 命令（同一个配置档案、接口与恢复日志）使宿主进程完成已记录的恢复；恢复后检查 `ip route`/`ip -6 route` 与解析器设置。保留带外访问方式。
-- **提权与辅助程序：** 未以管理员/root 运行时 `tun` 会失败，GUI 会提供“以管理员身份重启”（Windows UAC、Linux pkexec、macOS osascript）；操作系统提权提示未在本地验证。缺少 gVisor 辅助程序时返回 `E_TUN_GVISOR_HELPER`，不会静默回退：把辅助程序放到可执行文件旁的 `native/<rid>/`、用 `--gvisor-helper` 或 `TSUBASA_GVISOR_HELPER` 指定，或显式使用 `--netstack managed`。
+- **提权与辅助程序：** 未以管理员/root 运行时 `tun` 会失败，GUI 会提供“以管理员身份重启”（Windows UAC、Linux pkexec；macOS 没有 TUN 主机实现，不提供捕获提权）；操作系统提权提示未在本地验证。缺少 gVisor 辅助程序时返回 `E_TUN_GVISOR_HELPER`，不会静默回退：把辅助程序放到可执行文件旁的 `native/<rid>/`、用 `--gvisor-helper` 或 `TSUBASA_GVISOR_HELPER` 指定，或显式使用 `--netstack managed`。
 - **Windows** 需要已有的 Wintun 适配器与兼容的 `wintun.dll`（在应用目录、加载路径或用 `--wintun-dll PATH` 指定），或 `--create-adapter`；**Linux** 需要 `CAP_NET_ADMIN`（或 root）、iproute2、`resolvectl`（默认；`--linux-dns-backend resolvconf` 可改），直连规则还需要 `CAP_NET_RAW`。系统 DNS 指向隧道内接收地址（默认隧道地址 +1）；`--system-dns` 可覆盖，但必须是隧道子网内的可用主机地址。
 - **规则被拒绝：** `tun` 只接受域名规则、GEOSITE/仅域名 RULE-SET 与末尾 MATCH；`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME` 与含 `DOMAIN-REGEX` 的 GEOSITE 会被拒绝（`E_TUN_RULES_UNSUPPORTED` / `E_TUN_RULE_DATA_INVALID`）。`DIRECT`（含 `MATCH,DIRECT`）只在平台套接字保护器可用时运行。
 - **DNS 与 IPv6：** `--dns` 与 DoH/DoT 不能同时使用；DoH/DoT 校验证书与主机名且没有明文回退。`--ipv6` 需要操作系统 IPv6 路由，默认隧道 IPv6 地址 `fd00:111:222::1`/126；TUN fake-IP 与 `--ipv6` 互斥（`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP）。

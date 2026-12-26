@@ -58,7 +58,7 @@ Tsubasa-Sharp 是用 C# 15 / .NET 11 编写的跨平台隧道服务端与客户�
 - **Android**：发布的是带 VpnService 隧道引擎的通用 APK。引擎按 IPv4 故障关闭方式实现，没有在实体硬件上验证，不通过 Google Play 分发。
 - **iOS**：应用和扩展源码包含 packet-tunnel 数据面与配置档案/密钥链桥接；发布 IPA 是 ad-hoc 签名，没有 Apple Developer 账号或描述文件，在零售设备上不能启动扩展，只能管理配置档案。扩展未在设备上运行时验证。
 - **fake-TCP**：只在 Linux x64/arm64 上可用，需要 raw socket 与 RST 抑制权限（root 或相应 capability）。Windows、macOS、其它 OS 及 IPv6 端点上的显式 `fake-tcp` 会明确报错。
-- **提权 TUN**：操作系统提权提示与完整 TUN 端到端流程只在单元测试或模拟环境中验证；Linux 的 `pkexec` 与 macOS 的 `osascript` 路径没有实际测试。
+- **提权 TUN**：操作系统提权提示与完整 TUN 端到端流程只在单元测试或模拟环境中验证；Linux 的 `pkexec` 路径没有实际测试；macOS 没有 TUN 主机实现，不提供捕获提权。
 
 ## 兼容性边界
 
