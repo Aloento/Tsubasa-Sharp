@@ -1,18 +1,35 @@
 using System.Text;
 using System.Text.Json;
 using System.Runtime.InteropServices;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Presentation;
+
+/// <summary>DNS transport used by the desktop TUN capture host. Encrypted modes never fall back to plaintext.</summary>
+public enum CaptureDnsProtocol
+{
+    Udp,
+    Doh,
+    Dot,
+}
 
 /// <summary>
 /// Persisted capture preferences. <see cref="Mode"/> defaults to TUN where a TUN host exists (Windows/Linux)
 /// and to system proxy on macOS;
 /// the remaining fields configure that TUN session (gVisor netstack or the explicit managed fallback,
-/// IPv6, an optional rules file and optional DNS servers). No credential, token or password is ever stored here.
+/// IPv6, an optional rules file, and optional plain or encrypted DNS settings). No credential, token or password is ever stored here.
 /// </summary>
 public sealed record CapturePreferences
 {
+    public const int MaximumDohUrlLength = 2048;
+    public const int MaximumDnsHostLength = 253;
+    public const int MaximumDnsBootstrapLength = 256;
+    public const int MaximumDnsServerNameLength = 253;
+    public const int MaximumDnsBootstrapCount = 8;
+
     public ClientCaptureMode Mode { get; init; } = ClientCaptureMode.Tun;
 
     /// <summary>Explicit fallback to the in-process managed TCP terminator; false selects the gVisor netstack helper.</summary>
@@ -26,6 +43,21 @@ public sealed record CapturePreferences
 
     /// <summary>Optional comma/whitespace separated DNS server addresses passed to the CLI as <c>--dns</c>.</summary>
     public string DnsServers { get; init; } = string.Empty;
+
+    /// <summary>DNS transport used by TUN. The default is plain UDP; DoH and DoT never fall back to plaintext.</summary>
+    public CaptureDnsProtocol DnsProtocol { get; init; } = CaptureDnsProtocol.Udp;
+
+    /// <summary>Absolute HTTPS DNS endpoint, used only when <see cref="DnsProtocol"/> is <see cref="CaptureDnsProtocol.Doh"/>.</summary>
+    public string DohUrl { get; init; } = string.Empty;
+
+    /// <summary>DoT hostname or IPv4 address without a scheme or port, used only when the protocol is DoT.</summary>
+    public string DotHost { get; init; } = string.Empty;
+
+    /// <summary>Optional comma-separated IPv4 bootstrap addresses (1..8) for DoH or DoT.</summary>
+    public string DnsBootstrap { get; init; } = string.Empty;
+
+    /// <summary>Optional TLS server name (SNI/validation hostname) for DoH or DoT, without a port.</summary>
+    public string DnsServerName { get; init; } = string.Empty;
 
     /// <summary>Default fresh-install preferences for this desktop OS. TUN is offered only on Windows and Linux.</summary>
     public static CapturePreferences Default { get; } = DefaultForPlatform(CurrentPlatform);
@@ -57,15 +89,44 @@ public sealed record CapturePreferences
             : normalized with { Mode = DefaultForPlatform(platform).Mode };
     }
 
-    /// <summary>Returns a trimmed copy with empty strings for missing text and validates the enum values.</summary>
+    /// <summary>Returns a trimmed, normalized copy and validates the active DNS protocol's settings.</summary>
     public CapturePreferences Normalize()
     {
         if (!Enum.IsDefined(Mode))
             throw new ArgumentException("Unsupported capture mode.", nameof(Mode));
+        if (!Enum.IsDefined(DnsProtocol))
+            throw new ArgumentException("Unsupported DNS protocol.", nameof(DnsProtocol));
+
+        string rules = (RulesPath ?? string.Empty).Trim();
+        string dnsServers = NormalizeDns(DnsServers);
+        string dohUrl = (DohUrl ?? string.Empty).Trim();
+        string dotHost = (DotHost ?? string.Empty).Trim();
+        string bootstrap = NormalizeDns(DnsBootstrap);
+        string serverName = (DnsServerName ?? string.Empty).Trim();
+
+        if (DnsProtocol == CaptureDnsProtocol.Doh)
+        {
+            ValidateDohUrl(dohUrl);
+            ValidateDnsBootstrap(bootstrap);
+            ValidateDnsServerName(serverName);
+        }
+        else if (DnsProtocol == CaptureDnsProtocol.Dot)
+        {
+            ValidateDotHost(dotHost);
+            ValidateDnsBootstrap(bootstrap);
+            ValidateDnsServerName(serverName);
+        }
+        // UDP ignores the dormant encrypted-DNS fields. They are preserved as drafts so switching
+        // protocols in the UI never silently discards the user's other-mode inputs.
+
         return this with
         {
-            RulesPath = (RulesPath ?? string.Empty).Trim(),
-            DnsServers = NormalizeDns(DnsServers),
+            RulesPath = rules,
+            DnsServers = dnsServers,
+            DohUrl = dohUrl,
+            DotHost = dotHost,
+            DnsBootstrap = bootstrap,
+            DnsServerName = serverName,
         };
     }
 
@@ -75,6 +136,106 @@ public sealed record CapturePreferences
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
         string[] parts = text.Split([',', ';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return string.Join(',', parts);
+    }
+
+    private void ValidateDohUrl(string value)
+    {
+        if (value.Length == 0 || value.Length > MaximumDohUrlLength ||
+            !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrEmpty(uri.Host) || uri.HostNameType == UriHostNameType.IPv6 ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+        {
+            throw new ArgumentException(
+                $"DoH URL must be an absolute https URL without user info or a fragment (1..{MaximumDohUrlLength} characters).",
+                nameof(DohUrl));
+        }
+    }
+
+    private void ValidateDotHost(string value)
+    {
+        if (value.Length == 0 || value.Length > MaximumDnsHostLength)
+        {
+            throw new ArgumentException(
+                $"DoT host must be a hostname or IPv4 address without a scheme or port (1..{MaximumDnsHostLength} characters).",
+                nameof(DotHost));
+        }
+        if (IPAddress.TryParse(value, out IPAddress? literal))
+        {
+            if (literal.AddressFamily == AddressFamily.InterNetwork) return;
+            throw new ArgumentException(
+                "DoT host must be a hostname or IPv4 address; IPv6 endpoints are not supported by the desktop TUN DNS dialer.",
+                nameof(DotHost));
+        }
+        if (!IsDnsHostname(value))
+        {
+            throw new ArgumentException(
+                "DoT host must be a valid hostname or IPv4 address without a scheme or port.",
+                nameof(DotHost));
+        }
+    }
+
+    private void ValidateDnsBootstrap(string value)
+    {
+        if (value.Length == 0) return;
+        string[] parts = value.Split(',');
+        if (value.Length > MaximumDnsBootstrapLength || parts.Length is 0 or > MaximumDnsBootstrapCount)
+        {
+            throw new ArgumentException(
+                $"DNS bootstrap must contain 1..{MaximumDnsBootstrapCount} comma-separated IPv4 addresses.",
+                nameof(DnsBootstrap));
+        }
+        foreach (string part in parts)
+        {
+            if (!IPAddress.TryParse(part, out IPAddress? address) || address.AddressFamily != AddressFamily.InterNetwork)
+            {
+                throw new ArgumentException(
+                    $"DNS bootstrap must contain only IPv4 addresses (1..{MaximumDnsBootstrapCount}).",
+                    nameof(DnsBootstrap));
+            }
+        }
+    }
+
+    private void ValidateDnsServerName(string value)
+    {
+        if (value.Length == 0) return;
+        if (value.Length > MaximumDnsServerNameLength || IPAddress.TryParse(value, out _) || !IsDnsHostname(value))
+        {
+            throw new ArgumentException(
+                "DNS server name must be a valid hostname without a scheme or port.",
+                nameof(DnsServerName));
+        }
+    }
+
+    private static bool IsDnsHostname(string value)
+    {
+        string candidate = value.EndsWith('.') ? value[..^1] : value;
+        if (candidate.Length is 0 or > MaximumDnsHostLength) return false;
+        // A dotted number that is not a valid IPv4 literal is not a DNS hostname.
+        if (candidate.All(static c => char.IsAsciiDigit(c) || c == '.')) return false;
+        string ascii;
+        try
+        {
+            ascii = new IdnMapping().GetAscii(candidate);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        if (ascii.Length > MaximumDnsHostLength) return false;
+        string[] labels = ascii.Split('.');
+        foreach (string label in labels)
+        {
+            if (label.Length is 0 or > 63) return false;
+            if (!char.IsAsciiLetterOrDigit(label[0]) || !char.IsAsciiLetterOrDigit(label[^1])) return false;
+            for (int i = 0; i < label.Length; i++)
+            {
+                char c = label[i];
+                if (!(char.IsAsciiLetterOrDigit(c) || c == '-')) return false;
+            }
+        }
+        return true;
     }
 }
 
@@ -166,6 +327,11 @@ public static class CapturePreferencesJson
             writer.WriteBoolean("enableIpv6", normalized.EnableIpv6);
             writer.WriteString("rulesPath", normalized.RulesPath);
             writer.WriteString("dnsServers", normalized.DnsServers);
+            writer.WriteString("dnsProtocol", ToToken(normalized.DnsProtocol));
+            writer.WriteString("dohUrl", normalized.DohUrl);
+            writer.WriteString("dotHost", normalized.DotHost);
+            writer.WriteString("dnsBootstrap", normalized.DnsBootstrap);
+            writer.WriteString("dnsServerName", normalized.DnsServerName);
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(stream.ToArray());
@@ -206,6 +372,22 @@ public static class CapturePreferencesJson
             bool ipv6 = ReadBoolean(root, "enableIpv6", false);
             string rules = ReadString(root, "rulesPath", string.Empty);
             string dns = ReadString(root, "dnsServers", string.Empty);
+            CaptureDnsProtocol dnsProtocol = CaptureDnsProtocol.Udp;
+            if (root.TryGetProperty("dnsProtocol", out JsonElement dnsProtocolElement))
+            {
+                if (dnsProtocolElement.ValueKind != JsonValueKind.String) return null;
+                dnsProtocol = dnsProtocolElement.GetString() switch
+                {
+                    "udp" => CaptureDnsProtocol.Udp,
+                    "doh" => CaptureDnsProtocol.Doh,
+                    "dot" => CaptureDnsProtocol.Dot,
+                    _ => throw new FormatException("Unknown DNS protocol."),
+                };
+            }
+            string dohUrl = ReadStringStrict(root, "dohUrl", string.Empty);
+            string dotHost = ReadStringStrict(root, "dotHost", string.Empty);
+            string dnsBootstrap = ReadStringStrict(root, "dnsBootstrap", string.Empty);
+            string dnsServerName = ReadStringStrict(root, "dnsServerName", string.Empty);
             return new CapturePreferences
             {
                 Mode = mode,
@@ -213,7 +395,12 @@ public static class CapturePreferencesJson
                 EnableIpv6 = ipv6,
                 RulesPath = rules,
                 DnsServers = CapturePreferences.NormalizeDns(dns),
-            };
+                DnsProtocol = dnsProtocol,
+                DohUrl = dohUrl,
+                DotHost = dotHost,
+                DnsBootstrap = dnsBootstrap,
+                DnsServerName = dnsServerName,
+            }.Normalize();
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException or ArgumentException)
         {
@@ -231,12 +418,27 @@ public static class CapturePreferencesJson
             ? element.GetString() ?? fallback
             : fallback;
 
+    private static string ReadStringStrict(JsonElement root, string name, string fallback)
+    {
+        if (!root.TryGetProperty(name, out JsonElement element)) return fallback;
+        if (element.ValueKind != JsonValueKind.String) throw new FormatException($"Property '{name}' must be a string.");
+        return element.GetString() ?? string.Empty;
+    }
+
     public static string ToToken(ClientCaptureMode mode) => mode switch
     {
         ClientCaptureMode.Tun => "tun",
         ClientCaptureMode.SystemProxy => "systemProxy",
         ClientCaptureMode.None => "none",
         _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+    };
+
+    public static string ToToken(CaptureDnsProtocol protocol) => protocol switch
+    {
+        CaptureDnsProtocol.Udp => "udp",
+        CaptureDnsProtocol.Doh => "doh",
+        CaptureDnsProtocol.Dot => "dot",
+        _ => throw new ArgumentOutOfRangeException(nameof(protocol)),
     };
 }
 

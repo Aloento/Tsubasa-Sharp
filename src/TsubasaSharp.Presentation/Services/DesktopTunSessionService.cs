@@ -106,9 +106,14 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                     return _snapshot;
             }
 
-            CapturePreferences preferences = _options.PreferencesProvider?.Invoke() ?? CapturePreferences.Default;
-            try { preferences = preferences.Normalize(); }
-            catch (ArgumentException) { preferences = CapturePreferences.Default; }
+            CapturePreferences preferences;
+            try { preferences = (_options.PreferencesProvider?.Invoke() ?? CapturePreferences.Default).Normalize(); }
+            catch (ArgumentException ex)
+            {
+                // Never fall back to plain UDP when the selected encrypted DNS settings are invalid.
+                return PublishFailure(profile,
+                    "Invalid TUN preferences. No tunnel was started: " + ex.Message, generation: 0);
+            }
 
             if (!(_options.IsElevated?.Invoke() ?? false))
                 return PublishFailure(profile, TunElevationMessages.Required, generation: 0);
@@ -231,7 +236,8 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         ArgumentNullException.ThrowIfNull(executable);
         ArgumentException.ThrowIfNullOrWhiteSpace(profilePath);
         ArgumentNullException.ThrowIfNull(preferences);
-        var arguments = new List<string>(executable.LeadingArguments.Count + 16);
+        preferences = preferences.Normalize();
+        var arguments = new List<string>(executable.LeadingArguments.Count + 24);
         arguments.AddRange(executable.LeadingArguments);
         arguments.Add("tun");
         arguments.Add("--profile");
@@ -240,17 +246,48 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         arguments.Add("--netstack");
         arguments.Add(preferences.UseManagedNetstack ? "managed" : "gvisor");
         if (preferences.EnableIpv6) arguments.Add("--ipv6");
-        string rules = (preferences.RulesPath ?? string.Empty).Trim();
+        string rules = preferences.RulesPath;
         if (rules.Length > 0)
         {
             arguments.Add("--rules");
             arguments.Add(rules);
         }
-        string dns = CapturePreferences.NormalizeDns(preferences.DnsServers);
-        if (dns.Length > 0)
+        if (preferences.DnsProtocol == CaptureDnsProtocol.Udp)
         {
-            arguments.Add("--dns");
-            arguments.Add(dns);
+            // Plain UDP keeps the original --dns emission. Dormant encrypted-DNS fields are never
+            // emitted in this mode.
+            if (preferences.DnsServers.Length > 0)
+            {
+                arguments.Add("--dns");
+                arguments.Add(preferences.DnsServers);
+            }
+        }
+        else
+        {
+            // Encrypted DNS never combines --dns with the protocol-specific options, and fields
+            // belonging to the inactive encrypted protocol are drafts only.
+            arguments.Add("--dns-protocol");
+            arguments.Add(CapturePreferencesJson.ToToken(preferences.DnsProtocol));
+            if (preferences.DnsProtocol == CaptureDnsProtocol.Doh)
+            {
+                arguments.Add("--doh-url");
+                arguments.Add(preferences.DohUrl);
+            }
+            else
+            {
+                arguments.Add("--dot-host");
+                arguments.Add(preferences.DotHost);
+            }
+            if (preferences.DnsBootstrap.Length > 0)
+            {
+                arguments.Add("--dns-bootstrap");
+                arguments.Add(preferences.DnsBootstrap);
+            }
+            if (preferences.DnsServerName.Length > 0)
+            {
+                arguments.Add("--dns-server-name");
+                arguments.Add(preferences.DnsServerName);
+            }
         }
         return arguments.AsReadOnly();
     }
