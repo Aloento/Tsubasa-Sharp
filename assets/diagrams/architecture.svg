@@ -105,7 +105,7 @@
     <text x="1000" y="260" class="chip-text">Handshake · auth · replay window</text>
     <rect x="984" y="290" width="232" height="66" rx="12" class="chip"/>
     <text x="1000" y="318" class="chip-title">Server core</text>
-    <text x="1000" y="338" class="chip-text">TSMS/1 · CapStream · L3 gateway</text>
+    <text x="1000" y="338" class="chip-text">TSMS/1 · CapStream · Layer 3 gateway</text>
     <rect x="984" y="368" width="232" height="66" rx="12" class="chip"/>
     <text x="1000" y="396" class="chip-title">Upstream egress</text>
     <text x="1000" y="416" class="chip-text">Upstream relay or direct outbound</text>

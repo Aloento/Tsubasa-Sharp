@@ -106,6 +106,6 @@ To rotate a relay password, stop the service, generate a new owner-only `server.
 | TUN helper failure | Missing `gvisor-helper` or invalid helper path; verify architecture/RID, executable permission and adjacent files. Managed is opt-in. |
 | TUN IPv6 fails | Host must support IPv6 setup; default address/prefix/DNS must be valid; layer 3 requires its own IPv6 client flag; fake-IP must be off. In normal `--ipv6` TUN, remove non-MATCH domain rules whose action is `PROXY`; non-MATCH `REJECT` affects only DNS answers. |
 | Mobile tunnel unavailable | Android needs VPN consent and is not hardware-validated here. iOS release IPA lacks usable extension signing on a stock device; re-sign both targets with paid-team profiles. |
-| Upstream stream/relay mismatch | Upstream interoperability is only established for base v2 UDP datagrams with matching settings. Local TSMS/1, Look, L3, relay extension and multipath are not upstream protocols. |
+| Upstream stream/relay mismatch | Upstream interoperability is only established for base v2 UDP datagrams with matching settings. Local TSMS/1, Look, Layer 3, relay extension and multipath are not upstream protocols. |
 
 For security implications and report handling, see [Security & Privacy](security.md).
