@@ -152,7 +152,9 @@ public sealed class L3VpnE2ETests
         Assert.True(gateway.Forwarded >= 2);
         Assert.True(gateway.PacketsOut >= 2);
         Assert.Equal(1, gateway.ActiveSessions);
-        L3VpnTunnelSnapshot tunnel = harness.Plane.GetSnapshot().L3Vpn;
+        // The receive pump records the packet after handing it to the TUN device; the reply can
+        // already be observed by this thread before that next statement runs.
+        L3VpnTunnelSnapshot tunnel = await WaitForReceivedPacketsAsync(harness, 2);
         Assert.True(tunnel.Active);
         Assert.Equal(2, tunnel.PacketsToRelay);
         Assert.Equal(2, tunnel.PacketsFromRelay);
@@ -267,7 +269,7 @@ public sealed class L3VpnE2ETests
         Assert.Equal(2, gateway.PacketsOut);
         Assert.Equal(0, gateway.Forwarded);
         Assert.Equal(0, harness.Forwarder.GetSnapshot().PacketsIn);
-        L3VpnTunnelSnapshot tunnel = harness.Plane.GetSnapshot().L3Vpn;
+        L3VpnTunnelSnapshot tunnel = await WaitForReceivedPacketsAsync(harness, 2);
         Assert.Equal(2, tunnel.PacketsToRelay);
         Assert.Equal(2, tunnel.PacketsFromRelay);
         Assert.True(tunnel.Active);
@@ -386,7 +388,7 @@ public sealed class L3VpnE2ETests
             && observation.Udp.DestinationPort == 40007
             && observation.Payload.AsSpan().SequenceEqual(payload), timeoutMs: 10000);
         Assert.Equal(payload, reply.Payload);
-        L3VpnTunnelSnapshot tunnel = harness.Plane.GetSnapshot().L3Vpn;
+        L3VpnTunnelSnapshot tunnel = await WaitForReceivedPacketsAsync(harness, 1);
         Assert.Equal(1, tunnel.LocalDrops);
         Assert.Equal(1, tunnel.PacketsToRelay);
         Assert.Equal(1, tunnel.PacketsFromRelay);
@@ -422,7 +424,7 @@ public sealed class L3VpnE2ETests
             && observation.Udp.DestinationPort == 40009
             && observation.Payload.AsSpan().SequenceEqual(payload), timeoutMs: 10000);
         Assert.Equal(payload, reply.Payload);
-        L3VpnTunnelSnapshot tunnel = harness.Plane.GetSnapshot().L3Vpn;
+        L3VpnTunnelSnapshot tunnel = await WaitForReceivedPacketsAsync(harness, 1);
         Assert.Equal(1, tunnel.LocalDrops);
         Assert.Equal(1, tunnel.PacketsToRelay);
         Assert.Equal(1, tunnel.PacketsFromRelay);
@@ -449,7 +451,7 @@ public sealed class L3VpnE2ETests
             && observation.Payload.AsSpan().SequenceEqual(payload), timeoutMs: 15000);
         Assert.Equal(payload, reply.Payload);
         Assert.Equal(packet.Length, reply.Packet.Length);
-        L3VpnTunnelSnapshot tunnel = harness.Plane.GetSnapshot().L3Vpn;
+        L3VpnTunnelSnapshot tunnel = await WaitForReceivedPacketsAsync(harness, 1);
         Assert.Equal(1, tunnel.PacketsToRelay);
         Assert.Equal(1, tunnel.PacketsFromRelay);
         Assert.True(tunnel.BytesToRelay >= packet.Length);
@@ -457,5 +459,15 @@ public sealed class L3VpnE2ETests
         Assert.True(harness.Gateway.GetSnapshot().PacketsIn >= 1);
         Assert.True(harness.Forwarder.GetSnapshot().UdpForwarded >= 1);
         Assert.True(tunnel.Active);
+    }
+
+    private static async Task<L3VpnTunnelSnapshot> WaitForReceivedPacketsAsync(L3VpnE2EHarness harness, long expected)
+    {
+        // The receive pump increments the counter after the device write wakes a reader. Wait for
+        // that bookkeeping rather than sampling the snapshot while the pump is still between the two.
+        await TestWait.UntilAsync(
+            () => harness.Plane.GetSnapshot().L3Vpn.PacketsFromRelay == expected,
+            $"{expected} relay packet(s) to be recorded as received");
+        return harness.Plane.GetSnapshot().L3Vpn;
     }
 }
