@@ -709,4 +709,58 @@ public sealed class WindowsTunnelPlatformTests
         Assert.NotEqual(withLocal, withIpv6);
         return withIpv6;
     }
+
+    [Fact]
+    public async Task BlockIpv6_capture_accepts_no_upstream_v6_and_apply_restore_guard_v6_identity_and_bypass()
+    {
+        string json = CaptureJsonWithIpv6()
+            .Replace("\"ipv6DefaultRoutes\":[{\"gateway\":\"fe80::1\",\"interfaceIndex\":6,\"interfaceAlias\":\"Ethernet6\",\"routeMetric\":5,\"interfaceMetric\":15,\"connectionState\":\"Connected\",\"localIPv4Addresses\":[],\"localIPv6Addresses\":[\"2001:db8:6::10\"]},{\"gateway\":\"fe80::2\",\"interfaceIndex\":7,\"interfaceAlias\":\"Other6\",\"routeMetric\":1,\"interfaceMetric\":1,\"connectionState\":\"Disconnected\",\"localIPv4Addresses\":[],\"localIPv6Addresses\":[]}]", "\"ipv6DefaultRoutes\":[]", StringComparison.Ordinal)
+            .Replace("\"coveredBypass\":[\"203.0.113.10\",\"2001:db8::53\"]", "\"coveredBypass\":[\"203.0.113.10\"]", StringComparison.Ordinal);
+        Assert.Contains("\"ipv6DefaultRoutes\":[]", json);
+        Assert.Contains("\"coveredBypass\":[\"203.0.113.10\"]", json);
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(json) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6() with
+        {
+            BlockIpv6 = true,
+            DnsServers = [IPAddress.Parse("192.0.2.53")],
+            BypassAddresses = [IPAddress.Parse("192.0.2.53"), IPAddress.Parse("203.0.113.10")],
+        };
+
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        Assert.Equal(0, snapshot.OriginalState.GetProperty("ipv6DefaultRoutes").GetArrayLength());
+        runner.Calls.Clear();
+        runner.Handler = (_, arguments) =>
+        {
+            string script = Encoding.Unicode.GetString(Convert.FromBase64String(arguments[6]));
+            if (script.Contains("Remove-NetRoute", StringComparison.Ordinal))
+                return FakeTunnelProcessRunner.Ok("{\"ok\":true,\"interfacePresent\":true}");
+            return FakeTunnelProcessRunner.Ok("{\"ok\":true}");
+        };
+
+        await platform.ApplyAsync(snapshot, request);
+
+        string apply = DecodeScript(Assert.Single(runner.Calls));
+        Assert.Contains("$enableIpv6 = $true", apply);
+        Assert.Contains("$blockIpv6 = $true", apply);
+        Assert.Contains("'::/1'", apply);
+        Assert.Contains("'8000::/1'", apply);
+        Assert.DoesNotContain("__", apply);
+        int guard = apply.IndexOf("if (-not $blockIpv6) {", StringComparison.Ordinal);
+        int v6Address = apply.IndexOf("New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address6", StringComparison.Ordinal);
+        Assert.True(guard >= 0 && v6Address > guard, "the IPv6 identity assignment must be guarded by the block flag");
+        Assert.DoesNotContain("2001:db8", apply);
+
+        runner.Calls.Clear();
+        await platform.RestoreAsync(snapshot, request);
+
+        string restore = DecodeScript(Assert.Single(runner.Calls));
+        Assert.Contains("$enableIpv6 = $true", restore);
+        Assert.Contains("$blockIpv6 = $true", restore);
+        Assert.Contains("if (-not $blockIpv6) {", restore);
+        Assert.Contains("'::/1'", restore);
+        Assert.Contains("'8000::/1'", restore);
+        Assert.DoesNotContain("__", restore);
+        Assert.DoesNotContain("2001:db8", restore);
+    }
 }

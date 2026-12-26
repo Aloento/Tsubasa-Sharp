@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using TsubasaSharp.Tun.Runtime;
 using Xunit;
@@ -509,5 +510,93 @@ public sealed class LinuxTunnelPlatformTests
         Assert.Contains("No IPv6 default route", missing.Message);
         Assert.Equal(8, runner.Calls.Count);
         Assert.DoesNotContain(runner.Calls, call => call.Arguments.Contains("add") || call.Arguments.Contains("del") || call.Arguments.Contains("set"));
+    }
+
+    [Fact]
+    public async Task BlockIpv6_capture_tolerates_missing_upstream_v6_apply_skips_v6_identity_and_bypass_and_restore_removes_half_routes()
+    {
+        var state = new LinuxFakeState();
+        FakeTunnelProcessRunner runner = state.Runner;
+        Func<string, IReadOnlyList<string>, TunnelProcessResult> inner = runner.Handler!;
+        runner.Handler = (fileName, arguments) =>
+            fileName == LinuxTunnelPlatform.IpExecutable && arguments.SequenceEqual(["-j", "-6", "route", "show", "default"])
+                ? FakeTunnelProcessRunner.Ok("[]")
+                : inner(fileName, arguments);
+        var platform = new LinuxTunnelPlatform(runner, _ => state.InterfaceExists);
+        TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6() with
+        {
+            BlockIpv6 = true,
+            DnsServers = [IPAddress.Parse(LinuxFakeState.Dns)],
+            BypassAddresses = [IPAddress.Parse(LinuxFakeState.Dns), IPAddress.Parse(LinuxFakeState.Relay)],
+        };
+
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        JsonElement original = snapshot.OriginalState;
+        Assert.Equal(0, original.GetProperty("ipv6DefaultRoutes").GetArrayLength());
+        Assert.True(original.GetProperty("ipv6UpstreamGateway").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined);
+        Assert.Equal("192.0.2.1", original.GetProperty("upstreamGateway").GetString());
+        Assert.DoesNotContain(state.Runner.Calls, call => call.Arguments.Contains("add") || call.Arguments.Contains("del") || call.Arguments.Contains("set"));
+
+        state.Runner.Calls.Clear();
+        await platform.ApplyAsync(snapshot, request);
+
+        TestPlatformRequests.AssertCommands(state.Runner,
+            "ip link set dev tsubasa0 mtu 1400",
+            "ip -4 address add 10.111.222.1/30 dev tsubasa0",
+            "ip link set dev tsubasa0 up",
+            "ip -4 route add 192.0.2.53/32 via 192.0.2.1 dev eth0",
+            "ip -4 route add 0.0.0.0/1 dev tsubasa0",
+            "ip -4 route add 128.0.0.0/1 dev tsubasa0",
+            "ip -6 route add ::/1 dev tsubasa0",
+            "ip -6 route add 8000::/1 dev tsubasa0",
+            "resolvectl dns tsubasa0 192.0.2.53",
+            "resolvectl domain tsubasa0 ~.",
+            "resolvectl default-route tsubasa0 yes");
+        Assert.True(state.AddressAssigned);
+        Assert.False(state.Address6Assigned);
+        Assert.Empty(state.AppliedBypass6);
+        Assert.Equal(new[] { LinuxFakeState.Dns }, state.AppliedBypass.ToArray());
+        Assert.Equal(new[] { "8000::/1", "::/1" }, state.HalfRoutes6.OrderBy(static value => value, StringComparer.Ordinal).ToArray());
+
+        state.Runner.Calls.Clear();
+        await platform.RestoreAsync(snapshot, request);
+
+        Assert.False(state.AddressAssigned);
+        Assert.False(state.Address6Assigned);
+        Assert.Empty(state.HalfRoutes);
+        Assert.Empty(state.HalfRoutes6);
+        Assert.Empty(state.AppliedBypass);
+        Assert.Empty(state.AppliedBypass6);
+        Assert.DoesNotContain(state.Runner.Calls, call => call.Arguments.Contains("-6") && call.Arguments.Contains("address"));
+        Assert.DoesNotContain(state.Runner.Calls, call => call.Arguments.Contains("-6") && call.Arguments.Contains("route") && call.Arguments.Contains("via"));
+    }
+
+    [Fact]
+    public async Task BlockIpv6_apply_with_existing_upstream_v6_route_skips_address_and_bypass_but_installs_half_routes()
+    {
+        var state = new LinuxFakeState();
+        var platform = new LinuxTunnelPlatform(state.Runner, _ => state.InterfaceExists);
+        TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6() with { BlockIpv6 = true };
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        Assert.Equal(1, snapshot.OriginalState.GetProperty("ipv6DefaultRoutes").GetArrayLength());
+        state.Runner.Calls.Clear();
+
+        await platform.ApplyAsync(snapshot, request);
+
+        Assert.True(state.AddressAssigned);
+        Assert.False(state.Address6Assigned);
+        Assert.DoesNotContain(state.Runner.Calls, call => call.Arguments.Contains("-6") && call.Arguments.Contains("address"));
+        Assert.DoesNotContain(state.Runner.Calls, call => call.Arguments.Contains("-6") && call.Arguments.Contains("route") && call.Arguments.Contains("via"));
+        Assert.Empty(state.AppliedBypass6);
+        Assert.Equal(new[] { LinuxFakeState.Dns }, state.AppliedBypass.ToArray());
+        Assert.Equal(2, state.HalfRoutes6.Count);
+
+        await platform.RestoreAsync(snapshot, request);
+
+        Assert.False(state.Address6Assigned);
+        Assert.Empty(state.HalfRoutes6);
+        Assert.Empty(state.AppliedBypass6);
+        Assert.Equal(new[] { LinuxFakeState.Relay6 }, state.CoveredBypass6.ToArray());
+        Assert.Equal(new[] { LinuxFakeState.Relay }, state.CoveredBypass.ToArray());
     }
 }

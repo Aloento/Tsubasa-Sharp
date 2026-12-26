@@ -120,8 +120,12 @@ public sealed class MacOsTunnelPlatform : ITunnelPlatform
         {
             if (planned.Family == AddressFamily.InterNetworkV6 && !request.EnableIpv6)
                 continue;
-            RouteEntry probe = await GetRouteAsync(planned.Family, planned.Network.ToString(), "capture", cancellationToken).ConfigureAwait(false)
-                ?? throw Failure($"capture failed: cannot inspect route coverage for {planned.Cidr}.");
+            // With IPv6 denied there may be no IPv6 routing table entry at all; a missing probe
+            // simply means no conflicting route, while an existing entry is still validated.
+            bool allowMissing = planned.Family == AddressFamily.InterNetworkV6 && upstreamIpv6 is null;
+            RouteEntry? probe = await GetRouteAsync(planned.Family, planned.Network.ToString(), "capture", cancellationToken, allowMissing).ConfigureAwait(false);
+            if (probe is null)
+                continue;
             if (!probe.IsKernelSynthesized && probe.PrefixLength == planned.PrefixLength && probe.Network.Equals(planned.Network))
                 throw Failure($"capture failed: route {planned.Cidr} already exists; choose a host without that exact tunnel route.");
         }
