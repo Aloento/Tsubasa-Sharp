@@ -1,6 +1,9 @@
 using Foundation;
 using NetworkExtension;
+using System.Security.Cryptography;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
+using TsubasaSharp.Crypto;
 using TsubasaSharp.Presentation;
 using UIKit;
 
@@ -9,7 +12,7 @@ namespace TsubasaSharp.App.Avalonia.Platforms.iOS;
 /// <summary>
 /// Presentation session service for the iOS head. It owns the app-side NETunnelProviderManager and
 /// NETunnelProviderSession: starting a profile saves its non-secret tunnel configuration in
-/// NETunnelProviderProtocol.ProviderConfiguration and its password in the shared App Group keychain, then
+/// NETunnelProviderProtocol.ProviderConfiguration and saves the credential-derived session key in the shared App Group keychain, then
 /// starts the TsubasaPacketTunnelProvider extension. Status notifications from the system VPN connection
 /// drive the shared session snapshot; when the app relaunches while its extension is already connected the
 /// service adopts the existing manager so the running tunnel can still be observed and stopped.
@@ -22,6 +25,7 @@ namespace TsubasaSharp.App.Avalonia.Platforms.iOS;
 internal sealed class IosSessionService : IClientSessionService, IAsyncDisposable
 {
     private static readonly TimeSpan StopObservationTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan TunnelStatusPollInterval = TimeSpan.FromMilliseconds(500);
 
     private readonly object _gate = new();
     private readonly object _secretGate = new();
@@ -30,6 +34,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     private readonly ProfilePasswordStore _passwords;
     private readonly SemaphoreSlim _operations = new(1, 1);
     private readonly IosAdoptionGate _adoption = new();
+    private readonly CancellationTokenSource _tunnelStatusPollCancellation = new();
     private ClientSessionSnapshot _snapshot;
     private long _revision = 1;
     private long _operation;
@@ -41,6 +46,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     private NETunnelProviderManager? _manager;
     private NETunnelProviderSession? _session;
     private string? _sessionSecretProfileId;
+    private string? _sessionProfileId;
     private long _sessionSecretGeneration;
     private NSObject? _statusObserver;
     private NSObject? _foregroundObserver;
@@ -53,6 +59,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         _dispatch = dispatch ?? throw new ArgumentNullException(nameof(dispatch));
         _passwords = passwords ?? throw new ArgumentNullException(nameof(passwords));
         _snapshot = IosTunnelSessionMapping.Map(IosTunnelPhase.Stopped, _revision, null, DateTimeOffset.UtcNow, null);
+        _ = Task.Run(() => PollTunnelStatusAsync(_tunnelStatusPollCancellation.Token));
 
         try
         {
@@ -303,8 +310,10 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             _session = null;
             _manager = null;
             _sessionSecretProfileId = null;
+            _sessionProfileId = null;
             _sessionSecretGeneration = 0;
             _terminalWaiters = null;
+            _tunnelStatusPollCancellation.Cancel();
         }
 
         if (foreground is not null)
@@ -347,6 +356,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             // Once adoption has completed there is no platform session attached (or the start has not attached
             // one yet): bumping _operation makes any in-flight start stale.
             _connectedSince = null;
+            _sessionProfileId = null;
             waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
             notify = true;
         }
@@ -433,6 +443,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                         long secretGeneration = ++_secretSequence;
                         _secrets.Record(configuration.ProfileId, secretGeneration);
                         _sessionSecretProfileId = configuration.ProfileId;
+                        _sessionProfileId = configuration.ProfileId;
                         _sessionSecretGeneration = secretGeneration;
                         try
                         {
@@ -494,16 +505,35 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             if (!IsCurrent(operation))
                 return;
 
+            if (profile.UpstreamStreams)
+            {
+                FailStart(operation, profile, IosTunnelFailure.UnsupportedUpstreamStreams);
+                return;
+            }
+            if (profile.Carrier == CarrierSelectionMode.FakeTcp)
+            {
+                FailStart(operation, profile, IosTunnelFailure.UnsupportedCarrier);
+                return;
+            }
+
             try
             {
+                byte[] psk = PasswordKeyDerivation.DerivePsk(password);
                 lock (_secretGate)
                 {
-                    IosTunnelSecretStore.Save(profileId, password);
-                    secretSaved = true;
-                    lock (_gate)
+                    try
                     {
-                        secretGeneration = ++_secretSequence;
-                        _secrets.Record(profileId, secretGeneration);
+                        IosTunnelSecretStore.Save(profileId, psk);
+                        secretSaved = true;
+                        lock (_gate)
+                        {
+                            secretGeneration = ++_secretSequence;
+                            _secrets.Record(profileId, secretGeneration);
+                        }
+                    }
+                    finally
+                    {
+                        CryptographicOperations.ZeroMemory(psk);
                     }
                 }
             }
@@ -534,7 +564,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                 {
                     ProviderBundleIdentifier = IosTunnelConstants.ExtensionBundleId,
                     ServerAddress = profile.ServerHost,
-                    // Only the non-secret profile settings are stored here; the password stays in the keychain.
+                    // Only the non-secret profile settings are stored here; the derived session key stays in the keychain.
                     ProviderConfiguration = new NSDictionary<NSString, NSObject>(
                         new[] { new NSString(IosTunnelConstants.ProviderConfigurationKey) },
                         new NSObject[] { new NSString(configuration.ToJson()) }),
@@ -567,12 +597,15 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     _session = session;
                     _statusObserver = observer;
                     _sessionSecretProfileId = profileId;
+                    _sessionProfileId = profileId;
                     _sessionSecretGeneration = secretGeneration;
                     attached = true;
                 }
 
                 bool started;
                 NSError? error = null;
+                // Discard counters published by a previous extension run before this session starts.
+                IosTunnelStatusDefaults.Clear();
                 try
                 {
                     started = session.StartTunnel(null, out error);
@@ -624,7 +657,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             if (secretSaved && !tunnelStarted)
             {
                 // A failed or superseded start (including a stop before StartTunnel completed) must not leave
-                // the password behind in the App Group keychain; a later start saves it again first.
+                // the derived session key in the App Group keychain; a later start saves it again first.
                 RemoveSecretIfOwned(profileId, secretGeneration);
             }
             lock (_gate)
@@ -700,6 +733,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     _manager = null;
                     _statusObserver = null;
                     _sessionSecretProfileId = null;
+                    _sessionProfileId = null;
                     _sessionSecretGeneration = 0;
                     _connectedSince = null;
                     waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
@@ -708,7 +742,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                 else
                 {
                     // The stop was not verified: the system may still be connected/connecting or status
-                    // queries may be failing. Keep session, manager, observer and keychain password owned so
+                    // queries may be failing. Keep session, manager, observer and keychain session key owned so
                     // a later foreground re-check or stop retry can still control the live VPN.
                     waiters = PublishLocked(_profile, IosTunnelPhase.Failed, IosTunnelFailure.TunnelStopUnconfirmed);
                     notify = true;
@@ -749,6 +783,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             _statusObserver = null;
             _manager = null;
             _sessionSecretProfileId = null;
+            _sessionProfileId = null;
             _sessionSecretGeneration = 0;
             _connectedSince = null;
             waiters = PublishLocked(_profile ?? profile, IosTunnelPhase.Failed, failure);
@@ -831,6 +866,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                         _session = null;
                         _manager = null;
                         _sessionSecretProfileId = null;
+                        _sessionProfileId = null;
                         _sessionSecretGeneration = 0;
                         _connectedSince = null;
                         waiters = PublishLocked(_profile, IosTunnelPhase.Failed, IosTunnelFailure.TunnelStoppedUnexpectedly);
@@ -849,6 +885,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                         _session = null;
                         _manager = null;
                         _sessionSecretProfileId = null;
+                        _sessionProfileId = null;
                         _sessionSecretGeneration = 0;
                         _connectedSince = null;
                         waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
@@ -925,6 +962,56 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             return;
         foreach (TaskCompletionSource<bool> waiter in waiters)
             waiter.TrySetResult(true);
+    }
+
+    private async Task PollTunnelStatusAsync(CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TunnelStatusPollInterval, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            try
+            {
+                RefreshTunnelStatus();
+            }
+            catch (Exception)
+            {
+            }
+        }
+    }
+
+    private void RefreshTunnelStatus()
+    {
+        string profileId;
+        lock (_gate)
+        {
+            if (_disposed || _phase != IosTunnelPhase.Connected || _profile is null || _sessionProfileId is null)
+                return;
+            profileId = _sessionProfileId;
+        }
+
+        ClientTunnelStatus? tunnel = IosTunnelStatusDefaults.TryRead(profileId);
+        ClientSessionSnapshot? changed = null;
+        lock (_gate)
+        {
+            if (_disposed || _phase != IosTunnelPhase.Connected || _profile is null ||
+                !string.Equals(_sessionProfileId, profileId, StringComparison.Ordinal) ||
+                Equals(_snapshot.TunnelStatus, tunnel))
+                return;
+            _revision++;
+            _snapshot = IosTunnelSessionMapping.Map(
+                _phase, _revision, _profile, DateTimeOffset.UtcNow, _connectedSince, IosTunnelFailure.None, tunnel);
+            changed = _snapshot;
+        }
+
+        if (changed is not null)
+            NotifyChanged();
     }
 
     private static bool IsTerminal(IosTunnelPhase phase) => phase is IosTunnelPhase.Stopped or IosTunnelPhase.Failed;

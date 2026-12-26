@@ -52,7 +52,8 @@ public sealed class IosTunnelConfigurationTests
         Assert.Equal(original.Carrier, parsed.Carrier);
         Assert.Equal(original.UpstreamStreams, parsed.UpstreamStreams);
         Assert.Equal(original.LookName, parsed.LookName);
-        Assert.Equal(original.DnsServers, parsed.DnsServers);
+        Assert.Equal(original.TunAddr, parsed.TunAddr);
+        Assert.Equal(original.Ipv6Enabled, parsed.Ipv6Enabled);
         Assert.Equal(original.Mtu, parsed.Mtu);
         Assert.Null(error);
     }
@@ -62,13 +63,12 @@ public sealed class IosTunnelConfigurationTests
     {
         string json = CreateConfiguration().ToJson();
 
-        Assert.DoesNotContain("password", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("PSK", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("TSUBASA_PASSWORD", json, StringComparison.Ordinal);
-        Assert.DoesNotContain("secret", json, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public void CreateConfiguration_CopiesTheProfileAndUsesTheAndroidDefaults()
+    public void CreateConfiguration_CopiesTheProfileAndUsesLayer3Defaults()
     {
         ClientProfile profile = CreateProfile();
 
@@ -84,28 +84,27 @@ public sealed class IosTunnelConfigurationTests
         Assert.Equal(profile.Harq, configuration.Harq);
         Assert.Equal(profile.Reorder, configuration.Reorder);
         Assert.Equal((int)ObfsPrefix.Tls, configuration.ObfsPrefix);
-        Assert.Equal(
-            new[] { "1.1.1.1", "9.9.9.9", "2606:4700:4700::1111", "2620:fe::fe" },
-            configuration.DnsServers);
-        Assert.Equal(1400, configuration.Mtu);
+        Assert.Equal(IosTunnelConstants.DefaultTunAddr, configuration.TunAddr);
+        Assert.True(configuration.Ipv6Enabled);
+        Assert.Equal(1380, configuration.Mtu);
         Assert.True(configuration.Validate(out string? error), error);
     }
 
     [Fact]
-    public void CreateConfiguration_CopiesCarrierUpstreamStreamsAndLookName()
+    public void CreateConfiguration_CopiesCarrierAndLookName()
     {
         ClientProfile profile = CreateProfile() with
         {
             ObfsPrefix = ObfsPrefix.Off,
             Carrier = CarrierSelectionMode.Udp,
-            UpstreamStreams = true,
+            UpstreamStreams = false,
             LookName = "www.example.test",
         };
 
         IosTunnelConfiguration configuration = CreateConfiguration(profile, "carrier-profile");
 
         Assert.Equal((int)CarrierSelectionMode.Udp, configuration.Carrier);
-        Assert.True(configuration.UpstreamStreams);
+        Assert.False(configuration.UpstreamStreams);
         Assert.Equal("www.example.test", configuration.LookName);
         Assert.True(IosTunnelConfiguration.TryParse(configuration.ToJson(), out IosTunnelConfiguration? parsed, out string? error), error);
         Assert.NotNull(parsed);
@@ -115,8 +114,20 @@ public sealed class IosTunnelConfigurationTests
 
         ClientProfile restored = IosTunnelSessionMapping.CreateDisplayProfile(parsed);
         Assert.Equal(CarrierSelectionMode.Udp, restored.Carrier);
-        Assert.True(restored.UpstreamStreams);
+        Assert.False(restored.UpstreamStreams);
         Assert.Equal("www.example.test", restored.LookName);
+    }
+
+    [Fact]
+    public void CreateConfiguration_UpstreamStreamsFailsValidationForRawIpTransport()
+    {
+        ClientProfile profile = CreateProfile() with { UpstreamStreams = true };
+
+        IosTunnelConfiguration configuration = CreateConfiguration(profile);
+
+        Assert.False(configuration.Validate(out string? error));
+        Assert.Contains("upstream proxy streams", error);
+        Assert.False(IosTunnelConfiguration.TryParse(configuration.ToJson(), out _, out _));
     }
 
     [Fact]
@@ -232,7 +243,7 @@ public sealed class IosTunnelConfigurationTests
     public void TryParse_RejectsAnotherSchemaVersion()
     {
         JsonObject value = CreateJsonObject();
-        value["schemaVersion"] = 2;
+        value["schemaVersion"] = 1;
 
         Assert.False(IosTunnelConfiguration.TryParse(Serialize(value), out _, out _));
     }
@@ -248,7 +259,8 @@ public sealed class IosTunnelConfigurationTests
     [InlineData("harq")]
     [InlineData("reorder")]
     [InlineData("obfsPrefix")]
-    [InlineData("dnsServers")]
+    [InlineData("tunAddr")]
+    [InlineData("ipv6Enabled")]
     [InlineData("mtu")]
     public void TryParse_RejectsAMissingRequiredMember(string member)
     {
@@ -271,13 +283,13 @@ public sealed class IosTunnelConfigurationTests
         harq["harq"] = "true";
         Assert.False(IosTunnelConfiguration.TryParse(Serialize(harq), out _, out _));
 
-        JsonObject dnsString = CreateJsonObject();
-        dnsString["dnsServers"] = "1.1.1.1";
-        Assert.False(IosTunnelConfiguration.TryParse(Serialize(dnsString), out _, out _));
+        JsonObject tunAddr = CreateJsonObject();
+        tunAddr["tunAddr"] = 5;
+        Assert.False(IosTunnelConfiguration.TryParse(Serialize(tunAddr), out _, out _));
 
-        JsonObject dnsEntry = CreateJsonObject();
-        dnsEntry["dnsServers"] = new JsonArray { "1.1.1.1", 9 };
-        Assert.False(IosTunnelConfiguration.TryParse(Serialize(dnsEntry), out _, out _));
+        JsonObject ipv6 = CreateJsonObject();
+        ipv6["ipv6Enabled"] = "true";
+        Assert.False(IosTunnelConfiguration.TryParse(Serialize(ipv6), out _, out _));
     }
 
     [Theory]
@@ -383,48 +395,35 @@ public sealed class IosTunnelConfigurationTests
     }
 
     [Fact]
-    public void TryParse_RejectsEmptyOrOversizedDnsLists()
+    public void TryParse_RoundTripsIpv6DisabledAndAcceptsUnknownDnsMembers()
     {
-        JsonObject empty = CreateJsonObject();
-        empty["dnsServers"] = new JsonArray();
-        Assert.False(IosTunnelConfiguration.TryParse(Serialize(empty), out _, out _));
-
-        JsonObject tooMany = CreateJsonObject();
-        tooMany["dnsServers"] = new JsonArray { "1.1.1.1", "1.0.0.1", "9.9.9.9", "8.8.8.8", "8.8.4.4" };
-        Assert.False(IosTunnelConfiguration.TryParse(Serialize(tooMany), out _, out _));
+        JsonObject value = CreateJsonObject();
+        value["ipv6Enabled"] = false;
+        value["dnsServers"] = new JsonArray { "192.0.2.53" };
+        Assert.True(IosTunnelConfiguration.TryParse(Serialize(value), out IosTunnelConfiguration? parsed, out string? error), error);
+        Assert.NotNull(parsed);
+        Assert.False(parsed.Ipv6Enabled);
     }
 
     [Theory]
-    [InlineData("dns.example.com")]
     [InlineData("")]
-    [InlineData("::ffff:1.1.1.1")]
-    [InlineData("fe80::1%1")]
-    public void TryParse_RejectsInvalidDnsServers(string server)
+    [InlineData("10.111.222.1")]
+    [InlineData("10.111.222.1/33")]
+    [InlineData("fd74:7375:6261::1/64")]
+    [InlineData("10.111.222.1/30,not-an-address")]
+    public void TryParse_RejectsInvalidTunAddresses(string tunAddr)
     {
         JsonObject value = CreateJsonObject();
-        value["dnsServers"] = new JsonArray { server };
+        value["tunAddr"] = tunAddr;
 
         Assert.False(IosTunnelConfiguration.TryParse(Serialize(value), out _, out _));
     }
 
     [Theory]
-    [InlineData("2001:4860:4860::8888")]
-    [InlineData("2606:4700:4700::1111")]
-    [InlineData("2620:fe::fe")]
-    public void TryParse_AcceptsIpv6DnsServers(string server)
-    {
-        JsonObject value = CreateJsonObject();
-        value["dnsServers"] = new JsonArray { "1.1.1.1", server };
-
-        Assert.True(IosTunnelConfiguration.TryParse(Serialize(value), out IosTunnelConfiguration? parsed, out string? error), error);
-        Assert.NotNull(parsed);
-        Assert.Equal(new[] { "1.1.1.1", server }, parsed.DnsServers);
-    }
-
-    [Theory]
-    [InlineData(1279)]
-    [InlineData(1501)]
-    public void TryParse_RejectsMtuOutsideTheTunnelRange(int mtu)
+    [InlineData(0)]
+    [InlineData(65536)]
+    [InlineData(-1)]
+    public void TryParse_RejectsMtuOutsideTheInterfaceRange(int mtu)
     {
         JsonObject value = CreateJsonObject();
         value["mtu"] = mtu;
@@ -433,8 +432,9 @@ public sealed class IosTunnelConfigurationTests
     }
 
     [Theory]
-    [InlineData(1280)]
-    [InlineData(1500)]
+    [InlineData(1)]
+    [InlineData(1380)]
+    [InlineData(65535)]
     public void TryParse_AcceptsTheMtuRangeBoundaries(int mtu)
     {
         JsonObject value = CreateJsonObject();
@@ -445,17 +445,17 @@ public sealed class IosTunnelConfigurationTests
     }
 
     [Fact]
-    public void TryParse_AcceptsTheSmallProfileIdAndDnsBoundaries()
+    public void TryParse_AcceptsTheSmallProfileIdAndMtuBoundaries()
     {
         JsonObject value = CreateJsonObject();
         value["profileId"] = "0";
-        value["dnsServers"] = new JsonArray { "1.1.1.1", "1.0.0.1", "9.9.9.9", "8.8.8.8" };
+        value["mtu"] = 1;
         value["fecRepairs"] = 0;
         value["harq"] = false;
 
         Assert.True(IosTunnelConfiguration.TryParse(Serialize(value), out IosTunnelConfiguration? parsed, out string? error), error);
         Assert.Equal("0", parsed!.ProfileId);
-        Assert.Equal(4, parsed.DnsServers.Length);
+        Assert.Equal(1, parsed.Mtu);
     }
 
     [Fact]
@@ -468,9 +468,9 @@ public sealed class IosTunnelConfigurationTests
     }
 
     [Fact]
-    public void Validate_RejectsANullDnsArray()
+    public void Validate_RejectsAnInvalidTunAddress()
     {
-        IosTunnelConfiguration configuration = CreateConfiguration() with { DnsServers = null! };
+        IosTunnelConfiguration configuration = CreateConfiguration() with { TunAddr = "10.111.222.1/30,fd74:7375:6261::1/129" };
 
         Assert.False(configuration.Validate(out _));
     }

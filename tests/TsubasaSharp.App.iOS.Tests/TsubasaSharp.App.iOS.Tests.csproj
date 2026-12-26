@@ -15,6 +15,8 @@
          source, exactly as the iOS host and its extension compile them. -->
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs" Link="Linked/IosTunnelConstants.cs" />
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConfiguration.cs" Link="Linked/IosTunnelConfiguration.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelStatusRecord.cs" Link="Linked/IosTunnelStatusRecord.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Extension/IosTunnelClientRegistry.cs" Link="Linked/IosTunnelClientRegistry.cs" />
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosTunnelSessionMapping.cs" Link="Linked/IosTunnelSessionMapping.cs" />
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosAdoptionGate.cs" Link="Linked/IosAdoptionGate.cs" />
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosTunnelLifecyclePolicy.cs" Link="Linked/IosTunnelLifecyclePolicy.cs" />

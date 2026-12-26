@@ -23,6 +23,7 @@ internal static class TsubasaVpnSessionMapping
         ArgumentNullException.ThrowIfNull(status);
 
         bool running = status.State == TsubasaVpnState.Running;
+        ClientTunnelStatus? tunnel = running ? status.TunnelStatus : null;
         string? error = DescribeError(status.State, status.Issue);
 
         ClientConnectionState state = status.State switch
@@ -65,8 +66,8 @@ internal static class TsubasaVpnSessionMapping
             error,
             0,
             0,
-            0,
-            0,
+            tunnel?.BytesToTunnel ?? 0,
+            tunnel?.BytesFromTunnel ?? 0,
             running ? connectedSince : null,
             null,
             now)
@@ -78,11 +79,12 @@ internal static class TsubasaVpnSessionMapping
             // proxy is installed and ProxyHost/ProxyPort remain null.
             CaptureRoles = running ? SystemProxyEndpointRole.All : SystemProxyEndpointRole.None,
             CaptureError = error,
-            // The shared session model has no TUN-specific liveness event. The Android controller only
-            // reports Running after the real TunDataPlane has attached and reported ready, so that
-            // transition is the health evidence. No stats, byte totals or connection rows are fabricated.
+            // The Android controller reports Running only after the raw-IP engine attached and completed
+            // its session start, so that transition is the liveness evidence. Byte totals come only from
+            // the engine's Layer 3 snapshot; connection rows stay empty because a TUN has no proxy rows.
             Health = running ? ClientSessionHealth.Healthy : ClientSessionHealth.Unknown,
             HealthEvidenceAt = running ? now : null,
+            TunnelStatus = tunnel,
         };
     }
 
@@ -98,10 +100,10 @@ internal static class TsubasaVpnSessionMapping
         },
         TsubasaVpnState.Blocked => issue switch
         {
-            TsubasaVpnIssue.EngineUnavailable => "No VPN engine is available for the active profile.",
+            TsubasaVpnIssue.EngineUnavailable => "The native raw-IP tunnel runtime is unavailable. Install a build that provides the VPN runtime and try again.",
             TsubasaVpnIssue.EngineStartFailed => "The VPN engine could not start.",
             TsubasaVpnIssue.EngineRuntimeFailed => "The VPN engine stopped unexpectedly. Tap Start to try again.",
-            TsubasaVpnIssue.InvalidConfiguration => "The active VPN profile or VPN settings are invalid.",
+            TsubasaVpnIssue.InvalidConfiguration => "The active VPN profile or settings are invalid. Use Auto or UDP without upstream proxy streams on Android, then try again.",
             TsubasaVpnIssue.TunnelEstablishFailed => "Android could not establish the VPN tunnel.",
             TsubasaVpnIssue.ConsentDenied => "Android VPN permission was denied. Tap Start to try again.",
             TsubasaVpnIssue.ConsentMissing or TsubasaVpnIssue.ConsentPending => "Android VPN permission is required. Tap Start and approve the prompt.",

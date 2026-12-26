@@ -1,4 +1,6 @@
 using Android.OS;
+using TsubasaSharp.Client.Core;
+using TsubasaSharp.Client.Core.Tunneling;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
@@ -17,7 +19,7 @@ public interface ITsubasaVpnEngineFactory
     Task<ITsubasaVpnEngine?> CreateAsync(TsubasaVpnEngineContext context, CancellationToken cancellationToken);
 }
 
-/// <summary>The per-start data-plane instance; the engine owns packet processing and DNS/rules wiring.</summary>
+/// <summary>The per-start raw-IP data-plane instance; the engine owns the TUN packet pumps and local drop policy.</summary>
 public interface ITsubasaVpnEngine : IDisposable
 {
     /// <summary>
@@ -25,6 +27,12 @@ public interface ITsubasaVpnEngine : IDisposable
     /// The service enters Running only when this is true after AttachAsync.
     /// </summary>
     bool IsReady { get; }
+
+    /// <summary>The local Layer 3 interface plan applied when establishing the TUN.</summary>
+    TunnelInterfacePlan Plan { get; }
+
+    /// <summary>The latest local tunnel snapshot; null before the engine is prepared.</summary>
+    ClientTunnelStatus? TunnelStatus { get; }
 
     /// <summary>
     /// Called once after the platform TUN is established. The engine must begin reading it and return when ready.
@@ -56,6 +64,16 @@ public sealed class TsubasaVpnEngineContext
     public bool ProtectSocket(Java.Net.Socket socket) => _service.ProtectSocket(socket);
 
     public bool ProtectSocket(Java.Net.DatagramSocket socket) => _service.ProtectSocket(socket);
+
+    /// <summary>
+    /// Publishes local interface and packet-counter state. The service accepts it only for this generation
+    /// while the tunnel is Running; status-only updates never change the VPN lifecycle.
+    /// </summary>
+    public void ReportTunnelStatus(ClientTunnelStatus status)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        _service.ReportTunnelStatus(_generation, status);
+    }
 
     /// <summary>
     /// Reports that this engine's data plane stopped unexpectedly after it was created. The service only

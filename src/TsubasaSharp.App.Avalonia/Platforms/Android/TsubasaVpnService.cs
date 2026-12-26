@@ -6,6 +6,7 @@ using Android.Graphics.Drawables;
 using Android.Net;
 using Android.OS;
 using Android.Runtime;
+using TsubasaSharp.Client.Core.Tunneling;
 using OperationCanceledException = System.OperationCanceledException;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
@@ -194,6 +195,11 @@ public class TsubasaVpnService : VpnService
             FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.InvalidConfiguration, ex.Message);
             return;
         }
+        catch (TsubasaVpnEngineUnavailableException ex)
+        {
+            FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.EngineUnavailable, ex.Message);
+            return;
+        }
         catch (Exception)
         {
             FailStart(generation, TsubasaVpnState.Blocked, TsubasaVpnIssue.EngineStartFailed, EnginePrepareFailedDetail);
@@ -212,12 +218,13 @@ public class TsubasaVpnService : VpnService
             return;
         }
 
-        // Phase 2: build the Android TUN. IPv4 is always present; dual-stack options add the IPv6
-        // address, routes and DNS sink before the engine attaches with AllowIpv6 enabled.
+        // Phase 2: build the Android TUN from the engine's local Layer 3 plan. The engine has already
+        // opened its protected raw-IP session, so address families, routes and MTU are applied before attach.
+        TunnelInterfacePlan plan = engine.Plan;
         ParcelFileDescriptor? tunnel;
         try
         {
-            tunnel = EstablishTunnel(options);
+            tunnel = EstablishTunnel(options, plan);
         }
         catch (Exception)
         {
@@ -287,6 +294,8 @@ public class TsubasaVpnService : VpnService
         }
 
         TsubasaVpnController.SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Running, TsubasaVpnIssue.None, null));
+        if (engine.TunnelStatus is { } initialTunnelStatus)
+            ReportTunnelStatus(generation, initialTunnelStatus);
         try
         {
             var notification = BuildNotification(Resource.String.vpn_notification_running);
@@ -298,50 +307,31 @@ public class TsubasaVpnService : VpnService
         }
     }
 
-    private ParcelFileDescriptor? EstablishTunnel(TsubasaVpnOptions options)
+    private ParcelFileDescriptor? EstablishTunnel(TsubasaVpnOptions options, TunnelInterfacePlan plan)
     {
-        if (!options.TryGetTunnelPeerAddress(out var dnsSink4) || dnsSink4 is null)
-            throw new TsubasaVpnConfigurationException("The tunnel IPv4 subnet has no peer address for the DNS sink.");
-        IPAddress? dnsSink6 = null;
-        if (options.EnableIpv6 && (!options.TryGetIpv6TunnelPeerAddress(out dnsSink6) || dnsSink6 is null))
-            throw new TsubasaVpnConfigurationException("The tunnel IPv6 subnet has no peer address for the DNS sink.");
         using var builder = new Builder(this);
         builder.SetSession(options.SessionName);
-        builder.SetMtu(options.Mtu);
-        builder.SetBlocking(options.BlockingIo);
-        builder.AddAddress(options.Ipv4Address.ToString(), options.Ipv4PrefixLength);
-        if (options.EnableIpv6)
-            builder.AddAddress(options.Ipv6Address.ToString(), options.Ipv6PrefixLength);
-        bool dnsSinkRouted4 = false;
-        foreach (var route in options.Routes)
+        builder.SetMtu(plan.Mtu);
+        builder.SetBlocking(false);
+        builder.AddAddress(plan.Ipv4Address.Address.ToString(), plan.Ipv4Address.PrefixLength);
+        if (plan.Ipv6Enabled && plan.Ipv6Address is { } ipv6)
         {
-            builder.AddRoute(route.NetworkAddress.ToString(), route.PrefixLength);
-            if (route.Contains(dnsSink4))
-                dnsSinkRouted4 = true;
+            builder.AddAddress(ipv6.Address.ToString(), ipv6.PrefixLength);
         }
-        if (!dnsSinkRouted4)
+        else if (plan.Ipv6BlockAddress is { } ipv6Block)
         {
-            // A split route list that omits the tunnel subnet would otherwise let Android send its
-            // configured DNS server queries outside this TUN. Route only the DNS sink host explicitly.
-            builder.AddRoute(dnsSink4.ToString(), 32);
+            // A local-only discard address and the two IPv6 halves capture IPv6 for the adapter to drop.
+            // The block address is not advertised as an active IPv6 interface in the session status.
+            builder.AddAddress(ipv6Block.Address.ToString(), ipv6Block.PrefixLength);
         }
-        if (dnsSink6 is not null)
-        {
-            bool dnsSinkRouted6 = false;
-            foreach (var route in options.Ipv6Routes)
-            {
-                builder.AddRoute(route.NetworkAddress.ToString(), route.PrefixLength);
-                if (route.Contains(dnsSink6))
-                    dnsSinkRouted6 = true;
-            }
-            if (!dnsSinkRouted6)
-                builder.AddRoute(dnsSink6.ToString(), 128);
-        }
-        // Every app DNS query enters our TUN and is answered by the engine's resolver. Upstream DNS servers
-        // from the options are used only by the resolver's transports, never handed to Android as resolvers.
-        builder.AddDnsServer(dnsSink4.ToString());
-        if (dnsSink6 is not null)
-            builder.AddDnsServer(dnsSink6.ToString());
+        foreach (TunnelCidr route in plan.IncludedRoutes)
+            builder.AddRoute(route.Address.ToString(), route.PrefixLength);
+        // Android has no portable exclude-route builder across this app's supported API levels. The
+        // excluded server host is reached by the protected runtime sockets rather than the VPN interface.
+        // DNS choices are local only; an empty list leaves the OS resolver selection intact and sends
+        // its raw DNS packets through the TUN instead of a fake local resolver.
+        foreach (IPAddress dns in plan.DnsServers)
+            builder.AddDnsServer(dns.ToString());
 
         if (options.AllowedPackages.Count > 0)
         {
@@ -358,7 +348,6 @@ public class TsubasaVpnService : VpnService
 
         return builder.Establish();
     }
-
     private bool IsCurrent(int generation)
     {
         lock (_gate)
@@ -393,6 +382,17 @@ public class TsubasaVpnService : VpnService
         DisposeEngineAndTunnel(engine, tunnel);
         TsubasaVpnController.SetStatus(new TsubasaVpnStatus(terminalState, issue, detail));
         StopForegroundAndSelf();
+    }
+
+    /// <summary>Accepts adapter-owned Layer 3 status only for the current Running service generation.</summary>
+    internal void ReportTunnelStatus(int generation, ClientTunnelStatus status)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        bool accept;
+        lock (_gate)
+            accept = _generation == generation && _state == TsubasaVpnState.Running;
+        if (accept)
+            TsubasaVpnController.UpdateTunnelStatus(status);
     }
 
     /// <summary>

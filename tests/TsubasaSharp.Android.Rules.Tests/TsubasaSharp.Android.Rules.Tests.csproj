@@ -9,17 +9,14 @@
     <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/TsubasaSharp.Rules/TsubasaSharp.Rules.csproj" />
-    <ProjectReference Include="../../src/TsubasaSharp.Routing/TsubasaSharp.Routing.csproj" />
-    <ProjectReference Include="../../src/TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
     <ProjectReference Include="../../src/TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
   </ItemGroup>
-  <!-- The Android head compiles these two pure-.NET files only for an Android TFM. Link
-       them into a host test assembly so the VPN routing validation and options run in CI
-       on every desktop runner without an Android workload. -->
+  <!-- The Android head compiles these pure-.NET files only for an Android TFM. Link them into
+       a host test assembly so local interface and session mapping run in CI on every desktop runner. -->
   <ItemGroup>
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptions.cs" Link="Android/TsubasaVpnOptions.cs" />
-    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnRoutingRules.cs" Link="Android/TsubasaVpnRoutingRules.cs" />
-    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnAndroidRelayOptions.cs" Link="Android/TsubasaVpnAndroidRelayOptions.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnTunnelPlanner.cs" Link="Android/TsubasaVpnTunnelPlanner.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnStatus.cs" Link="Android/TsubasaVpnStatus.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnSessionMapping.cs" Link="Android/TsubasaVpnSessionMapping.cs" />
   </ItemGroup>
 </Project>

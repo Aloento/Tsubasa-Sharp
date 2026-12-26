@@ -4,6 +4,7 @@ using Android.Content.PM;
 using Android.Net;
 using Android.OS;
 using System.Threading;
+using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
@@ -307,6 +308,24 @@ public static class TsubasaVpnController
             }
         }
         RaiseStatusChanged(status);
+    }
+
+    /// <summary>
+    /// Replaces only the tunnel snapshot of a Running status. Lifecycle, issue and detail stay unchanged;
+    /// an unchanged snapshot is ignored so counter polling does not churn shared session revisions.
+    /// </summary>
+    internal static void UpdateTunnelStatus(ClientTunnelStatus tunnelStatus)
+    {
+        ArgumentNullException.ThrowIfNull(tunnelStatus);
+        TsubasaVpnStatus? updated = null;
+        lock (Gate)
+        {
+            if (_status.State != TsubasaVpnState.Running || Equals(_status.TunnelStatus, tunnelStatus))
+                return;
+            updated = _status with { TunnelStatus = tunnelStatus };
+            _status = updated;
+        }
+        RaiseStatusChanged(updated);
     }
 
     private static void RaiseStatusChanged(TsubasaVpnStatus status)

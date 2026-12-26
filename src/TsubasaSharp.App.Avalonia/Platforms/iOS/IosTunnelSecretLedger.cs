@@ -1,7 +1,7 @@
 namespace TsubasaSharp.App.Avalonia.Platforms.iOS;
 
 /// <summary>
-/// Pure ownership ledger for shared-keychain passwords. There is one keychain item per profile catalog id,
+/// Pure ownership ledger for derived session keys in the shared keychain. There is one keychain item per profile catalog id,
 /// so a newer save for that id replaces the old item while saves for other ids are independent. A cleanup
 /// for (profileId, generation) is allowed only while that exact generation still owns the item.
 /// </summary>

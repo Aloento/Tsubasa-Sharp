@@ -28,6 +28,8 @@ internal enum IosTunnelFailure
     VpnConfigurationDisabled = 8,
     VpnConfigurationReadWriteFailed = 9,
     TunnelStopUnconfirmed = 10,
+    UnsupportedCarrier = 11,
+    UnsupportedUpstreamStreams = 12,
 }
 
 /// <summary>
@@ -47,10 +49,12 @@ internal static class IosTunnelSessionMapping
         ClientProfile? profile,
         DateTimeOffset now,
         DateTimeOffset? connectedSince,
-        IosTunnelFailure failure = IosTunnelFailure.None)
+        IosTunnelFailure failure = IosTunnelFailure.None,
+        ClientTunnelStatus? tunnel = null)
     {
         bool running = phase == IosTunnelPhase.Connected;
         string? error = phase == IosTunnelPhase.Failed ? DescribeError(failure) : null;
+        ClientTunnelStatus? tunnelStatus = running ? tunnel : null;
 
         ClientConnectionState state = phase switch
         {
@@ -89,8 +93,8 @@ internal static class IosTunnelSessionMapping
             error,
             0,
             0,
-            0,
-            0,
+            tunnelStatus?.BytesToTunnel ?? 0,
+            tunnelStatus?.BytesFromTunnel ?? 0,
             running ? connectedSince ?? now : null,
             null,
             now)
@@ -104,9 +108,10 @@ internal static class IosTunnelSessionMapping
             CaptureError = error,
             // The Network Extension only reports Connected after packetTunnelProvider startTunnel succeeded and
             // the system installed the tunnel network settings. That transition is the health evidence.
-            // No statistics, byte totals or connection rows are fabricated: the extension process owns the counters.
+            // Byte totals come only from a running extension's published Layer 3 snapshot; connection rows stay empty.
             Health = running ? ClientSessionHealth.Healthy : ClientSessionHealth.Unknown,
             HealthEvidenceAt = running ? now : null,
+            TunnelStatus = tunnelStatus,
         };
     }
 
@@ -114,8 +119,8 @@ internal static class IosTunnelSessionMapping
     internal static string DescribeError(IosTunnelFailure failure) => failure switch
     {
         IosTunnelFailure.ProfileUnavailable => "The selected profile is no longer available. Reload profiles and try again.",
-        IosTunnelFailure.PasswordMissing => "No password is available for this profile. Enter the profile password to connect.",
-        IosTunnelFailure.SecretStorageFailed => "The tunnel password could not be stored in the shared keychain. Check the App Group configuration and try again.",
+        IosTunnelFailure.PasswordMissing => "No credential is available for this profile. Enter the profile credential to connect.",
+        IosTunnelFailure.SecretStorageFailed => "The tunnel session key could not be stored in the shared keychain. Check the App Group configuration and try again.",
         IosTunnelFailure.ConfigurationInvalid => "The tunnel configuration is invalid. Check the profile and try again.",
         IosTunnelFailure.TunnelStartFailed => "iOS could not start the tunnel. Check that this build has the Network Extension entitlement and try again.",
         IosTunnelFailure.TunnelStoppedUnexpectedly => "The tunnel stopped unexpectedly. Start the connection again to restore protection.",
@@ -123,6 +128,8 @@ internal static class IosTunnelSessionMapping
         IosTunnelFailure.VpnConfigurationDisabled => "The iOS VPN configuration is not permitted. Check the Network Extension entitlement and try again.",
         IosTunnelFailure.VpnConfigurationReadWriteFailed => "iOS could not save the VPN configuration. Check the Network Extension entitlement and try again.",
         IosTunnelFailure.TunnelStopUnconfirmed => "iOS did not confirm that the tunnel stopped. The VPN may still be active. Try stopping again.",
+        IosTunnelFailure.UnsupportedCarrier => "The iOS raw-IP tunnel does not support the fake-TCP carrier. Use UDP or Auto.",
+        IosTunnelFailure.UnsupportedUpstreamStreams => "The iOS raw-IP tunnel does not support upstream proxy streams. Disable the option and try again.",
         _ => "iOS could not start the tunnel. Check the VPN configuration and try again.",
     };
 
@@ -165,7 +172,8 @@ internal static class IosTunnelSessionMapping
             Carrier = (int)profile.Carrier,
             UpstreamStreams = profile.UpstreamStreams,
             LookName = profile.LookName,
-            DnsServers = IosTunnelConstants.CreateDefaultDnsServers(),
+            TunAddr = IosTunnelConstants.DefaultTunAddr,
+            Ipv6Enabled = true,
             Mtu = IosTunnelConstants.DefaultMtu,
         };
     }
