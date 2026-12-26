@@ -93,6 +93,7 @@ public sealed class L3VpnGatewayTests
         byte[] reply = L3VpnTestPackets.Udp(L3VpnTestPackets.ServerV4, 5353, L3VpnTestPackets.ClientV4, 5000, "world"u8);
         Assert.True(await forwarded.ReturnPath.TrySendPacketAsync(reply, cts.Token));
         Assert.Equal(reply, await connection.Client.ReadPacketAsync(cts.Token));
+        await L3VpnTestWait.UntilAsync(() => gateway.GetSnapshot().PacketsOut == 1, "packet-out statistics after forwarded reply");
 
         L3VpnGatewaySnapshot snapshot = gateway.GetSnapshot();
         Assert.Equal(1, snapshot.ActiveSessions);
@@ -446,6 +447,7 @@ public sealed class L3VpnGatewayTests
         Assert.Equal(L3VpnTestPackets.ServerV4, parsedReply.Source);
         Assert.Equal(L3VpnTestPackets.ClientV4, parsedReply.Destination);
         Assert.Single(forwarder.Packets);
+        await L3VpnTestWait.UntilAsync(() => gateway.GetSnapshot().PacketsOut == 1, "packet-out statistics after forwarder reply");
         Assert.Equal(1, gateway.GetSnapshot().PacketsOut);
     }
 
