@@ -1,3 +1,4 @@
+using System.Net;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -211,7 +212,8 @@ public class TsubasaVpnService : VpnService
             return;
         }
 
-        // Phase 2: build the IPv4-only Android TUN. IPv6 addresses, routes and DNS are never added.
+        // Phase 2: build the Android TUN. IPv4 is always present; dual-stack options add the IPv6
+        // address, routes and DNS sink before the engine attaches with AllowIpv6 enabled.
         ParcelFileDescriptor? tunnel;
         try
         {
@@ -298,29 +300,48 @@ public class TsubasaVpnService : VpnService
 
     private ParcelFileDescriptor? EstablishTunnel(TsubasaVpnOptions options)
     {
-        if (!options.TryGetTunnelPeerAddress(out var dnsSink) || dnsSink is null)
+        if (!options.TryGetTunnelPeerAddress(out var dnsSink4) || dnsSink4 is null)
             throw new TsubasaVpnConfigurationException("The tunnel IPv4 subnet has no peer address for the DNS sink.");
+        IPAddress? dnsSink6 = null;
+        if (options.EnableIpv6 && (!options.TryGetIpv6TunnelPeerAddress(out dnsSink6) || dnsSink6 is null))
+            throw new TsubasaVpnConfigurationException("The tunnel IPv6 subnet has no peer address for the DNS sink.");
         using var builder = new Builder(this);
         builder.SetSession(options.SessionName);
         builder.SetMtu(options.Mtu);
         builder.SetBlocking(options.BlockingIo);
         builder.AddAddress(options.Ipv4Address.ToString(), options.Ipv4PrefixLength);
-        bool dnsSinkRouted = false;
+        if (options.EnableIpv6)
+            builder.AddAddress(options.Ipv6Address.ToString(), options.Ipv6PrefixLength);
+        bool dnsSinkRouted4 = false;
         foreach (var route in options.Routes)
         {
             builder.AddRoute(route.NetworkAddress.ToString(), route.PrefixLength);
-            if (route.Contains(dnsSink))
-                dnsSinkRouted = true;
+            if (route.Contains(dnsSink4))
+                dnsSinkRouted4 = true;
         }
-        if (!dnsSinkRouted)
+        if (!dnsSinkRouted4)
         {
             // A split route list that omits the tunnel subnet would otherwise let Android send its
             // configured DNS server queries outside this TUN. Route only the DNS sink host explicitly.
-            builder.AddRoute(dnsSink.ToString(), 32);
+            builder.AddRoute(dnsSink4.ToString(), 32);
+        }
+        if (dnsSink6 is not null)
+        {
+            bool dnsSinkRouted6 = false;
+            foreach (var route in options.Ipv6Routes)
+            {
+                builder.AddRoute(route.NetworkAddress.ToString(), route.PrefixLength);
+                if (route.Contains(dnsSink6))
+                    dnsSinkRouted6 = true;
+            }
+            if (!dnsSinkRouted6)
+                builder.AddRoute(dnsSink6.ToString(), 128);
         }
         // Every app DNS query enters our TUN and is answered by the engine's resolver. Upstream DNS servers
-        // from the options are used only by protected direct transports, never handed to Android as resolvers.
-        builder.AddDnsServer(dnsSink.ToString());
+        // from the options are used only by the resolver's transports, never handed to Android as resolvers.
+        builder.AddDnsServer(dnsSink4.ToString());
+        if (dnsSink6 is not null)
+            builder.AddDnsServer(dnsSink6.ToString());
 
         if (options.AllowedPackages.Count > 0)
         {

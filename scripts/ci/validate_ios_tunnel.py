@@ -362,12 +362,16 @@ def check_sources(checker: Checker) -> None:
                   "PacketFlow", "CancelTunnel(", "IosTunnelSession.Create(", "IosTunnelSecretStore.TryRead(",
                   "IosTunnelConfiguration.TryParse(", "Preserve(AllMembers = true)"):
         checker.check(token in provider, "packet tunnel provider is missing " + token)
+    checker.check("AddressFamily.InterNetworkV6" in provider,
+                  "packet tunnel provider must accept IPv6 relay endpoints and resolution results")
 
     tunnel_session = checker.text(TUNNEL_SESSION)
     for token in ("TunDataPlane", "RelayProxyTcpConnector.FromRelayClient", "RelayProxyUdpTransport.FromRelayClient",
-                  "RelayStreamClient.ConnectAsync", "DnsResolver", "UdpDnsTransport", "AllowIpv6 = false",
-                  "Ipv6Enabled = false", "EnableDirectTcp = true", "EnableDirectUdpTransport = true",
-                  "NEIPv4Route.DefaultRoute", "NEIPv6Route.DefaultRoute", "NEDnsSettings", "Mtu = NSNumber.FromInt32"):
+                  "RelayStreamClient.ConnectAsync", "DnsResolver", "UdpDnsTransport", "TcpDnsTransport",
+                  "TcpDnsTransportOptions", "AllowIpv6 = true", "Ipv6Enabled = true", "FakeIpEnabled = false",
+                  "ProxyTransports = proxyTransports", "EnableDirectTcp = true", "EnableDirectUdpTransport = true",
+                  "NEIPv4Route.DefaultRoute", "NEIPv6Route.DefaultRoute", "NEDnsSettings", "NEIPv6Settings",
+                  "Mtu = NSNumber.FromInt32"):
         checker.check(token in tunnel_session, "IosTunnelSession is missing " + token)
     checker.check("Process.Start" not in tunnel_session and "TunnelHost" not in tunnel_session,
                   "IosTunnelSession must not launch the desktop host process")
@@ -405,6 +409,10 @@ def check_sources(checker: Checker) -> None:
         checker.check(token in mapping, "IosTunnelSessionMapping is missing " + token)
     checker.check("TunnelIpv6Address" in tunnel_session and "TunnelIpv6PrefixLength" in tunnel_session,
                   "tunnel settings must capture IPv6 with the shared ULA address/prefix")
+    checker.check("only accepts IPv4 DNS servers" not in checker.text(CONFIGURATION),
+                  "iOS tunnel configuration must accept IPv6 DNS literals")
+    checker.check("2606:4700:4700::1111" in checker.text(CONSTANTS),
+                  "default iOS tunnel DNS servers must include an IPv6 resolver")
 
 
 def check_tests(checker: Checker) -> None:

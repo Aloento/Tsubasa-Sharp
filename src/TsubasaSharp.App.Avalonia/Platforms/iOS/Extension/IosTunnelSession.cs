@@ -49,10 +49,12 @@ internal sealed class IosTunnelSetupException : Exception
 /// back into its own tunnel.
 /// </summary>
 /// <remarks>
-/// IPv4 is carried end to end. IPv6 is captured by the tunnel settings (ULA address, ::/0 route) but the
-/// shared pipeline runs with AllowIpv6=false and the resolver with Ipv6Enabled=false, so IPv6 packets are
-/// dropped fail-closed instead of leaking outside the tunnel. Full IPv6 requires the IPv6 workstream, and
-/// the relay endpoint and DNS servers are IPv4 literals only, so an IPv6-only network cannot use this tunnel.
+/// IPv4 and IPv6 are carried end to end. The tunnel settings install a ULA IPv6 address and a default
+/// IPv6 route, the shared pipeline runs with AllowIpv6=true, and the resolver answers real A and AAAA
+/// questions with Ipv6Enabled=true. Fake-IP stays disabled: proxy-policy DNS is resolved over TCP through
+/// the relay connector, and TCP/UDP flows are opened by their literal destination addresses. Relay
+/// endpoints and configured DNS servers may be IPv4 or IPv6 literals; a hostname relay is resolved to
+/// either family before the tunnel is installed.
 /// </remarks>
 internal sealed class IosTunnelSession : IAsyncDisposable
 {
@@ -135,16 +137,6 @@ internal sealed class IosTunnelSession : IAsyncDisposable
             directTransports.Add(new UdpDnsTransport(dnsOptions));
         }
 
-        var resolver = new DnsResolver(new DnsResolverOptions
-        {
-            FakeIpEnabled = true,
-            Ipv6Enabled = false,
-            DefaultPolicyAction = bridge.DefaultAction,
-            PolicyRules = bridge.Rules,
-            DirectTransports = directTransports,
-            ProxyTransports = Array.Empty<IDnsTransport>(),
-        });
-
         var relayEndPoint = new IPEndPoint(relayAddress, configuration.ServerPort);
         RelayProxyTcpConnector proxyTcp = RelayProxyTcpConnector.FromRelayClient(ct =>
             RelayStreamClient.ConnectAsync(relayEndPoint, psk, obfs, options: null, ct));
@@ -152,6 +144,32 @@ internal sealed class IosTunnelSession : IAsyncDisposable
         RelayProxyUdpTransport proxyUdp = RelayProxyUdpTransport.FromRelayClient(ct =>
             RelayStreamClient.ConnectAsync(relayEndPoint, psk, obfs, options: null, ct));
         _proxyUdp = proxyUdp;
+
+        // Real-address mode cannot use fake-IP lookups. Proxy-policy A and AAAA questions therefore
+        // use configured resolvers over TCP through the same relay connector as proxy flows; configured
+        // direct UDP transports remain available only to an explicitly Direct policy tier (unused by
+        // the built-in all-proxy rule).
+        var proxyTransports = new List<IDnsTransport>(configuration.DnsServers.Length);
+        foreach (string server in configuration.DnsServers)
+        {
+            var dnsOptions = new TcpDnsTransportOptions
+            {
+                Server = new IPEndPoint(IPAddress.Parse(server), 53),
+                Tier = DnsTransportTier.Proxy,
+                Name = "ios-relay-dns-" + server,
+            };
+            proxyTransports.Add(new TcpDnsTransport(dnsOptions,
+                (endpoint, cancellationToken) => proxyTcp.OpenTcpAsync(endpoint.Address.ToString(), endpoint.Port, cancellationToken)));
+        }
+        var resolver = new DnsResolver(new DnsResolverOptions
+        {
+            FakeIpEnabled = false,
+            Ipv6Enabled = true,
+            DefaultPolicyAction = bridge.DefaultAction,
+            PolicyRules = bridge.Rules,
+            DirectTransports = directTransports,
+            ProxyTransports = proxyTransports,
+        });
 
         var device = new IosPacketTunnelDevice(flow);
         _device = device;
@@ -167,8 +185,7 @@ internal sealed class IosTunnelSession : IAsyncDisposable
             EnableDirectUdpTransport = true,
             PipelineOptions = new TunPipelineOptions
             {
-                // This extension configures IPv4 only; captured IPv6 is dropped fail-closed.
-                AllowIpv6 = false,
+                AllowIpv6 = true,
                 InterceptDns = true,
             },
         };
@@ -190,9 +207,8 @@ internal sealed class IosTunnelSession : IAsyncDisposable
             {
                 IncludedRoutes = new[] { NEIPv4Route.DefaultRoute },
             },
-            // A unique-local IPv6 address plus a default IPv6 route makes iOS hand IPv6 packets to this
-            // tunnel instead of sending them outside it. The pipeline is IPv4-only today (AllowIpv6=false),
-            // so those packets are dropped fail-closed until the IPv6 workstream enables forwarding.
+            // A unique-local IPv6 address plus a default IPv6 route hands IPv6 packets to the shared
+            // pipeline, which forwards them through the same relay as IPv4 traffic.
             IPv6Settings = new NEIPv6Settings(
                 new[] { IosTunnelConstants.TunnelIpv6Address },
                 new[] { NSNumber.FromInt32(IosTunnelConstants.TunnelIpv6PrefixLength) })

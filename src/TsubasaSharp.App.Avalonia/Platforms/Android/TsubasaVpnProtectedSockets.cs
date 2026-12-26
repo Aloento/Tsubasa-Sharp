@@ -35,18 +35,21 @@ internal sealed class TsubasaVpnAndroidSocketProtector : ISocketProtector
 }
 
 /// <summary>
-/// IDnsDatagramSocket wrapper whose UDP socket is protected before its first send. Used only for
-/// policy-direct DNS queries; the all-proxy Android default answers through the relay without upstream DNS.
+/// IDnsDatagramSocket wrapper whose UDP socket is protected before its first send. It is created for
+/// policy-direct DNS transports and binds the address family of the configured upstream server (IPv4 or
+/// IPv6). Proxy-policy DNS uses TcpDnsTransport through the protected relay instead.
 /// </summary>
 internal sealed class TsubasaVpnProtectedDnsDatagramSocket : IDnsDatagramSocket
 {
     private readonly Socket _socket;
-    private readonly IPEndPoint _receiveTemplate = new(IPAddress.Any, 0);
+    private readonly IPEndPoint _receiveTemplate;
 
-    public TsubasaVpnProtectedDnsDatagramSocket(ISocketProtector protector)
+    public TsubasaVpnProtectedDnsDatagramSocket(ISocketProtector protector, AddressFamily addressFamily)
     {
         ArgumentNullException.ThrowIfNull(protector);
-        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        if (addressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
+            throw new ArgumentOutOfRangeException(nameof(addressFamily), "Only IPv4 and IPv6 DNS sockets are supported.");
+        var socket = new Socket(addressFamily, SocketType.Dgram, ProtocolType.Udp);
         try
         {
             protector.Protect(socket);
@@ -57,6 +60,7 @@ internal sealed class TsubasaVpnProtectedDnsDatagramSocket : IDnsDatagramSocket
             throw;
         }
         _socket = socket;
+        _receiveTemplate = new IPEndPoint(addressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
     }
 
     public ValueTask<int> SendToAsync(ReadOnlyMemory<byte> datagram, IPEndPoint remoteEndPoint, CancellationToken cancellationToken)
