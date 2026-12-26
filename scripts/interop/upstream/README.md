@@ -13,9 +13,9 @@ loopback UDP.
 - `yamabiko` reference pin: `f1d997df287856a0b1fd35ba2fb879c212d7e290`. This harness does not
   build or run yamabiko.
 
-The default checkout path is `C:/Codes/Tsubasa-Sharp/tmp/upstream-research/tsubasa`; pass
-`--upstream PATH` or set `TSUBASA_UPSTREAM_DIR` for another clean checkout at the pinned
-revision.
+By default the runner looks for a clean upstream checkout at `tmp/upstream-research/tsubasa`
+under the repository's ignored `tmp` directory. Pass `--upstream PATH` or set
+`TSUBASA_UPSTREAM_DIR` for another checkout at the pinned revision.
 
 ## Prerequisites
 
@@ -29,11 +29,9 @@ revision.
 ```bash
 export DOTNET_ROOT="$HOME/.dotnet"
 export PATH="$HOME/.dotnet:$PATH"
-# Only needed where Go is not already on PATH:
-export PATH="$TEMP/tsubasa-gvisor-go/go/bin:$PATH"
 python scripts/interop/upstream/run.py \
-  --work-dir C:/Codes/Tsubasa-Sharp/tmp/interop-v31225-work \
-  --log-dir C:/Codes/Tsubasa-Sharp/tmp/interop-v31225-logs
+  --work-dir tmp/interop-v31225-work \
+  --log-dir tmp/interop-v31225-logs
 ```
 
 The default run selects all six scenarios and rebuilds every artifact. Useful options:
@@ -118,8 +116,7 @@ or exercised here.
 
 Loopback, no added loss, Windows, Release CLI, upstream `tsubasa` at
 `0fcb1e03fa8871aedeba6797a397129bd3f711ff`, run `v1-interop-20261226-145331-36812`
-(`C:/Codes/Tsubasa-Sharp/tmp/interop-v31225-logs/v1-interop-20261226-145331-36812/summary.txt`,
-outside the repo):
+(summary recorded in the local temporary log directory, outside the repository):
 
 | Direction | Transport | Payload | Result | Evidence |
 | --- | --- | --- | --- | --- |

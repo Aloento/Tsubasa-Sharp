@@ -700,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--upstream",
         default=os.environ.get(
-            "TSUBASA_UPSTREAM_DIR", "C:/Codes/Tsubasa-Sharp/tmp/upstream-research/tsubasa"
+            "TSUBASA_UPSTREAM_DIR", str(REPO_ROOT / "tmp" / "upstream-research" / "tsubasa")
         ),
         help="pinned upstream tsubasa source checkout (read-only)",
     )
