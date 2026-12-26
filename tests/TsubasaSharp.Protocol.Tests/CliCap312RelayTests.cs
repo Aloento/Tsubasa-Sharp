@@ -4,6 +4,7 @@ using TsubasaSharp.Carrier;
 using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.FakeTcp;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 
@@ -79,9 +80,25 @@ public sealed class CliCap312RelayTests
         Assert.True(result.UsesUpstreamStreams);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ObfsPrefixStyle.Random)]
+    [InlineData(ObfsPrefixStyle.TlsRecord)]
+    public async Task FakeTcpRelay_Cap312_ShortSessionAndObfsDataRoundTripWhenCarrierAvailable(ObfsPrefixStyle? style)
+    {
+        if (!FakeTcpCapabilities.Probe().Supported) return;
+
+        var result = await RoundTripAsync(serverCap312: true, clientCap312: true, useUpstreamStreams: true,
+            obfsStyle: style, transport: CarrierSelectionMode.FakeTcp);
+        Assert.True(result.SupportsCap312);
+        Assert.Equal(CarrierKind.FakeTcp, result.SelectedCarrier);
+        Assert.True(result.UsesUpstreamStreams);
+    }
+
     private static async Task<RoundTripResult> RoundTripAsync(
         bool serverCap312, bool clientCap312, bool useUpstreamStreams,
-        ObfsPrefixStyle? obfsStyle = null, bool useLook = false)
+        ObfsPrefixStyle? obfsStyle = null, bool useLook = false,
+        CarrierSelectionMode transport = CarrierSelectionMode.Udp)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         CancellationToken ct = timeout.Token;
@@ -92,7 +109,7 @@ public sealed class CliCap312RelayTests
         IPEndPoint? lookSiteEndPoint = lookSite is null ? null : (IPEndPoint)lookSite.Client.LocalEndPoint!;
         using var relayCts = new CancellationTokenSource();
         Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
-            relayEndPoint, psk, relayCts.Token, obfs: obfs, transport: CarrierSelectionMode.Udp,
+            relayEndPoint, psk, relayCts.Token, obfs: obfs, transport: transport,
             lookSite: lookSiteEndPoint, cap312: serverCap312));
         await using var echo = new Cap312EchoServer();
         RelayStreamClient? client = null;
@@ -102,7 +119,7 @@ public sealed class CliCap312RelayTests
         try
         {
             await Task.Delay(200, ct);
-            client = await ConnectWithRetryAsync(relayTask, relayEndPoint, psk, obfs, useUpstreamStreams, clientCap312, useLook, ct);
+            client = await ConnectWithRetryAsync(relayTask, relayEndPoint, psk, obfs, useUpstreamStreams, clientCap312, useLook, transport, ct);
             Assert.Equal(useUpstreamStreams, client.UsesUpstreamStreams);
             await using (Stream stream = await client.OpenStreamAsync("127.0.0.1", echo.Port, ct))
             {
@@ -125,7 +142,7 @@ public sealed class CliCap312RelayTests
     private sealed record RoundTripResult(ulong NegotiatedCapabilities, bool SupportsCap312, bool UsesUpstreamStreams, CarrierKind SelectedCarrier);
 
     private static async Task<RelayStreamClient> ConnectWithRetryAsync(Task<int> relayTask, IPEndPoint relayEndPoint, byte[] psk,
-        ObfsCodec? obfs, bool useUpstreamStreams, bool useCap312, bool useLook, CancellationToken ct)
+        ObfsCodec? obfs, bool useUpstreamStreams, bool useCap312, bool useLook, CarrierSelectionMode transport, CancellationToken ct)
     {
         DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(45);
         Exception? last = null;
@@ -141,7 +158,7 @@ public sealed class CliCap312RelayTests
                     {
                         UseUpstreamStreams = useUpstreamStreams,
                         UseCap312 = useCap312,
-                        Carrier = CarrierSelectionMode.Udp,
+                        Carrier = transport,
                         LookName = useLook ? "www.example.test" : null,
                         HandshakeTimeout = TimeSpan.FromSeconds(10),
                     }, ct: ct);
