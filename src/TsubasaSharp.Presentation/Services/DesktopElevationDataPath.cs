@@ -103,7 +103,7 @@ public static class DesktopElevationDataPath
     /// <summary>
     /// Environment entries passed to <c>pkexec env</c>: only the display-session variables the elevated
     /// GUI needs, plus the dedicated data-directory variable when the override is valid. Values are read
-    /// through <paramref name="readEnvironment"/> (use <see cref="Environment.GetEnvironmentVariable"/>).
+    /// through <paramref name="readEnvironment"/> (use <see cref="Environment.GetEnvironmentVariable(string)"/>).
     /// </summary>
     public static string[] BuildLinuxElevationEnvironment(Func<string, string?> readEnvironment, string? dataDirectory)
     {

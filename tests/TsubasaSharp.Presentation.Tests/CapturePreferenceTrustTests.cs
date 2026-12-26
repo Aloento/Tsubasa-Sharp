@@ -28,7 +28,7 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         FileCapturePreferencesStore store = Store;
         CapturePreferencesLoadResult missing = store.LoadWithStatus();
         Assert.Equal(CapturePreferencesLoadStatus.Missing, missing.Status);
-        Assert.Equal(CapturePreferences.DefaultForPlatform(OSPlatform.Windows), missing.Preferences);
+        Assert.Equal(CapturePreferences.Default, missing.Preferences);
         Assert.Equal(missing.Preferences, store.Load());
 
         var encrypted = new CapturePreferences
@@ -62,7 +62,7 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         CapturePreferencesLoadResult result = store.LoadWithStatus();
 
         Assert.Equal(CapturePreferencesLoadStatus.Invalid, result.Status);
-        Assert.Equal(CapturePreferences.DefaultForPlatform(OSPlatform.Windows), result.Preferences);
+        Assert.Equal(CapturePreferences.Default, result.Preferences);
         Assert.Equal(result.Preferences, store.Load());
     }
 
@@ -75,7 +75,7 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         CapturePreferencesLoadResult result = store.LoadWithStatus();
 
         Assert.Equal(CapturePreferencesLoadStatus.Invalid, result.Status);
-        Assert.Equal(CapturePreferences.DefaultForPlatform(OSPlatform.Windows), result.Preferences);
+        Assert.Equal(CapturePreferences.Default, result.Preferences);
     }
 
     [Fact]
@@ -87,7 +87,7 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         CapturePreferencesLoadResult result = store.LoadWithStatus();
 
         Assert.Equal(CapturePreferencesLoadStatus.Invalid, result.Status);
-        Assert.Equal(CapturePreferences.DefaultForPlatform(OSPlatform.Windows), result.Preferences);
+        Assert.Equal(CapturePreferences.Default, result.Preferences);
     }
 
     [Theory]
@@ -105,7 +105,7 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         var proxy = new FakeSession();
         await using CaptureModeSessionService service = CreateService(store, tun, proxy);
         Assert.True(service.HasInvalidStoredPreferences);
-        Assert.Equal(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).Mode, service.Preferences.Mode);
+        Assert.Equal(CapturePreferences.Default.Mode, service.Preferences.Mode);
         var loc = TestData.Loc("zh-Hans");
         using var settings = new SettingsViewModel(loc, new InMemoryPreferences(), null, service, AppInfo.Unknown);
         Assert.True(settings.HasInvalidStoredCapturePreferences);

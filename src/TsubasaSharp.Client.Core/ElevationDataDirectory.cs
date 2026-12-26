@@ -75,7 +75,7 @@ public static class ElevationDataDirectory
 
     /// <summary>
     /// Checks the lexical form before normalizing so UNC/device namespaces never reach
-    /// <see cref="Path.GetFullPath"/> and cannot be reinterpreted by platform path rules.
+    /// <see cref="Path.GetFullPath(string)"/> and cannot be reinterpreted by platform path rules.
     /// </summary>
     private static bool HasSupportedLocalPathForm(string path)
     {

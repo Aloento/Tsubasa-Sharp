@@ -886,7 +886,7 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.Equal("/etc/tsubasa/manifest.json", saved.RuleManifestPath);
         Assert.Equal("/var/lib/tsubasa/journal.json", saved.JournalPath);
         Assert.Equal("/opt/wintun/wintun.dll", saved.WintunDllPath);
-        Assert.True(saved.CreateWintunAdapter);
+        Assert.Equal(OperatingSystem.IsWindows(), saved.CreateWintunAdapter);
         Assert.Equal(OperatingSystem.IsLinux() ? TunLinuxDnsBackend.Resolvconf : TunLinuxDnsBackend.Resolvectl, saved.LinuxDnsBackend);
 
         var restarted = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, new Elevation());
@@ -904,7 +904,7 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.Equal("/etc/tsubasa/manifest.json", reloaded.RuleManifestPath);
         Assert.Equal("/var/lib/tsubasa/journal.json", reloaded.JournalPath);
         Assert.Equal("/opt/wintun/wintun.dll", reloaded.WintunDllPath);
-        Assert.True(reloaded.CreateWintunAdapter);
+        Assert.Equal(OperatingSystem.IsWindows(), reloaded.CreateWintunAdapter);
         Assert.True(reloaded.UseManagedNetstack);
         Assert.Equal(OperatingSystem.IsLinux(), reloaded.UseResolvconfBackend);
         await service.DisposeAsync();
@@ -1538,8 +1538,17 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.Equal("/etc/tsubasa/manifest.json", start.Arguments[start.Arguments.ToList().IndexOf("--rule-manifest") + 1]);
         Assert.Equal("1380", start.Arguments[start.Arguments.ToList().IndexOf("--mtu") + 1]);
         Assert.Equal("tsubasa7", start.Arguments[start.Arguments.ToList().IndexOf("--interface") + 1]);
-        Assert.Contains("--create-adapter", start.Arguments);
-        Assert.Equal("C:/Apps/wintun.dll", start.Arguments[start.Arguments.ToList().IndexOf("--wintun-dll") + 1]);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Contains("--create-adapter", start.Arguments);
+            Assert.Equal("C:/Apps/wintun.dll", start.Arguments[start.Arguments.ToList().IndexOf("--wintun-dll") + 1]);
+        }
+        else
+        {
+            // The saved Windows options remain drafts on other hosts and are never passed to the CLI.
+            Assert.DoesNotContain("--create-adapter", start.Arguments);
+            Assert.DoesNotContain("--wintun-dll", start.Arguments);
+        }
         Assert.DoesNotContain(start.Arguments, a => a.Contains("test-secret-password", StringComparison.Ordinal));
         await service.StopAsync();
         await service.DisposeAsync();
