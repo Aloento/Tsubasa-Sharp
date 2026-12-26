@@ -132,6 +132,24 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     public Task<ClientSessionSnapshot> StartAsync(ClientProfile profile, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
+        return StartGuardedAsync(profile, ct);
+    }
+
+    private async Task<ClientSessionSnapshot> StartGuardedAsync(ClientProfile profile, CancellationToken ct)
+    {
+        await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await StartCoreAsync(profile, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _mutationGate.Release();
+        }
+    }
+
+    private Task<ClientSessionSnapshot> StartCoreAsync(ClientProfile profile, CancellationToken ct)
+    {
         ClientCaptureMode mode;
         ClientSessionSnapshot? refused = null;
         lock (_stateLock)
@@ -175,62 +193,78 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
 
     public async Task<ClientSessionSnapshot> StopAsync(CancellationToken ct = default)
     {
-        ClientCaptureMode mode;
-        lock (_stateLock)
+        await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            if (_disposed) return _snapshot;
-            mode = _activeMode ?? _preferences.Mode;
-        }
-        ClientSessionSnapshot backendResult = await ServiceFor(mode).StopAsync(ct).ConfigureAwait(false);
-        ClientSessionSnapshot result;
-        bool publish = false;
-        lock (_stateLock)
-        {
-            if (_activeMode == mode)
+            ClientCaptureMode mode;
+            lock (_stateLock)
             {
-                ClientSessionSnapshot current = ResolveBackendResultLocked(mode, backendResult);
-                if (current.State == ClientConnectionState.Disconnected && current.CaptureState != ClientCaptureState.Failed)
-                {
-                    _activeMode = null;
-                    _snapshot = CreateIdle(_preferences.Mode, NextRevisionLocked());
-                }
-                else
-                {
-                    PublishLocked(current);
-                }
-                publish = true;
+                if (_disposed) return _snapshot;
+                mode = _activeMode ?? _preferences.Mode;
             }
-            result = _snapshot;
+            ClientSessionSnapshot backendResult = await ServiceFor(mode).StopAsync(ct).ConfigureAwait(false);
+            ClientSessionSnapshot result;
+            bool publish = false;
+            lock (_stateLock)
+            {
+                if (_activeMode == mode)
+                {
+                    ClientSessionSnapshot current = ResolveBackendResultLocked(mode, backendResult);
+                    if (current.State == ClientConnectionState.Disconnected && current.CaptureState != ClientCaptureState.Failed)
+                    {
+                        _activeMode = null;
+                        _snapshot = CreateIdle(_preferences.Mode, NextRevisionLocked());
+                    }
+                    else
+                    {
+                        PublishLocked(current);
+                    }
+                    publish = true;
+                }
+                result = _snapshot;
+            }
+            if (publish) RaiseChanged();
+            return result;
         }
-        if (publish) RaiseChanged();
-        return result;
+        finally
+        {
+            _mutationGate.Release();
+        }
     }
 
     public async Task<ClientSessionSnapshot> RestartAsync(ClientProfile profile, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        ClientCaptureMode? mode;
-        lock (_stateLock)
+        await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            if (_disposed) throw new ObjectDisposedException(nameof(CaptureModeSessionService));
-            mode = _activeMode;
-        }
-        if (mode is not { } active) return await StartAsync(profile, ct).ConfigureAwait(false);
-
-        ClientSessionSnapshot backendResult = await ServiceFor(active).RestartAsync(profile, ct).ConfigureAwait(false);
-        ClientSessionSnapshot result;
-        bool publish = false;
-        lock (_stateLock)
-        {
-            if (_activeMode == active)
+            ClientCaptureMode? mode;
+            lock (_stateLock)
             {
-                PublishResolvedResultLocked(active, backendResult);
-                publish = true;
+                if (_disposed) throw new ObjectDisposedException(nameof(CaptureModeSessionService));
+                mode = _activeMode;
             }
-            result = _snapshot;
+            if (mode is not { } active) return await StartCoreAsync(profile, ct).ConfigureAwait(false);
+
+            ClientSessionSnapshot backendResult = await ServiceFor(active).RestartAsync(profile, ct).ConfigureAwait(false);
+            ClientSessionSnapshot result;
+            bool publish = false;
+            lock (_stateLock)
+            {
+                if (_activeMode == active)
+                {
+                    PublishResolvedResultLocked(active, backendResult);
+                    publish = true;
+                }
+                result = _snapshot;
+            }
+            if (publish) RaiseChanged();
+            return result;
         }
-        if (publish) RaiseChanged();
-        return result;
+        finally
+        {
+            _mutationGate.Release();
+        }
     }
 
     public ClientSessionSnapshot ClearLogs()
