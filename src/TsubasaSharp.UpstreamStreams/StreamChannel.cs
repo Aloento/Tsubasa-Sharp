@@ -37,6 +37,8 @@ public sealed class StreamChannel
     private bool _resetControlPending;
     private readonly Queue<InboundDatagram> _datagrams = new();
     private TaskCompletionSource? _datagramSignal;
+    internal double _latelyBytes;
+    internal double _answerBytes;
 
     internal StreamChannel(StreamConnection connection, ulong id, bool isLocal, string address, bool openPending)
     {
@@ -295,6 +297,15 @@ public sealed class StreamChannel
         return _finQueued && !_finSent && _pending.Count == 0 && _sendOffset == _finOffset;
     }
 
+    internal long PendingByteCount => _pending.Count;
+
+    internal bool IsBesideCandidateLocked(double busiestLatelyBytes, double worthBytes, bool reads312)
+    {
+        return reads312
+            && _latelyBytes * 2.0 < busiestLatelyBytes
+            && _answerBytes < worthBytes;
+    }
+
     /// <summary>Appends at most one queued control frame (reset, open, or flow-control update).</summary>
     internal bool TryFillPriorityControlLocked(WireWriter writer, int maxPacket)
     {
@@ -421,6 +432,9 @@ public sealed class StreamChannel
         _pending.Discard(n);
         _sendOffset += (ulong)n;
         _connection.ConnectionSent += (ulong)n;
+        _latelyBytes += n;
+        _answerBytes += n;
+        _connection.RecomputeBusiestLatelyLocked();
         if (fin) _finSent = true;
         StreamConnection.Pulse(ref _writeSignal);
         return true;
@@ -463,6 +477,7 @@ public sealed class StreamChannel
             _finRecvOffset = end;
             StreamConnection.Pulse(ref _datagramSignal);
         }
+        if (length > 0) _answerBytes = 0;
         if (length == 0 || end <= _recvNext) return;
 
         if (frame.Offset > _recvNext)
