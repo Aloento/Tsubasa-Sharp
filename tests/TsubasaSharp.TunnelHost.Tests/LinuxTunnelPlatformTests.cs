@@ -533,7 +533,7 @@ public sealed class LinuxTunnelPlatformTests
         TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
         JsonElement original = snapshot.OriginalState;
         Assert.Equal(0, original.GetProperty("ipv6DefaultRoutes").GetArrayLength());
-        Assert.True(original.GetProperty("ipv6UpstreamGateway").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined);
+        Assert.False(original.TryGetProperty("ipv6UpstreamGateway", out JsonElement v6Gateway) && v6Gateway.ValueKind != JsonValueKind.Null);
         Assert.Equal("192.0.2.1", original.GetProperty("upstreamGateway").GetString());
         Assert.DoesNotContain(state.Runner.Calls, call => call.Arguments.Contains("add") || call.Arguments.Contains("del") || call.Arguments.Contains("set"));
 

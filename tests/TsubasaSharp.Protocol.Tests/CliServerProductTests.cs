@@ -94,7 +94,7 @@ public sealed partial class CliServerProductTests
         {
             JsonElement configRoot = config.RootElement;
             AssertJsonPropertyNames(configRoot, "schema", "version", "mode", "transport", "listen", "advertise", "name", "password",
-                "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "postQuantum");
+                "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "postQuantum", "vpn");
             Assert.Equal("tsubasa-sharp.server.config", configRoot.GetProperty("schema").GetString());
             Assert.Equal(1, configRoot.GetProperty("version").GetInt32());
             Assert.Equal("relay", configRoot.GetProperty("mode").GetString());
@@ -111,6 +111,13 @@ public sealed partial class CliServerProductTests
             Assert.False(configRoot.GetProperty("reorder").GetBoolean());
             Assert.Equal("tls", configRoot.GetProperty("obfsPrefix").GetString());
             Assert.Equal("require", configRoot.GetProperty("postQuantum").GetString());
+            JsonElement vpn = configRoot.GetProperty("vpn");
+            Assert.Equal("userspace", vpn.GetProperty("forwarder").GetString());
+            Assert.True(vpn.GetProperty("enableIpv6").GetBoolean());
+            Assert.True(vpn.GetProperty("enableIcmpEcho").GetBoolean());
+            Assert.Equal(new[] { "10.111.222.0/24", "fd74:7375:6261::/64" }, vpn.GetProperty("clientNetworks").EnumerateArray().Select(static e => e.GetString()).ToArray());
+            Assert.Equal(new[] { "0.0.0.0/0", "::/0" }, vpn.GetProperty("allowedNetworks").EnumerateArray().Select(static e => e.GetString()).ToArray());
+            Assert.Equal(new[] { "10.111.222.2", "fd74:7375:6261::2" }, vpn.GetProperty("localAddresses").EnumerateArray().Select(static e => e.GetString()).ToArray());
         }
 
         Assert.DoesNotContain("tsubasa-sharp://", result.Stderr, StringComparison.Ordinal);

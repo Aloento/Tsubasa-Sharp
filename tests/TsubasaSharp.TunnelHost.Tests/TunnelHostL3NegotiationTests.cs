@@ -36,7 +36,6 @@ public sealed class TunnelHostL3NegotiationTests
             EnableL3Vpn = true,
             RequireL3Vpn = require,
             EnableFakeIp = !require,
-            Netstack = TunNetstack.Managed,
             EnableIpv6 = false,
             TunnelAddress = ClientV4,
             PrefixLength = 24,

@@ -5,7 +5,7 @@ namespace TsubasaSharp.Cli;
 
 /// <summary>
 /// Writes the newline-delimited JSON control stream for <c>tun --control</c>. Human-readable logs stay on
-/// stderr. Version 1 events are: <c>ready</c> (command=tun, interface, netstack, ipv6, ipv6Mode, mtu, l3,
+/// stderr. Version 1 events are: <c>ready</c> (command=tun, interface, ipv6, ipv6Mode, mtu, l3,
 /// backend, server); <c>stats</c> (timestampMs, activeConnections, totalConnections, bytesUp, bytesDown —
 /// aggregate counters from the active data plane, where bytes are IP packet bytes); and <c>stopped</c>.
 /// <c>ipv6</c> is the negotiated result, <c>ipv6Mode</c> is off/auto/require, <c>mtu</c> is the negotiated
@@ -26,7 +26,7 @@ internal sealed class TunControlStream : IDisposable
         _writer = writer;
     }
 
-    public void WriteReady(string interfaceName, string netstack, bool ipv6, string server, bool l3, string? backend, string ipv6Mode, int mtu)
+    public void WriteReady(string interfaceName, bool ipv6, string server, bool l3, string? backend, string ipv6Mode, int mtu)
     {
         WriteLine(string.Concat(
             "{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"",
