@@ -34,13 +34,24 @@ public sealed class RelayStreamClient : IAsyncDisposable
 {
     private const int UdpBufferSize = 65535;
     private const int DisposeGracePeriodMilliseconds = 2000;
-    private static ulong RequiredCapabilities(RelayStreamClientOptions options) =>
-        options.UseUpstreamStreams ? ProtocolV2.CapStream : ProtocolV2.CapTsm;
+    // The unreliable fake-TCP wire never carries TSMS/1 for ordinary proxy streams: on that
+    // carrier the non-L3 mode selects the upstream reliable stream protocol (CapStream) even
+    // when UseUpstreamStreams is false. An explicit L3Datagrams opt-in is the only fake-TCP
+    // TSMS/1 use, because the relay L3 control stream and private datagram capability are
+    // defined in terms of the TSMS/1 control mux plus the shared encrypted datagram rail.
+    private static bool UsesUpstreamStreamsOnCarrier(RelayStreamClientOptions options, CarrierKind carrier) =>
+        options.UseUpstreamStreams || (carrier == CarrierKind.FakeTcp && options.L3Datagrams is null);
 
-    private static ulong OfferedCapabilities(RelayStreamClientOptions options) =>
-        RequiredCapabilities(options) | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
-        (options.UseUpstreamStreams ? 0 : L3VpnProtocol.Capability) |
-        (options.L3Datagrams is not null && !options.UseUpstreamStreams ? TunnelDatagramProtocol.Capability : 0);
+    internal static ulong RequiredCapabilities(RelayStreamClientOptions options, CarrierKind carrier) =>
+        UsesUpstreamStreamsOnCarrier(options, carrier) ? ProtocolV2.CapStream : ProtocolV2.CapTsm;
+
+    internal static ulong OfferedCapabilities(RelayStreamClientOptions options, CarrierKind carrier)
+    {
+        bool upstream = UsesUpstreamStreamsOnCarrier(options, carrier);
+        return RequiredCapabilities(options, carrier) | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
+            (upstream ? 0 : L3VpnProtocol.Capability) |
+            (options.L3Datagrams is not null && !upstream ? TunnelDatagramProtocol.Capability : 0);
+    }
 
     private readonly IRelayWireTransport _wire;
     private readonly CarrierKind _selectedCarrier;
@@ -201,9 +212,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
         try
         {
             (wire, session) = await ConnectWithCarrierAsync(server, pskCopy, obfs, options, ct).ConfigureAwait(false);
-            ulong required = RequiredCapabilities(options);
+            bool upstreamStreams = UsesUpstreamStreamsOnCarrier(options, wire.Carrier);
+            ulong required = RequiredCapabilities(options, wire.Carrier);
             if ((session.NegotiatedCapabilities & required) != required)
-                throw new InvalidOperationException(options.UseUpstreamStreams
+                throw new InvalidOperationException(upstreamStreams
                     ? $"relay did not negotiate the upstream stream capability (negotiated=0x{session.NegotiatedCapabilities:x})"
                     : $"relay did not negotiate the TSMS/1 stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
             if (options.PostQuantum == PostQuantumPolicy.Required && !session.Has(ProtocolV2.CapPq))
@@ -384,7 +396,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     {
         TimeProvider time = options.TimeProvider;
         var receiveBuffer = new byte[UdpBufferSize];
-        var handshake = new QuicLookClientHandshake(psk, options.LookName!, OfferedCapabilities(options), QuicLookClientHandshake.DefaultDatagramSize, null, time);
+        var handshake = new QuicLookClientHandshake(psk, options.LookName!, OfferedCapabilities(options, wire.Carrier), QuicLookClientHandshake.DefaultDatagramSize, null, time);
         TimeSpan interval = TimeSpan.FromMilliseconds(300);
         TimeSpan maxInterval = TimeSpan.FromMilliseconds(2400);
         using var overallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -481,13 +493,16 @@ public sealed class RelayStreamClient : IAsyncDisposable
         uint initialSequenceNumber = System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(sequenceBytes);
 
         TimeSpan dialTimeout = MinTimeout(options.FakeTcpConnectTimeout, window) ?? options.FakeTcpConnectTimeout;
-        FakeTcpConnection connection = FakeTcpConnection.Dial(
-            localAddress,
-            localPort,
+        DatagramTcpConnection connection = DatagramTcpConnection.Dial(
             new Ipv4EndPoint(serverAddress, (ushort)server.Port),
-            initialSequenceNumber,
             dialTimeout,
-            ct);
+            initialSequenceNumber,
+            new DatagramTcpConnectionOptions
+            {
+                LocalAddress = localAddress,
+                LocalPort = localPort,
+                TimeProvider = options.TimeProvider,
+            });
         var wire = new FakeTcpRelayWire(connection);
         try
         {
@@ -1050,7 +1065,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 overallCts.Token.ThrowIfCancellationRequested();
-                ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(OfferedCapabilities(options), options.PostQuantum);
+                ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(OfferedCapabilities(options, wire.Carrier), options.PostQuantum);
                 var initiator = new HandshakeInitiator(psk, ProtocolConstants.Version, ProtocolConstants.Version, advertisedCapabilities, time, options.PostQuantum);
                 byte[] init = initiator.CreateInit();
                 try

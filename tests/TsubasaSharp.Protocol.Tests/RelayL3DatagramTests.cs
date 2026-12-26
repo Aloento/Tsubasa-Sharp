@@ -5,6 +5,7 @@ using TsubasaSharp.Carrier;
 using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.FakeTcp;
 using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Streams;
@@ -183,6 +184,109 @@ public sealed class RelayL3DatagramTests
     }
 
     [Fact]
+    public void FakeTcpHandshakePolicy_AllowsOnlyExplicitL3DatagramOptInForTsm()
+    {
+        Assert.True(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapStream, l3DatagramEnabled: false));
+        Assert.False(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapTsm, l3DatagramEnabled: true));
+        Assert.False(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapTsm | L3VpnProtocol.Capability, l3DatagramEnabled: true));
+        Assert.False(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(ProtocolV2.CapTsm | TunnelDatagramProtocol.Capability, l3DatagramEnabled: true));
+        Assert.False(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(
+            ProtocolV2.CapTsm | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability,
+            l3DatagramEnabled: false));
+        Assert.True(StreamRelayRuntime.IsFakeTcpHandshakeAllowed(
+            ProtocolV2.CapTsm | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability,
+            l3DatagramEnabled: true));
+    }
+
+    [Fact]
+    public async Task FakeTcp_WhenAvailable_DefaultProxyModeNegotiatesUpstreamStreamsNotTsm()
+    {
+        if (!FakeTcpCapabilities.Probe().Supported) return;
+        int relayPort = GetFreeTcpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SamplePassword);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, cts.Token, transport: CarrierSelectionMode.FakeTcp));
+        try
+        {
+            await Task.Delay(150, cts.Token);
+            await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
+                new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+                options: new RelayStreamClientOptions
+                {
+                    Carrier = CarrierSelectionMode.FakeTcp,
+                    HandshakeTimeout = TimeSpan.FromSeconds(10),
+                }, ct: cts.Token);
+            Assert.Equal(CarrierKind.FakeTcp, client.SelectedCarrier);
+            Assert.True(client.UsesUpstreamStreams);
+            Assert.False(client.SupportsL3Vpn);
+            Assert.False(client.SupportsL3Datagrams);
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await client.OpenL3VpnAsync(cts.Token));
+        }
+        finally
+        {
+            cts.Cancel();
+            Assert.Equal(0, await relayTask.WaitAsync(TimeSpan.FromSeconds(15)));
+        }
+    }
+
+    [Fact]
+    public async Task FakeTcp_WhenAvailable_RawIpBridgeEchoesFragmentedDatagramOnSharedRail()
+    {
+        if (!FakeTcpCapabilities.Probe().Supported) return;
+        int relayPort = GetFreeTcpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SamplePassword);
+        await using L3VpnGateway gateway = CreateGateway();
+        TunnelDatagramRailOptions railOptions = ResilientRail();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        byte[] expected = new byte[3000];
+        for (int i = 0; i < expected.Length; i++) expected[i] = (byte)(i + 1);
+        int handlerCalls = 0;
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, cts.Token, transport: CarrierSelectionMode.FakeTcp,
+            vpnGateway: gateway,
+            l3DatagramHandler: async (controlStream, packets, ct) =>
+            {
+                Interlocked.Increment(ref handlerCalls);
+                byte[]? packet = await packets.ReceiveAsync(ct);
+                Assert.NotNull(packet);
+                Assert.True(await packets.TrySendAsync(packet!, ct));
+                byte[] drain = new byte[32];
+                while (await controlStream.ReadAsync(drain, ct) > 0) { }
+            },
+            l3DatagramRailOptions: railOptions));
+        try
+        {
+            await Task.Delay(150, cts.Token);
+            await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
+                new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+                options: new RelayStreamClientOptions
+                {
+                    Carrier = CarrierSelectionMode.FakeTcp,
+                    HandshakeTimeout = TimeSpan.FromSeconds(10),
+                    L3Datagrams = railOptions,
+                }, ct: cts.Token);
+            Assert.Equal(CarrierKind.FakeTcp, client.SelectedCarrier);
+            Assert.False(client.UsesUpstreamStreams);
+            Assert.True(client.SupportsL3Datagrams);
+            Assert.True(client.SupportsL3Vpn);
+            await using MuxStream control = await client.OpenL3VpnAsync(cts.Token);
+            await WaitUntilAsync(() => Volatile.Read(ref handlerCalls) == 1, "relay fake-TCP L3 handler invocation");
+            Assert.True(await client.SendRawIpAsync(expected, cts.Token));
+            byte[]? echoed = await client.ReceiveRawIpAsync(cts.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.Equal(expected, echoed);
+            await client.DisposeAsync();
+            Assert.True(client.L3DatagramChannel!.IsClosed);
+            Assert.Null(await client.ReceiveRawIpAsync(cts.Token));
+        }
+        finally
+        {
+            cts.Cancel();
+            Assert.Equal(0, await relayTask.WaitAsync(TimeSpan.FromSeconds(15)));
+        }
+    }
+
+    [Fact]
     public async Task Relay_WithoutGateway_DoesNotAdvertiseDatagramCapability_EvenWhenHandlerIsWired()
     {
         int relayPort = GetFreeUdpPort();
@@ -282,6 +386,13 @@ public sealed class RelayL3DatagramTests
         byte[] psk = new byte[ProtocolConstants.KeySize];
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
         await RelayStreamClient.ConnectAsync(new IPEndPoint(IPAddress.Loopback, 1), psk, options: options, ct: cts.Token);
+    }
+
+    private static int GetFreeTcpPort()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        socket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        return ((IPEndPoint)socket.LocalEndPoint!).Port;
     }
 
     private static int GetFreeUdpPort()
