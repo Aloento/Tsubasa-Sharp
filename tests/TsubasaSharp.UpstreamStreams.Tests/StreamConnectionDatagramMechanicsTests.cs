@@ -151,4 +151,61 @@ public sealed class StreamConnectionDatagramMechanicsTests
         Assert.Equal(63, remote.QueuedDatagramCount); // age is diagnostic only; inbound items do not expire
         Assert.Equal(900, remote.OldestInboundDatagramAgeMilliseconds);
     }
+
+    [Fact]
+    public async Task BriefRepairRidesInAFullDataMemberPacketWhenWindowAndTokensAllow()
+    {
+        TestClock clock = new();
+        List<byte[]> sent = new();
+        GatedScheduler scheduler = new();
+        StreamConnection connection = new(new StreamConnectionOptions
+        {
+            Reads312 = true, NowMilliseconds = () => clock.Now, SendScheduler = scheduler,
+        }, packet => sent.Add(packet.ToArray()));
+        StreamChannel channel = connection.Open("bulk");
+
+        channel.SendDatagram(new byte[] { 7, 8, 9 });
+        ulong datagramPn = connection.LastSentPacketNumber;
+        Assert.Equal(2UL, datagramPn);
+        StreamPacket datagramPacket = StreamPacket.Parse(sent[^1]);
+        Assert.True(Assert.Single(datagramPacket.Frames.OfType<MemberFrame>()).Brief);
+
+        // Hold the bulk writer so the loss report can both queue the brief repair and find
+        // fresh data to carry in the same numbered packet.
+        scheduler.Blocked = true;
+        await channel.WriteAsync(new byte[200]);
+        Assert.Equal(datagramPn, connection.LastSentPacketNumber);
+        scheduler.Blocked = false;
+        sent.Clear();
+
+        // No RTT sample exists yet, so pacing is not primed. The datagram is outside the
+        // contiguous watermark and settles as lost while its brief stripe is still inside
+        // the 8 ms ride window with congestion-window room free.
+        Report(connection, datagramPn, datagramPn + 1, 2);
+        Assert.Single(sent);
+        StreamPacket carried = StreamPacket.Parse(sent[0]);
+        Assert.Equal(datagramPn + 1, carried.PacketNumber);
+        Assert.Collection(carried.Frames,
+            frame =>
+            {
+                WholeRepairFrame repair = Assert.IsType<WholeRepairFrame>(frame);
+                Assert.True(repair.Brief);
+                Assert.Equal(datagramPn, repair.First);
+                Assert.Equal(1UL, repair.K);
+            },
+            frame =>
+            {
+                StreamDataFrame data = Assert.IsType<StreamDataFrame>(frame);
+                Assert.Equal(channel.Id, data.StreamId);
+                Assert.Equal(200, data.Data.Length);
+            },
+            frame =>
+            {
+                MemberFrame member = Assert.IsType<MemberFrame>(frame);
+                Assert.False(member.Brief);
+                Assert.Equal(0UL, member.Index);
+            });
+        Assert.Equal((byte)0x11, carried.Frames[0].Encode()[0]); // length-delimited non-last brief repair when riding
+        Assert.Equal(datagramPn, connection.LastSentPacketNumber - 1); // no separate repair packet was sent
+    }
 }
