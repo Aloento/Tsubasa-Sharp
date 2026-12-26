@@ -100,7 +100,7 @@ internal static class CommandLine
         writer.WriteLine("  --obfs                 Enable upstream-compatible PSK outer obfuscation on every wire datagram (all commands).");
         writer.WriteLine("  --obfs-prefix STYLE    With --obfs: none/random (default, random 5-byte prefix) or tls (17 03 03 + length).");
         writer.WriteLine("  --carrier MODE         relay and socks5 only: udp, fake-tcp or auto (default). auto starts on UDP and tries fake-TCP when");
-        writer.WriteLine("                         the relay is silent and the current platform has raw-socket/RST-suppression support.");
+        writer.WriteLine("                         the relay is silent and fake-TCP probing succeeds (Linux raw sockets/RST suppression or Windows x64 WinDivert as Administrator).");
         writer.WriteLine("  -h, --help             Show help; also works after client/server.");
         writer.WriteLine("");
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
@@ -161,9 +161,10 @@ internal static class CommandLine
         writer.WriteLine("");
         writer.WriteLine("Carrier selection:");
         writer.WriteLine("  udp       Listen on UDP only.");
-        writer.WriteLine("  fake-tcp  Listen on raw-TCP fake-TCP only; Linux x64/arm64 with raw-socket and RST-suppression privileges is required.");
-        writer.WriteLine("  auto      Default. Listen on UDP and, when runtime probing succeeds, on fake-TCP on the same port.");
-        writer.WriteLine("            On platforms or processes where fake-TCP is unavailable, auto serves UDP only and reports why.");
+        writer.WriteLine("  fake-tcp  Listen on raw-TCP fake-TCP only. Linux x64/arm64 needs root or CAP_NET_RAW/CAP_NET_ADMIN with iptables/nftables;");
+        writer.WriteLine("            Windows x64 needs an Administrator process with WinDivert.dll and WinDivert64.sys beside the executable.");
+        writer.WriteLine("  auto      Default. Listen on UDP and, when runtime probing succeeds, on fake-TCP on the same port (Linux x64/arm64 or Windows x64).");
+        writer.WriteLine("            Where fake-TCP is unavailable, including Windows arm64, auto serves UDP only and reports why.");
     }
 
     public static void WriteSocks5(TextWriter writer)
@@ -192,7 +193,7 @@ internal static class CommandLine
         writer.WriteLine("  --obfs                 Enable PSK obfuscation; a profile with obfsPrefix tls/random enables it implicitly.");
         writer.WriteLine("  --obfs-prefix STYLE    none/random (default) or tls; overrides the profile's obfsPrefix style.");
         writer.WriteLine("  --carrier MODE         udp, fake-tcp or auto; overrides the profile's carrier (default auto). auto starts on UDP and, when");
-        writer.WriteLine("                         the relay is silent and raw-socket/RST-suppression support is present, tries fake-TCP before retrying UDP.");
+        writer.WriteLine("                         the relay is silent and fake-TCP probing succeeds (Linux raw sockets/RST suppression or Windows x64 WinDivert as Administrator), tries fake-TCP before retrying UDP.");
         writer.WriteLine("                         An explicit fake-tcp fails clearly when the platform/process cannot use raw fake-TCP.");
         writer.WriteLine("");
         writer.WriteLine("Precedence: explicit CLI flags override values derived from --profile. --server overrides the");

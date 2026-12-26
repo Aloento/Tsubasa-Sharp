@@ -7,8 +7,8 @@ public sealed record CarrierCoordinatorOptions
     public CarrierSelectionMode Mode { get; init; } = CarrierSelectionMode.Auto;
 
     /// <summary>
-    /// Whether this platform/process can use fake-TCP (for example Linux with raw-socket
-    /// privilege, or Windows with the required filter driver and elevation). When false, auto mode
+    /// Whether this platform/process can use fake-TCP (Linux x64/arm64 with raw-socket and
+    /// RST-suppression privilege, or Windows x64 with the required filter driver and elevation). When false, auto mode
     /// stays on UDP without pretending to probe, and fixed fake-TCP mode starts Blocked.
     /// </summary>
     public bool FakeTcpSupported { get; init; } = true;

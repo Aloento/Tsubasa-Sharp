@@ -10,6 +10,7 @@ owned scope. It never builds, signs or uploads anything.
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import re
 import shutil
@@ -75,6 +76,10 @@ REQUIRED_FILES = (
     "scripts/release/signing.py",
     "scripts/release/smoke_archive.py",
     "scripts/release/update_feed.py",
+    "native/win-x64/WinDivert.dll",
+    "native/win-x64/WinDivert64.sys",
+    "native/win-x64/LICENSE.WinDivert",
+    "native/win-x64/NOTICE.WinDivert",
     "src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj",
     "src/TsubasaSharp.App.Avalonia/Platforms/iOS/AppDelegate.cs",
     "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Main.cs",
@@ -777,6 +782,32 @@ def check_release_tooling(report: Report, root: Path) -> None:
     selftest_src = read_text(release_dir / "selftest.py")
     report.check("package_ios" in selftest_src and "ios_ipa_layout_has_single_payload_prefix" in selftest_src, "selftest covers the iOS IPA layout")
     report.check("build_release_ephemeral_bundle_and_installers" in selftest_src, "selftest covers the assembled release bundle and installer scripts")
+    windivert_files = ("WinDivert.dll", "WinDivert64.sys", "LICENSE.WinDivert", "NOTICE.WinDivert")
+    report.check(
+        package_cli.WINDIVERT_RID == "win-x64" and tuple(package_cli.WINDIVERT_RUNTIME_FILES) == windivert_files,
+        "the WinDivert runtime payload is pinned to win-x64 and lists four shipped files",
+    )
+    windivert_root = root / "native" / "win-x64"
+    report.check(all((windivert_root / name).is_file() for name in windivert_files), "native/win-x64 contains the WinDivert binaries, license and notice")
+    expected_windivert_hashes = {
+        "WinDivert.dll": "c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2",
+        "WinDivert64.sys": "8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2",
+    }
+    actual_windivert_hashes = {
+        name: hashlib.sha256((windivert_root / name).read_bytes()).hexdigest()
+        for name in expected_windivert_hashes if (windivert_root / name).is_file()
+    }
+    report.check(actual_windivert_hashes == expected_windivert_hashes, "vendored WinDivert binaries match the pinned official x64 SHA-256 values", "got %r" % (actual_windivert_hashes,))
+    report.check(
+        [path.relative_to(root).as_posix() for path in (root / "native").glob("*/WinDivert.dll")] == ["native/win-x64/WinDivert.dll"],
+        "WinDivert is staged only for the win-x64 RID",
+    )
+    fake_tcp_project = read_text(root / "src" / "TsubasaSharp.FakeTcp" / "TsubasaSharp.FakeTcp.csproj")
+    report.check(
+        all(name in fake_tcp_project for name in windivert_files) and "TsubasaWinDivertRid" in fake_tcp_project and "win-x64" in fake_tcp_project,
+        "FakeTcp project copies the four WinDivert files for win-x64 only",
+    )
+    report.check("WinDivert64.sys" in selftest_src and "WINDIVERT_RUNTIME_FILES" in selftest_src, "selftest covers the WinDivert archive payload requirements")
 
 
 def check_shell_syntax(report: Report, root: Path) -> None:

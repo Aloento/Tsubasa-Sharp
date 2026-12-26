@@ -34,7 +34,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from archive_utils import extract_archive, verify_sha256_sidecar, write_sha256_sidecar, write_sha256sums
-from package_cli import PackagingError, verify_binary_magic
+from package_cli import PackagingError, WINDIVERT_RID, WINDIVERT_RUNTIME_FILES, require_windivert_payload, verify_binary_magic
 from release_schema import is_release_version
 
 
@@ -164,6 +164,9 @@ def _stage_client(
         for source in _copy_installer(rid):
             shutil.copyfile(source, stage / Path(source).name)
         required = ("app/" + APP_BINARY + ".exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe", "install.ps1", "uninstall.ps1", "README.txt")
+        if rid == WINDIVERT_RID:
+            required += tuple("app/" + name for name in WINDIVERT_RUNTIME_FILES)
+            required += tuple("cli/" + name for name in WINDIVERT_RUNTIME_FILES)
     elif rid.startswith("linux-"):
         if cli_archive is None:
             raise PackagingError("a Linux client bundle needs --cli-archive (the matching server archive)")
@@ -266,6 +269,7 @@ def package_desktop(
             f"desktop publish output is missing the gVisor netstack helper ({helper_name}); "
             f"the app build must copy native/{rid}/{helper_name} next to the app"
         )
+    require_windivert_payload(publish, rid)
     cli_path: Path | None = None
     if cli_archive is not None:
         cli_path = Path(cli_archive)

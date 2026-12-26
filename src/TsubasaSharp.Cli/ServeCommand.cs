@@ -182,8 +182,9 @@ internal static class ServeCommand
         writer.WriteLine("Deterministic config mode is 'relay'. The fields are schema, version, mode, transport (optional; absent means auto),");
         writer.WriteLine("listen{host,port}, advertise{host,port}, name, password, fecGeneration, fecRepairs, harq, reorder, and");
         writer.WriteLine("obfsPrefix (off|tls|random); unknown, duplicate, missing, or out-of-range fields are rejected without echoing config contents.");
-        writer.WriteLine("transport udp listens on UDP only. transport fake-tcp listens on raw-TCP fake-TCP only and requires Linux x64/arm64 raw");
-        writer.WriteLine("sockets plus RST-suppression privileges (root or CAP_NET_RAW/CAP_NET_ADMIN); unsupported platforms fail clearly (E_TRANSPORT_UNSUPPORTED).");
+        writer.WriteLine("transport udp listens on UDP only. transport fake-tcp listens on raw-TCP fake-TCP only. Linux x64/arm64 needs raw sockets plus");
+        writer.WriteLine("RST-suppression privileges (root or CAP_NET_RAW/CAP_NET_ADMIN with iptables/nftables). Windows x64 needs an Administrator process with");
+        writer.WriteLine("WinDivert.dll and WinDivert64.sys beside the executable. Other platforms, including Windows arm64, fail clearly (E_TRANSPORT_UNSUPPORTED).");
         writer.WriteLine("transport auto (default) listens on UDP and also on fake-TCP on the same port when runtime probing succeeds; otherwise it");
         writer.WriteLine("stays on UDP and logs why fake-TCP is unavailable. Both carriers share the same authenticated sessions, TSMS/1 streams and");
         writer.WriteLine("authenticated UDP datagram extension, optional OBFS, and service state file.");

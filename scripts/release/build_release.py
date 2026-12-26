@@ -40,7 +40,7 @@ from archive_utils import (
     verify_sha256sums, write_sha256_sidecar, write_sha256sums,
 )
 from canonical_json import document_text
-from package_cli import PackagingError
+from package_cli import PackagingError, WINDIVERT_RID, WINDIVERT_RUNTIME_FILES
 from p256 import P256Error, PrivateKey, generate_private_key, load_private_key, spki_sha256
 from release_schema import (
     SCHEMA_MANIFEST, SCHEMA_RELEASE_BUNDLE, SCHEMA_VERSION, SIGNATURE_ALGORITHM,
@@ -183,6 +183,8 @@ def _validate_cli_archive(rid: str, path: Path, version: str) -> None:
     required = {"VERSION", "SHA256SUMS"}
     if rid.startswith("win-"):
         required |= {"tsubasa-sharp.exe", "gvisor-helper.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
+        if rid == WINDIVERT_RID:
+            required |= set(WINDIVERT_RUNTIME_FILES)
     elif rid.startswith("linux-"):
         required |= {"tsubasa-sharp", "gvisor-helper", "install.sh", "uninstall.sh", "tsubasa-sharp.service"}
     else:
@@ -202,6 +204,9 @@ def _validate_client_archive(rid: str, path: Path, version: str) -> None:
     required = {"VERSION", "SHA256SUMS", "BUILD-INFO.txt", "README.txt"}
     if rid.startswith("win-"):
         required |= {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe", "install.ps1", "uninstall.ps1"}
+        if rid == WINDIVERT_RID:
+            required |= {"app/" + name for name in WINDIVERT_RUNTIME_FILES}
+            required |= {"cli/" + name for name in WINDIVERT_RUNTIME_FILES}
     elif rid.startswith("osx-"):
         required |= {
             "TsubasaSharp.app/Contents/Info.plist",
