@@ -29,8 +29,10 @@ public readonly record struct SizeWindow(int Lo, int Hi)
 public readonly record struct SizingChunk(int Off, int Len, bool Frag, int PadTo);
 
 /// <summary>
-/// Packet-size planning parameters, matching the upstream Go sizing.Params semantics.
-/// All sizes are wire (UDP payload) bytes unless a property says it is plaintext.
+/// Packet-size planning parameters: how many outer bytes (crypto and transport headers)
+/// sit before the inner frame, the inner DATA and FRAG header sizes, the largest UDP
+/// payload the path carries, the inclusive forbidden window and the reshaping policy.
+/// Every size is a wire (UDP payload) byte count unless it is named plaintext.
 /// </summary>
 public readonly record struct SizingParams(
     int Overhead,
@@ -40,15 +42,25 @@ public readonly record struct SizingParams(
     SizeWindow Window,
     SizePolicy Policy = SizePolicy.Auto)
 {
-    public int Wire(int plaintextBytes) => Overhead + plaintextBytes;
+    public int Wire(int plaintextBytes) => checked(Overhead + plaintextBytes);
 
-    /// <summary>Throws when no legal datagram size exists. Mirrors upstream sizing.Params.Validate.</summary>
+    /// <summary>Throws when no legal datagram size exists or a parameter is unusable.</summary>
     public void Validate()
     {
+        if (Overhead < 0)
+            throw new ArgumentException($"Overhead {Overhead} must not be negative");
+        if (DataHeader < 1)
+            throw new ArgumentException($"DataHeader {DataHeader} must be positive");
+        if (FragHeader < 1)
+            throw new ArgumentException($"FragHeader {FragHeader} must be positive");
+        if (Policy is not (SizePolicy.Auto or SizePolicy.PadUp or SizePolicy.Split))
+            throw new ArgumentException($"unknown size policy {Policy}");
         if (MaxWire > PacketSizing.MaxUdpPayload)
             throw new ArgumentException($"MaxWire {MaxWire} exceeds max IPv4 UDP payload {PacketSizing.MaxUdpPayload}");
         if (MaxWire <= Overhead + FragHeader)
             throw new ArgumentException($"MaxWire {MaxWire} too small for overhead {Overhead} + frag header {FragHeader}");
+        if (Window.Lo < 0 || Window.Hi < 0)
+            throw new ArgumentException($"window {Window} must not use negative bounds");
         if (Window.IsActive && Window.Lo <= Overhead + FragHeader && Window.Hi >= MaxWire)
             throw new ArgumentException($"window {Window} swallows every legal size up to MaxWire {MaxWire}");
     }
@@ -57,35 +69,39 @@ public readonly record struct SizingParams(
     public IReadOnlyList<SizingChunk> Plan(int appBytes)
     {
         if (appBytes < 0) throw new ArgumentOutOfRangeException(nameof(appBytes), appBytes, "negative application length");
-        int plain = DataHeader + appBytes;
-        int wire = Wire(plain);
-        if (wire <= MaxWire && !Window.Contains(wire))
-            return [new SizingChunk(0, appBytes, false, plain)];
-
-        int padTargetWire = Window.Hi + 1;
-        bool canPadUp = Window.IsActive && padTargetWire <= MaxWire;
-        if (Window.Contains(wire) && wire <= MaxWire)
+        long plainLong = (long)DataHeader + appBytes;
+        long wireLong = (long)Overhead + plainLong;
+        if (wireLong <= MaxWire)
         {
-            switch (Policy)
+            int plain = (int)plainLong;
+            int wire = (int)wireLong;
+            if (!Window.Contains(wire))
+                return [new SizingChunk(0, appBytes, false, plain)];
+
+            if (Window.IsActive && Window.Hi + 1L <= MaxWire)
             {
-                case SizePolicy.Split:
+                if (Policy == SizePolicy.Split)
                     return Split(appBytes);
-                case SizePolicy.PadUp when !canPadUp:
-                    throw new InvalidOperationException($"pad-up impossible, window {Window} reaches MaxWire {MaxWire}");
-                case SizePolicy.PadUp:
-                case SizePolicy.Auto when canPadUp:
-                {
-                    int padPlain = Math.Max(padTargetWire - Overhead, plain);
-                    return [new SizingChunk(0, appBytes, false, padPlain)];
-                }
-                default:
-                    // Auto and the window reaches MaxWire: split below the window.
-                    return Split(appBytes);
+                int padPlain = (int)Math.Max((long)Window.Hi + 1 - Overhead, plainLong);
+                return [new SizingChunk(0, appBytes, false, padPlain)];
             }
+
+            // The window reaches MaxWire: nothing can be padded above it.
+            if (Policy == SizePolicy.PadUp)
+                throw new InvalidOperationException($"pad-up impossible, window {Window} reaches MaxWire {MaxWire}");
+            return Split(appBytes);
         }
 
         // A single DATA frame is simply too large for the path: split.
         return Split(appBytes);
+    }
+
+    private static int SplitChunkPayload(int targetWire, int overhead, int fragHeader)
+    {
+        int perChunk = targetWire - overhead - fragHeader;
+        if (perChunk <= 0)
+            throw new InvalidOperationException($"no legal chunk size (target={targetWire} overhead={overhead} fraghdr={fragHeader})");
+        return perChunk;
     }
 
     private IReadOnlyList<SizingChunk> Split(int appBytes)
@@ -95,16 +111,15 @@ public readonly record struct SizingParams(
         else if (Window.IsActive) target = Window.Lo - 1;
         else target = MaxWire;
 
-        int perChunk = target - Overhead - FragHeader;
-        if (perChunk <= 0)
-            throw new InvalidOperationException($"no legal chunk size (target={target} overhead={Overhead} fraghdr={FragHeader})");
-
-        var chunks = new List<SizingChunk>();
-        for (int off = 0; off < appBytes; off += perChunk)
+        int perChunk = SplitChunkPayload(target, Overhead, FragHeader);
+        var chunks = new List<SizingChunk>((int)Math.Min(1L + appBytes / perChunk, 4096));
+        long off = 0;
+        while (off < appBytes)
         {
-            int n = Math.Min(perChunk, appBytes - off);
+            int n = (int)Math.Min(perChunk, appBytes - off);
             int plain = FragHeader + n;
-            chunks.Add(new SizingChunk(off, n, true, FragPadTo(plain)));
+            chunks.Add(new SizingChunk((int)off, n, true, FragPadTo(plain)));
+            off += n;
         }
         if (chunks.Count == 0)
             chunks.Add(new SizingChunk(0, 0, true, FragPadTo(FragHeader)));
@@ -122,13 +137,87 @@ public readonly record struct SizingParams(
     }
 }
 
-/// <summary>Constants and canonical defaults for the sizing parameters.</summary>
+/// <summary>Constants, address-family conversions and recomposition for the sizing parameters.</summary>
 public static class PacketSizing
 {
     public const int MaxUdpPayload = 65507;
     public const int DefaultMaxWire = 1452;
     public const int DefaultOverhead = 28;
+    /// <summary>IPv4 header plus UDP header: IP total length = wire + 28.</summary>
+    public const int Ipv4HeaderOverhead = 28;
+    /// <summary>IPv6 header plus UDP header: IP total length = wire + 48.</summary>
+    public const int Ipv6HeaderOverhead = 48;
+    /// <summary>An IPv6 datagram has a 40-byte header instead of 20: 20 fewer wire bytes fit.</summary>
+    public const int Ipv6PathReduction = Ipv6HeaderOverhead - Ipv4HeaderOverhead;
 
-    /// <summary>Canonical qbreak window in wire bytes: IP total [340,560] minus 28.</summary>
+    /// <summary>Canonical drop window in wire bytes: IP total [340,560] minus 28.</summary>
     public static SizeWindow CanonicalWindow => new(312, 532);
+
+    /// <summary>IP total length for a UDP payload of <paramref name="wireBytes"/>.</summary>
+    public static int IpTotal(int wireBytes, bool ipv6 = false)
+    {
+        if (wireBytes < 0) throw new ArgumentOutOfRangeException(nameof(wireBytes));
+        return checked(wireBytes + (ipv6 ? Ipv6HeaderOverhead : Ipv4HeaderOverhead));
+    }
+
+    /// <summary>UDP payload length inside an IP total of <paramref name="ipTotalBytes"/>.</summary>
+    public static int WireFromIpTotal(int ipTotalBytes, bool ipv6 = false)
+    {
+        int header = ipv6 ? Ipv6HeaderOverhead : Ipv4HeaderOverhead;
+        if (ipTotalBytes < header) throw new ArgumentOutOfRangeException(nameof(ipTotalBytes));
+        return ipTotalBytes - header;
+    }
+
+    /// <summary>
+    /// Largest wire payload on the family: the configured ceiling, less the 20 bytes an
+    /// IPv6 header takes. Throws when no legal payload remains.
+    /// </summary>
+    public static int MaxWireForFamily(int configuredMaxWire = DefaultMaxWire, bool ipv6 = false)
+    {
+        if (configuredMaxWire <= 0 || configuredMaxWire > MaxUdpPayload)
+            throw new ArgumentOutOfRangeException(nameof(configuredMaxWire), configuredMaxWire, $"must be in 1..{MaxUdpPayload}");
+        int maxWire = ipv6 ? configuredMaxWire - Ipv6PathReduction : configuredMaxWire;
+        if (maxWire <= 0) throw new ArgumentOutOfRangeException(nameof(configuredMaxWire), configuredMaxWire, "no wire payload remains over IPv6");
+        return maxWire;
+    }
+
+    /// <summary>
+    /// Rebuilds an application payload from the bytes each planned chunk carried.
+    /// <paramref name="parts"/> is parallel to <paramref name="chunks"/>: every part must
+    /// have exactly the chunk's Len bytes, and the chunks must tile [0,total) without a
+    /// gap or an overlap. Chunk order does not matter. Returns false on any mismatch; the
+    /// allocation is bounded by the largest chunk end.
+    /// </summary>
+    public static bool TryRecompose(
+        IReadOnlyList<SizingChunk> chunks,
+        IReadOnlyList<ReadOnlyMemory<byte>> parts,
+        out byte[] payload)
+    {
+        payload = Array.Empty<byte>();
+        if (chunks is null || parts is null || chunks.Count == 0 || chunks.Count != parts.Count) return false;
+        long total = 0;
+        for (int i = 0; i < chunks.Count; i++)
+        {
+            SizingChunk c = chunks[i];
+            if (c.Off < 0 || c.Len < 0 || parts[i].Length != c.Len) return false;
+            long end = (long)c.Off + c.Len;
+            if (end > total) total = end;
+        }
+        if (total > Array.MaxLength) return false;
+        var order = new int[chunks.Count];
+        for (int i = 0; i < order.Length; i++) order[i] = i;
+        Array.Sort(order, (a, b) => chunks[a].Off != chunks[b].Off ? chunks[a].Off.CompareTo(chunks[b].Off) : a.CompareTo(b));
+        var result = new byte[(int)total];
+        int cursor = 0;
+        foreach (int i in order)
+        {
+            SizingChunk c = chunks[i];
+            if (c.Off != cursor) return false;
+            if (c.Len > 0) parts[i].Span.CopyTo(result.AsSpan(cursor, c.Len));
+            cursor += c.Len;
+        }
+        if (cursor != total) return false;
+        payload = result;
+        return true;
+    }
 }
