@@ -312,6 +312,8 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
                  "release metadata resolves and validates the pushed tag commit before any signing")
     report.check("manual release $version requires an existing pushed tag" in meta_runs and "existing release $tag targets" in meta_runs,
                  "manual versioned runs and existing GitHub Releases must match the checked-out commit")
+    report.check('if [ "$tag_commit" != "$COMMIT" ] && [ "$target" != "$COMMIT" ]; then' in meta_runs,
+                 "existing GitHub Releases accept a branch targetCommitish when the tag resolves to the checked-out commit")
     report.check("fetch-depth\": 0" in meta_full and "fetch-tags\": true" in meta_full,
                  "release metadata fetches the tag refs needed for identity verification")
 
@@ -408,8 +410,12 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check("gh release view" in assemble_runs and "release create" in assemble_runs and "gh release upload" in assemble_runs and "--clobber" in assemble_runs, "assemble job creates or reuses the GitHub Release and uploads assets with --clobber")
     report.check("--notes-file" in assemble_runs and "RELEASE-NOTES.md" in assemble_runs, "GitHub Release uses the generated release notes")
     report.check("needs.meta.outputs.channel" in assemble_full and "--prerelease" in assemble_runs
-                 and "edit_args+=(--prerelease)" in assemble_runs and "isPrerelease" in assemble_runs,
-                 "non-stable releases are created and edited as GitHub prereleases")
+                 and "edit_args+=(--prerelease=true)" in assemble_runs and "edit_args+=(--prerelease=false)" in assemble_runs
+                 and "edit_args+=(--draft=true)" in assemble_runs and "edit_args+=(--draft=false)" in assemble_runs
+                 and "isPrerelease" in assemble_runs,
+                 "existing GitHub Releases explicitly set/reset draft and prerelease state from DRAFT and CHANNEL")
+    report.check("args+=(--draft)" in assemble_runs and "args+=(--prerelease)" in assemble_runs,
+                 "new GitHub Releases honor the DRAFT input and non-stable channel as draft/prerelease")
     report.check(bool(re.search(r"GH_TOKEN.*github\.token", assemble_full)), "GitHub Release step authenticates with the workflow token")
     report.check("if ! gh release view" in assemble_runs, "GitHub Release creation is idempotent on re-run")
 
