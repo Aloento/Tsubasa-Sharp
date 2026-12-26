@@ -430,6 +430,36 @@ public sealed partial class CliServerProductTests
         }
     }
 
+    [Fact]
+    public async Task Tun_RunAsync_FailedPreparation_CancelsPendingStdinRead()
+    {
+        var reader = new PendingTextReader();
+        string missing = Path.Combine(Path.GetTempPath(), "tsubasa-tun-missing-" + Guid.NewGuid().ToString("N") + ".json");
+        await Assert.ThrowsAnyAsync<Exception>(() => TunCommand.RunAsync(
+            new[] { "--profile", missing, "--stop-on-stdin-eof" },
+            TextWriter.Null, TextWriter.Null, CancellationToken.None, standardInput: reader)).WaitAsync(TimeSpan.FromSeconds(5));
+        await reader.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await reader.ReadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    private sealed class PendingTextReader : TextReader
+    {
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReadCancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                ReadCancelled.TrySetResult();
+                throw;
+            }
+            return 0;
+        }
+    }
+
     private sealed class CliTunFakePlatform : ITunnelPlatform
     {
         public CliTunFakePlatform(bool supportsSocketProtection) => SupportsSocketProtection = supportsSocketProtection;

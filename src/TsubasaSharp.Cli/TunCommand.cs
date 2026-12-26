@@ -183,15 +183,12 @@ internal static class TunCommand
     {
         environment ??= static name => Environment.GetEnvironmentVariable(name);
         TunCliOptions parsed = Parse(args);
-        using CancellationTokenSource? stdinReadCancellation = parsed.StopOnStdinEof ? new CancellationTokenSource() : null;
-        using CancellationTokenSource? stdinStop = parsed.StopOnStdinEof
-            ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
+        // The watcher owns its read cancellation. Awaiting its disposal on every exit (including
+        // preparation failures) prevents in-process callers from leaking a pending stdin read.
+        await using StdinStopWatcher? stdinWatcher = parsed.StopOnStdinEof
+            ? new StdinStopWatcher(standardInput ?? Console.In, cancellationToken)
             : null;
-        if (stdinStop is not null)
-        {
-            _ = WatchStandardInputEofAsync(standardInput ?? Console.In, stdinStop, stdinReadCancellation!.Token);
-        }
-        CancellationToken operationToken = stdinStop?.Token ?? cancellationToken;
+        CancellationToken operationToken = stdinWatcher?.Token ?? cancellationToken;
         using TunPreparedHost prepared = await PrepareAsync(parsed, operationToken, resolveHost, environment).ConfigureAwait(false);
         using CancellationTokenSource? runCancellation = CreateRunCancellation(operationToken, parsed.RunSeconds);
         CancellationToken runToken = runCancellation?.Token ?? operationToken;
@@ -304,6 +301,30 @@ internal static class TunCommand
         }
         try { await sessionCancellation.CancelAsync().ConfigureAwait(false); }
         catch (ObjectDisposedException) { }
+    }
+
+    private sealed class StdinStopWatcher : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _readCancellation = new();
+        private readonly CancellationTokenSource _sessionCancellation;
+        private readonly Task _watch;
+
+        public StdinStopWatcher(TextReader input, CancellationToken outer)
+        {
+            _sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(outer);
+            _watch = WatchStandardInputEofAsync(input, _sessionCancellation, _readCancellation.Token);
+        }
+
+        public CancellationToken Token => _sessionCancellation.Token;
+
+        public async ValueTask DisposeAsync()
+        {
+            await _readCancellation.CancelAsync().ConfigureAwait(false);
+            try { await _watch.ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+            _sessionCancellation.Dispose();
+            _readCancellation.Dispose();
+        }
     }
 
     private static async Task PumpControlStatsAsync(TunnelHostClass host, TunControlStream control, CancellationToken cancellationToken)
