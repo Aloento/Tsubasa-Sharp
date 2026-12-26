@@ -121,7 +121,7 @@ internal static class TunCommand
         writer.WriteLine("--interface defaults to tsubasa0 on Linux/Windows and to utun on macOS; --mtu defaults to 1400 and is");
         writer.WriteLine("requested in the TSLV/1 hello (the negotiated value is applied). --journal overrides the recovery");
         writer.WriteLine("journal path. OS state captured before changes is restored on stop or failure.");
-        writer.WriteLine("--password overrides the profile password environment variable.");
+        writer.WriteLine("The password option overrides the profile's password environment variable.");
         writer.WriteLine("Windows uses wintun.dll next to tsubasa-sharp.exe (or --wintun-dll PATH) and attaches to an existing");
         writer.WriteLine("adapter unless --create-adapter is passed. Linux needs CAP_NET_ADMIN/root and iproute2 plus resolvectl");
         writer.WriteLine("(or resolvconf). macOS needs root or the networking entitlement and uses utun with ifconfig, route and");

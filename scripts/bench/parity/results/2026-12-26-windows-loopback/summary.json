@@ -737,19 +737,19 @@
     "--suite",
     "loopback",
     "--out",
-    "C:/Users/Aloento/AppData/Local/Temp/pb-runs/final-loopback",
+    "<USERPROFILE>/AppData/Local/Temp/pb-runs/final-loopback",
     "--rounds",
     "3",
     "--settings",
     "base,fec,adaptive",
     "--dotnet",
-    "C:/Users/Aloento/.dotnet/dotnet.exe",
+    "<USERPROFILE>/.dotnet/dotnet.exe",
     "--cli",
     "src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll",
     "--upstream-bin",
-    "C:/Users/Aloento/AppData/Local/Temp/pb-upstream-win",
+    "<USERPROFILE>/AppData/Local/Temp/pb-upstream-win",
     "--upstream-src",
-    "C:/Codes/upstream-research/tsubasa"
+    "<UPSTREAM_CHECKOUT>"
   ],
   "comparisons": [
     {
@@ -1927,7 +1927,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:50814",
             "-server",
@@ -1951,22 +1951,22 @@
             "-reorder=false"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:50815"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:50814",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r1\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r1\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -1985,7 +1985,7 @@
             "loopback-throughput-base/upstream-direct/r1"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:50813",
             "-upstream",
@@ -2006,8 +2006,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:50814 -server 127.0.0.1:50813 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:50813 -upstream 127.0.0.1:50815 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:50814 -server 127.0.0.1:50813 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:50813 -upstream 127.0.0.1:50815 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
         },
         "tunnel_cpu_seconds": 20.359375,
         "workload": {
@@ -2110,8 +2110,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:50355",
@@ -2122,22 +2122,22 @@
             "--basic"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:50356"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:50355",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r1\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r1\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -2156,8 +2156,8 @@
             "loopback-throughput-base/our-direct/r1"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:50354",
@@ -2169,8 +2169,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:50355 --server 127.0.0.1:50354 --password <password> --basic",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:50354 --upstream 127.0.0.1:50356 --password <password> --basic"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:50355 --server 127.0.0.1:50354 --password <password> --basic",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:50354 --upstream 127.0.0.1:50356 --password <password> --basic"
         },
         "tunnel_cpu_seconds": 26.21875,
         "workload": {
@@ -2273,7 +2273,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:58255",
             "-server",
@@ -2303,22 +2303,22 @@
             "-reorder=true"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:58256"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:58255",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r1\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r1\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -2337,7 +2337,7 @@
             "loopback-throughput-fec/upstream-direct/r1"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:58254",
             "-upstream",
@@ -2364,8 +2364,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:58255 -server 127.0.0.1:58254 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:58254 -upstream 127.0.0.1:58256 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:58255 -server 127.0.0.1:58254 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:58254 -upstream 127.0.0.1:58256 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
         },
         "tunnel_cpu_seconds": 15.1875,
         "workload": {
@@ -2468,8 +2468,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:63367",
@@ -2484,22 +2484,22 @@
             "16"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:63368"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:63367",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r1\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r1\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -2518,8 +2518,8 @@
             "loopback-throughput-fec/our-direct/r1"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:63366",
@@ -2535,8 +2535,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:63367 --server 127.0.0.1:63366 --password <password> --fec --harq --reorder --fec-gen 16",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:63366 --upstream 127.0.0.1:63368 --password <password> --fec --harq --reorder --fec-gen 16"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:63367 --server 127.0.0.1:63366 --password <password> --fec --harq --reorder --fec-gen 16",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:63366 --upstream 127.0.0.1:63368 --password <password> --fec --harq --reorder --fec-gen 16"
         },
         "tunnel_cpu_seconds": 30.203125,
         "workload": {
@@ -2639,7 +2639,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:60721",
             "-server",
@@ -2669,22 +2669,22 @@
             "-reorder=true"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:60722"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:60721",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r1\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r1\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -2703,7 +2703,7 @@
             "loopback-throughput-adaptive/upstream-direct/r1"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:60720",
             "-upstream",
@@ -2730,8 +2730,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:60721 -server 127.0.0.1:60720 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:60720 -upstream 127.0.0.1:60722 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:60721 -server 127.0.0.1:60720 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:60720 -upstream 127.0.0.1:60722 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
         },
         "tunnel_cpu_seconds": 16.578125,
         "workload": {
@@ -2834,8 +2834,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:51020",
@@ -2846,22 +2846,22 @@
             "--reorder"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:51021"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:51020",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r1\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r1\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -2880,8 +2880,8 @@
             "loopback-throughput-adaptive/our-direct/r1"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:51019",
@@ -2893,8 +2893,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:51020 --server 127.0.0.1:51019 --password <password> --reorder",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:51019 --upstream 127.0.0.1:51021 --password <password> --reorder"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:51020 --server 127.0.0.1:51019 --password <password> --reorder",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:51019 --upstream 127.0.0.1:51021 --password <password> --reorder"
         },
         "tunnel_cpu_seconds": 25.828125,
         "workload": {
@@ -2997,8 +2997,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:61427",
@@ -3009,22 +3009,22 @@
             "--basic"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:61428"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:61427",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r2\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r2\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -3043,8 +3043,8 @@
             "loopback-throughput-base/our-direct/r2"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:61426",
@@ -3056,8 +3056,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:61427 --server 127.0.0.1:61426 --password <password> --basic",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:61426 --upstream 127.0.0.1:61428 --password <password> --basic"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:61427 --server 127.0.0.1:61426 --password <password> --basic",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:61426 --upstream 127.0.0.1:61428 --password <password> --basic"
         },
         "tunnel_cpu_seconds": 14.1875,
         "workload": {
@@ -3160,7 +3160,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:49818",
             "-server",
@@ -3184,22 +3184,22 @@
             "-reorder=false"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:49819"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:49818",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r2\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r2\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -3218,7 +3218,7 @@
             "loopback-throughput-base/upstream-direct/r2"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:49817",
             "-upstream",
@@ -3239,8 +3239,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:49818 -server 127.0.0.1:49817 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:49817 -upstream 127.0.0.1:49819 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:49818 -server 127.0.0.1:49817 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:49817 -upstream 127.0.0.1:49819 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
         },
         "tunnel_cpu_seconds": 20.515625,
         "workload": {
@@ -3343,8 +3343,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:61558",
@@ -3359,22 +3359,22 @@
             "16"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:61559"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:61558",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r2\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r2\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -3393,8 +3393,8 @@
             "loopback-throughput-fec/our-direct/r2"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:61557",
@@ -3410,8 +3410,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:61558 --server 127.0.0.1:61557 --password <password> --fec --harq --reorder --fec-gen 16",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:61557 --upstream 127.0.0.1:61559 --password <password> --fec --harq --reorder --fec-gen 16"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:61558 --server 127.0.0.1:61557 --password <password> --fec --harq --reorder --fec-gen 16",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:61557 --upstream 127.0.0.1:61559 --password <password> --fec --harq --reorder --fec-gen 16"
         },
         "tunnel_cpu_seconds": 16.125,
         "workload": {
@@ -3514,7 +3514,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:57467",
             "-server",
@@ -3544,22 +3544,22 @@
             "-reorder=true"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:57468"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:57467",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r2\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r2\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -3578,7 +3578,7 @@
             "loopback-throughput-fec/upstream-direct/r2"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:57466",
             "-upstream",
@@ -3605,8 +3605,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:57467 -server 127.0.0.1:57466 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:57466 -upstream 127.0.0.1:57468 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:57467 -server 127.0.0.1:57466 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:57466 -upstream 127.0.0.1:57468 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
         },
         "tunnel_cpu_seconds": 14.390625,
         "workload": {
@@ -3709,8 +3709,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:57188",
@@ -3721,22 +3721,22 @@
             "--reorder"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:57189"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:57188",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r2\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r2\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -3755,8 +3755,8 @@
             "loopback-throughput-adaptive/our-direct/r2"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:57187",
@@ -3768,8 +3768,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:57188 --server 127.0.0.1:57187 --password <password> --reorder",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:57187 --upstream 127.0.0.1:57189 --password <password> --reorder"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:57188 --server 127.0.0.1:57187 --password <password> --reorder",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:57187 --upstream 127.0.0.1:57189 --password <password> --reorder"
         },
         "tunnel_cpu_seconds": 31.15625,
         "workload": {
@@ -3872,7 +3872,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:57900",
             "-server",
@@ -3902,22 +3902,22 @@
             "-reorder=true"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:57901"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:57900",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r2\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r2\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -3936,7 +3936,7 @@
             "loopback-throughput-adaptive/upstream-direct/r2"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:57899",
             "-upstream",
@@ -3963,8 +3963,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:57900 -server 127.0.0.1:57899 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:57899 -upstream 127.0.0.1:57901 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:57900 -server 127.0.0.1:57899 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:57899 -upstream 127.0.0.1:57901 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
         },
         "tunnel_cpu_seconds": 17.84375,
         "workload": {
@@ -4067,7 +4067,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:61762",
             "-server",
@@ -4091,22 +4091,22 @@
             "-reorder=false"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:61763"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:61762",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r3\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r3\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -4125,7 +4125,7 @@
             "loopback-throughput-base/upstream-direct/r3"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:61761",
             "-upstream",
@@ -4146,8 +4146,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:61762 -server 127.0.0.1:61761 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:61761 -upstream 127.0.0.1:61763 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:61762 -server 127.0.0.1:61761 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:61761 -upstream 127.0.0.1:61763 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
         },
         "tunnel_cpu_seconds": 21.125,
         "workload": {
@@ -4250,8 +4250,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:56879",
@@ -4262,22 +4262,22 @@
             "--basic"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:56880"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:56879",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r3\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r3\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -4296,8 +4296,8 @@
             "loopback-throughput-base/our-direct/r3"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:56878",
@@ -4309,8 +4309,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:56879 --server 127.0.0.1:56878 --password <password> --basic",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:56878 --upstream 127.0.0.1:56880 --password <password> --basic"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:56879 --server 127.0.0.1:56878 --password <password> --basic",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:56878 --upstream 127.0.0.1:56880 --password <password> --basic"
         },
         "tunnel_cpu_seconds": 28.21875,
         "workload": {
@@ -4413,7 +4413,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:54493",
             "-server",
@@ -4443,22 +4443,22 @@
             "-reorder=true"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:54494"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:54493",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r3\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r3\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -4477,7 +4477,7 @@
             "loopback-throughput-fec/upstream-direct/r3"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:54492",
             "-upstream",
@@ -4504,8 +4504,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:54493 -server 127.0.0.1:54492 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:54492 -upstream 127.0.0.1:54494 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:54493 -server 127.0.0.1:54492 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:54492 -upstream 127.0.0.1:54494 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
         },
         "tunnel_cpu_seconds": 12.046875,
         "workload": {
@@ -4608,8 +4608,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:63482",
@@ -4624,22 +4624,22 @@
             "16"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:63483"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:63482",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r3\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r3\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -4658,8 +4658,8 @@
             "loopback-throughput-fec/our-direct/r3"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:63481",
@@ -4675,8 +4675,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:63482 --server 127.0.0.1:63481 --password <password> --fec --harq --reorder --fec-gen 16",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:63481 --upstream 127.0.0.1:63483 --password <password> --fec --harq --reorder --fec-gen 16"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:63482 --server 127.0.0.1:63481 --password <password> --fec --harq --reorder --fec-gen 16",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:63481 --upstream 127.0.0.1:63483 --password <password> --fec --harq --reorder --fec-gen 16"
         },
         "tunnel_cpu_seconds": 20.421875,
         "workload": {
@@ -4779,7 +4779,7 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
             "-listen",
             "127.0.0.1:62793",
             "-server",
@@ -4809,22 +4809,22 @@
             "-reorder=true"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:62794"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:62793",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r3\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r3\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -4843,7 +4843,7 @@
             "loopback-throughput-adaptive/upstream-direct/r3"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
             "-listen",
             "127.0.0.1:62792",
             "-upstream",
@@ -4870,8 +4870,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:62793 -server 127.0.0.1:62792 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
-          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:62792 -upstream 127.0.0.1:62794 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+          "client": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:62793 -server 127.0.0.1:62792 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "<USERPROFILE>\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:62792 -upstream 127.0.0.1:62794 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
         },
         "tunnel_cpu_seconds": 17.3125,
         "workload": {
@@ -4974,8 +4974,8 @@
         ],
         "resolved": {
           "client_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "client",
             "--listen",
             "127.0.0.1:65086",
@@ -4986,22 +4986,22 @@
             "--reorder"
           ],
           "echo_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "echo",
             "--listen",
             "127.0.0.1:65087"
           ],
           "load_argv": [
-            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "<USERPROFILE>\\scoop\\apps\\python\\current\\python.exe",
             "-u",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "<REPO>\\scripts\\bench\\parity\\workload.py",
             "load",
             "--target",
             "127.0.0.1:65086",
             "--report",
-            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r3\\load-report.json",
+            "<USERPROFILE>\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r3\\load-report.json",
             "--duration",
             "8.0",
             "--warmup",
@@ -5020,8 +5020,8 @@
             "loopback-throughput-adaptive/our-direct/r3"
           ],
           "server_argv": [
-            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
-            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "<USERPROFILE>\\.dotnet\\dotnet.exe",
+            "<REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
             "server",
             "--listen",
             "127.0.0.1:65085",
@@ -5033,8 +5033,8 @@
           ]
         },
         "resolved_display": {
-          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:65086 --server 127.0.0.1:65085 --password <password> --reorder",
-          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:65085 --upstream 127.0.0.1:65087 --password <password> --reorder"
+          "client": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:65086 --server 127.0.0.1:65085 --password <password> --reorder",
+          "server": "<USERPROFILE>\\.dotnet\\dotnet.exe <REPO>\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:65085 --upstream 127.0.0.1:65087 --password <password> --reorder"
         },
         "tunnel_cpu_seconds": 37.34375,
         "workload": {
@@ -5169,6 +5169,6 @@
     "matches_pin": true,
     "pinned_commit": "808c8d6b231d4e1fc29f75843717d72ce63227ff",
     "source": "git-checkout",
-    "source_dir": "C:\\Codes\\upstream-research\\tsubasa"
+    "source_dir": "<UPSTREAM_CHECKOUT>"
   }
 }

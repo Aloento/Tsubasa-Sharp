@@ -116,7 +116,7 @@ public sealed class CliL3VpnRelayTests
         try
         {
             int port = GetFreeUdpPort();
-            string password = "l3-default-serve-password-0123456789abcdef";
+            string credential = "l3-default-serve-password-0123456789abcdef";
             var profile = new ShareProfile
             {
                 Name = "l3-default-serve",
@@ -127,7 +127,7 @@ public sealed class CliL3VpnRelayTests
                 Harq = false,
                 Reorder = false,
                 ObfsPrefix = ObfsPrefix.Off,
-                Password = password,
+                Password = credential,
             };
             string configPath = Path.Combine(directory, "server.json");
             string statePath = Path.Combine(directory, "serve-state.json");
@@ -141,7 +141,7 @@ public sealed class CliL3VpnRelayTests
             Task first = await Task.WhenAny(running.Task, serving, Task.Delay(15000, cts.Token));
             Assert.True(first == running.Task, "serve did not reach the running state in time.");
 
-            byte[] psk = PasswordKeyDerivation.DerivePsk(password);
+            byte[] psk = PasswordKeyDerivation.DerivePsk(credential);
             await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
                 new IPEndPoint(IPAddress.Loopback, port), psk,
                 options: new RelayStreamClientOptions { HandshakeTimeout = TimeSpan.FromSeconds(10), L3Datagrams = new TunnelDatagramRailOptions() }, ct: cts.Token);

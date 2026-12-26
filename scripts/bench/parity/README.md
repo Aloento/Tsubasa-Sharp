@@ -71,29 +71,29 @@ with `workflows/parity-bench-manual.yml` and the final adapter.
 
 ## Quick start: local Windows loopback baseline
 
-These are the exact commands used for `results/2026-12-26-windows-loopback/`.
-Adjust the absolute paths to your checkouts/toolchains.
+These are the commands used for `results/2026-12-26-windows-loopback/`.
+User-specific paths are shown as placeholders; replace `<USERPROFILE>`, `<REPO>` and `<UPSTREAM_CHECKOUT>` with your checkouts and toolchains.
 
 ```bash
 # 1. Build the current CLI (framework-dependent; keep bin/Release/net11.0/* near the DLL)
-C:/Users/Aloento/.dotnet/dotnet.exe build src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj -c Release --nologo
+<USERPROFILE>/.dotnet/dotnet.exe build src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj -c Release --nologo
 
 # 2. Build the pinned upstream binaries from the read-only upstream checkout.
 #    build-upstream checks git HEAD equals the pin and that the checkout is clean.
 GOTOOLCHAIN=local python scripts/bench/parity/parity_bench.py build-upstream \
-  --src C:/Codes/upstream-research/tsubasa \
-  --out C:/Users/Aloento/AppData/Local/Temp/pb-upstream-win \
-  --go C:/Users/Aloento/AppData/Local/Temp/pb-go/go/bin/go.exe
+  --src <UPSTREAM_CHECKOUT> \
+  --out <USERPROFILE>/AppData/Local/Temp/pb-upstream-win \
+  --go <USERPROFILE>/AppData/Local/Temp/pb-go/go/bin/go.exe
 
 # 3. Run the no-impairment loopback suite: 3 profiles, 2 adapters, 3 rounds.
 python scripts/bench/parity/parity_bench.py run \
   --suite loopback \
-  --out C:/Users/Aloento/AppData/Local/Temp/pb-runs/final-loopback \
+  --out <USERPROFILE>/AppData/Local/Temp/pb-runs/final-loopback \
   --rounds 3 --settings base,fec,adaptive \
-  --dotnet C:/Users/Aloento/.dotnet/dotnet.exe \
+  --dotnet <USERPROFILE>/.dotnet/dotnet.exe \
   --cli src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll \
-  --upstream-bin C:/Users/Aloento/AppData/Local/Temp/pb-upstream-win \
-  --upstream-src C:/Codes/upstream-research/tsubasa
+  --upstream-bin <USERPROFILE>/AppData/Local/Temp/pb-upstream-win \
+  --upstream-src <UPSTREAM_CHECKOUT>
 ```
 
 Each run creates `<out>/run-<UTC>/` with `summary.json` (`tsubasa-parity-run/1`),
