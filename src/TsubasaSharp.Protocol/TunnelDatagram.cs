@@ -177,7 +177,7 @@ public sealed class TunnelDatagramSender
     }
 
     /// <summary>One auto-adaptation step for the flush loop when a receiver is attached.</summary>
-    private void StepAdaptive()
+    public void StepAdaptiveFec()
     {
         TunnelDatagramReceiver? peer = Volatile.Read(ref _adaptivePeer);
         AdaptiveFecController? controller = Volatile.Read(ref _adaptiveController);
@@ -377,7 +377,7 @@ public sealed class TunnelDatagramSender
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 Flush();
-                StepAdaptive();
+                StepAdaptiveFec();
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

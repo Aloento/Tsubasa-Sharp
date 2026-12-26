@@ -305,49 +305,20 @@ internal sealed class ServerPeer
                 try { await exchangeWatchdog.ConfigureAwait(false); } catch (Exception) { }
             }
         }
-        Task flusher = _sender.FlushLoopAsync(pair.Token);
-        Task nacks = NackLoopAsync(pair.Token);
-        Task releases = ReorderLoopAsync(pair.Token);
         Task probing = Task.Delay(Timeout.InfiniteTimeSpan, pair.Token);
-        Task controls = ControlLoopAsync(pair.Token);
+        // Flush/adaptive, HARQ scan, reorder release and path control share one local
+        // sleeper; per-tick PeriodicTimer resumptions cost more than the work at stake.
+        Task periodic = Task.Factory.StartNew(
+            () => PeriodicLoop(pair),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
-            var buffer = new byte[65535];
-            while (true)
-            {
-                Socket? upstream;
-                CancellationToken readToken;
-                lock (_upstreamGate)
-                {
-                    upstream = _upstream;
-                    readToken = _upstreamReadCts?.Token ?? pair.Token;
-                }
-                if (upstream is null) break;
-                int n;
-                try
-                {
-                    n = await upstream.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, readToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (!pair.IsCancellationRequested)
-                {
-                    continue;
-                }
-                catch (ObjectDisposedException) when (!pair.IsCancellationRequested)
-                {
-                    continue;
-                }
-                catch (SocketException ex) when (!pair.IsCancellationRequested && ex.SocketErrorCode is SocketError.OperationAborted or SocketError.Interrupted)
-                {
-                    continue;
-                }
-                catch (SocketException ex) when (!pair.IsCancellationRequested && ex.SocketErrorCode == SocketError.ConnectionReset)
-                {
-                    CliLog.Info("server", $"session {_session.SessionId:x8}: ignored UDP connection-reset indication on upstream socket");
-                    continue;
-                }
-                if (pair.IsCancellationRequested) break;
-                _sender.Send(buffer.AsSpan(0, n));
-            }
+            // Blocking receive on a dedicated thread: an async receive per upstream datagram costs a
+            // thread-pool wake that dwarfs the FEC encode it feeds. Cancellation is observed via a
+            // short socket receive timeout and the peer's own cancellation tokens.
+            await Task.Factory.StartNew(
+                () => UpstreamLoop(pair.Token),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (pair.IsCancellationRequested)
         {
@@ -368,29 +339,58 @@ internal sealed class ServerPeer
                 _upstreamReadCts?.Dispose();
                 _upstreamReadCts = null;
             }
-            try { await Task.WhenAll(flusher, nacks, releases, probing, controls).ConfigureAwait(false); }
+            try { await Task.WhenAll(periodic, probing).ConfigureAwait(false); }
             catch (OperationCanceledException) when (pair.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("server", $"session {_session.SessionId:x8}: fec loop: {ex.Message}"); }
         }
     }
 
-    private async Task ControlLoopAsync(CancellationToken ct)
+    private void UpstreamLoop(CancellationToken pairToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
-        try
+        var buffer = new byte[65535];
+        while (true)
         {
-            SendControls();
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) SendControls();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (ObjectDisposedException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            CliLog.Error("server", $"session {_session.SessionId:x8}: path control loop: {ex.Message}");
+            Socket? upstream;
+            CancellationToken readToken;
+            lock (_upstreamGate)
+            {
+                upstream = _upstream;
+                readToken = _upstreamReadCts?.Token ?? pairToken;
+            }
+            if (upstream is null || readToken.IsCancellationRequested) break;
+            int n;
+            try
+            {
+                upstream.ReceiveTimeout = 250;
+                n = upstream.Receive(buffer, SocketFlags.None);
+            }
+            catch (SocketException) when (pairToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (ObjectDisposedException) when (pairToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
+            {
+                continue;
+            }
+            catch (ObjectDisposedException) when (!pairToken.IsCancellationRequested)
+            {
+                continue;
+            }
+            catch (SocketException ex) when (!pairToken.IsCancellationRequested && ex.SocketErrorCode is SocketError.OperationAborted or SocketError.Interrupted)
+            {
+                continue;
+            }
+            catch (SocketException ex) when (!pairToken.IsCancellationRequested && ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                CliLog.Info("server", $"session {_session.SessionId:x8}: ignored UDP connection-reset indication on upstream socket");
+                continue;
+            }
+            if (pairToken.IsCancellationRequested) break;
+            _sender.Send(buffer.AsSpan(0, n));
         }
     }
 
@@ -400,53 +400,68 @@ internal sealed class ServerPeer
             SendPathWire(packet.Wire, packet.Path);
     }
 
-    private async Task NackLoopAsync(CancellationToken ct)
+    /// <summary>
+    /// One dedicated ticker for all periodic tunnel work: FEC flush plus continuous
+    /// adaptation, the HARQ NACK scan, reorder release and path control. Keeping it on a
+    /// local sleeper avoids a thread-pool wake per tick from PeriodicTimer.
+    /// </summary>
+    private void PeriodicLoop(CancellationTokenSource pair)
     {
-        if (!_harq && !_adaptive)
-        {
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            return;
-        }
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
+        CancellationToken ct = pair.Token;
+        bool hasFec = _sender.FecEnabled || _sender.AdaptiveEnabled;
+        bool hasNack = _harq || _adaptive;
+        bool hasReorder = _receiver.ReorderEnabled;
+        long flushMs = Math.Max(1, (long)Math.Ceiling(_sender.FlushInterval.TotalMilliseconds));
+        const long nackMs = 10;
+        long releaseMs = Math.Max(1, (long)Math.Ceiling(_reorderTick.TotalMilliseconds));
+        const long controlMs = 20;
+        long now = Environment.TickCount64;
+        long nextFlush = now + flushMs;
+        long nextNack = now + nackMs;
+        long nextRelease = now + releaseMs;
+        long nextControl = now;
         try
         {
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            while (!ct.IsCancellationRequested)
             {
-                TimeSpan now = TimeSpan.FromMilliseconds(Environment.TickCount64);
-                IReadOnlyList<NackEntry> entries = _receiver.CollectDueNacks(now);
-                if (entries.Count == 0) continue;
-                IReadOnlyList<byte[]> frames = _receiver.BuildNackFrames(entries);
-                _sender.SendPlaintextFrames(frames);
-                CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq nack entries={entries.Count} {HarqDiagnostics.Describe(entries)}");
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-        }
-        catch (Exception ex)
-        {
-            CliLog.Error("server", $"session {_session.SessionId:x8}: harq scan loop: {ex.Message}");
-        }
-    }
-
-    private async Task ReorderLoopAsync(CancellationToken ct)
-    {
-        if (!_receiver.ReorderEnabled)
-        {
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            return;
-        }
-        using var timer = new PeriodicTimer(_reorderTick);
-        try
-        {
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-            {
-                lock (_deliveryGate)
+                now = Environment.TickCount64;
+                if (hasFec && now >= nextFlush)
                 {
-                    ForwardToUpstream(_receiver.ReleaseDue());
+                    _sender.Flush();
+                    _sender.StepAdaptiveFec();
+                    nextFlush = now + flushMs;
                 }
+                if (hasNack && now >= nextNack)
+                {
+                    IReadOnlyList<NackEntry> entries = _receiver.CollectDueNacks(TimeSpan.FromMilliseconds(now));
+                    if (entries.Count > 0)
+                    {
+                        IReadOnlyList<byte[]> frames = _receiver.BuildNackFrames(entries);
+                        _sender.SendPlaintextFrames(frames);
+                        CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq nack entries={entries.Count} {HarqDiagnostics.Describe(entries)}");
+                    }
+                    nextNack = now + nackMs;
+                }
+                if (hasReorder && now >= nextRelease)
+                {
+                    lock (_deliveryGate)
+                    {
+                        ForwardToUpstream(_receiver.ReleaseDue(TimeSpan.FromMilliseconds(now)));
+                    }
+                    nextRelease = now + releaseMs;
+                }
+                if (now >= nextControl)
+                {
+                    SendControls();
+                    nextControl = now + controlMs;
+                }
+                long due = nextControl;
+                if (hasFec) due = Math.Min(due, nextFlush);
+                if (hasNack) due = Math.Min(due, nextNack);
+                if (hasReorder) due = Math.Min(due, nextRelease);
+                now = Environment.TickCount64;
+                long wait = due - now;
+                if (wait > 0) Thread.Sleep((int)Math.Min(wait, 50));
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -454,7 +469,8 @@ internal sealed class ServerPeer
         }
         catch (Exception ex)
         {
-            CliLog.Error("server", $"session {_session.SessionId:x8}: reorder release loop: {ex.Message}");
+            CliLog.Error("server", $"session {_session.SessionId:x8}: fec loop: {ex.Message}");
+            try { pair.Cancel(); } catch (ObjectDisposedException) { }
         }
     }
 

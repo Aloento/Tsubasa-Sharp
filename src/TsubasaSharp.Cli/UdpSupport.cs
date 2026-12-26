@@ -1,7 +1,37 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace TsubasaSharp.Cli;
+
+/// <summary>
+/// Requests a 1 ms Windows timer while a tunnel runs. The periodic flush/reorder/NACK sleeper sleeps
+/// locally instead of waking through PeriodicTimer; without this the default ~15.6 ms Sleep granularity
+/// would bunch those ticks together on Windows. No-op elsewhere.
+/// </summary>
+internal readonly struct TimerResolutionScope : IDisposable
+{
+    private readonly bool _active;
+
+    private TimerResolutionScope(bool active) => _active = active;
+
+    public static TimerResolutionScope TryEnable()
+    {
+        if (!OperatingSystem.IsWindows()) return default;
+        return timeBeginPeriod(1) == 0 ? new TimerResolutionScope(true) : default;
+    }
+
+    public void Dispose()
+    {
+        if (_active) timeEndPeriod(1);
+    }
+
+    [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod", ExactSpelling = true)]
+    private static extern uint timeBeginPeriod(uint period);
+
+    [DllImport("winmm.dll", EntryPoint = "timeEndPeriod", ExactSpelling = true)]
+    private static extern uint timeEndPeriod(uint period);
+}
 
 internal static class UdpSupport
 {
@@ -66,6 +96,12 @@ internal sealed class UdpAppSocket : IDisposable
 
     public ValueTask<SocketReceiveFromResult> ReceiveFromAsync(Memory<byte> buffer, EndPoint remote, CancellationToken cancellationToken) =>
         _socket.ReceiveFromAsync(buffer, SocketFlags.None, remote, cancellationToken);
+
+    /// <summary>Blocking receive used by the hot CLI loops to avoid a thread-pool wake per datagram.</summary>
+    public int ReceiveFrom(Span<byte> buffer, ref EndPoint remote) =>
+        _socket.ReceiveFrom(buffer, SocketFlags.None, ref remote);
+
+    public int ReceiveTimeoutMilliseconds { set => _socket.ReceiveTimeout = value; }
 
     public void SendTo(ReadOnlySpan<byte> payload, EndPoint destination)
     {
