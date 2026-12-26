@@ -1,18 +1,29 @@
 using TsubasaSharp.Protocol;
+using System.Threading.Channels;
 
 namespace TsubasaSharp.Client.Relay;
 
 /// <summary>Client-side state machine for relay UDP datagram flows within one authenticated session.</summary>
 internal sealed class RelayDatagramClient : IAsyncDisposable
 {
+    private const int MaxPendingCloseFrames = 1024;
     private readonly Action<byte[]> _sendFrame;
     private readonly RelayUdpOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
+    private readonly object _closePumpGate = new();
     private readonly Dictionary<uint, RelayUdpFlow> _flows = new();
+    private readonly Channel<uint> _pendingCloseFrames = Channel.CreateBounded<uint>(new BoundedChannelOptions(MaxPendingCloseFrames)
+    {
+        SingleReader = true,
+        SingleWriter = false,
+        FullMode = BoundedChannelFullMode.DropOldest,
+        AllowSynchronousContinuations = false,
+    });
     private uint _nextFlowId;
     private int _disposed;
     private Task? _disposeTask;
+    private Task? _closePump;
     private long _unknownFrames;
     private long _invalidFrames;
 
@@ -128,7 +139,35 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
         bool removed = RemoveFlow(flow);
         flow.CompleteFromDispose();
         if (!notifyRelay || !removed) return;
-        try { _sendFrame(RelayDatagramProtocol.BuildCloseFrame(flow.FlowId, RelayDatagramCloseReason.Normal)); }
+        // Closing a flow is a local operation. The transport send can block indefinitely
+        // behind a full reliable send window, so hand the best-effort CLOSE notification
+        // to one background pump instead of running it on the caller's thread.
+        QueueClose(flow.FlowId);
+    }
+
+    private void QueueClose(uint flowId)
+    {
+        if (!_pendingCloseFrames.Writer.TryWrite(flowId)) return;
+        if (Volatile.Read(ref _closePump) is not null) return;
+        lock (_closePumpGate)
+        {
+            _closePump ??= Task.Run(PumpCloseFramesAsync);
+        }
+    }
+
+    private async Task PumpCloseFramesAsync()
+    {
+        try
+        {
+            while (await _pendingCloseFrames.Reader.WaitToReadAsync().ConfigureAwait(false))
+            {
+                while (_pendingCloseFrames.Reader.TryRead(out uint flowId))
+                {
+                    try { _sendFrame(RelayDatagramProtocol.BuildCloseFrame(flowId, RelayDatagramCloseReason.Normal)); }
+                    catch (Exception) { }
+                }
+            }
+        }
         catch (Exception) { }
     }
 
@@ -177,6 +216,7 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
 
     private Task DisposeCoreAsync()
     {
+        _pendingCloseFrames.Writer.TryComplete();
         RelayUdpFlow[] flows;
         lock (_gate)
         {

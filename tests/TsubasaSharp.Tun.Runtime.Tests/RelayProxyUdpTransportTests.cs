@@ -154,7 +154,11 @@ public sealed class RelayProxyUdpTransportTests
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await transport.SendAsync(44003, remote, Encoding.UTF8.GetBytes("three")));
 
         transport.Release(44001);
-        await TestWait.UntilAsync(() => transport.GetSnapshot().ActiveFlows == 1 && relay.UdpSnapshot.ActiveFlows == 1, "Release to close the first relay flow");
+        await TestWait.UntilAsync(() =>
+        {
+            RelayProxyUdpTransportSnapshot released = transport.GetSnapshot();
+            return released.ActiveFlows == 1 && released.FlowsClosed == 1 && relay.UdpSnapshot.ActiveFlows == 1;
+        }, "Release to close the first relay flow");
         transport.Release(44001); // idempotent
         transport.Release(49999); // unknown port is a no-op
         Assert.Equal(1, transport.GetSnapshot().FlowsClosed);
@@ -409,7 +413,7 @@ public sealed class RelayProxyUdpTransportTests
         UpstreamDatagram first = await ReceiveTestAsync(transport);
         Assert.Equal("idle-one", Encoding.UTF8.GetString(first.Payload.Span));
         await TestWait.UntilAsync(
-            () => transport.GetSnapshot().ActiveFlows == 0 && relay.UdpSnapshot.ActiveFlows == 0,
+            () => transport.GetSnapshot().ActiveFlows == 0 && transport.GetSnapshot().FlowsClosed == 1 && relay.UdpSnapshot.ActiveFlows == 0,
             "the relay idle timeout to close the UDP flow and release the adapter binding");
         RelayProxyUdpTransportSnapshot idle = transport.GetSnapshot();
         Assert.Equal(1, idle.FlowsOpened);

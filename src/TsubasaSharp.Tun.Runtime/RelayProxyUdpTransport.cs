@@ -277,7 +277,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
     /// <summary>
     /// Closes and removes the UDP flow bound to <paramref name="localPort"/>, if any, and permits a
     /// later send on that port to open a fresh flow. Synchronous and idempotent: the close is local
-    /// (best-effort CLOSE to the relay) and the receive pump observes the close on its own.
+    /// (the relay client queues a best-effort CLOSE on its background pump) and the receive pump observes the close on its own.
     /// </summary>
     public void Release(int localPort)
     {

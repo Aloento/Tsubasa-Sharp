@@ -17,4 +17,7 @@
     <ProjectReference Include="../TsubasaSharp.Look/TsubasaSharp.Look.csproj" />
     <ProjectReference Include="../TsubasaSharp.L3Vpn/TsubasaSharp.L3Vpn.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TsubasaSharp.Client.Relay.Tests" />
+  </ItemGroup>
 </Project>

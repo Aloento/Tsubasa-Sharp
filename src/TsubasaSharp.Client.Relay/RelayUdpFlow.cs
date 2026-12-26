@@ -171,7 +171,7 @@ public sealed class RelayUdpFlow : IAsyncDisposable
         }
     }
 
-    /// <summary>Closes the flow locally and sends a best-effort CLOSE to the relay. Idempotent.</summary>
+    /// <summary>Closes the flow locally and queues a best-effort CLOSE to the relay without waiting for the transport. Idempotent.</summary>
     public ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return ValueTask.CompletedTask;
