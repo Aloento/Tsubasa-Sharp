@@ -10,10 +10,16 @@ namespace TsubasaSharp.Presentation;
 /// TUN options are persisted through <see cref="ICapturePreferencesStore"/> and survive restarts. Capture mode
 /// or options can only change while no session is connecting or connected. Starting a TUN session without
 /// elevation returns the TUN backend's informative error snapshot instead of launching a child. macOS has no TUN
-/// host: a stored TUN choice is normalized to system proxy, and choosing TUN again is refused.
+/// host: a stored TUN choice is normalized to system proxy, and choosing TUN again is refused. An existing but
+/// unreadable or invalid capture.json fails closed instead of launching with the platform's plaintext defaults;
+/// explicitly saving valid settings replaces the file and clears that guard.
 /// </summary>
 public sealed class CaptureModeSessionService : IClientSessionService, ISystemProxySessionControl, ICaptureModeSessionControl, IAsyncDisposable
 {
+    /// <summary>Stable error used when capture refuses to launch from an unreadable or invalid stored configuration.</summary>
+    public const string InvalidStoredPreferencesMessage =
+        "Saved capture preferences could not be read or are invalid. No capture was started. Open Settings, review the capture options, and save them to replace the stored file.";
+
     private readonly IClientSessionService _proxySession;
     private readonly ISystemProxySessionControl _proxyControl;
     private readonly IClientSessionService _tunSession;
@@ -28,6 +34,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     private readonly object _stateLock = new();
     private readonly TimeProvider _time;
     private CapturePreferences _preferences;
+    private bool _invalidPersistedPreferences;
     private ClientCaptureMode? _activeMode;
     private ClientSessionSnapshot _snapshot;
     private long _revision;
@@ -60,10 +67,23 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         _time = timeProvider ?? TimeProvider.System;
         _platform = platform ?? CapturePreferences.CurrentPlatform;
 
-        CapturePreferences loaded;
-        try { loaded = (store.Load() ?? CapturePreferences.DefaultForPlatform(_platform)).NormalizeForPlatform(_platform); }
-        catch (Exception) { loaded = CapturePreferences.DefaultForPlatform(_platform); }
+        CapturePreferences loaded = CapturePreferences.DefaultForPlatform(_platform);
+        bool invalidStored = false;
+        try
+        {
+            CapturePreferencesLoadResult stored = store.LoadWithStatus();
+            if (stored.Status == CapturePreferencesLoadStatus.Invalid) invalidStored = true;
+            loaded = (stored.Preferences ?? loaded).NormalizeForPlatform(_platform);
+        }
+        catch (Exception)
+        {
+            // A store returning unusable data must not degrade to plaintext capture. Refuse launches
+            // until an explicit save replaces the stored file.
+            invalidStored = true;
+            loaded = CapturePreferences.DefaultForPlatform(_platform);
+        }
         _preferences = loaded;
+        _invalidPersistedPreferences = invalidStored;
         _snapshot = CreateIdle(loaded.Mode, revision: 0);
         _proxySession.Changed += OnBackendChanged;
         _tunSession.Changed += OnBackendChanged;
@@ -101,18 +121,37 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
 
     public bool IsTunSupported => CapturePreferences.IsModeSupported(ClientCaptureMode.Tun, _platform);
 
+    public bool HasInvalidStoredPreferences
+    {
+        get
+        {
+            lock (_stateLock) return _invalidPersistedPreferences;
+        }
+    }
+
     public Task<ClientSessionSnapshot> StartAsync(ClientProfile profile, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ClientCaptureMode mode;
+        ClientSessionSnapshot? refused = null;
         lock (_stateLock)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(CaptureModeSessionService));
             mode = _preferences.Mode;
-            _activeMode = mode;
-            PublishBackendSnapshotLocked(mode, ServiceFor(mode).Snapshot);
+            if (_invalidPersistedPreferences)
+            {
+                _activeMode = null;
+                _snapshot = CreateInvalidPreferencesFailure(profile, NextRevisionLocked());
+                refused = _snapshot;
+            }
+            else
+            {
+                _activeMode = mode;
+                PublishBackendSnapshotLocked(mode, ServiceFor(mode).Snapshot);
+            }
         }
         RaiseChanged();
+        if (refused is not null) return Task.FromResult(refused);
         return StartAndPublishAsync(mode, profile, ct);
     }
 
@@ -290,6 +329,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             lock (_stateLock)
             {
                 _preferences = next;
+                _invalidPersistedPreferences = false;
                 _activeMode = null;
                 _snapshot = CreateIdle(mode, NextRevisionLocked());
             }
@@ -334,6 +374,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             lock (_stateLock)
             {
                 _preferences = normalized;
+                _invalidPersistedPreferences = false;
                 if (_activeMode is null) _snapshot = CreateIdle(normalized.Mode, NextRevisionLocked());
                 else _snapshot = _snapshot with { Revision = NextRevisionLocked() };
             }
@@ -488,6 +529,22 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             CaptureState = ClientCaptureState.Inactive,
             CaptureRoles = SystemProxyEndpointRole.None,
             Health = ClientSessionHealth.Unknown,
+            ConnectionRows = Array.Empty<ClientConnectionRow>(),
+        };
+    }
+
+    private ClientSessionSnapshot CreateInvalidPreferencesFailure(ClientProfile profile, long revision)
+    {
+        const string message = InvalidStoredPreferencesMessage;
+        return new ClientSessionSnapshot(revision, ClientConnectionState.Error, profile, null, null, message, 0, 0, 0, 0, null, null, _time.GetUtcNow())
+        {
+            Lifecycle = ClientLifecycleState.Error,
+            CaptureMode = _preferences.Mode,
+            CaptureState = ClientCaptureState.Failed,
+            CaptureRoles = SystemProxyEndpointRole.None,
+            CaptureError = message,
+            Health = ClientSessionHealth.Unknown,
+            SessionGeneration = _snapshot.SessionGeneration,
             ConnectionRows = Array.Empty<ClientConnectionRow>(),
         };
     }

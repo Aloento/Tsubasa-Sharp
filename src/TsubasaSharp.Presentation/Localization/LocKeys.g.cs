@@ -675,6 +675,7 @@ public static class LocKeys
     public const string SettingsCaptureErrorTitle = "Settings.Capture.ErrorTitle";
     public const string SettingsCaptureElevated = "Settings.Capture.Elevated";
     public const string SettingsCaptureSaved = "Settings.Capture.Saved";
+    public const string SettingsCaptureStoredInvalid = "Settings.Capture.StoredInvalid";
     public const string SettingsCaptureRulesWatermark = "Settings.Capture.RulesWatermark";
     public const string SettingsCaptureDnsWatermark = "Settings.Capture.DnsWatermark";
 }

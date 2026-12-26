@@ -122,7 +122,8 @@ public sealed class AppComposition : IDisposable
         }
         catch (Exception)
         {
-            // A broken or unreadable capture preferences file falls back to the platform default capture method.
+            // A broken or unreadable capture preferences file displays the platform default here; CaptureModeSessionService
+            // separately records the invalid file and refuses to launch capture until the user saves valid settings.
         }
         var elevation = new DesktopElevationService();
         var systemProxy = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));

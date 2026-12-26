@@ -306,7 +306,9 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool IsCaptureNone => _captureControl?.Preferences.Mode == ClientCaptureMode.None;
     public bool IsCaptureTunSelected => HasCaptureControl && IsCaptureTun;
     public bool IsElevated => _captureControl?.IsElevated ?? false;
-    public bool NeedsElevation => IsCaptureTunSelected && !IsElevated;
+    /// <summary>An existing capture.json was unreadable or invalid; saving valid options replaces it and clears this state.</summary>
+    public bool HasInvalidStoredCapturePreferences => _captureControl?.HasInvalidStoredPreferences ?? false;
+    public bool NeedsElevation => IsCaptureTunSelected && !IsElevated && !HasInvalidStoredCapturePreferences;
     public bool HasElevationError => !string.IsNullOrEmpty(_elevationError);
     public string ElevationErrorText => _elevationError ?? string.Empty;
     public bool IsCaptureBusy => _captureBusy;

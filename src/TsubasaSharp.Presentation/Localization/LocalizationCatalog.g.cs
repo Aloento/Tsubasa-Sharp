@@ -426,6 +426,7 @@ public static class LocalizationCatalog
         (LocKeys.SettingsCaptureErrorTitle, "无法更改捕获设置", "Could not change capture settings"),
         (LocKeys.SettingsCaptureElevated, "已以管理员/root 身份运行，可启动 TUN。", "Running as administrator/root; TUN can start."),
         (LocKeys.SettingsCaptureSaved, "TUN 选项已保存。", "TUN options saved."),
+        (LocKeys.SettingsCaptureStoredInvalid, "已保存的捕获设置无法读取，或其中的选项无效。为避免在未经提示的情况下回退到其他 DNS 方式，捕获不会启动。请在此页检查并保存有效选项，以覆盖无效文件；也可以重新选择系统代理或不捕获。", "Saved capture settings could not be read or are invalid. Capture will not start, so it cannot silently fall back to a different DNS transport. Review and save valid options here to replace the invalid file, or select System proxy or No capture again."),
         (LocKeys.SettingsCaptureRulesWatermark, "例如 /path/to/rules.json", "e.g. /path/to/rules.json"),
         (LocKeys.SettingsCaptureDnsWatermark, "例如 1.1.1.1, 9.9.9.9", "e.g. 1.1.1.1, 9.9.9.9"),
     ];
