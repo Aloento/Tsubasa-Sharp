@@ -121,8 +121,7 @@ internal static class StagedUpdateStateJson
             if (!TryGetString(properties, "stagedAt", out string? stagedAtText) || !UpdateFeedValidation.TryParseUtcTimestamp(stagedAtText, out DateTimeOffset stagedAt)) return null;
             if (!TryGetString(properties, "state", out string? stateText) || !string.Equals(stateText, "staged", StringComparison.Ordinal)) return null;
             if (!TryGetString(properties, "assetFile", out string? assetFile) ||
-                !UpdateStagingPaths.IsSafePlainFileName(assetFile) ||
-                !string.Equals(assetFile, UpdateStagingPaths.GetSafeAssetFileName(downloadUri), StringComparison.Ordinal))
+                !UpdateStagingPaths.IsValidStagedAssetFileName(UpdateStagingPaths.GetSafeAssetFileName(downloadUri), assetFile))
                 return null;
 
             return new StagedUpdateRecord(platform, kind, version, rid, abis, downloadUri, sha256, sizeBytes, stagedAt, UpdateStageState.Staged, assetFile);

@@ -99,10 +99,10 @@ public sealed class UpdateStagingStore
 
         string statePath = Path.Combine(directory, UpdateStagingPaths.StateFileName);
         string assetPath = Path.GetFullPath(update.AssetPath);
+        string assetFileName = Path.GetFileName(assetPath);
         if (!PathsEqual(Path.GetFullPath(update.StatePath), statePath) ||
-            !string.Equals(Path.GetDirectoryName(assetPath), directory, PathComparison) ||
-            !UpdateStagingPaths.IsSafePlainFileName(Path.GetFileName(assetPath)) ||
-            !UpdateStagingPaths.IsPathUnderRoot(directory, assetPath))
+            !UpdateStagingPaths.IsDirectPlainFile(directory, assetPath) ||
+            !UpdateStagingPaths.IsValidStagedAssetFileName(UpdateStagingPaths.GetSafeAssetFileName(update.DownloadUri), assetFileName))
         {
             throw new ArgumentException("The staged update does not belong to this store.", nameof(update));
         }
@@ -179,31 +179,68 @@ public sealed class UpdateStagingStore
 
     private StagedUpdate? TryReadEntry(string directory, bool verifyHash)
     {
+        StagedUpdateRecord? record = TryReadStateRecord(directory, out string fullDirectory, out string statePath);
+        if (record is null) return null;
         try
         {
-            string fullDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-            if (!Directory.Exists(fullDirectory) || UpdateStagingPaths.IsReparsePoint(fullDirectory)) return null;
-            string statePath = Path.Combine(fullDirectory, UpdateStagingPaths.StateFileName);
-            var stateInfo = new FileInfo(statePath);
-            if (!stateInfo.Exists || stateInfo.Length > UpdateLimits.MaxStateBytes || UpdateStagingPaths.IsReparsePoint(statePath)) return null;
-            byte[] stateBytes = File.ReadAllBytes(statePath);
-            StagedUpdateRecord? record = StagedUpdateStateJson.TryParse(stateBytes);
-            if (record is null) return null;
-
-            string expectedDirectory = UpdateStagingPaths.GetEntryDirectory(UpdatesRoot, record.Platform, record.Version, record.Kind, record.Rid, record.Abis);
-            if (!PathsEqual(expectedDirectory, fullDirectory)) return null;
-            if (!UpdateStagingPaths.IsSafePlainFileName(record.AssetFile)) return null;
-            string assetPath = Path.Combine(fullDirectory, record.AssetFile);
-            if (!UpdateStagingPaths.IsPathUnderRoot(fullDirectory, assetPath)) return null;
+            if (!TryResolveAssetPath(fullDirectory, record, out string assetPath)) return null;
             var assetInfo = new FileInfo(assetPath);
             if (!assetInfo.Exists || assetInfo.Length != record.SizeBytes || UpdateStagingPaths.IsReparsePoint(assetPath)) return null;
             if (verifyHash && !HashMatches(assetPath, record.Sha256)) return null;
             return new StagedUpdate(record, assetPath, statePath);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// Reads the asset path named by an existing, structurally valid state.json even if that asset is missing or
+    /// corrupted. The downloader uses this only to remove the superseded asset after a successful state commit.
+    /// </summary>
+    internal string? ReadReferencedAssetPathForCutover(string directory)
+    {
+        StagedUpdateRecord? record = TryReadStateRecord(directory, out string fullDirectory, out _);
+        if (record is null) return null;
+        return TryResolveAssetPath(fullDirectory, record, out string assetPath) ? assetPath : null;
+    }
+
+    private StagedUpdateRecord? TryReadStateRecord(string directory, out string fullDirectory, out string statePath)
+    {
+        fullDirectory = string.Empty;
+        statePath = string.Empty;
+        try
+        {
+            string candidateDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            if (!Directory.Exists(candidateDirectory) || UpdateStagingPaths.IsReparsePoint(candidateDirectory)) return null;
+            string candidateStatePath = Path.Combine(candidateDirectory, UpdateStagingPaths.StateFileName);
+            var stateInfo = new FileInfo(candidateStatePath);
+            if (!stateInfo.Exists || stateInfo.Length > UpdateLimits.MaxStateBytes || UpdateStagingPaths.IsReparsePoint(candidateStatePath)) return null;
+            StagedUpdateRecord? record = StagedUpdateStateJson.TryParse(File.ReadAllBytes(candidateStatePath));
+            if (record is null) return null;
+
+            string expectedDirectory = UpdateStagingPaths.GetEntryDirectory(UpdatesRoot, record.Platform, record.Version, record.Kind, record.Rid, record.Abis);
+            if (!PathsEqual(expectedDirectory, candidateDirectory)) return null;
+            fullDirectory = candidateDirectory;
+            statePath = candidateStatePath;
+            return record;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryResolveAssetPath(string directory, StagedUpdateRecord record, out string assetPath)
+    {
+        assetPath = string.Empty;
+        string canonicalAssetFileName = UpdateStagingPaths.GetSafeAssetFileName(record.DownloadUri);
+        if (!UpdateStagingPaths.IsValidStagedAssetFileName(canonicalAssetFileName, record.AssetFile)) return false;
+        string candidate = Path.Combine(directory, record.AssetFile);
+        if (!UpdateStagingPaths.IsDirectPlainFile(directory, candidate)) return false;
+        assetPath = Path.GetFullPath(candidate);
+        return true;
     }
 
     private static bool HashMatches(string path, string expectedHex)

@@ -66,8 +66,15 @@ public sealed class UpdateDownloader : IDisposable
     private readonly UpdateDownloaderOptions _options;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+    private readonly Action<string, string, bool> _moveFile;
 
     public UpdateDownloader(string updatesRoot, UpdateDownloaderOptions? options = null, HttpClient? httpClient = null)
+        : this(updatesRoot, options, httpClient, moveFile: null)
+    {
+    }
+
+    // Test seam: lets tests fail either cutover rename deterministically on every OS. Production uses File.Move.
+    internal UpdateDownloader(string updatesRoot, UpdateDownloaderOptions? options, HttpClient? httpClient, Action<string, string, bool>? moveFile)
     {
         Store = new UpdateStagingStore(updatesRoot);
         _options = options ?? new UpdateDownloaderOptions();
@@ -79,6 +86,7 @@ public sealed class UpdateDownloader : IDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "MaxRedirects must be between 0 and 20.");
         _httpClient = httpClient ?? UpdateHttpFetcher.CreateOwnedClient();
         _ownsHttpClient = httpClient is null;
+        _moveFile = moveFile ?? ((source, destination, overwrite) => File.Move(source, destination, overwrite));
     }
 
     public UpdateStagingStore Store { get; }
@@ -105,7 +113,8 @@ public sealed class UpdateDownloader : IDisposable
             throw new UpdateDownloadException(UpdateDownloadError.SizeExceedsLimit, "The update asset exceeds the allowed download size.");
 
         string directory = UpdateStagingPaths.GetEntryDirectory(Store.UpdatesRoot, asset.Platform, feed.Version, asset.Kind, asset.Rid, asset.Abis);
-        string assetFileName = UpdateStagingPaths.GetSafeAssetFileName(asset.DownloadUri);
+        string canonicalAssetFileName = UpdateStagingPaths.GetSafeAssetFileName(asset.DownloadUri);
+        string assetFileName = UpdateStagingPaths.GetAttemptAssetFileName(canonicalAssetFileName, CreateAttemptToken());
         string finalAssetPath = Path.Combine(directory, assetFileName);
         string assetTempPath = finalAssetPath + UpdateStagingPaths.PartialSuffix;
         string statePath = Path.Combine(directory, UpdateStagingPaths.StateFileName);
@@ -128,21 +137,19 @@ public sealed class UpdateDownloader : IDisposable
             throw new UpdateDownloadException(UpdateDownloadError.IoError, "The update staging directory could not be created.", ex);
         }
 
-        // Clean leftovers for this exact target from an interrupted earlier attempt. Other staged entries and temp
-        // files for other targets are untouched.
-        TryDeleteFile(assetTempPath);
-        TryDeleteFile(stateTempPath);
-        bool cutoverStarted = false;
+        bool assetTempCreated = false;
+        bool assetPublished = false;
+        bool stateTempCreated = false;
+        bool stateCommitted = false;
 
-        void CleanupAfterFailure()
+        void CleanupBeforeCommit()
         {
-            TryDeleteFile(assetTempPath);
-            TryDeleteFile(stateTempPath);
-            if (cutoverStarted)
-            {
-                TryDeleteFile(statePath);
-                TryDeleteFile(finalAssetPath);
-            }
+            if (stateCommitted) return;
+            // Delete only paths this attempt actually created. The previous state.json and the asset it
+            // references are never touched before the commit succeeds.
+            if (assetTempCreated) TryDeleteFile(assetTempPath);
+            if (assetPublished) TryDeleteFile(finalAssetPath);
+            if (stateTempCreated) TryDeleteFile(stateTempPath);
         }
 
         try
@@ -182,40 +189,44 @@ public sealed class UpdateDownloader : IDisposable
                 }
 
                 await using (stream)
-                await using (FileStream file = UpdateFileSecurity.CreateOwnerOnlyNewFile(assetTempPath))
-                using (IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
                 {
-                    byte[] buffer = new byte[BufferSize];
-                    long received = 0;
-                    while (true)
+                    FileStream file = UpdateFileSecurity.CreateOwnerOnlyNewFile(assetTempPath);
+                    assetTempCreated = true;
+                    await using (file)
+                    using (IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
                     {
-                        int read;
-                        try
+                        byte[] buffer = new byte[BufferSize];
+                        long received = 0;
+                        while (true)
                         {
-                            read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+                            int read;
+                            try
+                            {
+                                read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
+                            }
+                            catch (IOException ex)
+                            {
+                                throw new UpdateDownloadException(UpdateDownloadError.NetworkError, "The update asset could not be downloaded.", ex);
+                            }
+                            if (read == 0) break;
+                            received += read;
+                            if (received > asset.SizeBytes)
+                                throw new UpdateDownloadException(UpdateDownloadError.SizeExceeded, "The update asset is larger than the size declared in the update feed.");
+                            await file.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                            hash.AppendData(buffer, 0, read);
+                            progress?.Report(new UpdateDownloadProgress(received, asset.SizeBytes));
                         }
-                        catch (IOException ex)
-                        {
-                            throw new UpdateDownloadException(UpdateDownloadError.NetworkError, "The update asset could not be downloaded.", ex);
-                        }
-                        if (read == 0) break;
-                        received += read;
-                        if (received > asset.SizeBytes)
-                            throw new UpdateDownloadException(UpdateDownloadError.SizeExceeded, "The update asset is larger than the size declared in the update feed.");
-                        await file.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
-                        hash.AppendData(buffer, 0, read);
-                        progress?.Report(new UpdateDownloadProgress(received, asset.SizeBytes));
+
+                        if (received != asset.SizeBytes)
+                            throw new UpdateDownloadException(UpdateDownloadError.SizeMismatch, "The update asset size does not match the update feed.");
+                        await file.FlushAsync(token).ConfigureAwait(false);
+                        file.Flush(flushToDisk: true);
+
+                        byte[] actualHash = hash.GetHashAndReset();
+                        byte[] expectedHash = Convert.FromHexString(asset.Sha256);
+                        if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
+                            throw new UpdateDownloadException(UpdateDownloadError.HashMismatch, "The update asset SHA-256 digest does not match the update feed.");
                     }
-
-                    if (received != asset.SizeBytes)
-                        throw new UpdateDownloadException(UpdateDownloadError.SizeMismatch, "The update asset size does not match the update feed.");
-                    await file.FlushAsync(token).ConfigureAwait(false);
-                    file.Flush(flushToDisk: true);
-
-                    byte[] actualHash = hash.GetHashAndReset();
-                    byte[] expectedHash = Convert.FromHexString(asset.Sha256);
-                    if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
-                        throw new UpdateDownloadException(UpdateDownloadError.HashMismatch, "The update asset SHA-256 digest does not match the update feed.");
                 }
             }
             finally
@@ -237,54 +248,64 @@ public sealed class UpdateDownloader : IDisposable
                 UpdateStageState.Staged,
                 assetFileName);
             byte[] stateBytes = StagedUpdateStateJson.Serialize(record);
-            await using (FileStream stateFile = UpdateFileSecurity.CreateOwnerOnlyNewFile(stateTempPath))
+            // state.json.tmp is deterministic; reclaim only a stale uncommitted temp at the moment this attempt
+            // needs it, then create our own file and track ownership for failure cleanup.
+            if (File.Exists(stateTempPath)) TryDeleteFile(stateTempPath);
+            FileStream stateFile = UpdateFileSecurity.CreateOwnerOnlyNewFile(stateTempPath);
+            stateTempCreated = true;
+            await using (stateFile)
             {
                 await stateFile.WriteAsync(stateBytes, token).ConfigureAwait(false);
                 await stateFile.FlushAsync(token).ConfigureAwait(false);
                 stateFile.Flush(flushToDisk: true);
             }
 
-            // Cut over: remove the old state descriptor, publish the verified asset, then publish the new state.
-            // A crash before state publication leaves at most temp/orphan files, which read/prune/cleanup ignore.
-            DeleteFileStrict(statePath);
-            cutoverStarted = true;
-            File.Move(assetTempPath, finalAssetPath, overwrite: true);
-            File.Move(stateTempPath, statePath, overwrite: true);
+            string? previousAssetPath = Store.ReadReferencedAssetPathForCutover(directory);
+
+            // Publish the new asset under its unique name, then atomically replace state.json. The old state and
+            // its asset remain intact until this final rename succeeds.
+            _moveFile(assetTempPath, finalAssetPath, false);
+            assetPublished = true;
+            _moveFile(stateTempPath, statePath, true);
+            stateCommitted = true;
+
+            // Deleting the superseded asset is best-effort and happens only after the new state is committed.
+            TryDeleteObsoleteAsset(directory, previousAssetPath, finalAssetPath);
             return new StagedUpdate(record, finalAssetPath, statePath);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            CleanupAfterFailure();
+            CleanupBeforeCommit();
             throw new UpdateDownloadException(UpdateDownloadError.Timeout, "The update download timed out.");
         }
         catch (OperationCanceledException)
         {
-            CleanupAfterFailure();
+            CleanupBeforeCommit();
             throw;
         }
         catch (UpdateDownloadException)
         {
-            CleanupAfterFailure();
+            CleanupBeforeCommit();
             throw;
         }
         catch (UpdateFetchException ex)
         {
-            CleanupAfterFailure();
+            CleanupBeforeCommit();
             throw new UpdateDownloadException(MapFetchError(ex.Error), ex.Message, ex);
         }
         catch (HttpRequestException ex)
         {
-            CleanupAfterFailure();
+            CleanupBeforeCommit();
             throw new UpdateDownloadException(UpdateDownloadError.NetworkError, "The update asset could not be downloaded.", ex);
         }
         catch (IOException ex)
         {
-            CleanupAfterFailure();
+            CleanupBeforeCommit();
             throw new UpdateDownloadException(UpdateDownloadError.IoError, "The update asset could not be written to the staging directory.", ex);
         }
         catch (UnauthorizedAccessException ex)
         {
-            CleanupAfterFailure();
+            CleanupBeforeCommit();
             throw new UpdateDownloadException(UpdateDownloadError.IoError, "The update asset could not be written to the staging directory.", ex);
         }
     }
@@ -303,9 +324,32 @@ public sealed class UpdateDownloader : IDisposable
         _ => UpdateDownloadError.NetworkError,
     };
 
-    private static void DeleteFileStrict(string path)
+    private static string CreateAttemptToken() =>
+        Convert.ToHexString(RandomNumberGenerator.GetBytes(UpdateStagingPaths.AttemptTokenLength / 2)).ToLowerInvariant();
+
+    private static void TryDeleteObsoleteAsset(string directory, string? previousAssetPath, string newAssetPath)
     {
-        if (File.Exists(path)) File.Delete(path);
+        if (previousAssetPath is null) return;
+        try
+        {
+            if (!UpdateStagingPaths.IsDirectPlainFile(directory, previousAssetPath)) return;
+            if (PathsEqual(previousAssetPath, newAssetPath)) return;
+            if (!File.Exists(previousAssetPath) || UpdateStagingPaths.IsReparsePoint(previousAssetPath)) return;
+            File.Delete(previousAssetPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            // A leftover obsolete asset is harmless; never fail a committed stage for best-effort cleanup.
+        }
+    }
+
+    private static bool PathsEqual(string left, string right)
+    {
+        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)),
+            comparison);
     }
 
     private static void TryDeleteFile(string path)
