@@ -197,7 +197,7 @@ public sealed class ServerPeerLimitsTests
         {
             using Socket socket1 = NewUdpSocket();
             socket1.Connect(relayEndpoint);
-            using Session client1 = await HandshakeAsync(socket1, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq, timeout.Token);
+            using Session client1 = await HandshakeAsync(socket1, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq | ProtocolV2.Cap312, timeout.Token);
             await WaitUntilAsync(() => tracker.Count == 1, "the first peer task to be tracked", timeout.Token);
             await firstClosed.Task.WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
             Task firstTask = Assert.Single(tracker.Snapshot());
@@ -205,7 +205,7 @@ public sealed class ServerPeerLimitsTests
 
             using Socket socket2 = NewUdpSocket();
             socket2.Connect(relayEndpoint);
-            using Session client2 = await HandshakeAsync(socket2, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq, timeout.Token);
+            using Session client2 = await HandshakeAsync(socket2, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq | ProtocolV2.Cap312, timeout.Token);
             await WaitUntilAsync(
                 () =>
                 {
@@ -248,7 +248,7 @@ public sealed class ServerPeerLimitsTests
         {
             using Socket socket1 = NewUdpSocket();
             socket1.Connect(relayEndpoint);
-            using Session client1 = await HandshakeAsync(socket1, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq, timeout.Token);
+            using Session client1 = await HandshakeAsync(socket1, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq | ProtocolV2.Cap312, timeout.Token);
             await WaitUntilAsync(() => tracker.Count == 1, "the first peer task to be tracked", timeout.Token);
 
             // A failed post-quantum exchange makes an admitted peer close and removes it. Because no
@@ -257,7 +257,7 @@ public sealed class ServerPeerLimitsTests
             socket2.Connect(relayEndpoint);
             // Refuse admission before sending the success response. No peer exists for this
             // over-capacity session, so a later malformed frame cannot produce a close either.
-            var rejectedInitiator = new HandshakeInitiator(Psk, capabilities: ProtocolV2.CapTsm | ProtocolV2.CapPq);
+            var rejectedInitiator = new HandshakeInitiator(Psk, capabilities: ProtocolV2.CapTsm | ProtocolV2.CapPq | ProtocolV2.Cap312);
             await socket2.SendAsync(rejectedInitiator.CreateInit(), SocketFlags.None, timeout.Token);
             await AssertNoHandshakeResponseAsync(socket2, timeout.Token);
             Assert.Equal(0, Volatile.Read(ref closed));

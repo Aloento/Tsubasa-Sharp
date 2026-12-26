@@ -114,7 +114,7 @@ public sealed class PostQuantumCleanupTests
             using Socket socket = NewUdpSocket();
             socket.Connect(relayEndpoint);
             using Session client = await HandshakeAsync(
-                socket, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq, timeout.Token);
+                socket, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq | ProtocolV2.Cap312, timeout.Token);
             byte[] rejected = client.SendInitial(MalformedKem);
             await socket.SendAsync(rejected, SocketFlags.None, timeout.Token);
 
@@ -157,7 +157,7 @@ public sealed class PostQuantumCleanupTests
             using Socket socket = NewUdpSocket();
             socket.Connect(relayEndpoint);
             using Session client = await HandshakeAsync(
-                socket, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq, timeout.Token);
+                socket, Psk, ProtocolV2.CapTsm | ProtocolV2.CapPq | ProtocolV2.Cap312, timeout.Token);
             uint closedId = await closedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
             Assert.Equal(client.SessionId, closedId);
             Assert.Equal(1, Volatile.Read(ref closed));

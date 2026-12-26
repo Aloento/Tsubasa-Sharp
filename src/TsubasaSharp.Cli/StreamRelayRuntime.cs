@@ -30,8 +30,8 @@ namespace TsubasaSharp.Cli;
 /// </summary>
 internal static class StreamRelayRuntime
 {
-    private const ulong StreamCapabilities = ProtocolV2.CapTsm;
-    private const ulong RelayCapabilities = ProtocolV2.CapTsm | ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
+    private const ulong StreamCapabilities = ProtocolV2.CapTsm | ProtocolV2.Cap312;
+    private const ulong RelayCapabilities = ProtocolV2.CapTsm | ProtocolV2.CapStream | RelayDatagramProtocol.Capability | ProtocolV2.Cap312;
     private const int StreamHeaderSize = 7;
     private const int MaxStreamPacket = 1000;
     internal const int DefaultMaxPeers = 64;
@@ -70,7 +70,7 @@ internal static class StreamRelayRuntime
         {
             string streamMode = useUpstreamStreams ? "upstream" : "TSMS/1";
             ulong offeredStream = useUpstreamStreams ? ProtocolV2.CapStream : StreamCapabilities;
-            ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(offeredStream | ProtocolV2.CapPq, postQuantum);
+            ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(offeredStream | ProtocolV2.CapPq | ProtocolV2.Cap312, postQuantum);
             CliLog.Info(scope, $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{advertisedCapabilities:x} stream={streamMode} provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
             try
             {
@@ -443,7 +443,7 @@ internal static class StreamRelayRuntime
             if (lookSite is not null)
             {
                 if (wire is null) throw new InvalidOperationException("QUIC look requires a UDP listener.");
-                lookShaper = new QuicLookDataShaper(psk.Span, client: false);
+                lookShaper = new QuicLookDataShaper(psk.Span, client: false, shortHeaders: true);
                 lookFront = new QuicLookServerFront(psk.Span, relayCapabilities, flightShape: lookShape);
                 Socket lookSocket = wire;
                 siteRelay = new QuicLookSiteRelay(lookSite, (prober, data) =>
@@ -483,12 +483,12 @@ internal static class StreamRelayRuntime
                 ? (IPEndPoint)wire.LocalEndPoint!
                 : new IPEndPoint(listen.Address, fake!.Port);
 
-            Action<byte[], IPEndPoint>? udpSend = wire is null ? null : (data, destination) => SendWire(wire, sendGate, data, destination, "stream data", obfs);
-            Action<byte[], IPEndPoint>? fakeSend = fake is null ? null : (data, destination) => SendFakeTcp(fake, sendGate, data, destination, "stream data", obfs);
+            Action<byte[], IPEndPoint>? udpSend = wire is null ? null : (data, destination) => SendWire(wire, sendGate, data, destination, "stream data");
+            Action<byte[], IPEndPoint>? fakeSend = fake is null ? null : (data, destination) => SendFakeTcp(fake, sendGate, data, destination, "stream data");
 
             Action<byte[], IPEndPoint>? lookSend = lookShaper is null || wire is null
                 ? null
-                : (data, destination) => SendWire(wire, sendGate, lookShaper.Wrap(data), destination, "look data");
+                : (data, destination) => SendWire(wire, sendGate, data, destination, "look data");
 
             void HandleLookDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote, Action<byte[], IPEndPoint> sendRaw)
             {
@@ -501,6 +501,12 @@ internal static class StreamRelayRuntime
                         case QuicLookServerVerdict.Replied:
                             if (answer.Session is { } session)
                             {
+                                if (!session.Has(ProtocolV2.Cap312))
+                                {
+                                    session.Dispose();
+                                    CliLog.Info("relay", $"refused look handshake from {remote}: Cap312 is required");
+                                    return;
+                                }
                                 RelayPeer? peer = null;
                                 bool duplicate = false;
                                 bool atCapacity = false;
@@ -518,7 +524,8 @@ internal static class StreamRelayRuntime
                                     {
                                         try
                                         {
-                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, relayDatagramOptions, l3DatagramHandler, l3DatagramRailOptions);
+                                            Func<byte[], byte[]> lookOuterWrap = data => lookShaper.Wrap(data);
+                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, relayDatagramOptions, l3DatagramHandler, l3DatagramRailOptions, lookOuterWrap);
                                             peers.Add(answer.SessionId, peer);
                                         }
                                         catch (Exception ex)
@@ -575,7 +582,18 @@ internal static class StreamRelayRuntime
             {
                 if (obfs is not null)
                 {
-                    if (!obfs.TryUnwrap(datagram, out byte[] unwrapped)) return;
+                    byte[]? unwrapped = null;
+                    if (obfs.TryPeekSessionIdShort(datagram, out uint sid))
+                    {
+                        RelayPeer? peer;
+                        lock (peers) peers.TryGetValue(sid, out peer);
+                        if (peer is not null && obfs.TryUnwrapShort(datagram, out byte[] packet)) unwrapped = packet;
+                    }
+                    // The only long-wrapper packet accepted for an established protocol is the
+                    // unnegotiated handshake, whose plaintext session id is zero.
+                    if (unwrapped is null && obfs.TryPeekSessionId(datagram, out uint handshakeSid) && handshakeSid == 0 &&
+                        obfs.TryUnwrap(datagram, out byte[] handshakePacket)) unwrapped = handshakePacket;
+                    if (unwrapped is null) return;
                     datagram = unwrapped;
                 }
 
@@ -605,6 +623,12 @@ internal static class StreamRelayRuntime
                     }
                     if (accepted.Succeeded && accepted.Session is { } session)
                     {
+                        if (!session.Has(ProtocolV2.Cap312))
+                        {
+                            session.Dispose();
+                            CliLog.Info("relay", $"refused handshake from {remote}: Cap312 is required");
+                            return;
+                        }
                         uint sid = session.SessionId;
                         RelayPeer? peer = null;
                         bool duplicate = false;
@@ -623,7 +647,8 @@ internal static class StreamRelayRuntime
                             {
                                 try
                                 {
-                                    peer = new RelayPeer(session, remote, send, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, relayDatagramOptions, l3DatagramHandler, l3DatagramRailOptions);
+                                    Func<byte[], byte[]>? outerWrap = obfs is null ? null : data => obfs.WrapShort(data);
+                                    peer = new RelayPeer(session, remote, send, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, relayDatagramOptions, l3DatagramHandler, l3DatagramRailOptions, outerWrap);
                                     peers.Add(sid, peer);
                                 }
                                 catch (Exception ex)
@@ -648,13 +673,13 @@ internal static class StreamRelayRuntime
                         // Do not confirm a session that did not obtain a peer slot. The dialer would
                         // otherwise wait on a socket that is never admitted by the relay.
                         if (accepted.Response is { } response)
-                            send(response, remote);
+                            send(obfs is null ? response : obfs.Wrap(response), remote);
                         CliLog.Info("relay", $"session {sid:x8} established peer={remote} caps=0x{session.NegotiatedCapabilities:x}");
                     }
                     else
                     {
                         if (accepted.Response is { } response)
-                            send(response, remote);
+                            send(obfs is null ? response : obfs.Wrap(response), remote);
                         if (accepted.IsRefusal)
                         {
                             CliLog.Info("relay", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
@@ -893,6 +918,8 @@ internal static class StreamRelayRuntime
         private Action<byte[], IPEndPoint> _sendWire;
         private readonly StreamMux? _mux;
         private readonly StreamConnection? _upstream;
+        private readonly ShortStreamEnvelope _shortEnvelope;
+        private readonly Func<byte[], byte[]> _outerWrap;
         private readonly LinkReportTracker? _linkReports;
         private uint _upstreamStreamToken;
         private byte _lastLinkPath;
@@ -911,11 +938,13 @@ internal static class StreamRelayRuntime
         private int _l3SessionClaimed;
         private Task _tickTask = Task.CompletedTask;
 
-        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway, Action<RelayPeer> onClosed, Action<uint>? onSessionClosed = null, TimeSpan? postQuantumExchangeTimeout = null, RelayDatagramServerOptions? relayDatagramOptions = null, RelayL3DatagramSessionHandler? l3DatagramHandler = null, TunnelDatagramRailOptions? l3DatagramRailOptions = null)
+        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway, Action<RelayPeer> onClosed, Action<uint>? onSessionClosed = null, TimeSpan? postQuantumExchangeTimeout = null, RelayDatagramServerOptions? relayDatagramOptions = null, RelayL3DatagramSessionHandler? l3DatagramHandler = null, TunnelDatagramRailOptions? l3DatagramRailOptions = null, Func<byte[], byte[]>? outerWrap = null)
         {
             _session = session;
             _clientEndpoint = clientEndpoint;
             _sendWire = sendWire;
+            _shortEnvelope = new ShortStreamEnvelope(session);
+            _outerWrap = outerWrap ?? (static wire => wire);
             _vpnGateway = vpnGateway;
             _onClosed = onClosed;
             _onSessionClosed = onSessionClosed;
@@ -931,7 +960,8 @@ internal static class StreamRelayRuntime
             if (useUpstream) _linkReports = new LinkReportTracker();
             Action<ReadOnlyMemory<byte>> sendPacket = packet =>
             {
-                byte[] frame = BuildStreamFrame(packet.Span, Volatile.Read(ref _upstreamStreamToken));
+                uint outgoingToken = Volatile.Read(ref _upstreamStreamToken);
+                byte[] frame = BuildStreamFrame(packet.Span, outgoingToken);
                 if (_linkReports is not null)
                 {
                     byte[] fields = _linkReports.TakeFields();
@@ -942,7 +972,12 @@ internal static class StreamRelayRuntime
             };
             if (useUpstream)
             {
-                _upstream = new StreamConnection(new StreamConnectionOptions { IsClient = false }, sendPacket);
+                _upstream = new StreamConnection(new StreamConnectionOptions
+                {
+                    IsClient = false,
+                    Reads312 = session.Has(ProtocolV2.Cap312),
+                    Reads310 = session.Has(ProtocolV2.Cap310),
+                }, sendPacket);
             }
             else if (useTsm)
             {
@@ -987,7 +1022,7 @@ internal static class StreamRelayRuntime
                 send = _sendWire;
                 endpoint = _clientEndpoint;
             }
-            send(wire, endpoint);
+            send(_outerWrap(wire), endpoint);
         }
 
         private static void SendOnIncoming(byte[] wire, Action<byte[], IPEndPoint>? send, IPEndPoint? endpoint)
@@ -1004,7 +1039,6 @@ internal static class StreamRelayRuntime
 
         public Task Completion { get; private set; } = Task.CompletedTask;
         public uint SessionId => _session.SessionId;
-
         public void Start(CancellationToken ct)
         {
             _l3Rail?.Start(ct);
@@ -1062,7 +1096,7 @@ internal static class StreamRelayRuntime
                         SendActiveWire(answer);
                     }
                 }
-                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(openedPlaintext);
+                ParsedPlaintext parsed = _shortEnvelope.Parse(openedPlaintext);
                 if (!parsed.Success || parsed.Split is null) return;
                 if (parsed.Split.Type == RelayLiveCarrierProtocol.FrameType &&
                     RelayLiveCarrierProtocol.TryParse(parsed.Split.FrameBytes, out byte liveKind, out uint liveSequence))
@@ -1082,6 +1116,10 @@ internal static class StreamRelayRuntime
                 {
                     _l3Rail.RouteOpenedPlaintext(openedPlaintext);
                 }
+                else if (ShortStreamEnvelope.TryGetShortStreamPayload(parsed, out ReadOnlySpan<byte> shortPayload))
+                {
+                    _upstream?.ReceivePacket(shortPayload);
+                }
                 else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload, out uint streamToken))
                 {
                     if (_upstream is not null)
@@ -1089,6 +1127,7 @@ internal static class StreamRelayRuntime
                         // Upstream's client discards server STREAM frames whose token differs from
                         // the one it chose; our own clients send zero and accept any token.
                         Volatile.Write(ref _upstreamStreamToken, streamToken);
+                        _shortEnvelope.RecordSentToken(streamToken);
                         _upstream.ReceivePacket(payload);
                     }
                     else
@@ -1114,13 +1153,13 @@ internal static class StreamRelayRuntime
                     _clientEndpoint = new IPEndPoint(replyEndpoint.Address, replyEndpoint.Port);
                 }
                 byte[] ack = _session.Send(RelayLiveCarrierProtocol.Build(RelayLiveCarrierProtocol.SwitchAck, sequence));
-                SendOnIncoming(ack, replySend, replyEndpoint);
+                SendOnIncoming(_outerWrap(ack), replySend, replyEndpoint);
                 CliLog.Info("relay", $"session {_session.SessionId:x8}: live carrier route switched to {replyEndpoint}");
             }
             else if (kind == RelayLiveCarrierProtocol.PingRequest)
             {
                 byte[] reply = _session.Send(RelayLiveCarrierProtocol.Build(RelayLiveCarrierProtocol.PingReply, sequence));
-                SendOnIncoming(reply, replySend, replyEndpoint);
+                SendOnIncoming(_outerWrap(reply), replySend, replyEndpoint);
             }
         }
 

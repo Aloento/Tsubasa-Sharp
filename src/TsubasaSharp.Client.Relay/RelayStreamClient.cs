@@ -45,7 +45,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         options.UseUpstreamStreams || (carrier == CarrierKind.FakeTcp && options.L3Datagrams is null);
 
     internal static ulong RequiredCapabilities(RelayStreamClientOptions options, CarrierKind carrier) =>
-        UsesUpstreamStreamsOnCarrier(options, carrier) ? ProtocolV2.CapStream : ProtocolV2.CapTsm;
+        ProtocolV2.Cap312 | (UsesUpstreamStreamsOnCarrier(options, carrier) ? ProtocolV2.CapStream : ProtocolV2.CapTsm);
 
     // Auto mode keeps the established initial UDP offer: TSMS/1 unless the caller explicitly
     // selected upstream streams, which offers CapStream instead. Auto mode additionally offers
@@ -71,6 +71,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private readonly Session _session;
     private readonly IPEndPoint _remoteEndPoint;
     private readonly ObfsCodec? _obfs;
+    private readonly ShortStreamEnvelope _shortEnvelope;
+    private readonly uint _streamToken;
     private readonly TimeProvider _timeProvider;
     private readonly object _dispatchGate = new();
     private readonly SemaphoreSlim _switchGate = new(1, 1);
@@ -93,6 +95,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private readonly List<Task> _retiredReceiveTasks = new();
     private readonly StreamMux? _mux;
     private readonly StreamConnection? _upstream;
+    private readonly LinkReportTracker? _linkReports;
+    private byte _lastLinkPath;
     private readonly RelayDatagramClient _udp;
     private readonly TunnelDatagramChannel? _l3Rail;
     private readonly RelayL3DatagramChannel? _l3Packets;
@@ -113,15 +117,28 @@ public sealed class RelayStreamClient : IAsyncDisposable
         _wire = wire;
         _session = session;
         _obfs = obfs;
+        _shortEnvelope = new ShortStreamEnvelope(session);
         _timeProvider = timeProvider;
         _remoteEndPoint = new IPEndPoint(remoteEndPoint.Address, remoteEndPoint.Port);
         _activeWireStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
         SessionId = session.SessionId;
         NegotiatedCapabilities = session.NegotiatedCapabilities;
         _upstream = (session.NegotiatedCapabilities & ProtocolV2.CapStream) != 0
-            ? new StreamConnection(new StreamConnectionOptions { IsClient = true }, SendMuxPacket)
+            ? new StreamConnection(new StreamConnectionOptions
+            {
+                IsClient = true,
+                Reads312 = session.Has(ProtocolV2.Cap312),
+                Reads310 = session.Has(ProtocolV2.Cap310),
+            }, SendMuxPacket)
             : null;
         _mux = _upstream is null ? new StreamMux(SendMuxPacket, muxOptions) : null;
+        // The upstream link's congestion and pacing account is driven by link-level delivery
+        // reports carried as field trailers. Stream acknowledgements only settle the stream
+        // sender's own accounting and cannot advance that path account.
+        if (_upstream is not null) _linkReports = new LinkReportTracker();
+        _streamToken = _upstream is not null && !session.Has(ProtocolV2.CapCarry)
+            ? (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue)
+            : 0;
         _udp = new RelayDatagramClient(SendOuterFrame, udpOptions, timeProvider);
         if (l3DatagramOptions is not null &&
             (session.NegotiatedCapabilities & TunnelDatagramProtocol.Capability) == TunnelDatagramProtocol.Capability)
@@ -147,6 +164,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     /// <summary>Capabilities negotiated by both peers. Always includes <see cref="ProtocolV2.CapTsm"/> or <see cref="ProtocolV2.CapStream"/> on a live client.</summary>
     public ulong NegotiatedCapabilities { get; }
+
+    /// <summary>True when both peers negotiated <see cref="ProtocolV2.Cap312"/> (short session headers and frame forms).</summary>
+    public bool SupportsCap312 => (NegotiatedCapabilities & ProtocolV2.Cap312) == ProtocolV2.Cap312;
 
     /// <summary>True when the live client uses the upstream Tsubasa reliable stream protocol rather than TSMS/1.</summary>
     public bool UsesUpstreamStreams => _upstream is not null;
@@ -267,9 +287,11 @@ public sealed class RelayStreamClient : IAsyncDisposable
             bool upstreamStreams = UsesUpstreamStreamsOnCarrier(options, wire.Carrier);
             ulong required = RequiredCapabilities(options, wire.Carrier);
             if ((session.NegotiatedCapabilities & required) != required)
-                throw new InvalidOperationException(upstreamStreams
-                    ? $"relay did not negotiate the upstream stream capability (negotiated=0x{session.NegotiatedCapabilities:x})"
-                    : $"relay did not negotiate the TSMS/1 stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
+                throw new InvalidOperationException((session.NegotiatedCapabilities & (upstreamStreams ? ProtocolV2.CapStream : ProtocolV2.CapTsm)) == 0
+                    ? (upstreamStreams
+                        ? $"relay did not negotiate the upstream stream capability (negotiated=0x{session.NegotiatedCapabilities:x})"
+                        : $"relay did not negotiate the TSMS/1 stream capability (negotiated=0x{session.NegotiatedCapabilities:x})")
+                    : $"relay did not negotiate the Cap312 short wire capability (negotiated=0x{session.NegotiatedCapabilities:x})");
             if (options.PostQuantum == PostQuantumPolicy.Required && !session.Has(ProtocolV2.CapPq))
                 throw new InvalidOperationException("post-quantum key exchange is required by local policy but the relay did not negotiate CapPq");
             if (session.Has(ProtocolV2.CapPq) && session.CanUpgradePostQuantum)
@@ -428,8 +450,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
             catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
             {
             }
-            var shaper = new QuicLookDataShaper(psk, client: true);
             Session session = look.DetachSession();
+            var shaper = new QuicLookDataShaper(psk, client: true, shortHeaders: true);
             var wire = new QuicLookDataRelayWire(udpWire, shaper);
             look.Dispose();
             look = null;
@@ -592,7 +614,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private static TimeoutException HandshakeTimeoutException(IPEndPoint server, TimeSpan timeout) =>
         new($"Timed out after {timeout} waiting for a v2 relay handshake response from {server}.");
 
-    private void StartReceiving()
+    internal void StartReceiving()
     {
         if (_l3Rail is not null)
         {
@@ -628,7 +650,13 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
             {
-                try { _upstream!.Tick(); }
+                try
+                {
+                    byte[] dueFields = _linkReports?.TakeDueFields() ?? Array.Empty<byte>();
+                    if (dueFields.Length != 0)
+                        SendLinkReportOnly(dueFields, _lastLinkPath);
+                    _upstream!.Tick();
+                }
                 catch (ObjectDisposedException) { break; }
                 catch (StreamWireException) { }
             }
@@ -893,10 +921,18 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private void SendMuxPacket(ReadOnlyMemory<byte> packet)
     {
+        if (_upstream is not null && _streamToken != 0)
+        {
+            _shortEnvelope.RecordSentToken(_streamToken);
+            SendOuterFrame(RelayStreamFrameCodec.BuildStreamFrame(packet.Span, _streamToken));
+            return;
+        }
         SendOuterFrame(RelayStreamFrameCodec.BuildStreamFrame(packet.Span));
     }
 
-    private void SendOuterFrame(byte[] frame)
+    private void SendOuterFrame(byte[] frame) => SendOuterFrame(frame, 0);
+
+    private void SendOuterFrame(byte[] frame, byte path)
     {
         // Sends are still allowed while DisposeAsync is stopping the mux (RESET frames), but not
         // after the receive loop has retired the state/socket.
@@ -905,7 +941,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
             lock (_sendGate)
             {
                 lock (_stateGate) { if (_alive == 0) return; }
-                SendSealedLocked(_session.Send(frame));
+                if (_linkReports is not null)
+                {
+                    byte[] fields = _linkReports.TakeFields();
+                    if (fields.Length != 0) frame = TunnelFrameCodec.JoinFields(frame, fields);
+                }
+                SendSealedLocked(_session.Send(frame, path));
             }
         }
         catch (Exception ex)
@@ -934,10 +975,29 @@ public sealed class RelayStreamClient : IAsyncDisposable
         }
     }
 
+    private void SendLinkReportOnly(byte[] fields, byte path)
+    {
+        try
+        {
+            lock (_sendGate)
+            {
+                lock (_stateGate) { if (_alive == 0) return; }
+                // These fields are already complete. Do not append a second trailer from TakeFields:
+                // the frame parser accepts only one trailing field block.
+                SendSealedLocked(_session.Send(TunnelFrameCodec.BuildNone(fields: fields), path));
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalFault(ex);
+            throw;
+        }
+    }
+
     private void SendSealedLocked(byte[] sealedFrame)
     {
         IRelayWireTransport wire = _wire;
-        byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
+        byte[] wireData = _obfs is null ? sealedFrame : _obfs.WrapShort(sealedFrame);
         try
         {
             wire.Send(wireData);
@@ -1005,13 +1065,26 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 ReadOnlySpan<byte> wirePayload = buffer.AsSpan(0, n);
                 if (_obfs is not null)
                 {
-                    if (!_obfs.TryUnwrap(wirePayload, out byte[] unwrapped)) continue;
+                    if (!_obfs.TryUnwrapShort(wirePayload, out byte[] unwrapped)) continue;
                     wirePayload = unwrapped;
                 }
 
                 SessionOpenResult opened = _session.Open(wirePayload);
                 if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) continue;
-                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
+                if (_linkReports is not null)
+                {
+                    _lastLinkPath = opened.Header.Path;
+                    bool wantsReport = _linkReports.ObserveInbound(opened.Plaintext, opened.Header, wirePayload.Length);
+                    if (wantsReport)
+                    {
+                        // An upstream link keepalive asks for the delivery state of this path
+                        // even when the application has nothing to send back.
+                        byte[] reportFields = _linkReports.TakeFieldsForPath(opened.Header.Path);
+                        if (reportFields.Length != 0)
+                            SendLinkReportOnly(reportFields, opened.Header.Path);
+                    }
+                }
+                ParsedPlaintext parsed = _shortEnvelope.Parse(opened.Plaintext);
                 if (!parsed.Success || parsed.Split is null) continue;
                 if (parsed.Split.Type == RelayLiveCarrierProtocol.FrameType &&
                     RelayLiveCarrierProtocol.TryParse(parsed.Split.FrameBytes, out byte controlKind, out uint controlSequence))
@@ -1028,6 +1101,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
                     else if (_l3Rail is not null && TunnelDatagramProtocol.IsRailFrame(parsed.Split.FrameBytes))
                     {
                         _l3Rail.RouteOpenedPlaintext(opened.Plaintext);
+                    }
+                    else if (ShortStreamEnvelope.TryGetShortStreamPayload(parsed, out ReadOnlySpan<byte> shortPayload))
+                    {
+                        if (_upstream is not null) _upstream.ReceivePacket(shortPayload);
                     }
                     else if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
                     {
@@ -1152,7 +1229,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             if (Volatile.Read(ref _disposed) != 0 || _stop.IsCancellationRequested) throw new ObjectDisposedException(nameof(RelayStreamClient));
             byte[] sealedFrame = _session.Send(plaintextFrame);
-            byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
+            byte[] wireData = _obfs is null ? sealedFrame : _obfs.WrapShort(sealedFrame);
             wire.Send(wireData);
         }
     }
@@ -1571,7 +1648,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 ReadOnlySpan<byte> response = buffer.AsSpan(0, n);
                 if (obfs is not null)
                 {
-                    if (!obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
+                    if (!obfs.TryUnwrapShort(response, out byte[] unwrapped)) continue;
                     response = unwrapped;
                 }
                 PostQuantumInboundResult result = driver.HandleWireDatagram(response);
@@ -1596,7 +1673,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             try
             {
-                wire.Send(obfs is null ? datagram : obfs.Wrap(datagram));
+                wire.Send(obfs is null ? datagram : obfs.WrapShort(datagram));
             }
             catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
             {

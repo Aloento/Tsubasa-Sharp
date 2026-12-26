@@ -36,7 +36,7 @@ public sealed class L3VpnRelayStreamTests
         await using L3VpnGateway gateway = CreateGateway();
         await using var relay = new LoopbackRelay(
             psk,
-            capabilities: ProtocolV2.CapTsm | L3VpnProtocol.Capability,
+            capabilities: ProtocolV2.CapTsm | L3VpnProtocol.Capability | ProtocolV2.Cap312,
             handler: async (stream, ct) =>
             {
                 stream.AcceptOpen();

@@ -319,26 +319,38 @@ public sealed class RelayStreamClientTests
     public async Task ConnectAsync_MissingStreamCapability_ThrowsInvalidOperationException()
     {
         byte[] psk = RelayTestData.NewPsk();
-        await using var relay = new LoopbackRelay(psk, capabilities: 0);
+        await using var relay = new LoopbackRelay(psk, capabilities: ProtocolV2.Cap312);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.Contains("stream capability", ex.Message, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("negotiated=0x0", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("negotiated=0x8000", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task ConnectAsync_UpstreamStreamCapabilityAlone_DoesNotNegotiateTsm()
     {
         byte[] psk = RelayTestData.NewPsk();
-        await using var relay = new LoopbackRelay(psk, capabilities: ProtocolV2.CapStream);
+        await using var relay = new LoopbackRelay(psk, capabilities: ProtocolV2.Cap312 | ProtocolV2.CapStream);
 
         // Fixed UDP retains the strict TSMS/1 requirement; auto mode now prefers the upstream
         // reliable stream protocol when both peers know it (see RelayLiveCarrierTests).
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk, options: new RelayStreamClientOptions { Carrier = CarrierSelectionMode.Udp }).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.Contains("TSMS/1", ex.Message, StringComparison.Ordinal);
-        Assert.Contains("negotiated=0x0", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("negotiated=0x8000", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_MissingCap312_ThrowsInvalidOperationException()
+    {
+        byte[] psk = RelayTestData.NewPsk();
+        await using var relay = new LoopbackRelay(psk, capabilities: ProtocolV2.CapTsm);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Contains("Cap312 short wire capability", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("negotiated=0x1", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]

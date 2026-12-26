@@ -13,7 +13,7 @@ public sealed class RelayCarrierCapabilityTests
     {
         var options = new RelayStreamClientOptions { Carrier = CarrierSelectionMode.FakeTcp };
         ulong offered = RelayStreamClient.OfferedCapabilities(options, CarrierKind.FakeTcp);
-        Assert.Equal(ProtocolV2.CapStream, RelayStreamClient.RequiredCapabilities(options, CarrierKind.FakeTcp));
+        Assert.Equal(ProtocolV2.CapStream | ProtocolV2.Cap312, RelayStreamClient.RequiredCapabilities(options, CarrierKind.FakeTcp));
         Assert.NotEqual(0UL, offered & ProtocolV2.CapStream);
         Assert.Equal(0UL, offered & ProtocolV2.CapTsm);
         Assert.Equal(0UL, offered & L3VpnProtocol.Capability);
@@ -29,7 +29,7 @@ public sealed class RelayCarrierCapabilityTests
             L3Datagrams = new TunnelDatagramRailOptions(),
         };
         ulong offered = RelayStreamClient.OfferedCapabilities(options, CarrierKind.FakeTcp);
-        Assert.Equal(ProtocolV2.CapTsm, RelayStreamClient.RequiredCapabilities(options, CarrierKind.FakeTcp));
+        Assert.Equal(ProtocolV2.CapTsm | ProtocolV2.Cap312, RelayStreamClient.RequiredCapabilities(options, CarrierKind.FakeTcp));
         Assert.NotEqual(0UL, offered & ProtocolV2.CapTsm);
         Assert.NotEqual(0UL, offered & L3VpnProtocol.Capability);
         Assert.NotEqual(0UL, offered & TunnelDatagramProtocol.Capability);
@@ -41,7 +41,7 @@ public sealed class RelayCarrierCapabilityTests
     {
         var regular = new RelayStreamClientOptions();
         ulong regularOffered = RelayStreamClient.OfferedCapabilities(regular, CarrierKind.Udp);
-        Assert.Equal(ProtocolV2.CapTsm, RelayStreamClient.RequiredCapabilities(regular, CarrierKind.Udp));
+        Assert.Equal(ProtocolV2.CapTsm | ProtocolV2.Cap312, RelayStreamClient.RequiredCapabilities(regular, CarrierKind.Udp));
         Assert.NotEqual(0UL, regularOffered & ProtocolV2.CapTsm);
         Assert.NotEqual(0UL, regularOffered & L3VpnProtocol.Capability);
         Assert.Equal(0UL, regularOffered & TunnelDatagramProtocol.Capability);
@@ -49,7 +49,7 @@ public sealed class RelayCarrierCapabilityTests
 
         var l3 = new RelayStreamClientOptions { L3Datagrams = new TunnelDatagramRailOptions() };
         ulong l3Offered = RelayStreamClient.OfferedCapabilities(l3, CarrierKind.Udp);
-        Assert.Equal(ProtocolV2.CapTsm, RelayStreamClient.RequiredCapabilities(l3, CarrierKind.Udp));
+        Assert.Equal(ProtocolV2.CapTsm | ProtocolV2.Cap312, RelayStreamClient.RequiredCapabilities(l3, CarrierKind.Udp));
         Assert.NotEqual(0UL, l3Offered & ProtocolV2.CapTsm);
         Assert.NotEqual(0UL, l3Offered & L3VpnProtocol.Capability);
         Assert.NotEqual(0UL, l3Offered & TunnelDatagramProtocol.Capability);
@@ -71,8 +71,8 @@ public sealed class RelayCarrierCapabilityTests
         {
             foreach (CarrierKind carrier in new[] { CarrierKind.Udp, CarrierKind.FakeTcp })
             {
-                bool upstream = RelayStreamClient.RequiredCapabilities(options, carrier) == ProtocolV2.CapStream;
-                ulong expectedPublic = ProtocolV2.CapPq | (upstream ? ProtocolV2.CapStream : 0UL);
+                bool upstream = (RelayStreamClient.RequiredCapabilities(options, carrier) & ProtocolV2.CapStream) != 0;
+                ulong expectedPublic = ProtocolV2.CapPq | ProtocolV2.Cap312 | (upstream ? ProtocolV2.CapStream : 0UL);
                 Assert.Equal(expectedPublic, RelayStreamClient.OfferedCapabilities(options, carrier) & upstreamLowBits);
                 ulong autoOffered = RelayStreamClient.OfferedCapabilities(options, carrier, autoSelection: options.Carrier == CarrierSelectionMode.Auto);
                 Assert.Equal(expectedPublic, autoOffered & upstreamLowBits);
@@ -88,13 +88,32 @@ public sealed class RelayCarrierCapabilityTests
         foreach (CarrierKind carrier in new[] { CarrierKind.Udp, CarrierKind.FakeTcp })
         {
             ulong offered = RelayStreamClient.OfferedCapabilities(options, carrier);
-            Assert.Equal(ProtocolV2.CapStream, RelayStreamClient.RequiredCapabilities(options, carrier));
+            Assert.Equal(ProtocolV2.CapStream | ProtocolV2.Cap312, RelayStreamClient.RequiredCapabilities(options, carrier));
             Assert.NotEqual(0UL, offered & ProtocolV2.CapStream);
             Assert.Equal(0UL, offered & ProtocolV2.CapTsm);
             Assert.Equal(0UL, offered & RelayDatagramProtocol.Capability);
             Assert.Equal(0UL, offered & L3VpnProtocol.Capability);
             Assert.Equal(0UL, offered & TunnelDatagramProtocol.Capability);
-            Assert.Equal(ProtocolV2.CapStream | ProtocolV2.CapPq, offered);
+            Assert.Equal(ProtocolV2.CapStream | ProtocolV2.CapPq | ProtocolV2.Cap312, offered);
+        }
+    }
+
+    [Fact]
+    public void Cap312_IsOfferedAndRequiredInEveryMode()
+    {
+        var defaultOptions = new RelayStreamClientOptions();
+        foreach (RelayStreamClientOptions options in new[] { defaultOptions, new RelayStreamClientOptions { UseUpstreamStreams = true } })
+        {
+            foreach (CarrierKind carrier in new[] { CarrierKind.Udp, CarrierKind.FakeTcp })
+            {
+                foreach (bool auto in new[] { false, true })
+                {
+                    ulong offered = RelayStreamClient.OfferedCapabilities(options, carrier, auto);
+                    Assert.Equal(ProtocolV2.Cap312, offered & ProtocolV2.Cap312);
+                    Assert.Equal(0UL, (offered & ProtocolV2.Cap312) & ProtocolV2.PrivateCapabilitiesMask);
+                    Assert.Equal(ProtocolV2.Cap312, RelayStreamClient.RequiredCapabilities(options, carrier) & ProtocolV2.Cap312);
+                }
+            }
         }
     }
 }
