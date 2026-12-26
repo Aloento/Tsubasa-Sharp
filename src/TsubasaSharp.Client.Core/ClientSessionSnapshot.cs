@@ -101,6 +101,9 @@ public sealed record ClientSessionSnapshot(
     /// <summary>Increments for every engine launch; asynchronous results from older launches are discarded.</summary>
     public long SessionGeneration { get; init; }
 
+    /// <summary>Local Layer 3 TUN interface facts and counters when a mobile TUN session publishes them; null otherwise.</summary>
+    public ClientTunnelStatus? TunnelStatus { get; init; }
+
     /// <summary>
     /// Immutable bounded per-connection telemetry, newest flow id first (index 0). Rows are updated
     /// from additive engine connection events and cleared when the session stops or fails; aggregate

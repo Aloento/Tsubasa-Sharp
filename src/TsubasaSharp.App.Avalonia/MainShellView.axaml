@@ -150,6 +150,47 @@
                         </StackPanel>
                     </Border>
                 </Grid>
+
+                <!-- Mobile Layer 3 TUN status: only mobile adapters publish local interface and counter facts. -->
+                <Border Classes="card" IsVisible="{Binding HasTunnelStatus}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Classes="eyebrow" Text="{ui:Loc Dashboard.Tunnel.Title}" />
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="12">
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.Ipv4}" />
+                                <TextBlock Classes="mono" Text="{Binding TunnelIpv4Text}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.Ipv6}" />
+                                <TextBlock Classes="body" Text="{Binding TunnelIpv6Text}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.Mtu}" />
+                                <TextBlock Classes="value" Text="{Binding TunnelMtuText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.LocalDrops}" />
+                                <TextBlock Classes="value" Text="{Binding TunnelLocalDropsText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="2" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.PacketsToTunnel}" />
+                                <TextBlock Classes="value" Text="{Binding TunnelPacketsToTunnelText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.PacketsFromTunnel}" />
+                                <TextBlock Classes="value" Text="{Binding TunnelPacketsFromTunnelText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="3" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.BytesToTunnel}" />
+                                <TextBlock Classes="value" Text="{Binding TunnelBytesToTunnelText}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="3" Grid.Column="1" Spacing="3">
+                                <TextBlock Classes="label" Text="{ui:Loc Dashboard.Tunnel.BytesFromTunnel}" />
+                                <TextBlock Classes="value" Text="{Binding TunnelBytesFromTunnelText}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </DataTemplate>
 
