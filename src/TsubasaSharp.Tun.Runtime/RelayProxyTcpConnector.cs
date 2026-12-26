@@ -39,7 +39,7 @@ public sealed class RelayStreamClientSession : IRelayTcpSession
 
     public async ValueTask<Stream> OpenTcpAsync(string host, int port, CancellationToken cancellationToken = default)
     {
-        return await _client.OpenTcpAsync(host, port, cancellationToken).ConfigureAwait(false);
+        return await _client.OpenStreamAsync(host, port, cancellationToken).ConfigureAwait(false);
     }
 
     public ValueTask DisposeAsync() => _client.DisposeAsync();

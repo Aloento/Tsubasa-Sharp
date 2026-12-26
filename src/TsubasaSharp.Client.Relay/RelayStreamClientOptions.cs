@@ -60,4 +60,12 @@ public sealed class RelayStreamClientOptions
     /// negotiate CapPq, before any application frame can be sent.
     /// </summary>
     public PostQuantumPolicy PostQuantum { get; init; } = PostQuantumPolicy.Opportunistic;
+
+    /// <summary>
+    /// Negotiates the upstream Tsubasa reliable stream layer (<see cref="ProtocolV2.CapStream"/>) instead of the
+    /// TsubasaSharp TSMS/1 multiplexer (<see cref="ProtocolV2.CapTsm"/>). Defaults to false. In this mode the client
+    /// offers CapStream and requires the relay to negotiate it; <see cref="RelayStreamClient.OpenStreamAsync"/> returns
+    /// upstream stream channels presented as <see cref="System.IO.Stream"/>.
+    /// </summary>
+    public bool UseUpstreamStreams { get; init; }
 }

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -12,19 +13,23 @@ using TsubasaSharp.Protocol;
 using TsubasaSharp.Socks5;
 using TsubasaSharp.Streams;
 using TsubasaSharp.SystemProxy;
+using TsubasaSharp.UpstreamStreams;
+using UpstreamStreamResetException = TsubasaSharp.UpstreamStreams.StreamResetException;
 
 namespace TsubasaSharp.Cli;
 
 /// <summary>
-/// Local mixed SOCKS5 + HTTP proxy over a v2 UDP session using the TSMS/1 stream
-/// multiplexer carried in STREAM (0x0F) frames. This is not upstream streams wire
-/// compatible. Datagrams are encrypted/authenticated by Session; the
-/// STREAM payload is not, so the tunnel session is mandatory.
+/// Local mixed SOCKS5 + HTTP proxy over a v2 UDP session carrying reliable streams in
+/// STREAM (0x0F) frames. The relay server accepts both the upstream Tsubasa stream
+/// protocol (<see cref="ProtocolV2.CapStream"/>) and TsubasaSharp TSMS/1
+/// (<see cref="ProtocolV2.CapTsm"/>); the client selects the upstream protocol with
+/// <see cref="RelayStreamClientOptions.UseUpstreamStreams"/> and defaults to TSMS/1.
+/// Datagrams are encrypted/authenticated by the tunnel Session, which is mandatory.
 /// </summary>
 internal static class StreamRelayRuntime
 {
-    private const ulong StreamCapabilities = ProtocolV2.CapStream;
-    private const ulong RelayCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
+    private const ulong StreamCapabilities = ProtocolV2.CapTsm;
+    private const ulong RelayCapabilities = ProtocolV2.CapTsm | ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
     private const int StreamHeaderSize = 7;
     private const int MaxStreamPacket = 1000;
     // Reserved .invalid name: the relay rejects this target without dialing anything. A rejection
@@ -34,7 +39,7 @@ internal static class StreamRelayRuntime
     private static readonly TimeSpan HealthProbeInterval = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
-    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, bool systemProxy = false, string? systemProxyDataDirectory = null, Func<SystemProxyManager>? systemProxyFactory = null, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
+    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, bool systemProxy = false, string? systemProxyDataDirectory = null, Func<SystemProxyManager>? systemProxyFactory = null, bool useUpstreamStreams = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         RelayStreamClient? client = null;
@@ -49,16 +54,19 @@ internal static class StreamRelayRuntime
         bool systemProxyCleanupFailed = false;
         try
         {
-            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{PostQuantumNegotiation.AdvertisedCapabilities(StreamCapabilities | ProtocolV2.CapPq, postQuantum):x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            string streamMode = useUpstreamStreams ? "upstream" : "TSMS/1";
+            ulong offeredStream = useUpstreamStreams ? ProtocolV2.CapStream : StreamCapabilities;
+            ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(offeredStream | ProtocolV2.CapPq, postQuantum);
+            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{advertisedCapabilities:x} stream={streamMode} provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
             try
             {
-                client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier, PostQuantum = postQuantum }, ct).ConfigureAwait(false);
+                client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier, UseUpstreamStreams = useUpstreamStreams, PostQuantum = postQuantum }, ct).ConfigureAwait(false);
             }
             catch (PlatformNotSupportedException ex)
             {
                 throw new CliOperationException("E_TRANSPORT_UNSUPPORTED", ex.Message);
             }
-            CliLog.Info("socks5", $"session sid={client.SessionId:x8} carrier={CarrierText(client.SelectedCarrier)} version={ProtocolConstants.Version} caps=0x{client.NegotiatedCapabilities:x} stream=TSMS/1 provisional");
+            CliLog.Info("socks5", $"session sid={client.SessionId:x8} carrier={CarrierText(client.SelectedCarrier)} version={ProtocolConstants.Version} caps=0x{client.NegotiatedCapabilities:x} stream={StreamModeText(client)}");
             RelayStreamClient activeClient = client;
             listener = new MixedProxyServer(
                 listen,
@@ -97,10 +105,10 @@ internal static class StreamRelayRuntime
                 statsLoop = RunStatsLoopAsync(counters, controlOutput, connectionTelemetry!, link.Token);
                 Socks5ControlOutput healthOutput = controlOutput;
                 probeLoop = Task.Run(
-                    () => RunHealthProbeLoopAsync((host, port, token) => activeClient.OpenTcpAsync(host, port, token), healthOutput.WriteHealth, link.Token),
+                    () => RunHealthProbeLoopAsync((host, port, token) => activeClient.OpenStreamAsync(host, port, token), healthOutput.WriteHealth, link.Token),
                     CancellationToken.None);
             }
-            CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} carrier={CarrierText(client.SelectedCarrier)} proxy=socks5+http caps=0x{client.NegotiatedCapabilities:x} stream=TSMS/1");
+            CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} carrier={CarrierText(client.SelectedCarrier)} proxy=socks5+http caps=0x{client.NegotiatedCapabilities:x} stream={StreamModeText(client)}");
             // Wait on the tunnel without cancelling the relay client before the local listener has
             // stopped accepting and closed its connections; finally disposes the listener first.
             Task cancellation = Task.Delay(Timeout.InfiniteTimeSpan, link.Token);
@@ -210,9 +218,11 @@ internal static class StreamRelayRuntime
         _ => "auto",
     };
 
+    private static string StreamModeText(RelayStreamClient client) => client.UsesUpstreamStreams ? "upstream" : "TSMS/1";
+
     private static async ValueTask<ISocks5Connection> ConnectClientAsync(RelayStreamClient client, Socks5Target target, CancellationToken ct)
     {
-        MuxStream stream = await client.OpenTcpAsync(target.Host, target.Port, ct).ConfigureAwait(false);
+        Stream stream = await client.OpenStreamAsync(target.Host, target.Port, ct).ConfigureAwait(false);
         return new MuxConnection(stream);
     }
 
@@ -249,7 +259,7 @@ internal static class StreamRelayRuntime
     /// rejection is a successful liveness check; a timeout or transport failure means the peer is not
     /// answering even if the local listener can still emit activity counters.
     /// </summary>
-    private static async Task RunHealthProbeLoopAsync(Func<string, int, CancellationToken, ValueTask<MuxStream>> open, Action<bool> report, CancellationToken ct)
+    private static async Task RunHealthProbeLoopAsync(Func<string, int, CancellationToken, ValueTask<Stream>> open, Action<bool> report, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -259,10 +269,20 @@ internal static class StreamRelayRuntime
                 timeout.CancelAfter(HealthProbeTimeout);
                 try
                 {
-                    await using MuxStream stream = await open(HealthProbeHost, HealthProbePort, timeout.Token).ConfigureAwait(false);
+                    await using Stream stream = await open(HealthProbeHost, HealthProbePort, timeout.Token).ConfigureAwait(false);
+                    if (stream is StreamChannelStream upstream)
+                    {
+                        // Upstream OPEN is optimistic: the relay's rejection arrives asynchronously as RESET.
+                        byte[] probe = new byte[1];
+                        _ = await upstream.ReadAsync(probe, timeout.Token).ConfigureAwait(false);
+                    }
                     reachable = true;
                 }
                 catch (StreamOpenRejectedException)
+                {
+                    reachable = true;
+                }
+                catch (UpstreamStreamResetException)
                 {
                     reachable = true;
                 }
@@ -434,7 +454,7 @@ internal static class StreamRelayRuntime
                 (null, not null) => "fake-tcp",
                 _ => "udp",
             };
-            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{responder.Capabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{responder.Capabilities:x} streams=TSMS/1+upstream udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
 
             if (wire is not null)
             {
@@ -617,28 +637,41 @@ internal static class StreamRelayRuntime
 
     private sealed class RelayPeer
     {
-        private readonly object _gate = new();
         private readonly Session _session;
         private readonly IPEndPoint _clientEndpoint;
         private readonly Action<byte[], IPEndPoint> _sendWire;
-        private readonly StreamMux _mux;
+        private readonly StreamMux? _mux;
+        private readonly StreamConnection? _upstream;
         private readonly RelayDatagramServerSession? _udp;
         private readonly HashSet<Task> _serves = new();
         private readonly PostQuantumResponderDriver? _postQuantum;
+        private Task _tickTask = Task.CompletedTask;
 
         public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire)
         {
             _session = session;
             _clientEndpoint = clientEndpoint;
             _sendWire = sendWire;
-            _mux = new StreamMux(
-                packet =>
-                {
-                    byte[] frame = BuildStreamFrame(packet.Span);
-                    byte[] wire = session.Send(frame);
-                    sendWire(wire, clientEndpoint);
-                },
-                new StreamMuxOptions { Role = StreamMuxRole.Server, MaxPacketBytes = MaxStreamPacket });
+            bool useUpstream = (session.NegotiatedCapabilities & ProtocolV2.CapStream) != 0;
+            bool useTsm = (session.NegotiatedCapabilities & ProtocolV2.CapTsm) != 0;
+            Action<ReadOnlyMemory<byte>> sendPacket = packet =>
+            {
+                byte[] frame = BuildStreamFrame(packet.Span);
+                byte[] wire = session.Send(frame);
+                sendWire(wire, clientEndpoint);
+            };
+            if (useUpstream)
+            {
+                _upstream = new StreamConnection(new StreamConnectionOptions { IsClient = false }, sendPacket);
+            }
+            else if (useTsm)
+            {
+                _mux = new StreamMux(sendPacket, new StreamMuxOptions { Role = StreamMuxRole.Server, MaxPacketBytes = MaxStreamPacket });
+            }
+            else
+            {
+                throw new InvalidOperationException("the peer negotiated neither the upstream stream capability nor TSMS/1");
+            }
             if (session.Has(ProtocolV2.CapPq) && session.CanUpgradePostQuantum && session.SendPhase == 0)
                 _postQuantum = new PostQuantumResponderDriver(session);
             if ((session.NegotiatedCapabilities & RelayDatagramProtocol.Capability) != 0)
@@ -696,7 +729,16 @@ internal static class StreamRelayRuntime
                 _udp?.HandleFrame(parsed.Split.FrameBytes);
             }
             else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
-                _mux.ReceivePacket(payload);
+            {
+                if (_upstream is not null)
+                {
+                    _upstream.ReceivePacket(payload);
+                }
+                else
+                {
+                    _mux!.ReceivePacket(payload);
+                }
+            }
         }
 
         private async Task RunAsync(CancellationToken ct)
@@ -704,17 +746,36 @@ internal static class StreamRelayRuntime
             using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
             try
             {
-                while (true)
+                if (_upstream is not null)
                 {
-                    MuxStream stream = await _mux.AcceptStreamAsync(pair.Token).ConfigureAwait(false);
-                    Task serve = ServeAcceptedAsync(stream, pair.Token);
-                    Track(serve);
+                    _tickTask = Task.Run(() => TickLoopAsync(pair.Token));
+                    while (true)
+                    {
+                        StreamChannel channel = await _upstream.AcceptAsync(pair.Token).ConfigureAwait(false);
+                        Stream stream = new StreamChannelStream(channel);
+                        if (!TryParseUpstreamAddress(channel.Address, out string targetHost, out int targetPort))
+                        {
+                            try { channel.Reset(StreamResetCodes.DialFailed); } catch (Exception) { }
+                            try { await stream.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+                            CliLog.Info("relay", $"stream id={channel.Id} rejected malformed target address");
+                            continue;
+                        }
+                        Track(ServeAcceptedAsync(stream, targetHost, targetPort, channel.Id, pair.Token));
+                    }
+                }
+                else
+                {
+                    while (true)
+                    {
+                        MuxStream stream = await _mux!.AcceptStreamAsync(pair.Token).ConfigureAwait(false);
+                        Track(ServeAcceptedAsync(stream, stream.TargetHost, stream.TargetPort, stream.Id, pair.Token));
+                    }
                 }
             }
             catch (OperationCanceledException) when (pair.IsCancellationRequested)
             {
             }
-            catch (ObjectDisposedException) when (pair.IsCancellationRequested)
+            catch (ObjectDisposedException)
             {
             }
             catch (Exception ex)
@@ -725,19 +786,40 @@ internal static class StreamRelayRuntime
             finally
             {
                 pair.Cancel();
+                try { _upstream?.Close(); } catch (Exception) { }
+                try { await _tickTask.ConfigureAwait(false); } catch (Exception) { }
                 if (_udp is not null)
                 {
                     try { await _udp.DisposeAsync().ConfigureAwait(false); }
                     catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: udp cleanup: {ex.Message}"); }
                 }
-                try { await _mux.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: mux disposal: {ex.Message}"); }
+                if (_mux is not null)
+                {
+                    try { await _mux.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: mux disposal: {ex.Message}"); }
+                }
                 Task[] pending;
                 lock (_serves) pending = _serves.ToArray();
                 try { await Task.WhenAll(pending).ConfigureAwait(false); }
                 catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: stream cleanup: {ex.Message}"); }
                 _session.Dispose();
                 CliLog.Info("relay", $"session {_session.SessionId:x8} closed");
+            }
+        }
+
+        private async Task TickLoopAsync(CancellationToken ct)
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(10));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+                {
+                    try { _upstream!.Tick(); }
+                    catch (ObjectDisposedException) { break; }
+                }
+            }
+            catch (OperationCanceledException)
+            {
             }
         }
 
@@ -755,14 +837,14 @@ internal static class StreamRelayRuntime
                 TaskScheduler.Default);
         }
 
-        private async Task ServeAcceptedAsync(MuxStream stream, CancellationToken ct)
+        private async Task ServeAcceptedAsync(Stream stream, string targetHost, int targetPort, ulong streamId, CancellationToken ct)
         {
-            if (string.Equals(stream.TargetHost, HealthProbeHost, StringComparison.Ordinal) && stream.TargetPort == HealthProbePort)
+            if (string.Equals(targetHost, HealthProbeHost, StringComparison.Ordinal) && targetPort == HealthProbePort)
             {
                 // Liveness probes are answered by the relay itself; they must never dial or touch DNS.
                 TryReject(stream, StreamRejectReason.Refused);
                 try { await stream.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or StreamResetException) { }
+                catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or UpstreamStreamResetException) { }
                 return;
             }
             ISocks5Connection? exit = null;
@@ -770,17 +852,17 @@ internal static class StreamRelayRuntime
             bool accepted = false;
             try
             {
-                var target = new Socks5Target(AddressTypeFor(stream.TargetHost), stream.TargetHost, stream.TargetPort);
+                var target = new Socks5Target(AddressTypeFor(targetHost), targetHost, targetPort);
                 exit = await TcpSocks5Connection.ConnectAsync(target, ct).ConfigureAwait(false);
-                stream.AcceptOpen();
+                if (stream is MuxStream muxStream) muxStream.AcceptOpen();
                 accepted = true;
                 local = new MuxConnection(stream);
-                CliLog.Info("relay", $"stream id={stream.Id} accepted target={stream.TargetHost}:{stream.TargetPort}");
+                CliLog.Info("relay", $"stream id={streamId} accepted target={targetHost}:{targetPort}");
                 using var abort = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 Task up = PumpAsync(local, exit, abort, abort.Token);
                 Task down = PumpAsync(exit, local, abort, abort.Token);
                 await Task.WhenAll(up, down).ConfigureAwait(false);
-                CliLog.Info("relay", $"stream id={stream.Id} closed target={stream.TargetHost}:{stream.TargetPort}");
+                CliLog.Info("relay", $"stream id={streamId} closed target={targetHost}:{targetPort}");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -791,11 +873,11 @@ internal static class StreamRelayRuntime
                 {
                     StreamRejectReason reason = MapRejectReason(ex);
                     TryReject(stream, reason);
-                    CliLog.Info("relay", $"stream id={stream.Id} target={stream.TargetHost}:{stream.TargetPort} rejected ({reason}, {ex.SocketErrorCode})");
+                    CliLog.Info("relay", $"stream id={streamId} target={targetHost}:{targetPort} rejected ({reason}, {ex.SocketErrorCode})");
                 }
                 else
                 {
-                    CliLog.Info("relay", $"stream id={stream.Id} reset after socket error {ex.SocketErrorCode}");
+                    CliLog.Info("relay", $"stream id={streamId} reset after socket error {ex.SocketErrorCode}");
                     await TryResetAsync(stream).ConfigureAwait(false);
                 }
             }
@@ -804,11 +886,11 @@ internal static class StreamRelayRuntime
                 if (!accepted)
                 {
                     TryReject(stream, MapRejectReason(ex));
-                    CliLog.Info("relay", $"stream id={stream.Id} open failed: {ex.Message}");
+                    CliLog.Info("relay", $"stream id={streamId} open failed: {ex.Message}");
                 }
                 else
                 {
-                    CliLog.Info("relay", $"stream id={stream.Id} failed: {ex.Message}");
+                    CliLog.Info("relay", $"stream id={streamId} failed: {ex.Message}");
                     await TryResetAsync(stream).ConfigureAwait(false);
                 }
             }
@@ -817,7 +899,7 @@ internal static class StreamRelayRuntime
                 if (exit != null)
                 {
                     try { await exit.DisposeAsync().ConfigureAwait(false); }
-                    catch (Exception ex) { CliLog.Error("relay", $"stream id={stream.Id}: exit cleanup: {ex.Message}"); }
+                    catch (Exception ex) { CliLog.Error("relay", $"stream id={streamId}: exit cleanup: {ex.Message}"); }
                 }
                 try
                 {
@@ -826,46 +908,90 @@ internal static class StreamRelayRuntime
                 }
                 catch (Exception ex)
                 {
-                    CliLog.Error("relay", $"stream id={stream.Id}: mux stream cleanup: {ex.Message}");
+                    CliLog.Error("relay", $"stream id={streamId}: stream cleanup: {ex.Message}");
                 }
             }
         }
 
-        private static void TryReject(MuxStream stream, StreamRejectReason reason)
+        private static void TryReject(Stream stream, StreamRejectReason reason)
         {
-            try { stream.RejectOpen(reason); }
-            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or StreamResetException) { }
+            try
+            {
+                if (stream is MuxStream mux) mux.RejectOpen(reason);
+                else if (stream is StreamChannelStream upstream) upstream.Channel.Reset(StreamResetCodes.DialFailed);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or UpstreamStreamResetException) { }
         }
 
-        private static async ValueTask TryResetAsync(MuxStream stream)
+        private static async ValueTask TryResetAsync(Stream stream)
         {
-            try { await stream.ResetAsync(StreamResetReason.Other).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or StreamResetException) { }
+            try
+            {
+                if (stream is MuxStream mux) await mux.ResetAsync(StreamResetReason.Other).ConfigureAwait(false);
+                else if (stream is StreamChannelStream upstream) upstream.Channel.Reset(StreamResetCodes.Stopped);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or UpstreamStreamResetException) { }
         }
     }
 
     private sealed class MuxConnection : ISocks5Connection
     {
-        private readonly MuxStream _stream;
+        private readonly Stream _stream;
 
-        public MuxConnection(MuxStream stream) => _stream = stream;
+        public MuxConnection(Stream stream) => _stream = stream;
 
         public ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct) => _stream.ReadAsync(buffer, ct);
 
         public ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct) => _stream.WriteAsync(buffer, ct);
 
-        public ValueTask CompleteWritesAsync(CancellationToken ct) => _stream.CompleteWritesAsync(ct);
+        public ValueTask CompleteWritesAsync(CancellationToken ct)
+        {
+            if (_stream is StreamChannelStream upstream) return upstream.CompleteWritesAsync(ct);
+            if (_stream is MuxStream mux) return mux.CompleteWritesAsync(ct);
+            throw new NotSupportedException("the stream does not support half-close");
+        }
 
         public async ValueTask DisposeAsync()
         {
-            // Both FIN directions normally get ACKed within a round trip. Give the
+            // TSMS both FIN directions normally get ACKed within a round trip. Give the
             // final ACK a brief chance to complete the stream cleanly before
             // MuxStream.DisposeAsync resets it (which would turn a clean close into a reset).
-            long deadline = Environment.TickCount64 + 250;
-            while (!_stream.IsCompleted && Environment.TickCount64 < deadline)
-                await Task.Delay(5).ConfigureAwait(false);
+            if (_stream is MuxStream mux)
+            {
+                long deadline = Environment.TickCount64 + 250;
+                while (!mux.IsCompleted && Environment.TickCount64 < deadline)
+                    await Task.Delay(5).ConfigureAwait(false);
+            }
             await _stream.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    private static bool TryParseUpstreamAddress(string address, out string host, out int port)
+    {
+        host = string.Empty;
+        port = 0;
+        if (string.IsNullOrEmpty(address)) return false;
+        string hostPart;
+        string portPart;
+        if (address[0] == '[')
+        {
+            int close = address.IndexOf(']');
+            if (close < 2 || close + 1 >= address.Length || address[close + 1] != ':') return false;
+            hostPart = address.Substring(1, close - 1);
+            portPart = address.Substring(close + 2);
+        }
+        else
+        {
+            int colon = address.LastIndexOf(':');
+            if (colon <= 0 || colon == address.Length - 1) return false;
+            hostPart = address.Substring(0, colon);
+            portPart = address.Substring(colon + 1);
+            if (hostPart.Contains(':')) return false;
+        }
+        if (!int.TryParse(portPart, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedPort) || parsedPort is < 1 or > 65535) return false;
+        host = hostPart;
+        port = parsedPort;
+        return true;
     }
 
     private static async Task PumpAsync(ISocks5Connection source, ISocks5Connection destination, CancellationTokenSource abortCts, CancellationToken ct)

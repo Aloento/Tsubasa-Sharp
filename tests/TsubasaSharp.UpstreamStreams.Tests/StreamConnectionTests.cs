@@ -113,7 +113,8 @@ public sealed class StreamConnectionTests
         StreamPacket first = StreamPacket.Parse(pair.Tap.FromClient[0]);
         Assert.Equal(1UL, first.PacketNumber);
         Assert.Equal(0UL, first.Below);
-        Assert.Equal(new OpenFrame(1UL, "echo"), Assert.Single(first.Frames));
+        Assert.Equal(new OpenFrame(1UL, "echo"), first.Frames[0]);
+        Assert.Equal(new MemberFrame(0, 0), first.Frames[1]);
         Assert.Empty(first.ReportFrames);
 
         await remote.WriteAsync(Utf8("hello"));
@@ -177,7 +178,7 @@ public sealed class StreamConnectionTests
     }
 
     [Fact]
-    public async Task DroppedDataPacketIsRetransmittedAfterTick()
+    public async Task DroppedDataPacketIsRecoveredByRepairBeforeTick()
     {
         TestPair pair = CreatePair();
         var (local, remote) = await OpenAndAcceptAsync(pair);
@@ -199,10 +200,43 @@ public sealed class StreamConnectionTests
         pair.Tap.Pump();
         Assert.True(dropped);
         Assert.Equal(1, pair.Tap.DroppedFromClient);
+        Assert.Contains(pair.Tap.FromClient, p => StreamPacket.Parse(p).Frames.Any(f => f is RepairFrame));
+
+        byte[] received = new byte[16];
+        int n = await remote.ReadAsync(received).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(5, n);
+        Assert.Equal("hello", Encoding.UTF8.GetString(received, 0, n));
+        Assert.Equal(0, await remote.ReadAsync(new byte[4]));
+        Assert.Equal(0, pair.Client.UnacknowledgedPacketCount);
+    }
+
+    [Fact]
+    public async Task StalledStripeFallsBackToRetransmissionOnTick()
+    {
+        TestPair pair = CreatePair();
+        var (local, remote) = await OpenAndAcceptAsync(pair);
+        bool dropping = true;
+        pair.Tap.DropClientToServer = packet =>
+        {
+            if (!dropping) return false;
+            StreamPacket parsed = StreamPacket.Parse(packet);
+            foreach (StreamFrame frame in parsed.Frames)
+            {
+                if (frame is RepairFrame) return true;
+                if (frame is StreamDataFrame d && d.Data.Length > 0) return true;
+            }
+            return false;
+        };
+
+        await local.WriteAsync(Utf8("hello"));
+        local.CompleteWrites();
+        pair.Tap.Pump();
+        Assert.True(pair.Tap.DroppedFromClient >= 2);
 
         byte[] received = new byte[16];
         ValueTask<int> readValue = remote.ReadAsync(received);
         Assert.False(readValue.IsCompleted);
+        dropping = false;
         pair.Clock.Now += 1000; // default RetransmitMilliseconds is 200
         pair.Client.Tick();
         pair.Tap.Pump();
@@ -214,7 +248,7 @@ public sealed class StreamConnectionTests
     }
 
     [Fact]
-    public void TallyRetiresOnlyPacketsBelowItsNextWatermark()
+    public void TallyRetiresOnlyPacketsBelowItsSettledWatermark()
     {
         List<byte[]> sent = new();
         long now = 0;
@@ -226,7 +260,7 @@ public sealed class StreamConnectionTests
 
         connection.ReceivePacket(StreamPacket.ReportOnly(new TallyFrame(1, 1, 1, Array.Empty<TallyStripe>())).Encode());
         Assert.Equal(1, connection.UnacknowledgedPacketCount);
-        connection.ReceivePacket(StreamPacket.ReportOnly(new TallyFrame(1, 1, 2, Array.Empty<TallyStripe>())).Encode());
+        connection.ReceivePacket(StreamPacket.ReportOnly(new TallyFrame(1, 2, 2, Array.Empty<TallyStripe>())).Encode());
         Assert.Equal(0, connection.UnacknowledgedPacketCount);
         connection.ReceivePacket(StreamPacket.ReportOnly(new TallyFrame(1, 0, 1, Array.Empty<TallyStripe>())).Encode());
         Assert.Equal(0, connection.UnacknowledgedPacketCount);

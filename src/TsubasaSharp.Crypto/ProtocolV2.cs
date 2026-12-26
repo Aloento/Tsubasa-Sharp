@@ -12,6 +12,13 @@ public static class ProtocolV2
     public const ulong CapCarry = 1UL << 5;
     public const ulong CapHops = 1UL << 6;
 
+    /// <summary>
+    /// TsubasaSharp TSMS/1 multiplexing carried in stream frames (0x0F). This is a separate,
+    /// TsubasaSharp-defined capability (bit 12), not upstream Tsubasa's reliable stream layer:
+    /// CapStream (0x08) keeps its upstream meaning and is not claimed for TSMS/1.
+    /// </summary>
+    public const ulong CapTsm = 1UL << 12;
+
     public const ulong BaselineCapabilities = CapPq | CapStream | CapDatagram;
 
     public const int PskSize = 32;

@@ -82,6 +82,12 @@ public sealed record ClientProfile
     [JsonConverter(typeof(CarrierSelectionModeJsonConverter))]
     public CarrierSelectionMode Carrier { get; init; } = CarrierSelectionMode.Auto;
 
+    /// <summary>
+    /// Use the upstream Tsubasa reliable stream protocol (capability <c>0x08</c>) for relay stream
+    /// sessions instead of TsubasaSharp TSMS/1 (capability <c>0x1000</c>). Omitted JSON values default to false.
+    /// </summary>
+    public bool UpstreamStreams { get; init; }
+
     // Candidate profile tuned for lossy links. It is not automatically selected
     // and is neither a global optimum nor a lossless preset.
     public static ClientProfile DefaultLossy { get; } = new()

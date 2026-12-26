@@ -13,5 +13,6 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="Vectors/streams-kat.json" CopyToOutputDirectory="PreserveNewest" Link="Vectors/streams-kat.json" />
+    <Content Include="Vectors/stream-fec-kat.json" CopyToOutputDirectory="PreserveNewest" Link="Vectors/stream-fec-kat.json" />
   </ItemGroup>
 </Project>

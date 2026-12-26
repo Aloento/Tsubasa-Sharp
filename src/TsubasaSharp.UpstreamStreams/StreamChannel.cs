@@ -32,6 +32,8 @@ public sealed class StreamChannel
     private bool _resetReceived;
     private byte _resetCode;
     private bool _resetControlPending;
+    private readonly Queue<byte[]> _datagrams = new();
+    private TaskCompletionSource? _datagramSignal;
 
     internal StreamChannel(StreamConnection connection, ulong id, bool isLocal, string address, bool openPending)
     {
@@ -99,6 +101,41 @@ public sealed class StreamChannel
         _connection.Dispatch(outbox);
     }
 
+    /// <summary>Sends one unreliable DATAGRAM on this stream; it is never retransmitted or reordered for the application.</summary>
+    public void SendDatagram(ReadOnlyMemory<byte> datagram)
+    {
+        List<byte[]> outbox = new();
+        lock (_connection.Gate)
+        {
+            _connection.ThrowIfClosedLocked();
+            ThrowIfResetLocked();
+            if (_finQueued) throw new InvalidOperationException("writes are already completed for this stream");
+            if (datagram.Length > _connection.MaxDatagramSize)
+                throw new ArgumentOutOfRangeException(nameof(datagram), "a datagram must fit in one packet");
+            _connection.EnqueueDatagramLocked(Id, datagram.ToArray());
+            _connection.FlushPendingLocked(outbox);
+        }
+        _connection.Dispatch(outbox);
+    }
+
+    /// <summary>Reads the next received datagram, or null once the peer's FIN arrived and no datagram is queued.</summary>
+    public async ValueTask<byte[]?> ReadDatagramAsync(CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            Task wait;
+            lock (_connection.Gate)
+            {
+                _connection.ThrowIfClosedLocked();
+                ThrowIfResetLocked();
+                if (_datagrams.Count > 0) return _datagrams.Dequeue();
+                if (_finReceived) return null;
+                wait = StreamConnection.GetSignal(ref _datagramSignal).Task;
+            }
+            await wait.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Reads received bytes; returns 0 only after the peer's FIN and all earlier bytes were read.</summary>
     public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
@@ -154,6 +191,7 @@ public sealed class StreamChannel
     {
         StreamConnection.Pulse(ref _readSignal);
         StreamConnection.Pulse(ref _writeSignal);
+        StreamConnection.Pulse(ref _datagramSignal);
     }
 
     internal void PulseWrite()
@@ -175,6 +213,7 @@ public sealed class StreamChannel
         _control.Clear();
         StreamConnection.Pulse(ref _readSignal);
         StreamConnection.Pulse(ref _writeSignal);
+        StreamConnection.Pulse(ref _datagramSignal);
     }
 
     internal void InitiateResetLocked(byte code)
@@ -187,6 +226,33 @@ public sealed class StreamChannel
         _control.Clear();
         StreamConnection.Pulse(ref _readSignal);
         StreamConnection.Pulse(ref _writeSignal);
+        StreamConnection.Pulse(ref _datagramSignal);
+    }
+
+    internal void PushDatagramLocked(byte[] data)
+    {
+        if (_resetReceived) return;
+        if (_datagrams.Count >= 64) _datagrams.Dequeue();
+        _datagrams.Enqueue(data);
+        StreamConnection.Pulse(ref _datagramSignal);
+    }
+
+    /// <summary>True when a call to TryFillPacketLocked could append something without changing peer-visible state.</summary>
+    internal bool HasSendableLocked()
+    {
+        if (_resetControlPending) return true;
+        if (_resetSent || _resetReceived) return false;
+        if (IsLocal && _openPending) return true;
+        if (_control.Count > 0) return true;
+        if (_pending.Count > 0)
+        {
+            ulong peerRoom = _peerMax > _sendOffset ? _peerMax - _sendOffset : 0;
+            ulong connRoom = _connection.ConnectionPeerMaximum > _connection.ConnectionSent
+                ? _connection.ConnectionPeerMaximum - _connection.ConnectionSent
+                : 0;
+            if (peerRoom > 0 && connRoom > 0) return true;
+        }
+        return _finQueued && !_finSent && _pending.Count == 0 && _sendOffset == _finOffset;
     }
 
     /// <summary>Appends at most one frame to the packet being built; rolls back the writer on failure.</summary>
@@ -305,6 +371,7 @@ public sealed class StreamChannel
         {
             _finReceived = true;
             _finRecvOffset = end;
+            StreamConnection.Pulse(ref _datagramSignal);
         }
         if (length == 0 || end <= _recvNext) return;
 
