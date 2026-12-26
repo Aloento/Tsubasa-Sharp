@@ -23,16 +23,20 @@ import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-PINNED_UPSTREAM_COMMIT = "808c8d6b231d4e1fc29f75843717d72ce63227ff"
+PINNED_UPSTREAM_COMMIT = "0fcb1e03fa8871aedeba6797a397129bd3f711ff"
 BASE_SCENARIOS = [
     "base-upstream-client-to-our-server",
     "base-our-client-to-upstream-server",
+]
+DEFAULT_SCENARIOS = [
+    "defaults-upstream-client-to-our-server",
+    "defaults-our-client-to-upstream-server",
 ]
 STREAM_SCENARIOS = [
     "streams-our-client-to-upstream-relay",
     "streams-upstream-client-to-our-relay",
 ]
-ALL_SCENARIOS = BASE_SCENARIOS + STREAM_SCENARIOS
+ALL_SCENARIOS = BASE_SCENARIOS + DEFAULT_SCENARIOS + STREAM_SCENARIOS
 
 
 class HarnessError(Exception):
@@ -126,8 +130,6 @@ class Harness:
         self.work.mkdir(parents=True, exist_ok=True)
         if args.log_dir:
             logs_base = Path(args.log_dir).expanduser().resolve()
-        elif Path("C:/Codes").is_dir():
-            logs_base = Path("C:/Codes/tsubasa-interop-logs")
         else:
             logs_base = self.work / "logs"
         self.run_id = "v1-interop-" + _datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + f"-{os.getpid()}"
@@ -312,7 +314,9 @@ class Harness:
         self.stream_client_project.write_text(project, encoding="utf-8")
 
     def build(self) -> None:
-        need_base = any(name in BASE_SCENARIOS for name in self.selected)
+        need_base = any(
+            name in BASE_SCENARIOS or name in DEFAULT_SCENARIOS for name in self.selected
+        )
         need_streams = any(name in STREAM_SCENARIOS for name in self.selected)
         artifacts: list[Path] = [self.cli_dll]
         if need_base:
@@ -421,6 +425,7 @@ class Harness:
         echo = UdpEcho()
         procs: list[dict[str, object]] = []
         passphrase = "interop-" + secrets.token_hex(12)
+        defaults = name in DEFAULT_SCENARIOS
         payload = (b"tsubasa-v1-interop-base-" + secrets.token_bytes(self.args.base_payload_bytes))[
             : self.args.base_payload_bytes
         ]
@@ -429,9 +434,9 @@ class Harness:
         try:
             server_port = free_port("udp")
             app_port = free_port("udp")
-            if name == "base-upstream-client-to-our-server":
+            if name in ("base-upstream-client-to-our-server", "defaults-upstream-client-to-our-server"):
                 our_server = self.start_process(
-                    "base-upstream-client-to-our-server-our-server",
+                    f"{name}-our-server",
                     [
                         self.dotnet,
                         self.cli_dll,
@@ -442,31 +447,28 @@ class Harness:
                         f"127.0.0.1:{echo.port}",
                         "--password",
                         passphrase,
-                        "--basic",
+                        *([] if defaults else ["--basic"]),
                         "--pq",
                         "require",
                     ],
                     self.repo,
                 )
                 up_client = self.start_process(
-                    "base-upstream-client-to-our-server-upstream-client",
+                    f"{name}-upstream-client",
                     [
                         self.upstream_client,
                         "-listen",
                         f"127.0.0.1:{app_port}",
                         "-server",
                         f"127.0.0.1:{server_port}",
-                        "-window",
-                        "none",
-                        "-calibrate=false",
-                        "-fec=false",
-                        "-harq=false",
-                        "-reorder=false",
-                        "-transport",
-                        "udp",
-                        "-paths",
-                        "1",
-                        "-obfs=false",
+                        *(
+                            []
+                            if defaults
+                            else [
+                                "-window", "none", "-calibrate=false", "-fec=false", "-harq=false",
+                                "-reorder=false", "-transport", "udp", "-paths", "1", "-obfs=false",
+                            ]
+                        ),
                         "-password",
                         passphrase,
                         "-v",
@@ -479,23 +481,28 @@ class Harness:
                     (up_client, "tunnel up"),
                     (our_server, "post-quantum exchange complete"),
                 ]
-            elif name == "base-our-client-to-upstream-server":
+                if defaults:
+                    evidence += [
+                        (our_server, "adaptive=on"),
+                        (up_client, "calibrate=true"),
+                    ]
+            elif name in ("base-our-client-to-upstream-server", "defaults-our-client-to-upstream-server"):
                 up_server = self.start_process(
-                    "base-our-client-to-upstream-server-upstream-server",
+                    f"{name}-upstream-server",
                     [
                         self.upstream_server,
                         "-listen",
                         f"127.0.0.1:{server_port}",
                         "-upstream",
                         f"127.0.0.1:{echo.port}",
-                        "-window",
-                        "none",
-                        "-fec=false",
-                        "-harq=false",
-                        "-reorder=false",
-                        "-transport",
-                        "udp",
-                        "-obfs=false",
+                        *(
+                            []
+                            if defaults
+                            else [
+                                "-window", "none", "-fec=false", "-harq=false",
+                                "-reorder=false", "-transport", "udp", "-obfs=false",
+                            ]
+                        ),
                         "-password",
                         passphrase,
                         "-v",
@@ -503,7 +510,7 @@ class Harness:
                     self.work,
                 )
                 our_client = self.start_process(
-                    "base-our-client-to-upstream-server-our-client",
+                    f"{name}-our-client",
                     [
                         self.dotnet,
                         self.cli_dll,
@@ -514,7 +521,7 @@ class Harness:
                         f"127.0.0.1:{server_port}",
                         "--password",
                         passphrase,
-                        "--basic",
+                        *([] if defaults else ["--basic"]),
                         "--pq",
                         "require",
                     ],
@@ -525,6 +532,11 @@ class Harness:
                     (our_client, "post-quantum exchange complete"),
                     (up_server, " up for "),
                 ]
+                if defaults:
+                    evidence += [
+                        (our_client, "adaptive=on"),
+                        (up_server, "window IPtot auto"),
+                    ]
             else:
                 raise HarnessError(f"unknown base scenario {name}")
 
@@ -542,6 +554,8 @@ class Harness:
                         detail += f"; missing {needle!r} in {proc['path'].name}"
                 if ok:
                     detail += "; pq=ml-kem-negotiated"
+                    if defaults:
+                        detail += "; policy=normal-defaults"
             else:
                 tails = " || ".join(
                     f"{proc['name']}: {self.last_lines(self.process_text(proc), 3)}" for proc in procs
@@ -685,7 +699,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Tsubasa-Sharp measured upstream interop harness")
     parser.add_argument(
         "--upstream",
-        default=os.environ.get("TSUBASA_UPSTREAM_DIR", "C:/Codes/upstream-research/tsubasa"),
+        default=os.environ.get(
+            "TSUBASA_UPSTREAM_DIR", "C:/Codes/Tsubasa-Sharp/tmp/upstream-research/tsubasa"
+        ),
         help="pinned upstream tsubasa source checkout (read-only)",
     )
     parser.add_argument("--dotnet", default=None, help="dotnet executable (default: ~/.dotnet or PATH)")
@@ -738,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
         harness.announce()
         harness.build()
         for name in selected:
-            if name in BASE_SCENARIOS:
+            if name in BASE_SCENARIOS or name in DEFAULT_SCENARIOS:
                 harness.run_base(name)
             elif name == "streams-our-client-to-upstream-relay":
                 harness.run_streams_forward(name)

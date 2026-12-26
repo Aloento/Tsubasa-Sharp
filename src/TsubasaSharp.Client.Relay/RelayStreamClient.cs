@@ -61,10 +61,16 @@ public sealed class RelayStreamClient : IAsyncDisposable
         bool upstream = UsesUpstreamStreamsOnCarrier(options, carrier);
         bool dual = autoSelection && AutoDualStreamOffer(options, carrier);
         ulong streamCapabilities = dual ? ProtocolV2.CapTsm | ProtocolV2.CapStream : RequiredCapabilities(options, carrier);
-        ulong offer = streamCapabilities | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
-            (!upstream && !dual ? L3VpnProtocol.Capability : 0) |
-            (options.L3Datagrams is not null && !upstream ? TunnelDatagramProtocol.Capability : 0);
-        if (autoSelection && options.Carrier == CarrierSelectionMode.Auto && options.LookName is null)
+        // The relay UDP extension, layer 3 stream, and datagram rail are TsubasaSharp-private.
+        // An upstream-stream session only carries CapStream plus the public post-quantum bit;
+        // never advertise private capabilities on a path that speaks the upstream stream layer.
+        ulong offer = streamCapabilities | ProtocolV2.CapPq |
+            (upstream
+                ? 0
+                : RelayDatagramProtocol.Capability |
+                  (!dual ? L3VpnProtocol.Capability : 0) |
+                  (options.L3Datagrams is not null ? TunnelDatagramProtocol.Capability : 0));
+        if (!upstream && autoSelection && options.Carrier == CarrierSelectionMode.Auto && options.LookName is null)
             offer |= RelayLiveCarrierProtocol.Capability;
         return offer;
     }
