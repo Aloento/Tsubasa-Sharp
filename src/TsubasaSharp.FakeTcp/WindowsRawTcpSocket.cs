@@ -13,7 +13,8 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IRawTcpSocket6, IDisp
 {
     internal const short ReceivePriority = 0;
     internal const short SendPriority = 1;
-    private const int ReceiveBufferLength = 65535;
+    // IPv6 allows a 40-byte header plus a 65535-byte payload (65575 bytes total).
+    private const int ReceiveBufferLength = Ipv6Tcp.Ipv6HeaderLength + ushort.MaxValue;
     private const int Ipv4HeaderLengthForSend = 20;
 
     private readonly object _gate = new();

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -413,6 +414,44 @@ public sealed class WindowsTransportTests
             byte[] delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(Ipv6Tcp.TryParse(delivered, out ParsedIpv6TcpPacket _, out FakeTcpParseError error), error.ToString());
             Assert.Equal(packet, delivered);
+        }
+    }
+
+    [Fact]
+    public async Task Socket6_ReceivesLargestStandardIPv6Packet_AndRepairsItsChecksum()
+    {
+        var api = new RecordingWinDivertApi();
+        Ipv6Address source = Ipv6Address.Parse("2001:db8::2");
+        Ipv6Address destination = Ipv6Address.Parse("2001:db8::3");
+        byte[] packet = new byte[Ipv6Tcp.Ipv6HeaderLength + ushort.MaxValue];
+        packet[0] = 0x60;
+        packet[6] = 6;
+        packet[7] = 64;
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(4, 2), ushort.MaxValue);
+        source.WriteTo(packet.AsSpan(8, 16));
+        destination.WriteTo(packet.AsSpan(24, 16));
+        Span<byte> tcp = packet.AsSpan(Ipv6Tcp.Ipv6HeaderLength);
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[0..2], 50000);
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[2..4], 4433);
+        tcp[12] = 0x50;
+        tcp[13] = (byte)(TcpFlags.Ack | TcpFlags.Psh);
+        for (int i = Ipv6Tcp.TcpHeaderLength; i < tcp.Length; i++)
+            tcp[i] = (byte)(i * 31 + 7);
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[16..18], Ipv6Tcp.TcpChecksum(source, destination, tcp));
+        Assert.True(Ipv6Tcp.TryParse(packet, out ParsedIpv6TcpPacket parsed, out FakeTcpParseError parseError), parseError.ToString());
+        Assert.Equal(ushort.MaxValue - Ipv6Tcp.TcpHeaderLength, parsed.Payload.Length);
+
+        byte[] offloaded = (byte[])packet.Clone();
+        offloaded[Ipv6Tcp.Ipv6HeaderLength + 16] = 0;
+        offloaded[Ipv6Tcp.Ipv6HeaderLength + 17] = 0;
+        var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (WindowsRawTcpSocket socket = WindowsRawTcpSocket.Open6(api, 4433, destination))
+        {
+            ((IRawTcpSocket6)socket).Start((_, _, raw) => received.TrySetResult(raw.ToArray()), () => { });
+            api.EnqueueIpv6(offloaded, validChecksumFlags: false);
+            byte[] delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(packet, delivered);
+            Assert.Equal(65575, delivered.Length);
         }
     }
 
