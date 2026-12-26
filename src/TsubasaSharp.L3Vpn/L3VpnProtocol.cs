@@ -191,4 +191,4 @@ internal sealed class L3VpnFrameWriter
     }
 }
 
-internal readonly record struct L3VpnHello(IPAddress IPv4, IPAddress? IPv6, int Mtu);
+internal readonly record struct L3VpnHello(IPAddress IPv4, IPAddress? IPv6, int Mtu, bool Ipv6Optional);

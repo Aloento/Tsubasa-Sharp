@@ -13,17 +13,20 @@ internal static class L3VpnWire
     internal const int HelloAckPayloadBytes = 32;
     internal const int RejectHeaderBytes = 4;
     private const byte HasIpv6Flag = 0x01;
+    private const byte Ipv6OptionalFlag = 0x02;
+    private const byte HelloFlagsMask = HasIpv6Flag | Ipv6OptionalFlag;
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    internal static byte[] EncodeHello(IPAddress ipv4, IPAddress? ipv6, int mtu)
+    internal static byte[] EncodeHello(IPAddress ipv4, IPAddress? ipv6, int mtu, bool ipv6Optional = false)
     {
         ArgumentNullException.ThrowIfNull(ipv4);
         if (ipv4.AddressFamily != AddressFamily.InterNetwork) throw new ArgumentException("The client IPv4 address must be IPv4.", nameof(ipv4));
         if (ipv6 is not null && ipv6.AddressFamily != AddressFamily.InterNetworkV6) throw new ArgumentException("The client IPv6 address must be IPv6.", nameof(ipv6));
+        if (ipv6 is null && ipv6Optional) throw new ArgumentException("An optional IPv6 hello must carry the offered IPv6 address.", nameof(ipv6Optional));
         if (mtu is < L3VpnProtocol.MinMtu or > L3VpnProtocol.MaxMtu) throw new ArgumentOutOfRangeException(nameof(mtu));
         byte[] payload = new byte[HelloPayloadBytes];
         payload[0] = L3VpnProtocol.Version;
-        payload[1] = (byte)(ipv6 is null ? 0 : HasIpv6Flag);
+        payload[1] = (byte)((ipv6 is null ? 0 : HasIpv6Flag) | (ipv6 is not null && ipv6Optional ? Ipv6OptionalFlag : 0));
         BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(4), (ushort)mtu);
         ipv4.GetAddressBytes().CopyTo(payload, 8);
         if (ipv6 is not null) ipv6.GetAddressBytes().CopyTo(payload, 12);
@@ -36,7 +39,10 @@ internal static class L3VpnWire
         error = null;
         if (payload.Length != HelloPayloadBytes) { error = "The hello payload length is invalid."; return false; }
         if (payload[0] != L3VpnProtocol.Version) { error = "The hello protocol version is not supported."; return false; }
-        if ((payload[1] & ~HasIpv6Flag) != 0) { error = "The hello flags contain reserved bits."; return false; }
+        if ((payload[1] & ~HelloFlagsMask) != 0) { error = "The hello flags contain reserved bits."; return false; }
+        bool hasIpv6 = (payload[1] & HasIpv6Flag) != 0;
+        bool optional = (payload[1] & Ipv6OptionalFlag) != 0;
+        if (optional && !hasIpv6) { error = "The hello cannot mark IPv6 optional without offering it."; return false; }
         if (BinaryPrimitives.ReadUInt16BigEndian(payload.Slice(2)) != 0 || BinaryPrimitives.ReadUInt16BigEndian(payload.Slice(6)) != 0)
         { error = "The hello reserved fields must be zero."; return false; }
         int mtu = BinaryPrimitives.ReadUInt16BigEndian(payload.Slice(4));
@@ -51,7 +57,7 @@ internal static class L3VpnWire
         }
         else if (!AllZero(payload.Slice(12, 16)))
         { error = "The hello IPv6 field must be zero when IPv6 is absent."; return false; }
-        hello = new L3VpnHello(ipv4, ipv6, mtu);
+        hello = new L3VpnHello(ipv4, ipv6, mtu, optional);
         return true;
     }
 

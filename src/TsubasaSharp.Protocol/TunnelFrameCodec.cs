@@ -10,6 +10,7 @@ public static class TunnelFrameCodec
     public const byte TypeBits = 0x3F;
     public const int DataHeaderSize = 7;
     public const int FragHeaderSize = 13;
+    public const int FragExtendedHeaderSize = 17;
     public const int FecDataHeaderSize = 7;
     public const int FecRepairHeaderSize = 13;
     public const int KemHeaderSize = 9;
@@ -91,6 +92,52 @@ public static class TunnelFrameCodec
         BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(9), total);
         BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(11), (ushort)data.Length);
         data.CopyTo(body.AsSpan(FragHeaderSize));
+        return JoinFields(body, fields, wantReport);
+    }
+
+    /// <summary>Writes one unpadded extended FRAG frame with 32-bit offset and total into caller memory and returns its length.</summary>
+    public static int BuildFragExtendedInto(Span<byte> destination, ushort messageId, uint seq, uint offset, uint total, ReadOnlySpan<byte> data)
+    {
+        if (data.Length > ushort.MaxValue) throw new ArgumentException("FRAG payload exceeds 65535 bytes", nameof(data));
+        if (total == 0) throw new ArgumentException("extended FRAG total must be non-zero", nameof(total));
+        if ((ulong)offset + (ulong)data.Length > total) throw new ArgumentException("fragment extends past its total length", nameof(data));
+        int need = FragExtendedHeaderSize + data.Length;
+        if (destination.Length < need) throw new ArgumentException($"destination must hold at least {need} bytes", nameof(destination));
+        Span<byte> body = destination[..need];
+        body[0] = (byte)TunnelFrameType.FragExtended;
+        BinaryPrimitives.WriteUInt16BigEndian(body[1..], messageId);
+        BinaryPrimitives.WriteUInt32BigEndian(body[3..], seq);
+        BinaryPrimitives.WriteUInt32BigEndian(body[7..], offset);
+        BinaryPrimitives.WriteUInt32BigEndian(body[11..], total);
+        BinaryPrimitives.WriteUInt16BigEndian(body[15..], (ushort)data.Length);
+        data.CopyTo(body[FragExtendedHeaderSize..]);
+        return need;
+    }
+
+    /// <summary>Builds an extended FRAG frame carrying a whole message above 65535 bytes (up to 65575).</summary>
+    public static byte[] BuildFragExtended(
+        ushort messageId,
+        uint seq,
+        uint offset,
+        uint total,
+        ReadOnlySpan<byte> data,
+        int padTo = 0,
+        ReadOnlySpan<byte> fields = default,
+        bool wantReport = false)
+    {
+        if (data.Length > ushort.MaxValue) throw new ArgumentException("FRAG payload exceeds 65535 bytes", nameof(data));
+        if (total == 0) throw new ArgumentException("extended FRAG total must be non-zero", nameof(total));
+        if ((ulong)offset + (ulong)data.Length > total) throw new ArgumentException("fragment extends past its total length", nameof(data));
+        int need = FragExtendedHeaderSize + data.Length;
+        int length = Math.Max(need, padTo);
+        var body = new byte[length];
+        body[0] = (byte)TunnelFrameType.FragExtended;
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(1), messageId);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(3), seq);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(7), offset);
+        BinaryPrimitives.WriteUInt32BigEndian(body.AsSpan(11), total);
+        BinaryPrimitives.WriteUInt16BigEndian(body.AsSpan(15), (ushort)data.Length);
+        data.CopyTo(body.AsSpan(FragExtendedHeaderSize));
         return JoinFields(body, fields, wantReport);
     }
 
@@ -329,6 +376,28 @@ public static class TunnelFrameCodec
                     Offset = offset,
                     Total = total,
                     Data = body.Slice(FragHeaderSize, n).ToArray(),
+                };
+                return FrameParseError.None;
+            }
+            case TunnelFrameType.FragExtended:
+            {
+                if (body.Length < FragExtendedHeaderSize) return FrameParseError.TooShort;
+                ushort msgId = BinaryPrimitives.ReadUInt16BigEndian(body[1..3]);
+                uint seq = BinaryPrimitives.ReadUInt32BigEndian(body[3..7]);
+                uint offset = BinaryPrimitives.ReadUInt32BigEndian(body[7..11]);
+                uint total = BinaryPrimitives.ReadUInt32BigEndian(body[11..15]);
+                int n = BinaryPrimitives.ReadUInt16BigEndian(body[15..17]);
+                if (FragExtendedHeaderSize + n > body.Length || (ulong)offset + (ulong)n > total) return FrameParseError.Bounds;
+                frame = new TunnelFrame
+                {
+                    Type = type,
+                    IsKnownType = true,
+                    WantsReport = wantsReport,
+                    MessageId = msgId,
+                    Seq = seq,
+                    Offset32 = offset,
+                    Total32 = total,
+                    Data = body.Slice(FragExtendedHeaderSize, n).ToArray(),
                 };
                 return FrameParseError.None;
             }

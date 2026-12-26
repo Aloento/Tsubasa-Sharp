@@ -4,10 +4,12 @@ using System.Net.Sockets;
 namespace TsubasaSharp.L3Vpn;
 
 /// <summary>
-/// Address-owning Layer 3 VPN gateway over an already authenticated stream (for example the relay TSMS/1
-/// stream). It enforces the client identity allowlist and uniqueness, destination allowlist, TTL decay,
-/// ICMP echo replies for local addresses, and return-path ownership. It never dials or listens itself;
-/// an injected <see cref="IL3VpnPacketForwarder"/> owns forwarding and return traffic.
+/// Address-owning Layer 3 VPN gateway over an already authenticated transport. A session performs its
+/// TSLV/1 hello/ack on a control stream and exchanges raw IP packets either as stream frames (legacy,
+/// test-only binding) or as whole datagrams through an <see cref="IL3VpnDatagramChannel"/>. It enforces
+/// the client identity allowlist and uniqueness, destination allowlist, TTL decay, ICMP echo replies for
+/// local addresses, and return-path ownership. It never dials or listens itself; an injected
+/// <see cref="IL3VpnPacketForwarder"/> owns forwarding and return traffic.
 /// </summary>
 public sealed class L3VpnGateway : IAsyncDisposable
 {
@@ -15,6 +17,7 @@ public sealed class L3VpnGateway : IAsyncDisposable
     private readonly IL3VpnPacketForwarder? _forwarder;
     private readonly L3VpnCidr[] _clientNetworks;
     private readonly L3VpnCidr[] _allowedNetworks;
+    private readonly bool _supportsIpv6;
     private readonly HashSet<IPAddress> _localAddresses;
     private readonly object _gate = new();
     private readonly Dictionary<IPAddress, L3VpnServerSession> _owners = new();
@@ -30,6 +33,7 @@ public sealed class L3VpnGateway : IAsyncDisposable
     private long _bytesOut;
     private long _forwarded;
     private long _echoReplies;
+    private long _icmpErrorsSent;
     private long _droppedPackets;
     private long _rejectedPackets;
     private long _protocolErrors;
@@ -44,26 +48,48 @@ public sealed class L3VpnGateway : IAsyncDisposable
         _forwarder = forwarder;
         _clientNetworks = options.ClientNetworks.ToArray();
         _allowedNetworks = options.AllowedNetworks.ToArray();
+        _supportsIpv6 = options.SupportsIpv6;
         _localAddresses = new HashSet<IPAddress>(options.LocalAddresses);
     }
 
     public L3VpnGatewayOptions Options => _options;
+
+    /// <summary>True when IPv6 is enabled and the allowlists contain both client and destination IPv6 prefixes.</summary>
+    public bool SupportsIpv6 => _supportsIpv6;
 
     /// <summary>
     /// Runs one TSLV/1 session over <paramref name="stream"/>. The caller owns and disposes the stream.
     /// Cancellation and clean EOF, bye, or protocol rejection end this task normally; transport exceptions
     /// from the stream propagate after cleanup.
     /// </summary>
-    public async Task RunSessionAsync(Stream stream, CancellationToken cancellationToken = default)
+    public Task RunSessionAsync(Stream stream, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
+        return RunSessionCoreAsync(stream, null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs one session whose hello/ack control handshake stays on <paramref name="controlStream"/> and
+    /// whose raw IP packets are exchanged as whole datagrams through <paramref name="packets"/>. The
+    /// caller owns and disposes both transports. Cancellation, channel closure, clean control-stream EOF,
+    /// bye, or protocol rejection end this task normally; transport exceptions propagate after cleanup.
+    /// </summary>
+    public Task RunSessionAsync(Stream controlStream, IL3VpnDatagramChannel packets, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(controlStream);
+        ArgumentNullException.ThrowIfNull(packets);
+        return RunSessionCoreAsync(controlStream, packets, cancellationToken);
+    }
+
+    private async Task RunSessionCoreAsync(Stream stream, IL3VpnDatagramChannel? packets, CancellationToken cancellationToken)
+    {
         L3VpnServerSession? session = null;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
             if (_sessions.Count < _options.MaxSessions)
             {
-                session = new L3VpnServerSession(this, stream);
+                session = new L3VpnServerSession(this, stream, packets);
                 _sessions.Add(session);
                 Interlocked.Increment(ref _totalSessions);
             }
@@ -126,6 +152,7 @@ public sealed class L3VpnGateway : IAsyncDisposable
             BytesOut = Interlocked.Read(ref _bytesOut),
             Forwarded = Interlocked.Read(ref _forwarded),
             EchoReplies = Interlocked.Read(ref _echoReplies),
+            IcmpErrorsSent = Interlocked.Read(ref _icmpErrorsSent),
             DroppedPackets = Interlocked.Read(ref _droppedPackets),
             RejectedPackets = Interlocked.Read(ref _rejectedPackets),
             ProtocolErrors = Interlocked.Read(ref _protocolErrors),
@@ -169,6 +196,8 @@ public sealed class L3VpnGateway : IAsyncDisposable
 
     internal bool IsLocalAddress(IPAddress address) => _localAddresses.Contains(address);
 
+    internal bool CanGrantIpv6(IPAddress address) => _supportsIpv6 && IsClientAddressAllowed(address);
+
     internal bool IsAllowedReturnSource(IPAddress address)
     {
         if (IsAllowedDestination(address)) return true;
@@ -203,6 +232,7 @@ public sealed class L3VpnGateway : IAsyncDisposable
     internal void RecordPacketOut(int bytes) { Interlocked.Increment(ref _packetsOut); Interlocked.Add(ref _bytesOut, bytes); }
     internal void RecordForwarded() => Interlocked.Increment(ref _forwarded);
     internal void RecordEchoReply() => Interlocked.Increment(ref _echoReplies);
+    internal void RecordIcmpError() => Interlocked.Increment(ref _icmpErrorsSent);
     internal void RecordDroppedPacket() => Interlocked.Increment(ref _droppedPackets);
     internal void RecordRejectedPacket() => Interlocked.Increment(ref _rejectedPackets);
     internal void RecordProtocolError() => Interlocked.Increment(ref _protocolErrors);
@@ -215,16 +245,18 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
     private readonly L3VpnGateway _gateway;
     private readonly L3VpnFrameReader _reader;
     private readonly L3VpnFrameWriter _writer;
+    private readonly IL3VpnDatagramChannel? _packets;
     private IPAddress? _ipv4;
     private IPAddress? _ipv6;
     private bool _registered;
     private int _accepting = 1;
 
-    public L3VpnServerSession(L3VpnGateway gateway, Stream stream)
+    public L3VpnServerSession(L3VpnGateway gateway, Stream stream, IL3VpnDatagramChannel? packets = null)
     {
         _gateway = gateway;
         _reader = new L3VpnFrameReader(stream);
         _writer = new L3VpnFrameWriter(stream);
+        _packets = packets;
     }
 
     public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -252,40 +284,83 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
                 await RejectHandshakeAsync(L3VpnRejectCode.InvalidHandshake, error ?? "Invalid hello.", cancellationToken).ConfigureAwait(false);
                 return;
             }
-            if (!_gateway.IsClientAddressAllowed(hello.IPv4) ||
-                (hello.IPv6 is not null && !_gateway.IsClientAddressAllowed(hello.IPv6)))
+            if (!_gateway.IsClientAddressAllowed(hello.IPv4))
             {
                 await RejectHandshakeAsync(L3VpnRejectCode.AddressNotAllowed, "A declared client address is not allowlisted.", cancellationToken).ConfigureAwait(false);
                 return;
             }
-            if (!_gateway.TryRegisterSession(this, hello.IPv4, hello.IPv6))
+            IPAddress? grantedIpv6 = null;
+            if (hello.IPv6 is not null)
             {
-                await RejectHandshakeAsync(L3VpnRejectCode.AddressInUse, "A declared client address is already active.", cancellationToken).ConfigureAwait(false);
-                return;
+                bool canGrant = _gateway.CanGrantIpv6(hello.IPv6);
+                if (!canGrant && !hello.Ipv6Optional)
+                {
+                    await RejectHandshakeAsync(L3VpnRejectCode.AddressNotAllowed, "The gateway does not grant this IPv6 identity.", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+                if (canGrant) grantedIpv6 = hello.IPv6;
+            }
+            if (!_gateway.TryRegisterSession(this, hello.IPv4, grantedIpv6))
+            {
+                // An optional IPv6 offer that conflicts with an existing owner falls back to IPv4-only
+                // instead of locking the client out of the tunnel entirely.
+                if (hello.Ipv6Optional && grantedIpv6 is not null)
+                {
+                    grantedIpv6 = null;
+                    if (!_gateway.TryRegisterSession(this, hello.IPv4, null))
+                    {
+                        await RejectHandshakeAsync(L3VpnRejectCode.AddressInUse, "A declared client address is already active.", cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                else
+                {
+                    await RejectHandshakeAsync(L3VpnRejectCode.AddressInUse, "A declared client address is already active.", cancellationToken).ConfigureAwait(false);
+                    return;
+                }
             }
             _ipv4 = hello.IPv4;
-            _ipv6 = hello.IPv6;
+            _ipv6 = grantedIpv6;
             _registered = true;
 
             int mtu = Math.Min(hello.Mtu, _gateway.Options.Mtu);
             int maxPacketBytes = _gateway.Options.MaxPacketBytes;
-            byte[] ack = L3VpnWire.EncodeHelloAck(hello.IPv4, hello.IPv6, mtu, maxPacketBytes);
+            byte[] ack = L3VpnWire.EncodeHelloAck(hello.IPv4, grantedIpv6, mtu, maxPacketBytes);
             await _writer.WriteAsync(L3VpnFrameType.HelloAck, ack, cancellationToken).ConfigureAwait(false);
             handshakeCompleted = true;
 
-            while (true)
+            if (_packets is not null)
             {
-                L3VpnFrame? next = await _reader.ReadAsync(maxPacketBytes, cancellationToken).ConfigureAwait(false);
-                if (next is null) break;
-                L3VpnFrame frame = next.Value;
-                if (frame.Type == L3VpnFrameType.Bye) break;
-                if (frame.Type != L3VpnFrameType.Packet)
+                // Datagram mode: the control stream carried only the handshake. Each received datagram
+                // is one complete raw IP packet; a closed channel ends the session.
+                while (true)
                 {
-                    _gateway.RecordProtocolError();
-                    await SendRejectBestEffortAsync(L3VpnRejectCode.ProtocolError, "Only packet and bye frames are valid after the handshake.", cancellationToken).ConfigureAwait(false);
-                    break;
+                    byte[]? payload = await _packets.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+                    if (payload is null) break;
+                    if (payload.Length == 0 || payload.Length > maxPacketBytes)
+                    {
+                        _gateway.RecordRejectedPacket();
+                        continue;
+                    }
+                    await ProcessPacketAsync(payload, cancellationToken).ConfigureAwait(false);
                 }
-                await ProcessPacketAsync(frame.Payload, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                while (true)
+                {
+                    L3VpnFrame? next = await _reader.ReadAsync(maxPacketBytes, cancellationToken).ConfigureAwait(false);
+                    if (next is null) break;
+                    L3VpnFrame frame = next.Value;
+                    if (frame.Type == L3VpnFrameType.Bye) break;
+                    if (frame.Type != L3VpnFrameType.Packet)
+                    {
+                        _gateway.RecordProtocolError();
+                        await SendRejectBestEffortAsync(L3VpnRejectCode.ProtocolError, "Only packet and bye frames are valid after the handshake.", cancellationToken).ConfigureAwait(false);
+                        break;
+                    }
+                    await ProcessPacketAsync(frame.Payload, cancellationToken).ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
@@ -329,7 +404,18 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
         }
         try
         {
-            await _writer.WriteAsync(L3VpnFrameType.Packet, packet, cancellationToken).ConfigureAwait(false);
+            if (_packets is not null)
+            {
+                if (!await _packets.TrySendAsync(packet, cancellationToken).ConfigureAwait(false))
+                {
+                    _gateway.RecordReturnDrop();
+                    return false;
+                }
+            }
+            else
+            {
+                await _writer.WriteAsync(L3VpnFrameType.Packet, packet, cancellationToken).ConfigureAwait(false);
+            }
             _gateway.RecordPacketOut(packet.Length);
             return true;
         }
@@ -380,7 +466,18 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
 
         if (parsed.HopLimit <= 1 || !L3VpnPacketCodec.TryDecrementHopLimit(packet, out byte[] forwarded))
         {
-            _gateway.RecordDroppedPacket();
+            // Report hop-limit expiry to the sender unless the packet itself is an ICMP error or a
+            // fragment (the codec refuses to quote those, which prevents error amplification loops).
+            if (L3VpnPacketCodec.TryCreateIcmpError(packet, L3VpnIcmpErrorKind.TimeExceeded, out byte[] timeExceeded))
+            {
+                _gateway.RecordIcmpError();
+                _gateway.RecordDroppedPacket();
+                await TrySendPacketAsync(timeExceeded, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                _gateway.RecordDroppedPacket();
+            }
             return;
         }
         IL3VpnPacketForwarder? forwarder = _gateway.Forwarder;

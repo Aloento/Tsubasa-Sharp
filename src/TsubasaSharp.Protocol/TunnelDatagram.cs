@@ -1,10 +1,9 @@
 using System.Net;
-using TsubasaSharp.Protocol;
 
-namespace TsubasaSharp.Cli;
+namespace TsubasaSharp.Protocol;
 
-internal delegate void TunnelWireSink(ReadOnlySpan<byte> wire);
-internal delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
+public delegate void TunnelWireSink(ReadOnlySpan<byte> wire);
+public delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
 
 /// <summary>
 /// Builds DATA/FRAG inner frames within the 1200-byte wire budget and, when FEC
@@ -14,11 +13,13 @@ internal delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
 /// With HARQ enabled, sealed sources are retained for NACK answers and every
 /// FEC frame carries the upstream-compatible FieldFEC declaration.
 /// </summary>
-internal sealed class TunnelDatagramSender
+public sealed class TunnelDatagramSender
 {
     public const int MaxWireDatagram = 1200;
     public const int MaxDataPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.DataHeaderSize;
     public const int MaxFragmentPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.FragHeaderSize;
+    /// <summary>Largest whole message accepted: an IPv6 maximum packet (40-byte header + 65535-byte payload). Messages above 65535 use extended fragments.</summary>
+    public const int MaxMessageBytes = ushort.MaxValue + 40;
 
     private const int MultipathFieldReserve = 128;
     private readonly Session _session;
@@ -136,14 +137,16 @@ internal sealed class TunnelDatagramSender
                 EmitInner(frame);
                 return;
             }
-            if (datagram.Length > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65535 bytes");
+            if (datagram.Length > MaxMessageBytes) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65575 bytes");
             ushort messageId = _nextMessageId++;
-            ushort total = (ushort)datagram.Length;
-            int fragmentBudget = MaxFragmentPayload - fieldReserve - outerReserve;
+            bool extended = datagram.Length > ushort.MaxValue;
+            int fragmentBudget = MaxFragmentPayload - fieldReserve - outerReserve - (extended ? 4 : 0);
             for (int offset = 0; offset < datagram.Length; offset += fragmentBudget)
             {
                 int length = Math.Min(fragmentBudget, datagram.Length - offset);
-                byte[] frame = TunnelFrameCodec.BuildFrag(messageId, seq, (ushort)offset, total, datagram.Slice(offset, length));
+                byte[] frame = extended
+                    ? TunnelFrameCodec.BuildFragExtended(messageId, seq, (uint)offset, (uint)datagram.Length, datagram.Slice(offset, length))
+                    : TunnelFrameCodec.BuildFrag(messageId, seq, (ushort)offset, (ushort)datagram.Length, datagram.Slice(offset, length));
                 EmitInner(frame);
             }
         }
@@ -161,13 +164,16 @@ internal sealed class TunnelDatagramSender
             sink(wire[..wireLength]);
             return;
         }
-        if (datagram.Length > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65535 bytes");
+        if (datagram.Length > MaxMessageBytes) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65575 bytes");
         ushort messageId = _nextMessageId++;
-        ushort total = (ushort)datagram.Length;
-        for (int offset = 0; offset < datagram.Length; offset += MaxFragmentPayload)
+        bool extended = datagram.Length > ushort.MaxValue;
+        int fragmentBudget = MaxFragmentPayload - (extended ? 4 : 0);
+        for (int offset = 0; offset < datagram.Length; offset += fragmentBudget)
         {
-            int length = Math.Min(MaxFragmentPayload, datagram.Length - offset);
-            int plainLength = TunnelFrameCodec.BuildFragInto(plaintext, messageId, seq, (ushort)offset, total, datagram.Slice(offset, length));
+            int length = Math.Min(fragmentBudget, datagram.Length - offset);
+            int plainLength = extended
+                ? TunnelFrameCodec.BuildFragExtendedInto(plaintext, messageId, seq, (uint)offset, (uint)datagram.Length, datagram.Slice(offset, length))
+                : TunnelFrameCodec.BuildFragInto(plaintext, messageId, seq, (ushort)offset, (ushort)datagram.Length, datagram.Slice(offset, length));
             int wireLength = _session.SealInto(plaintext[..plainLength], wire);
             sink(wire[..wireLength]);
         }
@@ -308,7 +314,7 @@ internal sealed class TunnelDatagramSender
 /// Accept and the NACK collector share a lock; the class is safe to call from a
 /// receive loop and a NACK scan loop concurrently.
 /// </summary>
-internal sealed class TunnelDatagramReceiver
+public sealed class TunnelDatagramReceiver
 {
     private readonly object _gate = new();
     private readonly FragmentReassembler _reassembler = new();
@@ -409,6 +415,19 @@ internal sealed class TunnelDatagramReceiver
         }
     }
 
+    /// <summary>
+    /// Routes plaintext that the owning transport already authenticated and opened through this
+    /// session. A relay receive loop opens every wire datagram once, then dispatches between the
+    /// tunnel frame lanes; calling Accept again would re-open and fail the replay filter.
+    /// The caller must only pass authenticated session plaintext. Never throws on malformed frames.
+    /// </summary>
+    public IReadOnlyList<byte[]> AcceptOpenedPlaintext(ReadOnlySpan<byte> plaintext)
+    {
+        if (plaintext.IsEmpty) return Array.Empty<byte[]>();
+        byte[] copy = plaintext.ToArray();
+        lock (_gate) return RouteOpenedPlaintextLocked(copy);
+    }
+
     private IReadOnlyList<byte[]> RouteOpenedPlaintextLocked(byte[] plaintext)
     {
         ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(plaintext);
@@ -475,6 +494,7 @@ internal sealed class TunnelDatagramReceiver
                 RoutePayload(frame.Seq, frame.Data, now, ref messages, reorderScratch);
                 break;
             case TunnelFrameType.Frag:
+            case TunnelFrameType.FragExtended:
                 if (_reassembler.TryPush(frame, out byte[]? complete) && complete != null)
                     RoutePayload(frame.Seq, complete, now, ref messages, reorderScratch);
                 break;

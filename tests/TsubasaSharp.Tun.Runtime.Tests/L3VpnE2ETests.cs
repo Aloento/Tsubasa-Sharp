@@ -276,9 +276,10 @@ public sealed class L3VpnE2ETests
     }
 
     [Fact]
-    public async Task PreFragmentedPacketsAndUnsupportedProtocol_AreDroppedByUserspaceForwarder_WithoutClosingSession()
+    public async Task IncompleteFragments_AreHeldPending_AndUnsupportedProtocol_GetsProtocolUnreachable_WithoutClosingSession()
     {
         await using L3VpnE2EHarness harness = await L3VpnE2EHarness.StartAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
 
         harness.Device.Enqueue(L3VpnTunPackets.FragmentIpv4(
             L3VpnTunPackets.ClientV4, IPAddress.Loopback, 17, 0x4242, 0, true, new byte[16]));
@@ -287,17 +288,24 @@ public sealed class L3VpnE2ETests
         harness.Device.Enqueue(L3VpnTunPackets.RawIpv4(
             L3VpnTunPackets.ClientV4, IPAddress.Loopback, 47, new byte[8]));
 
+        // Unsupported protocol is not forwarded raw: the forwarder synthesizes protocol unreachable.
+        byte[] errorPacket = await harness.Device.ReadWrittenAsync(10000).WaitAsync(timeout.Token);
+        Assert.True(L3VpnPacketCodec.TryParse(errorPacket, out L3VpnPacket parsed, out string? error), error);
+        Assert.Equal((byte)1, parsed.Protocol);
+        Assert.Equal(L3VpnTunPackets.ClientV4, parsed.Destination);
+        Assert.Equal(IPAddress.Loopback, parsed.Source);
+        Assert.Equal((byte)3, errorPacket[parsed.TransportOffset]);
+        Assert.Equal((byte)2, errorPacket[parsed.TransportOffset + 1]);
+
+        // Incomplete fragments stay pending for reassembly and never reach the managed pipeline.
         await TestWait.UntilAsync(() =>
-            harness.Forwarder.GetSnapshot().Fragmented == 2
-            && harness.Forwarder.GetSnapshot().UnsupportedProtocol == 1,
-            "fragments and the unsupported protocol to be counted as drops");
+            harness.Forwarder.GetReassemblySnapshot().PendingDatagrams == 2,
+            "both incomplete fragments to be held pending reassembly");
         PipelineSnapshot pipeline = harness.Forwarder.GetSnapshot();
-        Assert.Equal(2, pipeline.Fragmented);
-        Assert.Equal(1, pipeline.UnsupportedProtocol);
-        Assert.Equal(3, pipeline.PacketsIn);
-        Assert.Equal(0, pipeline.PacketsOut);
-        await Task.Delay(100);
-        Assert.False(harness.Device.TryReadWritten(out _));
+        Assert.Equal(0, pipeline.PacketsIn);
+        Assert.Equal(0, pipeline.Fragmented);
+        Assert.Equal(0, pipeline.UnsupportedProtocol);
+        Assert.Equal(1, harness.Forwarder.IcmpErrorsSent);
         Assert.True(harness.Plane.GetSnapshot().L3Vpn.Active);
         Assert.Equal(1, harness.Gateway.GetSnapshot().ActiveSessions);
 

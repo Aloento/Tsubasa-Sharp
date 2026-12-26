@@ -4,9 +4,26 @@ using System.Net.Sockets;
 
 namespace TsubasaSharp.L3Vpn;
 
+/// <summary>Portable ICMP error kinds the userspace gateway can synthesize from packet context.</summary>
+public enum L3VpnIcmpErrorKind
+{
+    DestinationUnreachable = 0,
+    TimeExceeded,
+    ProtocolUnreachable,
+    PortUnreachable,
+    AdministrativelyProhibited,
+}
+
 /// <summary>Strict, bounded metadata for one complete IPv4 or IPv6 packet.</summary>
 public readonly struct L3VpnPacket
 {
+    /// <summary>Creates metadata with the default fragment-header offset of -1 and unspecified addresses.</summary>
+    public L3VpnPacket()
+    {
+        Source = IPAddress.None;
+        Destination = IPAddress.None;
+    }
+
     public AddressFamily AddressFamily { get; init; }
     /// <summary>Upper-layer protocol after the IPv6 extension chain (IPv4 protocol for fragments).</summary>
     public byte Protocol { get; init; }
@@ -21,6 +38,12 @@ public readonly struct L3VpnPacket
     public bool IsFragmented { get; init; }
     /// <summary>Fragment offset in bytes; zero for the first fragment and for unfragmented packets.</summary>
     public int FragmentOffset { get; init; }
+    /// <summary>True when this is a non-final fragment (IPv4 MF flag or IPv6 M flag).</summary>
+    public bool MoreFragments { get; init; }
+    /// <summary>IPv4 identification or IPv6 fragment identification; zero for unfragmented packets.</summary>
+    public uint Identification { get; init; }
+    /// <summary>Byte offset of the IPv6 fragment header, or -1 when there is none (always -1 for IPv4).</summary>
+    public int Ipv6FragmentHeaderOffset { get; init; } = -1;
     public bool IsIcmpEchoRequest { get; init; }
 }
 
@@ -143,6 +166,118 @@ public static class L3VpnPacketCodec
         return true;
     }
 
+    /// <summary>
+    /// Returns true when the packet is an ICMPv4/ICMPv6 error message. ICMP errors must never be
+    /// originated in response to another ICMP error.
+    /// </summary>
+    public static bool IsIcmpError(ReadOnlySpan<byte> packet, in L3VpnPacket parsed)
+    {
+        if (parsed.TransportLength < IcmpEchoHeaderBytes) return false;
+        if (parsed.AddressFamily == AddressFamily.InterNetwork)
+        {
+            if (parsed.Protocol != Ipv4Icmp) return false;
+            byte type = packet[parsed.TransportOffset];
+            return type is 3 or 4 or 5 or 11 or 12;
+        }
+        if (parsed.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (parsed.Protocol != Ipv6Icmp) return false;
+            return packet[parsed.TransportOffset] < 128;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Builds a compact ICMPv4/ICMPv6 error message quoting the original IP header and leading payload.
+    /// Fragments, malformed packets and ICMP errors return false and must be dropped silently by the
+    /// caller so error loops are impossible. The reply source is the original destination (the hop
+    /// that declined to deliver the packet) and the reply destination is the original source.
+    /// </summary>
+    public static bool TryCreateIcmpError(ReadOnlySpan<byte> original, L3VpnIcmpErrorKind kind, out byte[] reply)
+    {
+        reply = [];
+        if (!Enum.IsDefined(kind)) return false;
+        if (!TryParse(original, out L3VpnPacket parsed, out _)) return false;
+        if (parsed.IsFragmented) return false;
+        if (IsIcmpError(original, parsed)) return false;
+
+        bool ipv4 = parsed.AddressFamily == AddressFamily.InterNetwork;
+        int quoteLength = ipv4
+            ? Math.Min(original.Length, parsed.HeaderLength + 8)
+            // RFC 4443: quote as much as possible without exceeding the IPv6 minimum MTU.
+            : Math.Min(original.Length, 1280 - Ipv6HeaderBytes - IcmpEchoHeaderBytes);
+        int icmpLength = IcmpEchoHeaderBytes + quoteLength;
+
+        byte type;
+        byte code;
+        if (ipv4)
+        {
+            (type, code) = kind switch
+            {
+                L3VpnIcmpErrorKind.DestinationUnreachable => ((byte)3, (byte)0),
+                L3VpnIcmpErrorKind.TimeExceeded => ((byte)11, (byte)0),
+                L3VpnIcmpErrorKind.ProtocolUnreachable => ((byte)3, (byte)2),
+                L3VpnIcmpErrorKind.PortUnreachable => ((byte)3, (byte)3),
+                L3VpnIcmpErrorKind.AdministrativelyProhibited => ((byte)3, (byte)13),
+                _ => ((byte)0, (byte)0),
+            };
+        }
+        else
+        {
+            (type, code) = kind switch
+            {
+                L3VpnIcmpErrorKind.DestinationUnreachable => ((byte)1, (byte)0),
+                L3VpnIcmpErrorKind.TimeExceeded => ((byte)3, (byte)0),
+                L3VpnIcmpErrorKind.ProtocolUnreachable => ((byte)4, (byte)1),
+                L3VpnIcmpErrorKind.PortUnreachable => ((byte)1, (byte)4),
+                L3VpnIcmpErrorKind.AdministrativelyProhibited => ((byte)1, (byte)1),
+                _ => ((byte)0, (byte)0),
+            };
+        }
+        if (type == 0) return false;
+
+        int headerLength = ipv4 ? Ipv4HeaderBytes : Ipv6HeaderBytes;
+        byte[] result = new byte[headerLength + icmpLength];
+        Span<byte> ipHeader = result.AsSpan(0, headerLength);
+        if (ipv4)
+        {
+            ipHeader[0] = 0x45;
+            BinaryPrimitives.WriteUInt16BigEndian(ipHeader.Slice(2, 2), (ushort)result.Length);
+            ipHeader[8] = 64;
+            ipHeader[9] = Ipv4Icmp;
+            parsed.Destination.GetAddressBytes().CopyTo(ipHeader.Slice(12, 4));
+            parsed.Source.GetAddressBytes().CopyTo(ipHeader.Slice(16, 4));
+            BinaryPrimitives.WriteUInt16BigEndian(ipHeader.Slice(10, 2), ComputeChecksum(ipHeader));
+        }
+        else
+        {
+            ipHeader[0] = 0x60;
+            BinaryPrimitives.WriteUInt16BigEndian(ipHeader.Slice(4, 2), (ushort)icmpLength);
+            ipHeader[6] = Ipv6Icmp;
+            ipHeader[7] = 64;
+            parsed.Destination.GetAddressBytes().CopyTo(ipHeader.Slice(8, 16));
+            parsed.Source.GetAddressBytes().CopyTo(ipHeader.Slice(24, 16));
+        }
+
+        Span<byte> icmp = result.AsSpan(headerLength, icmpLength);
+        icmp[0] = type;
+        icmp[1] = code;
+        original.Slice(0, quoteLength).CopyTo(icmp.Slice(IcmpEchoHeaderBytes));
+        if (ipv4)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(icmp.Slice(2, 2), ComputeChecksum(icmp));
+        }
+        else
+        {
+            ReadOnlySpan<byte> replySource = ipHeader.Slice(8, 16);
+            ReadOnlySpan<byte> replyDestination = ipHeader.Slice(24, 16);
+            ushort checksum = (ushort)~Fold(PseudoHeaderSum(replySource, replyDestination, icmpLength, Ipv6Icmp) + SumWords(icmp));
+            BinaryPrimitives.WriteUInt16BigEndian(icmp.Slice(2, 2), checksum);
+        }
+        reply = result;
+        return true;
+    }
+
     /// <summary>Copies a valid packet and decrements its TTL/hop limit. Returns false at zero or one hop remaining.</summary>
     public static bool TryDecrementHopLimit(ReadOnlySpan<byte> packet, out byte[] forwarded)
     {
@@ -233,6 +368,8 @@ public static class L3VpnPacketCodec
             HeaderLength = headerLength,
             IsFragmented = fragmented,
             FragmentOffset = fragmentOffsetBytes,
+            MoreFragments = moreFragments,
+            Identification = BinaryPrimitives.ReadUInt16BigEndian(packet.Slice(4, 2)),
             IsIcmpEchoRequest = !fragmented && protocol == Ipv4Icmp && payloadLength >= IcmpEchoHeaderBytes
                 && packet[headerLength] == 8 && packet[headerLength + 1] == 0,
         };
@@ -253,6 +390,9 @@ public static class L3VpnPacketCodec
         bool sawFragment = false;
         bool fragmented = false;
         int fragmentOffsetBytes = 0;
+        uint identification = 0;
+        bool moreFragmentsFlag = false;
+        int fragmentHeaderOffset = -1;
         while (offset < totalLength)
         {
             if (nextHeader is Ipv6HopByHop or Ipv6Routing or Ipv6Destination)
@@ -284,6 +424,9 @@ public static class L3VpnPacketCodec
                 if ((fragmentField & 0x0006) != 0) { error = "Reserved IPv6 fragment bits are set."; return false; }
                 fragmentOffsetBytes = fragmentField & 0xFFF8;
                 bool moreFragments = (fragmentField & 0x0001) != 0;
+                moreFragmentsFlag = moreFragments;
+                identification = BinaryPrimitives.ReadUInt32BigEndian(packet.Slice(offset + 4, 4));
+                fragmentHeaderOffset = offset;
                 int fragmentPayloadLength = totalLength - offset - 8;
                 if (fragmentOffsetBytes > 65535 - fragmentPayloadLength) { error = "The IPv6 fragment offset plus payload exceeds the maximum reassembled length."; return false; }
                 if (moreFragments && (totalLength - offset - 8) % 8 != 0) { error = "A non-final IPv6 fragment payload is not a multiple of 8 bytes."; return false; }
@@ -308,6 +451,9 @@ public static class L3VpnPacketCodec
             HeaderLength = offset,
             IsFragmented = fragmented,
             FragmentOffset = fragmentOffsetBytes,
+            MoreFragments = moreFragmentsFlag,
+            Identification = identification,
+            Ipv6FragmentHeaderOffset = fragmentHeaderOffset,
             IsIcmpEchoRequest = !fragmented && nextHeader == Ipv6Icmp && offset + IcmpEchoHeaderBytes <= totalLength
                 && packet[offset] == 128 && packet[offset + 1] == 0,
         };

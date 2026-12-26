@@ -353,6 +353,19 @@ public sealed class L3VpnGatewayTests
         await writer.WriteAsync(L3VpnFrameType.Packet, hopOne, cts.Token);
         await L3VpnTestWait.UntilAsync(() => gateway.GetSnapshot().DroppedPackets == 1, "hop-limit drop");
 
+        // Hop-limit expiry now reports ICMP time exceeded (type 11 / code 0) to the sender.
+        L3VpnFrame? timeExceededFrame = await reader.ReadAsync(L3VpnProtocol.MaxPacketBytes, cts.Token);
+        Assert.NotNull(timeExceededFrame);
+        Assert.Equal(L3VpnFrameType.Packet, timeExceededFrame.Value.Type);
+        Assert.True(L3VpnPacketCodec.TryParse(timeExceededFrame.Value.Payload, out L3VpnPacket timeExceeded, out _));
+        Assert.Equal(L3VpnTestPackets.ServerV4, timeExceeded.Source);
+        Assert.Equal(L3VpnTestPackets.ClientV4, timeExceeded.Destination);
+        Assert.Equal((byte)1, timeExceeded.Protocol);
+        Assert.Equal((byte)11, timeExceededFrame.Value.Payload[timeExceeded.TransportOffset]);
+        Assert.Equal((byte)0, timeExceededFrame.Value.Payload[timeExceeded.TransportOffset + 1]);
+        Assert.Equal(1, gateway.GetSnapshot().IcmpErrorsSent);
+        Assert.Equal(1, gateway.GetSnapshot().DroppedPackets);
+
         byte[] badEcho = L3VpnTestPackets.IcmpEcho(L3VpnTestPackets.ClientV4, L3VpnTestPackets.GatewayV4, 1, 1, "bad"u8);
         badEcho[^1] ^= 0x55;
         await writer.WriteAsync(L3VpnFrameType.Packet, badEcho, cts.Token);
@@ -367,6 +380,7 @@ public sealed class L3VpnGatewayTests
         await L3VpnTestWait.UntilAsync(() => forwarder.Packets.Length == 1, "valid packet after drops");
         Assert.Equal(1, gateway.GetSnapshot().Forwarded);
         Assert.Equal(0, gateway.GetSnapshot().EchoReplies);
+        Assert.Equal(1, gateway.GetSnapshot().IcmpErrorsSent);
         Assert.Equal(1, gateway.GetSnapshot().ActiveSessions);
 
         await writer.WriteAsync(L3VpnFrameType.Hello, L3VpnWire.EncodeHello(L3VpnTestPackets.ClientV4, null, 1400), cts.Token);

@@ -3,17 +3,31 @@ using System.Net.Sockets;
 
 namespace TsubasaSharp.L3Vpn;
 
+/// <summary>How the client offers the optional IPv6 identity during the TSLV/1 handshake.</summary>
+public enum L3VpnIpv6Mode
+{
+    /// <summary>Only the IPv4 identity is advertised; IPv6 packets are rejected locally.</summary>
+    Disabled = 0,
+    /// <summary>IPv6 is offered as optional; the server may accept or deny it and IPv4 still works.</summary>
+    Auto = 1,
+    /// <summary>IPv6 is offered as required; the handshake fails when the server does not grant it.</summary>
+    Require = 2,
+}
+
 /// <summary>Static client identity and MTU requested in the TSLV/1 hello.</summary>
 public sealed class L3VpnClientOptions
 {
     public IPAddress IPv4Address { get; init; } = IPAddress.Parse("10.111.222.1");
     public IPAddress? IPv6Address { get; init; }
+    /// <summary>IPv6 negotiation policy. Defaults to <see cref="L3VpnIpv6Mode.Auto"/>.</summary>
+    public L3VpnIpv6Mode Ipv6Mode { get; init; } = L3VpnIpv6Mode.Auto;
     public int Mtu { get; init; } = L3VpnProtocol.DefaultMtu;
 
     /// <summary>Validates the client identity, optional IPv6 address and MTU range.</summary>
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(IPv4Address);
+        if (!Enum.IsDefined(Ipv6Mode)) throw new ArgumentException("Ipv6Mode is not a known negotiation mode.", nameof(Ipv6Mode));
         if (IPv4Address.AddressFamily != AddressFamily.InterNetwork) throw new ArgumentException("IPv4Address must be an IPv4 address.", nameof(IPv4Address));
         if (!L3VpnPacketCodec.IsUnicast(IPv4Address)) throw new ArgumentException("IPv4Address must be a unicast address.", nameof(IPv4Address));
         if (IPv6Address is not null)
@@ -21,6 +35,8 @@ public sealed class L3VpnClientOptions
             if (IPv6Address.AddressFamily != AddressFamily.InterNetworkV6) throw new ArgumentException("IPv6Address must be an IPv6 address.", nameof(IPv6Address));
             if (!L3VpnPacketCodec.IsUnicast(IPv6Address)) throw new ArgumentException("IPv6Address must be a unicast address.", nameof(IPv6Address));
         }
+        if (Ipv6Mode == L3VpnIpv6Mode.Require && IPv6Address is null) throw new ArgumentException("Require mode needs an IPv6Address to advertise.", nameof(IPv6Address));
+        if (Ipv6Mode == L3VpnIpv6Mode.Disabled && IPv6Address is not null) throw new ArgumentException("Disabled mode must not advertise an IPv6Address.", nameof(IPv6Address));
         if (Mtu is < L3VpnProtocol.MinMtu or > L3VpnProtocol.MaxMtu) throw new ArgumentOutOfRangeException(nameof(Mtu), "Mtu must be in 576..65535.");
     }
 }
@@ -38,6 +54,22 @@ public sealed class L3VpnGatewayOptions
     public int MaxSessions { get; init; } = 64;
     public int Mtu { get; init; } = L3VpnProtocol.DefaultMtu;
     public bool EnableIcmpEcho { get; init; } = true;
+    /// <summary>When false, the gateway never grants IPv6 identities even if the allowlists contain IPv6 prefixes.</summary>
+    public bool EnableIpv6 { get; init; } = true;
+
+    /// <summary>True when IPv6 is enabled and both a client prefix and a destination prefix or local address exist.</summary>
+    public bool SupportsIpv6
+    {
+        get
+        {
+            if (!EnableIpv6) return false;
+            bool client = false, destination = false;
+            if (ClientNetworks is not null) foreach (L3VpnCidr cidr in ClientNetworks) client |= cidr is not null && cidr.AddressFamily == AddressFamily.InterNetworkV6;
+            if (AllowedNetworks is not null) foreach (L3VpnCidr cidr in AllowedNetworks) destination |= cidr is not null && cidr.AddressFamily == AddressFamily.InterNetworkV6;
+            if (LocalAddresses is not null) foreach (IPAddress address in LocalAddresses) destination |= address is not null && address.AddressFamily == AddressFamily.InterNetworkV6;
+            return client && destination;
+        }
+    }
 
     /// <summary>Validates required allowlists and all bounded gateway limits.</summary>
     public void Validate()
@@ -94,6 +126,8 @@ public readonly record struct L3VpnGatewaySnapshot
     public long BytesOut { get; init; }
     public long Forwarded { get; init; }
     public long EchoReplies { get; init; }
+    /// <summary>ICMPv4/ICMPv6 error messages synthesized for expired hop limits.</summary>
+    public long IcmpErrorsSent { get; init; }
     public long DroppedPackets { get; init; }
     public long RejectedPackets { get; init; }
     public long ProtocolErrors { get; init; }

@@ -39,7 +39,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private static ulong OfferedCapabilities(RelayStreamClientOptions options) =>
         RequiredCapabilities(options) | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
-        (options.UseUpstreamStreams ? 0 : L3VpnProtocol.Capability);
+        (options.UseUpstreamStreams ? 0 : L3VpnProtocol.Capability) |
+        (options.L3Datagrams is not null && !options.UseUpstreamStreams ? TunnelDatagramProtocol.Capability : 0);
 
     private readonly IRelayWireTransport _wire;
     private readonly CarrierKind _selectedCarrier;
@@ -49,6 +50,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private readonly StreamMux? _mux;
     private readonly StreamConnection? _upstream;
     private readonly RelayDatagramClient _udp;
+    private readonly TunnelDatagramChannel? _l3Rail;
+    private readonly RelayL3DatagramChannel? _l3Packets;
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _sendGate = new();
@@ -61,7 +64,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private int _alive = 1;
     private int _disposed;
 
-    internal RelayStreamClient(IRelayWireTransport wire, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider)
+    internal RelayStreamClient(IRelayWireTransport wire, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider, TunnelDatagramRailOptions? l3DatagramOptions = null)
     {
         _wire = wire;
         _selectedCarrier = wire.Carrier;
@@ -75,6 +78,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
             : null;
         _mux = _upstream is null ? new StreamMux(SendMuxPacket, muxOptions) : null;
         _udp = new RelayDatagramClient(SendOuterFrame, udpOptions, timeProvider);
+        if (l3DatagramOptions is not null &&
+            (session.NegotiatedCapabilities & TunnelDatagramProtocol.Capability) == TunnelDatagramProtocol.Capability)
+        {
+            _l3Rail = TunnelDatagramChannel.Create(session, SendSealedRailWire, l3DatagramOptions, "client");
+            _l3Packets = new RelayL3DatagramChannel(_l3Rail);
+        }
     }
 
     /// <summary>Session identifier assigned by the relay handshake.</summary>
@@ -94,6 +103,22 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     /// <summary>True when both peers negotiated the opt-in Layer 3 VPN stream capability (bit 9).</summary>
     public bool SupportsL3Vpn => (NegotiatedCapabilities & L3VpnProtocol.Capability) == L3VpnProtocol.Capability;
+
+    /// <summary>
+    /// True when this client offered <see cref="RelayStreamClientOptions.L3Datagrams"/> (private bit 13)
+    /// and the relay negotiated it. A false value means no raw-IP rail exists; higher layers must not
+    /// substitute a reliable TSMS stream for raw IP and may select their managed fallback.
+    /// </summary>
+    public bool SupportsL3Datagrams => _l3Packets is not null;
+
+    /// <summary>
+    /// Stable bounded whole-raw-IP packet channel bound to this client's authenticated Session and
+    /// selected carrier, or null when <see cref="SupportsL3Datagrams"/> is false. Its TrySendAsync is
+    /// drop-on-full and never waits; ReceiveAsync returns whole packets and then null when the channel
+    /// is closed and drained. Disposing this channel stops only the datagram rail, not the client or
+    /// the TSMS/1 control stream. The owning client also closes it during shutdown.
+    /// </summary>
+    public IL3VpnDatagramChannel? L3DatagramChannel => _l3Packets;
 
     /// <summary>The carrier selected for this connection: UDP or fake-TCP. It never changes for the lifetime of the client.</summary>
     public CarrierKind SelectedCarrier => _selectedCarrier;
@@ -187,7 +212,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 await CompletePostQuantumAsync(wire, session, obfs, options, ct).ConfigureAwait(false);
 
             StreamMuxOptions muxOptions = BuildMuxOptions(options);
-            var client = new RelayStreamClient(wire, session, obfs, muxOptions, server, options.UdpOptions ?? new RelayUdpOptions(), options.TimeProvider);
+            var client = new RelayStreamClient(wire, session, obfs, muxOptions, server, options.UdpOptions ?? new RelayUdpOptions(), options.TimeProvider, options.L3Datagrams);
             wire = null;
             session = null;
             client.StartReceiving();
@@ -502,6 +527,20 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private void StartReceiving()
     {
+        if (_l3Rail is not null)
+        {
+            _l3Rail.Start();
+            _ = _l3Rail.Completion.ContinueWith(
+                static (completed, state) =>
+                {
+                    Exception? failure = completed.Exception?.GetBaseException();
+                    if (failure is not null) ((RelayStreamClient)state!).SignalFault(failure);
+                },
+                this,
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
         _receiveTask = Task.Run(ReceiveLoopAsync);
         if (_upstream is not null) _tickTask = Task.Run(TickLoopAsync);
     }
@@ -574,11 +613,13 @@ public sealed class RelayStreamClient : IAsyncDisposable
     }
 
     /// <summary>
-    /// Opens the reserved TSLV/1 Layer 3 VPN stream when the relay advertised the opt-in capability.
-    /// A relay without a configured Layer 3 gateway refuses the stream open. The returned stream carries
-    /// whole raw IP packets framed by <see cref="L3VpnClientSession"/> and is owned by the caller. This
-    /// client side currently requires the default TSMS/1 stream layer; upstream streams negotiate and
-    /// carry proxy streams, but do not expose the reserved Layer 3 stream.
+    /// Opens the reserved Layer 3 control stream when the relay advertised <see cref="L3VpnProtocol.Capability"/>.
+    /// A relay without a configured Layer 3 gateway refuses the stream open. The returned TSMS/1 stream is
+    /// owned by the caller. With <see cref="SupportsL3Datagrams"/> it carries only L3 control messages
+    /// (Hello/HelloAck/Bye): whole raw IP packets travel through <see cref="L3DatagramChannel"/> on the
+    /// shared datagram rail, never through this stream. This method remains available for legacy stream
+    /// sessions and tests when the datagram capability was not negotiated. It requires the default TSMS/1
+    /// stream layer; upstream streams do not expose the reserved Layer 3 stream.
     /// </summary>
     /// <exception cref="InvalidOperationException">The client is unavailable, the relay did not negotiate <see cref="L3VpnProtocol.Capability"/>, or the connection uses upstream streams.</exception>
     public async ValueTask<MuxStream> OpenL3VpnAsync(CancellationToken ct = default)
@@ -596,6 +637,45 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             throw CreateUnavailableException(ex);
         }
+    }
+
+    /// <summary>
+    /// Sends one whole raw IP packet through the negotiated Layer 3 datagram rail. The packet is copied
+    /// into a bounded outbound queue, waiting when that queue is full, then handed unchanged to the shared
+    /// datagram sender (which alone fragments and protects it). Returns true once queued, or false if the
+    /// packet channel closed before it could be queued. An empty or over-65575-byte packet is an
+    /// <see cref="ArgumentOutOfRangeException"/>; calling without a negotiated rail is an
+    /// <see cref="InvalidOperationException"/>; only caller cancellation throws
+    /// <see cref="OperationCanceledException"/>. Queuing is not delivery confirmation.
+    /// </summary>
+    public async ValueTask<bool> SendRawIpAsync(ReadOnlyMemory<byte> packet, CancellationToken ct = default)
+    {
+        if (packet.Length is < 1 or > TunnelDatagramProtocol.MaxDatagramBytes)
+            throw new ArgumentOutOfRangeException(nameof(packet), packet.Length, "A raw IP packet must contain 1..65575 bytes.");
+        TunnelDatagramChannel rail = _l3Rail ?? throw new InvalidOperationException(
+            $"relay did not negotiate the Layer 3 datagram capability (negotiated=0x{NegotiatedCapabilities:x}, required=0x{TunnelDatagramProtocol.Capability:x})");
+        try
+        {
+            await rail.SendAsync(packet, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (ObjectDisposedException) when (rail.IsClosed)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Waits for the next whole raw IP packet from the negotiated Layer 3 datagram rail. Returns null
+    /// once the packet channel is closed and every queued packet has been drained. Cancellation of
+    /// <paramref name="ct"/> throws <see cref="OperationCanceledException"/>; calling without a negotiated
+    /// rail throws <see cref="InvalidOperationException"/>.
+    /// </summary>
+    public ValueTask<byte[]?> ReceiveRawIpAsync(CancellationToken ct = default)
+    {
+        TunnelDatagramChannel rail = _l3Rail ?? throw new InvalidOperationException(
+            $"relay did not negotiate the Layer 3 datagram capability (negotiated=0x{NegotiatedCapabilities:x}, required=0x{TunnelDatagramProtocol.Capability:x})");
+        return rail.ReceiveAsync(ct);
     }
 
     private static string FormatUpstreamAddress(string host, int port)
@@ -664,6 +744,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             try { await _udp.ClosePumpCompletion.ConfigureAwait(false); } catch (Exception) { }
             try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
             try { _wire.Dispose(); } catch (Exception) { }
+            try { if (_l3Packets is not null) await _l3Packets.CloseAsync().ConfigureAwait(false); } catch (Exception) { }
             try { await _receiveTask.ConfigureAwait(false); } catch (Exception) { }
             try { await _tickTask.ConfigureAwait(false); } catch (Exception) { }
             _session.Dispose();
@@ -732,22 +813,45 @@ public sealed class RelayStreamClient : IAsyncDisposable
             lock (_sendGate)
             {
                 lock (_stateGate) { if (_alive == 0) return; }
-                byte[] sealedFrame = _session.Send(frame);
-                byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
-                try
-                {
-                    _wire.Send(wireData);
-                }
-                catch (SocketException ex) when (_wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
-                {
-                    // A stale ICMP unreachable indication is not a stream failure; TSMS retransmits.
-                }
+                SendSealedLocked(_session.Send(frame));
             }
         }
         catch (Exception ex)
         {
             SignalFault(ex);
             throw;
+        }
+    }
+
+    private void SendSealedRailWire(byte[] sealedFrame)
+    {
+        // TunnelDatagramSender already sealed this wire datagram through the shared Session; the
+        // carrier callback only serializes it with other Session sends, applies obfs, and sends it.
+        try
+        {
+            lock (_sendGate)
+            {
+                lock (_stateGate) { if (_alive == 0) return; }
+                SendSealedLocked(sealedFrame);
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalFault(ex);
+            throw;
+        }
+    }
+
+    private void SendSealedLocked(byte[] sealedFrame)
+    {
+        byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
+        try
+        {
+            _wire.Send(wireData);
+        }
+        catch (SocketException ex) when (_wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
+        {
+            // A stale ICMP unreachable indication is not a stream failure; TSMS/rail repairs retransmit.
         }
     }
 
@@ -808,6 +912,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 {
                     if (SupportsRelayDatagram) _udp.HandleFrame(parsed.Split.FrameBytes);
                 }
+                else if (_l3Rail is not null && TunnelDatagramProtocol.IsRailFrame(parsed.Split.FrameBytes))
+                {
+                    _l3Rail.RouteOpenedPlaintext(opened.Plaintext);
+                }
                 else if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
                 {
                     if (_upstream is not null) _upstream.ReceivePacket(payload);
@@ -837,6 +945,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         try { if (_mux is not null) await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
         try { _stop.Cancel(); } catch (Exception) { }
         try { _wire.Dispose(); } catch (ObjectDisposedException) { }
+        try { if (_l3Packets is not null) await _l3Packets.CloseAsync().ConfigureAwait(false); } catch (Exception) { }
         _session.Dispose();
         if (terminal is null) _completion.TrySetResult();
         else _completion.TrySetException(terminal);
@@ -898,6 +1007,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
         if (options.PostQuantum is not (PostQuantumPolicy.Disabled or PostQuantumPolicy.Opportunistic or PostQuantumPolicy.Required))
             throw new ArgumentOutOfRangeException(nameof(options), "PostQuantum must be off, auto, or require.");
         options.UdpOptions?.Validate();
+        if (options.L3Datagrams is not null)
+        {
+            if (options.UseUpstreamStreams)
+                throw new ArgumentException("L3 datagram rail requires the TSMS/1 control mux and cannot be combined with UseUpstreamStreams.", nameof(options));
+            options.L3Datagrams.Validate();
+        }
     }
 
     private static StreamMuxOptions BuildMuxOptions(RelayStreamClientOptions options)

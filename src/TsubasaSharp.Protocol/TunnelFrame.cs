@@ -5,6 +5,8 @@ public enum TunnelFrameType : byte
     None = 0x00,
     Data = 0x01,
     Frag = 0x02,
+    /// <summary>Tsubasa-Sharp private extended fragment (0x09); carries a whole message above 65535 bytes with 32-bit offset/total. Emitted only for the IPv6 maximum whole packet (65575 bytes); upstream peers ignore it as unknown.</summary>
+    FragExtended = 0x09,
     Keepalive = 0x03,
     ProbeRequest = 0x04,
     Probe = 0x05,
@@ -37,6 +39,10 @@ public sealed class TunnelFrame
     public ushort MessageId { get; init; }
     public ushort Offset { get; init; }
     public ushort Total { get; init; }
+    /// <summary>32-bit offset for <see cref="TunnelFrameType.FragExtended"/> (IPv6 maximum whole packet); zero for other frames.</summary>
+    public uint Offset32 { get; init; }
+    /// <summary>32-bit total message length for <see cref="TunnelFrameType.FragExtended"/>; zero for other frames.</summary>
+    public uint Total32 { get; init; }
     public bool IsKeepMoved { get; init; }
     public uint KeepaliveSessionId { get; init; }
     /// <summary>FEC generation for FECDATA/FECREPAIR.</summary>

@@ -5,6 +5,8 @@ namespace TsubasaSharp.Protocol;
 /// (MsgID, Seq, Total) identifies a partial, overlapping bytes count once, a first-come
 /// byte wins, a Total=0 fragment completes empty and drops any partial with that MsgID, and
 /// capacity is bounded by in-flight message count and buffered bytes (oldest evicted first).
+/// TsubasaSharp-private FragExtended frames (32-bit offset/total) use the same state for
+/// whole packets above 65535 bytes, allowing the IPv6 maximum of 65575 bytes.
 /// </summary>
 public sealed class FragmentReassembler
 {
@@ -14,7 +16,7 @@ public sealed class FragmentReassembler
     private sealed class Partial
     {
         public required uint Seq;
-        public required ushort Total;
+        public required uint Total;
         public required byte[] Buffer;
         public required bool[] Covered;
         public int Got;
@@ -44,39 +46,44 @@ public sealed class FragmentReassembler
     public bool TryPush(TunnelFrame? frame, out byte[]? message)
     {
         message = null;
-        if (frame == null || !frame.IsKnownType || frame.Type != (byte)TunnelFrameType.Frag) return false;
+        if (frame == null || !frame.IsKnownType) return false;
+        bool extended = frame.Type == (byte)TunnelFrameType.FragExtended;
+        if (!extended && frame.Type != (byte)TunnelFrameType.Frag) return false;
+        uint offset = extended ? frame.Offset32 : frame.Offset;
+        uint total = extended ? frame.Total32 : frame.Total;
 
-        if (frame.Total == 0)
+        if (total == 0)
         {
             Remove(frame.MessageId);
             message = Array.Empty<byte>();
             return true;
         }
 
-        if ((int)frame.Offset + frame.Data.Length > frame.Total) return false;
+        if ((ulong)offset + (ulong)frame.Data.Length > total) return false;
+        if (total > (uint)_maxBufferedBytes) return false;
 
         _messages.TryGetValue(frame.MessageId, out var partial);
-        if (partial == null || partial.Seq != frame.Seq || partial.Total != frame.Total)
+        if (partial == null || partial.Seq != frame.Seq || partial.Total != total)
         {
             if (partial != null) Remove(frame.MessageId);
-            if (frame.Total > _maxBufferedBytes) return false;
-            while (_messages.Count >= _maxInFlight || _bufferedBytes + frame.Total > _maxBufferedBytes)
+            while (_messages.Count >= _maxInFlight || _bufferedBytes + (long)total > _maxBufferedBytes)
             {
                 if (!EvictOldest()) return false;
             }
+            int size = (int)total;
             partial = new Partial
             {
                 Seq = frame.Seq,
-                Total = frame.Total,
-                Buffer = new byte[frame.Total],
-                Covered = new bool[frame.Total],
+                Total = total,
+                Buffer = new byte[size],
+                Covered = new bool[size],
                 Stamp = ++_tick,
             };
             _messages[frame.MessageId] = partial;
-            _bufferedBytes += frame.Total;
+            _bufferedBytes += size;
         }
 
-        int start = frame.Offset;
+        int start = checked((int)offset);
         for (int i = 0; i < frame.Data.Length; i++)
         {
             int at = start + i;
@@ -87,7 +94,7 @@ public sealed class FragmentReassembler
                 partial.Got++;
             }
         }
-        if (partial.Got >= partial.Total)
+        if ((uint)partial.Got >= partial.Total)
         {
             var complete = partial.Buffer;
             Remove(frame.MessageId);

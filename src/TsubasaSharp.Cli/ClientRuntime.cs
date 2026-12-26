@@ -268,7 +268,7 @@ internal sealed class TunnelPeer
                 _multipath,
                 _multipath is null ? null : SendWireOnPath);
             if (_fastReceive) Volatile.Write(ref _directSender, datagramSender);
-            AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(datagramSender, _receiver, "client") : null;
+            AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(datagramSender, _receiver, "client", log: message => CliLog.Info("client", message)) : null;
             Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
             Task sender = SendLoopAsync(datagramSender, pair.Token);
             Task flusher = datagramSender.FlushLoopAsync(pair.Token);
