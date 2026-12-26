@@ -145,13 +145,15 @@ public sealed class TunTcpFlowHandler : ITcpConnectionHandler
     private readonly IDirectTcpConnector? _directConnector;
     private readonly IProxyTcpConnector? _proxyConnector;
     private readonly TunTcpFlowCounters _counters;
+    private readonly bool _allowProtectedDestinations;
 
     public TunTcpFlowHandler(
         IFlowRouter router,
         IFakeIpDomainLookup? fakeIpLookup = null,
         IDirectTcpConnector? directConnector = null,
         IProxyTcpConnector? proxyConnector = null,
-        TunTcpFlowCounters? counters = null)
+        TunTcpFlowCounters? counters = null,
+        bool allowProtectedDestinations = false)
     {
         ArgumentNullException.ThrowIfNull(router);
         _router = router;
@@ -159,6 +161,7 @@ public sealed class TunTcpFlowHandler : ITcpConnectionHandler
         _directConnector = directConnector;
         _proxyConnector = proxyConnector;
         _counters = counters ?? new TunTcpFlowCounters();
+        _allowProtectedDestinations = allowProtectedDestinations;
     }
 
     public TunTcpFlowCounters Counters => _counters;
@@ -239,7 +242,7 @@ public sealed class TunTcpFlowHandler : ITcpConnectionHandler
             _counters.RecordDirectUnavailable();
             throw new TunFlowRejectedException(TunFlowRejectReason.DirectUnavailable);
         }
-        if (ProtectedDestination.IsProtected(destinationAddress))
+        if (!_allowProtectedDestinations && ProtectedDestination.IsProtected(destinationAddress))
         {
             _counters.RecordDirectProtectedRejected();
             throw new TunFlowRejectedException(TunFlowRejectReason.ProtectedDirectDestination);

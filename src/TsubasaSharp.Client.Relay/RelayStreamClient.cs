@@ -5,6 +5,7 @@ using TsubasaSharp.Carrier;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.FakeTcp;
 using TsubasaSharp.Look;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Streams;
@@ -36,7 +37,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
         options.UseUpstreamStreams ? ProtocolV2.CapStream : ProtocolV2.CapTsm;
 
     private static ulong OfferedCapabilities(RelayStreamClientOptions options) =>
-        RequiredCapabilities(options) | RelayDatagramProtocol.Capability | ProtocolV2.CapPq;
+        RequiredCapabilities(options) | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
+        (options.UseUpstreamStreams ? 0 : L3VpnProtocol.Capability);
 
     private readonly IRelayWireTransport _wire;
     private readonly CarrierKind _selectedCarrier;
@@ -85,6 +87,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     /// <summary>True when both peers negotiated <see cref="RelayDatagramProtocol.Capability"/> (0x100, relay UDP datagram extension v1).</summary>
     public bool SupportsRelayDatagram => (NegotiatedCapabilities & RelayDatagramProtocol.Capability) == RelayDatagramProtocol.Capability;
+
+    /// <summary>True when both peers negotiated the opt-in L3 VPN stream capability (bit 9).</summary>
+    public bool SupportsL3Vpn => (NegotiatedCapabilities & L3VpnProtocol.Capability) == L3VpnProtocol.Capability;
 
     /// <summary>The carrier selected for this connection: UDP or fake-TCP. It never changes for the lifetime of the client.</summary>
     public CarrierKind SelectedCarrier => _selectedCarrier;
@@ -555,6 +560,31 @@ public sealed class RelayStreamClient : IAsyncDisposable
             string address = FormatUpstreamAddress(host, port);
             StreamChannel channel = _upstream!.Open(address);
             return new StreamChannelStream(channel);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && IsUnavailable())
+        {
+            throw CreateUnavailableException(ex);
+        }
+    }
+
+    /// <summary>
+    /// Opens the reserved TSLV/1 L3 VPN stream when the relay advertised the opt-in capability.
+    /// A relay without a configured L3 gateway refuses the stream open. The returned stream carries
+    /// whole raw IP packets framed by <see cref="L3VpnClientSession"/> and is owned by the caller. This
+    /// client side currently requires the default TSMS/1 stream layer; upstream streams negotiate and
+    /// carry proxy streams, but do not expose the reserved L3 stream.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The client is unavailable, the relay did not negotiate <see cref="L3VpnProtocol.Capability"/>, or the connection uses upstream streams.</exception>
+    public async ValueTask<MuxStream> OpenL3VpnAsync(CancellationToken ct = default)
+    {
+        ThrowIfUnavailable();
+        if (_mux is null)
+            throw new InvalidOperationException("L3 VPN streams require the TSMS/1 stream layer; they are not available when UseUpstreamStreams is enabled.");
+        if (!SupportsL3Vpn)
+            throw new InvalidOperationException($"relay did not negotiate the L3 VPN capability (negotiated=0x{NegotiatedCapabilities:x}, required=0x{L3VpnProtocol.Capability:x})");
+        try
+        {
+            return await _mux.OpenAsync(L3VpnProtocol.StreamHost, L3VpnProtocol.StreamPort, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException && IsUnavailable())
         {

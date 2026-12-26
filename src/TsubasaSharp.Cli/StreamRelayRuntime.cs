@@ -9,6 +9,7 @@ using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.FakeTcp;
 using TsubasaSharp.Look;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Socks5;
@@ -312,7 +313,7 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null)
     {
         if (lookSite is not null)
         {
@@ -322,7 +323,8 @@ internal static class StreamRelayRuntime
                 throw new NotSupportedException("QUIC look is only available on the UDP carrier; fake-TCP is not supported.");
         }
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
+        ulong relayCapabilities = RelayCapabilities | (vpnGateway is null ? 0 : L3VpnProtocol.Capability);
+        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, relayCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
         var tasks = new List<Task>();
@@ -363,7 +365,7 @@ internal static class StreamRelayRuntime
             {
                 if (wire is null) throw new InvalidOperationException("QUIC look requires a UDP listener.");
                 lookShaper = new QuicLookDataShaper(psk.Span, client: false);
-                lookFront = new QuicLookServerFront(psk.Span, RelayCapabilities, flightShape: lookShape);
+                lookFront = new QuicLookServerFront(psk.Span, relayCapabilities, flightShape: lookShape);
                 Socket lookSocket = wire;
                 siteRelay = new QuicLookSiteRelay(lookSite, (prober, data) =>
                 {
@@ -426,7 +428,7 @@ internal static class StreamRelayRuntime
                                     {
                                         try
                                         {
-                                            peer = new RelayPeer(session, remote, lookSend!);
+                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway);
                                             peers.Add(answer.SessionId, peer);
                                         }
                                         catch (Exception ex)
@@ -514,7 +516,7 @@ internal static class StreamRelayRuntime
                             {
                                 try
                                 {
-                                    peer = new RelayPeer(session, remote, send);
+                                    peer = new RelayPeer(session, remote, send, vpnGateway);
                                     peers.Add(sid, peer);
                                 }
                                 catch (Exception ex)
@@ -559,7 +561,7 @@ internal static class StreamRelayRuntime
                 (null, not null) => "fake-tcp",
                 _ => "udp",
             };
-            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{responder.Capabilities:x} streams=TSMS/1+upstream udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}{(lookSite is null ? "" : $" look=quic lookSite={lookSite}")}");
+            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{responder.Capabilities:x} streams=TSMS/1+upstream udp=ext-0x10/v1/no-token l3vpn={(vpnGateway is null ? "off" : "on")} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}{(lookSite is null ? "" : $" look=quic lookSite={lookSite}")}");
 
             if (wire is not null)
             {
@@ -751,15 +753,17 @@ internal static class StreamRelayRuntime
         private readonly StreamMux? _mux;
         private readonly StreamConnection? _upstream;
         private readonly RelayDatagramServerSession? _udp;
+        private readonly L3VpnGateway? _vpnGateway;
         private readonly HashSet<Task> _serves = new();
         private readonly PostQuantumResponderDriver? _postQuantum;
         private Task _tickTask = Task.CompletedTask;
 
-        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire)
+        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway)
         {
             _session = session;
             _clientEndpoint = clientEndpoint;
             _sendWire = sendWire;
+            _vpnGateway = vpnGateway;
             bool useUpstream = (session.NegotiatedCapabilities & ProtocolV2.CapStream) != 0;
             bool useTsm = (session.NegotiatedCapabilities & ProtocolV2.CapTsm) != 0;
             Action<ReadOnlyMemory<byte>> sendPacket = packet =>
@@ -947,6 +951,38 @@ internal static class StreamRelayRuntime
 
         private async Task ServeAcceptedAsync(Stream stream, string targetHost, int targetPort, ulong streamId, CancellationToken ct)
         {
+            if (string.Equals(targetHost, L3VpnProtocol.StreamHost, StringComparison.Ordinal) && targetPort == L3VpnProtocol.StreamPort)
+            {
+                if (_vpnGateway is null || (_session.NegotiatedCapabilities & L3VpnProtocol.Capability) != L3VpnProtocol.Capability)
+                {
+                    TryReject(stream, StreamRejectReason.Refused);
+                    try { await stream.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or UpstreamStreamResetException) { }
+                    return;
+                }
+                bool vpnAccepted = false;
+                try
+                {
+                    if (stream is MuxStream muxStream) muxStream.AcceptOpen();
+                    vpnAccepted = true;
+                    await _vpnGateway.RunSessionAsync(stream, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                }
+                catch (Exception ex)
+                {
+                    if (!vpnAccepted) TryReject(stream, StreamRejectReason.Refused);
+                    else await TryResetAsync(stream).ConfigureAwait(false);
+                    CliLog.Info("relay", $"stream id={streamId} l3vpn closed: {ex.Message}");
+                }
+                finally
+                {
+                    try { await stream.DisposeAsync().ConfigureAwait(false); }
+                    catch (Exception ex) { CliLog.Error("relay", $"stream id={streamId}: l3vpn stream cleanup: {ex.Message}"); }
+                }
+                return;
+            }
             if (string.Equals(targetHost, HealthProbeHost, StringComparison.Ordinal) && targetPort == HealthProbePort)
             {
                 // Liveness probes are answered by the relay itself; they must never dial or touch DNS.

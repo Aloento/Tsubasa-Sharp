@@ -150,6 +150,14 @@ public sealed class TunnelHostOptions
     /// </summary>
     public TunNetstack Netstack { get; init; } = TunNetstack.Gvisor;
 
+    /// <summary>
+    /// Opt in to the raw IP L3 tunnel instead of the proxy pipeline. Requires Managed netstack
+    /// (netstack is unused), EnableFakeIp=false, RelayClientFactory and no router/rules/DNS
+    /// interceptor or legacy flow transports. Packet admission is enforced by the server gateway,
+    /// not by local rule or destination filters; the default remains false.
+    /// </summary>
+    public bool EnableL3Vpn { get; init; }
+
     /// <summary>Explicit gVisor helper executable. Null uses the environment, application directory, native/ and PATH lookup.</summary>
     public string? GvisorHelperPath { get; init; }
 
@@ -230,6 +238,23 @@ public sealed class TunnelHostOptions
             if (Ipv6PrefixLength is < 1 or > 127)
                 throw new ArgumentOutOfRangeException(nameof(Ipv6PrefixLength), Ipv6PrefixLength, "Ipv6PrefixLength must be in 1..127.");
         }
+        if (EnableL3Vpn)
+        {
+            if (EnableFakeIp)
+                throw new ArgumentException("EnableL3Vpn requires EnableFakeIp=false: raw IP packets bypass fake-IP allocation.", nameof(EnableFakeIp));
+            if (Netstack != TunNetstack.Managed)
+                throw new ArgumentException("EnableL3Vpn uses the managed data plane and requires Netstack=Managed.", nameof(Netstack));
+            if (RelayClientFactory is null)
+                throw new ArgumentException("EnableL3Vpn requires RelayClientFactory for the authenticated relay stream.", nameof(RelayClientFactory));
+            if (ProxyTcpConnector is not null || DirectTcpConnector is not null || DirectUdpTransport is not null || ProxyUdpTransport is not null)
+                throw new ArgumentException("EnableL3Vpn cannot be combined with proxy/direct TCP or UDP flow transports.", nameof(EnableL3Vpn));
+            if (Router is not null || RuleEngine is not null || RuleText is not null || RoutingStateProvider is not null || RuntimeState is not null)
+                throw new ArgumentException("EnableL3Vpn does not use flow routing rules; omit Router, RuleEngine, RuleText, RuntimeState and RoutingStateProvider.", nameof(EnableL3Vpn));
+            if (DnsResolver is not null || DnsInterceptor is not null || DnsTransportConfig is not null)
+                throw new ArgumentException("EnableL3Vpn does not use the in-process DNS interceptor or transport stack; omit DnsResolver, DnsInterceptor and DnsTransportConfig.", nameof(EnableL3Vpn));
+            if (GvisorHelperPath is not null)
+                throw new ArgumentException("EnableL3Vpn uses Netstack=Managed and does not accept GvisorHelperPath.", nameof(GvisorHelperPath));
+        }
 
         TunnelHostValidation.ValidateDnsServers(DnsServers, nameof(DnsServers));
         TunnelHostValidation.ValidateDnsTransportConfig(this);
@@ -249,7 +274,11 @@ public sealed class TunnelHostOptions
         if (RelayClientFactory is not null && ProxyTcpConnector is not null)
             throw new ArgumentException("RelayClientFactory and ProxyTcpConnector are mutually exclusive.", nameof(ProxyTcpConnector));
 
-        if (Router is not null)
+        if (EnableL3Vpn)
+        {
+            // Rules are intentionally absent in raw L3 mode; gateway allowlists govern forwarding.
+        }
+        else if (Router is not null)
         {
             if (RuleEngine is not null || RuleText is not null)
                 throw new ArgumentException("Router is mutually exclusive with RuleEngine and RuleText.", nameof(Router));

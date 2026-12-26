@@ -41,7 +41,10 @@ internal sealed record TunCliOptions(
     TunNetstack Netstack = TunNetstack.Gvisor,
     string? GvisorHelperPath = null,
     bool EnableIpv6 = false,
-    bool Control = false);
+    bool Control = false,
+    bool L3Vpn = false,
+    IPAddress? L3Address = null,
+    IPAddress? L3Ipv6Address = null);
 
 internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs, int serverPort = 0) : IDisposable
 {
@@ -79,7 +82,7 @@ internal static class TunCommand
         writer.WriteLine("      [--dns-protocol udp|tcp|doh|dot] [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]");
         writer.WriteLine("      [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]");
         writer.WriteLine("      [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]");
-        writer.WriteLine("      [--control]");
+        writer.WriteLine("      [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]");
         writer.WriteLine("--control writes newline-delimited JSON events on stdout instead of human status lines:");
         writer.WriteLine("ready (command=tun, interface, netstack, ipv6, server), periodic stats (timestampMs,");
         writer.WriteLine("activeConnections, totalConnections, bytesUp, bytesDown) and stopped. Logs and errors stay on stderr.");
@@ -109,6 +112,12 @@ internal static class TunCommand
         writer.WriteLine("manifest is E_TUN_RULES_UNREADABLE; invalid,");
         writer.WriteLine("tampered or unsupported bundle data is E_TUN_RULE_DATA_INVALID. Rule data is validated before any");
         writer.WriteLine("device or OS state mutation.");
+        writer.WriteLine("--l3-vpn switches from the proxy pipeline to the raw IP L3 tunnel. It exchanges complete");
+        writer.WriteLine("IPv4/IPv6 packets (TCP, UDP and ICMP echo to gateway-owned addresses) over the authenticated");
+        writer.WriteLine("relay stream; the server gateway's network allowlists govern forwarding. --l3-address selects");
+        writer.WriteLine("the client IPv4 identity (default 10.111.222.1); --ipv6 plus --l3-ipv6-address selects the optional");
+        writer.WriteLine("IPv6 identity. L3 mode uses the managed netstack and disables fake-IP, rules and the in-process");
+        writer.WriteLine("DNS interceptor; OS DNS remains on the configured bypass unless --system-dns selects another sink.");
         writer.WriteLine("TCP and UDP are forwarded. PROXY UDP uses the authenticated, capability-negotiated relay");
         writer.WriteLine("datagram extension and fails that flow closed if the relay does not negotiate or rejects it;");
         writer.WriteLine("proxy flows never fall back to direct. DIRECT TCP and UDP both require an active socket protector.");
@@ -464,7 +473,7 @@ internal static class TunCommand
             ObfsCodec? capturedObfs = obfs;
             var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier, UseUpstreamStreams = profile.UpstreamStreams, LookName = profile.LookName };
             IReadOnlyList<IPAddress>? systemDnsServers = parsed.SystemDnsServers;
-            if (systemDnsServers is null)
+            if (!parsed.L3Vpn && systemDnsServers is null)
             {
                 // Fake-IP answers only work when ordinary OS queries enter the TUN instead of a bypassed
                 // upstream resolver. Use the tunnel peer address when it is safe; otherwise leave the sink
@@ -476,24 +485,28 @@ internal static class TunCommand
             }
             ValueTask<RelayStreamClient> RelayClientFactory(CancellationToken ct) =>
                 RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: ct);
+            TunnelHostOptions hostDefaults = new();
             var hostOptions = new TunnelHostOptions
             {
                 InterfaceName = parsed.InterfaceName,
                 Mtu = parsed.Mtu,
+                TunnelAddress = parsed.L3Vpn ? parsed.L3Address ?? hostDefaults.TunnelAddress : hostDefaults.TunnelAddress,
+                Ipv6TunnelAddress = parsed.L3Vpn ? parsed.L3Ipv6Address ?? hostDefaults.Ipv6TunnelAddress : hostDefaults.Ipv6TunnelAddress,
                 DnsServers = dnsPlan.Servers,
-                DnsTransportConfig = dnsPlan.TransportConfig,
+                DnsTransportConfig = parsed.L3Vpn ? null : dnsPlan.TransportConfig,
                 SystemDnsServers = systemDnsServers,
                 RelayBypassAddresses = [relayAddress],
-                RuleEngine = engine,
-                DnsPolicyRules = bridge.Rules,
-                DnsPolicyDefaultAction = bridge.DefaultAction,
+                RuleEngine = parsed.L3Vpn ? null : engine,
+                DnsPolicyRules = parsed.L3Vpn ? null : bridge.Rules,
+                DnsPolicyDefaultAction = parsed.L3Vpn ? DnsPolicyAction.Direct : bridge.DefaultAction,
                 // The core contract rejects EnableFakeIp together with EnableIpv6; IPv6 sessions resolve real addresses.
-                EnableFakeIp = !parsed.EnableIpv6,
+                EnableFakeIp = !parsed.EnableIpv6 && !parsed.L3Vpn,
                 EnableIpv6 = parsed.EnableIpv6,
-                Netstack = parsed.Netstack,
-                GvisorHelperPath = parsed.GvisorHelperPath,
+                EnableL3Vpn = parsed.L3Vpn,
+                Netstack = parsed.L3Vpn ? TunNetstack.Managed : parsed.Netstack,
+                GvisorHelperPath = parsed.L3Vpn ? null : parsed.GvisorHelperPath,
                 RelayClientFactory = RelayClientFactory,
-                ProxyUdpTransport = RelayProxyUdpTransport.FromRelayClient(cancellationToken2 =>
+                ProxyUdpTransport = parsed.L3Vpn ? null : RelayProxyUdpTransport.FromRelayClient(cancellationToken2 =>
                     RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: cancellationToken2)),
                 DeviceOptions = new TunDeviceOptions
                 {
@@ -770,6 +783,9 @@ internal static class TunCommand
         string? gvisorHelperPath = null;
         bool enableIpv6 = false;
         bool control = false;
+        bool l3Vpn = false;
+        IPAddress? l3Address = null;
+        IPAddress? l3Ipv6Address = null;
         for (int i = 0; i < args.Length; i++)
         {
             string raw = args[i];
@@ -868,6 +884,16 @@ internal static class TunCommand
                     if (inline is not null) throw new CommandLineException("--control takes no value");
                     control = true;
                     break;
+                case "--l3-vpn":
+                    if (inline is not null) throw new CommandLineException("--l3-vpn takes no value");
+                    l3Vpn = true;
+                    break;
+                case "--l3-address":
+                    l3Address = ParseL3Address(TakeValue(), "--l3-address", AddressFamily.InterNetwork);
+                    break;
+                case "--l3-ipv6-address":
+                    l3Ipv6Address = ParseL3Address(TakeValue(), "--l3-ipv6-address", AddressFamily.InterNetworkV6);
+                    break;
                 default:
                     throw new CommandLineException($"unknown option '{name}'");
             }
@@ -892,6 +918,18 @@ internal static class TunCommand
             throw new CommandLineException("--gvisor-helper requires a non-empty path");
         if (netstack == TunNetstack.Managed && gvisorHelperPath is not null)
             throw new CommandLineException("--gvisor-helper is only valid with --netstack gvisor");
+        if (!l3Vpn && (l3Address is not null || l3Ipv6Address is not null))
+            throw new CommandLineException("--l3-address and --l3-ipv6-address require --l3-vpn");
+        if (l3Vpn)
+        {
+            if (rulesPath is not null || ruleManifestPath is not null)
+                throw new CommandLineException("--l3-vpn uses gateway network allowlists and cannot be combined with --rules or --rule-manifest");
+            if (netstackText is not null && netstack != TunNetstack.Managed)
+                throw new CommandLineException("--l3-vpn uses the managed data plane; omit --netstack or pass --netstack managed");
+            if (l3Ipv6Address is not null && !enableIpv6)
+                throw new CommandLineException("--l3-ipv6-address requires --ipv6");
+            netstack = TunNetstack.Managed;
+        }
 
         DnsTransportProtocol dnsProtocol;
         if (dnsProtocolText is not null)
@@ -952,6 +990,8 @@ internal static class TunCommand
         {
             throw new CommandLineException("--doh-url, --dot-host and --dot-port require --dns-protocol doh or dot. No tunnel was started.");
         }
+        if (l3Vpn && dnsProtocol != DnsTransportProtocol.Udp)
+            throw new CommandLineException("--l3-vpn accepts only --dns-protocol udp; the in-process encrypted DNS transport is not used by the raw L3 path");
         if ((dnsProtocol is DnsTransportProtocol.DnsOverHttp or DnsTransportProtocol.DnsOverTls) && dnsSpecified)
             throw new CommandLineException("--dns is for plain UDP/TCP DNS and cannot be combined with --dns-protocol doh/dot; use --dns-bootstrap IP[,IP] instead. No tunnel was started.");
         if (dnsProtocol is DnsTransportProtocol.Udp or DnsTransportProtocol.Tcp)
@@ -985,7 +1025,15 @@ internal static class TunCommand
             linuxDnsBackend, systemDnsServers, runSeconds,
             DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
             DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified,
-            RuleManifestPath: ruleManifestPath, Netstack: netstack, GvisorHelperPath: gvisorHelperPath, EnableIpv6: enableIpv6, Control: control);
+            RuleManifestPath: ruleManifestPath, Netstack: netstack, GvisorHelperPath: gvisorHelperPath, EnableIpv6: enableIpv6, Control: control,
+            L3Vpn: l3Vpn, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address);
+    }
+
+    private static IPAddress ParseL3Address(string text, string optionName, AddressFamily family)
+    {
+        if (!IPAddress.TryParse(text, out IPAddress? address) || address.AddressFamily != family || !TsubasaSharp.L3Vpn.L3VpnPacketCodec.IsUnicast(address))
+            throw new CommandLineException($"{optionName}: expected a unicast {(family == AddressFamily.InterNetwork ? "IPv4" : "IPv6")} address, got '{text}'");
+        return address;
     }
 
     private static IReadOnlyList<IPAddress> ParseIPv4List(string text, string optionName, int maxCount = 4)

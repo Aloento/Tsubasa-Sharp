@@ -2,7 +2,9 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Obfs;
+using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.Cli;
 
@@ -45,6 +47,17 @@ internal static class ServeCommand
                 "Use fecGeneration=16, fecRepairs=0, harq=false and reorder=false, or use the direct 'server' command for the UDP tunnel.");
         }
 
+        await using L3VpnUserspaceForwarder? l3Forwarder = config.Vpn is null
+            ? null
+            : new L3VpnUserspaceForwarder(new L3VpnUserspaceForwarderOptions
+            {
+                AllowedNetworks = config.Vpn.ToGatewayOptions().AllowedNetworks,
+                MaxPacketBytes = config.Vpn.MaxPacketBytes,
+            });
+        await using L3VpnGateway? l3Gateway = config.Vpn is null
+            ? null
+            : new L3VpnGateway(config.Vpn.ToGatewayOptions(), l3Forwarder);
+
         byte[] psk = PasswordKeyDerivation.DerivePsk(config.Profile.Password);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         try
@@ -59,7 +72,7 @@ internal static class ServeCommand
             Task<int> relay;
             try
             {
-                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs, config.Transport);
+                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs, config.Transport, vpnGateway: l3Gateway);
             }
             catch (Exception ex)
             {
