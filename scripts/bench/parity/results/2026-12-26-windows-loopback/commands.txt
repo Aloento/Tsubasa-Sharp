@@ -1,5 +1,5 @@
 # Before-change baseline: Windows host loopback ONLY (no qdisc, no loss, no reorder, RTT/jitter, no faults).
-# Branch work/v1-parity-bench @ base a95d58f2d6156e23ba0496b93a6342a96bf9346c; upstream pinned at 808c8d6b231d4e1fc29f75843717d72ce63227ff.
+# Pre-change baseline at a95d58f2d6156e23ba0496b93a6342a96bf9346c; upstream pinned at 808c8d6b231d4e1fc29f75843717d72ce63227ff.
 # Host: Windows 10 AMD64, 32 logical CPUs, Python 3.14.7, .NET SDK 11.0.101, Go 1.27.3.
 # Result: 18/18 cases ok; 3 settings (base, fec, adaptive) x 2 adapters (upstream-direct, our-direct) x 3 rounds.
 # Run window (UTC): 2026-12-26T13:01:41Z .. 2026-12-26T13:05:56Z. summary.json and report.md are the measured results from that run; local user and checkout paths are shown with placeholders.

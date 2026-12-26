@@ -49,8 +49,8 @@ existing CI or release workflows, and it never copies upstream source into this 
 ## Committed baseline evidence (before-change, loopback only)
 
 `results/2026-12-26-windows-loopback/` (summary.json, report.md, commands.txt) is
-the full 3-round local loopback run against the pre-change tree (`work/v1-parity-bench`,
-base `a95d58f`): 18/18 cases ok, three settings x two adapters x three rounds on
+the full 3-round local loopback run against the pre-change tree at base
+`a95d58f`: 18/18 cases ok, three settings x two adapters x three rounds on
 Windows 10 with **no qdisc, no loss, no reorder, no RTT/jitter and no fault**. It is
 **before-change loopback baseline/smoke evidence only**: it neither demonstrates nor
 disproves weak-network resilience parity. Host CPU contention produced large variance
