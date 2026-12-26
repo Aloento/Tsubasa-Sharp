@@ -723,12 +723,22 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
     public async Task Settings_SurfacesElevationFailure()
     {
         var (service, _, _, _, elevation, _) = Create();
-        using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
+        var loc = new LocalizationService();
+        using var settings = new SettingsViewModel(loc, new InMemoryPreferences(), null, service, AppInfo.Unknown);
         Assert.True(settings.NeedsElevation);
         Assert.True(settings.ElevationCommand.CanExecute(null));
         Assert.False(await settings.RequestElevationAsync());
         Assert.True(settings.HasElevationError);
         Assert.Contains("denied", settings.ElevationErrorText);
+
+        // A failed elevation result may have no platform detail. It must show the localized
+        // failure title, never the "Restart as administrator" button caption as the error.
+        elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Failed(string.Empty));
+        Assert.False(await settings.RequestElevationAsync());
+        Assert.True(settings.HasElevationError);
+        Assert.Equal(loc[LocKeys.SettingsCaptureElevationErrorTitle], settings.ElevationErrorText);
+        Assert.NotEqual(loc[LocKeys.SettingsCaptureElevationButton], settings.ElevationErrorText);
+
         elevation.IsElevated = true;
         elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Success);
         Assert.True(await settings.RequestElevationAsync());

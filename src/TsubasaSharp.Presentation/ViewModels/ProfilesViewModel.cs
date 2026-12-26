@@ -886,6 +886,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     {
         if (_probe is null || _isProbing || _selectedProfile is not { } item)
             return;
+        string probedId = item.Id;
+        ClientProfile probedProfile = item.Profile;
         SetProbing(true);
         NodeLatencyResult result;
         try
@@ -905,7 +907,12 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             SetProbing(false);
         }
 
-        item.SetLatencyResult(result.State, result.State == NodeLatencyState.Success ? result.Elapsed : null);
+        // Reload or changing the active profile may have rebuilt the row while the probe was in flight.
+        // Apply the result only to the current row for the same profile contents; never attach a stale
+        // measurement to a deleted row or to a profile that was edited during the probe.
+        ProfileItemViewModel? current = Profiles.FirstOrDefault(p => string.Equals(p.Id, probedId, StringComparison.Ordinal));
+        if (current is not null && Equals(current.Profile, probedProfile))
+            current.SetLatencyResult(result.State, result.State == NodeLatencyState.Success ? result.Elapsed : null);
         RaiseAllPropertiesChanged();
         NotifyCommands();
     }
