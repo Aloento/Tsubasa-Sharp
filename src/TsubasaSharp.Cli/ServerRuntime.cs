@@ -9,12 +9,13 @@ namespace TsubasaSharp.Cli;
 
 internal static class ServerRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, TimeSpan? postQuantumExchangeTimeout = null, Action<ServerPeer>? onSessionClosed = null)
     {
         using var wire = UdpSupport.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var sessions = new Dictionary<uint, ServerPeer>();
+        var sessionsGate = new object();
         var tasks = new List<Task>();
         var sendGate = new object();
         var buffer = new byte[65535];
@@ -23,6 +24,19 @@ internal static class ServerRuntime
         if (adaptive) fec += " adaptive=on";
         string reorderText = reorder is null ? "off" : reorder.Describe();
         CliLog.Info("server", $"ready listen={wire.LocalEndPoint} upstream={upstream} capabilities=0x{responder.Capabilities:x} fec={fec} obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())} reorder={reorderText}");
+        void RemoveAndDispose(ServerPeer peer)
+        {
+            bool removed;
+            lock (sessionsGate)
+            {
+                removed = sessions.TryGetValue(peer.Session.SessionId, out ServerPeer? current) && ReferenceEquals(current, peer);
+                if (removed) sessions.Remove(peer.Session.SessionId);
+            }
+            if (!removed) return;
+            peer.Dispose();
+            onSessionClosed?.Invoke(peer);
+        }
+        void OnExchangeFailed(ServerPeer peer) => RemoveAndDispose(peer);
         try
         {
             while (!ct.IsCancellationRequested)
@@ -73,7 +87,9 @@ internal static class ServerRuntime
                     if (accepted.Succeeded && accepted.Session is { } session)
                     {
                         uint sid = session.SessionId;
-                        if (sessions.ContainsKey(sid))
+                        bool duplicate;
+                        lock (sessionsGate) duplicate = sessions.ContainsKey(sid);
+                        if (duplicate)
                         {
                             session.Dispose();
                             CliLog.Error("server", $"duplicate session id {sid:x8} from {remote} ignored");
@@ -93,7 +109,9 @@ internal static class ServerRuntime
                                 reorder,
                                 obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null,
                                 adaptive,
-                                (ushort)((IPEndPoint)wire.LocalEndPoint!).Port);
+                                (ushort)((IPEndPoint)wire.LocalEndPoint!).Port,
+                                OnExchangeFailed,
+                                postQuantumExchangeTimeout);
                         }
                         catch (Exception ex)
                         {
@@ -101,7 +119,18 @@ internal static class ServerRuntime
                             CliLog.Error("server", $"could not open upstream socket for {remote}: {ex.Message}");
                             continue;
                         }
-                        sessions.Add(sid, peer);
+                        bool added;
+                        lock (sessionsGate)
+                        {
+                            added = !sessions.ContainsKey(sid);
+                            if (added) sessions.Add(sid, peer);
+                        }
+                        if (!added)
+                        {
+                            peer.Dispose();
+                            CliLog.Error("server", $"duplicate session id {sid:x8} from {remote} ignored");
+                            continue;
+                        }
                         peer.Start(link.Token);
                         tasks.Add(peer.Completion);
                         CliLog.Info("server", $"session {sid:x8} established peer={remote}");
@@ -118,11 +147,14 @@ internal static class ServerRuntime
                 else if (datagram.Length >= 4)
                 {
                     uint sid = BinaryPrimitives.ReadUInt32BigEndian(datagram);
-                    if (sessions.TryGetValue(sid, out var peer))
+                    ServerPeer? peer;
+                    lock (sessionsGate) sessions.TryGetValue(sid, out peer);
+                    if (peer is not null)
                     {
                         peer.HandleWireDatagram(datagram, remote);
-                        try { await HandlePlacementsAsync(peer, sessions).ConfigureAwait(false); }
-                        finally { peer.FlushDeferredUpstream(); }
+                        if (peer.IsDisposed) continue;
+                        try { await HandlePlacementsAsync(peer, sessions, sessionsGate, onSessionClosed).ConfigureAwait(false); }
+                        finally { if (!peer.IsDisposed) peer.FlushDeferredUpstream(); }
                     }
                 }
             }
@@ -131,31 +163,49 @@ internal static class ServerRuntime
         {
             link.Cancel();
             try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { /* peer tasks log their own errors */ }
-            foreach (var peer in sessions.Values) peer.Dispose();
-            sessions.Clear();
+            ServerPeer[] closing;
+            lock (sessionsGate)
+            {
+                closing = sessions.Values.ToArray();
+                sessions.Clear();
+            }
+            foreach (ServerPeer peer in closing)
+            {
+                peer.Dispose();
+                onSessionClosed?.Invoke(peer);
+            }
             CliLog.Info("server", "stopped");
         }
         return 0;
     }
 
-    private static async Task HandlePlacementsAsync(ServerPeer peer, Dictionary<uint, ServerPeer> sessions)
+    private static async Task HandlePlacementsAsync(ServerPeer peer, Dictionary<uint, ServerPeer> sessions, object sessionsGate, Action<ServerPeer>? onSessionClosed)
     {
         IReadOnlyList<byte[]> placements = peer.Multipath.TakePendingPlacements();
         foreach (byte[] placement in placements)
         {
             if (!SessionMobility.TryReadOldSessionId(placement, out uint oldSessionId, out _)) continue;
             if (oldSessionId == peer.Session.SessionId) continue;
-            if (!sessions.TryGetValue(oldSessionId, out ServerPeer? oldPeer)) continue;
+            ServerPeer? oldPeer;
+            lock (sessionsGate) sessions.TryGetValue(oldSessionId, out oldPeer);
+            if (oldPeer is null) continue;
             if (!SessionMobility.TryVerifyPlacement(oldPeer.Session, placement, peer.Session.SessionId, out PlacementFailure failure))
             {
                 CliLog.Info("server", $"session {peer.Session.SessionId:x8}: placement of {oldSessionId:x8} rejected ({failure})");
                 continue;
             }
 
-            sessions.Remove(oldSessionId);
+            bool removed;
+            lock (sessionsGate)
+            {
+                removed = sessions.TryGetValue(oldSessionId, out ServerPeer? current) && ReferenceEquals(current, oldPeer);
+                if (removed) sessions.Remove(oldSessionId);
+            }
+            if (!removed) continue;
             await oldPeer.StopAsync().ConfigureAwait(false);
             Socket? adopted = oldPeer.DetachUpstream();
             oldPeer.Dispose();
+            onSessionClosed?.Invoke(oldPeer);
             if (adopted is null) continue;
             peer.AdoptUpstream(adopted);
             CliLog.Info("server", $"session {peer.Session.SessionId:x8} took the place of {oldSessionId:x8}");

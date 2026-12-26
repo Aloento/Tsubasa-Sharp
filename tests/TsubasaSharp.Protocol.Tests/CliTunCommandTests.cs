@@ -38,6 +38,9 @@ public sealed partial class CliServerProductTests
         Assert.Contains("MATCH,DIRECT is accepted only", help.Stdout);
         Assert.Contains("Non-MATCH DIRECT is refused", help.Stdout);
         Assert.Contains("resolvconf is Linux-only", help.Stdout);
+        Assert.Contains("--pq off|auto|require", help.Stdout);
+        Assert.Contains("--l3-vpn requires the TSMS/1 stream layer", help.Stdout);
+        Assert.Contains("--pq off is refused while auto and require are satisfied by look", help.Stdout);
         Assert.Equal(string.Empty, help.Stderr);
 
         CliResult general = await RunCliAsync(new[] { "--help" });

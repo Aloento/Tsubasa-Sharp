@@ -3,8 +3,10 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.Obfs;
+using TsubasaSharp.Protocol;
 using TsubasaSharp.Streams;
 using Xunit;
 
@@ -41,6 +43,32 @@ public sealed class RelayStreamClientTests
 
         await Assert.ThrowsAsync<ArgumentException>(() => RelayStreamClient.ConnectAsync(relay.EndPoint, new byte[31]).AsTask());
         await Assert.ThrowsAsync<ArgumentException>(() => RelayStreamClient.ConnectAsync(relay.EndPoint, new byte[33]).AsTask());
+    }
+
+    [Fact]
+    public async Task ConnectAsync_LookWithPostQuantumDisabled_IsRejectedBeforeAnyDatagramIsSent()
+    {
+        byte[] psk = RelayTestData.NewPsk();
+        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var endpoint = (IPEndPoint)listener.LocalEndPoint!;
+        var options = new RelayStreamClientOptions
+        {
+            Carrier = CarrierSelectionMode.Udp,
+            LookName = "www.example.test",
+            PostQuantum = PostQuantumPolicy.Disabled,
+            HandshakeTimeout = TimeSpan.FromMilliseconds(500),
+        };
+
+        ArgumentException error = await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await RelayStreamClient.ConnectAsync(endpoint, psk, options: options));
+        Assert.Contains("QUIC look is inherently hybrid post-quantum", error.Message);
+        Assert.Contains("PostQuantumPolicy.Disabled", error.Message);
+        Assert.Contains("Opportunistic or Required", error.Message);
+
+        using var wait = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await listener.ReceiveFromAsync(new byte[2048], SocketFlags.None, new IPEndPoint(IPAddress.Any, 0), wait.Token));
     }
 
     [Theory]

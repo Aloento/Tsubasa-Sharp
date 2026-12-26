@@ -11,7 +11,7 @@ namespace TsubasaSharp.Cli;
 
 internal static class ClientRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, int paths = 1, int? carry = null)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, int paths = 1, int? carry = null, Action<MultipathSession>? onMultipathCreated = null)
     {
         using var app = UdpAppSocket.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -54,7 +54,7 @@ internal static class ClientRuntime
                 if (!peers.TryGetValue(key, out var peer) || peer.Completion.IsCompleted)
                 {
                     if (peer != null) peers.Remove(key);
-                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, adaptive, paths, carry, postQuantum);
+                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, adaptive, paths, carry, postQuantum, onMultipathCreated);
                     peers[key] = peer;
                     peer.Start(link.Token);
                     tasks.Add(peer.Completion);
@@ -151,9 +151,10 @@ internal sealed class TunnelPeer
     private readonly TunnelMessageSink _deliverToApp;
     private readonly bool _fastReceive;
     private readonly PostQuantumPolicy _postQuantum;
+    private readonly Action<MultipathSession>? _onMultipathCreated;
     private TunnelDatagramSender? _directSender;
 
-    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, int paths = 1, int? carry = null, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
+    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, int paths = 1, int? carry = null, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, Action<MultipathSession>? onMultipathCreated = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(paths, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(paths, ProtocolConstants.MaxPaths);
@@ -175,6 +176,7 @@ internal sealed class TunnelPeer
         _adaptive = adaptive;
         _obfs = obfs;
         _postQuantum = postQuantum;
+        _onMultipathCreated = onMultipathCreated;
         int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
         _fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
         _reorderTick = reorder is null
@@ -253,6 +255,7 @@ internal sealed class TunnelPeer
                     Schedule = PathScheduleMode.RoundRobin,
                 })
                 : null;
+            if (_multipath is not null) _onMultipathCreated?.Invoke(_multipath);
             _receiver = new TunnelDatagramReceiver(_harq || _adaptive, null, _fields, _reorder, null, _multipath);
             var datagramSender = new TunnelDatagramSender(
                 session,
@@ -493,6 +496,8 @@ internal sealed class TunnelPeer
     private async Task ReceiveOnSocketAsync(Socket socket, Session session, TunnelDatagramSender sender, CancellationToken ct)
     {
         var buffer = new byte[65535];
+        // Connected UDP sockets expose the server endpoint that datagrams on this path come from.
+        IPEndPoint receivingRemote = (IPEndPoint)socket.RemoteEndPoint!;
         long recovered = _receiver.RecoveredSymbols;
         while (true)
         {
@@ -514,7 +519,7 @@ internal sealed class TunnelPeer
             }
             if (_fastReceive)
             {
-                _receiver.AcceptFast(session, wirePayload, _deliverToApp);
+                _receiver.AcceptFast(session, wirePayload, _deliverToApp, receivingRemote);
                 if (_adaptive)
                 {
                     IReadOnlyList<NackEntry> fastNacks = _receiver.TakeReceivedNacks();
@@ -539,7 +544,7 @@ internal sealed class TunnelPeer
             {
                 // Serialize release-on-accept with the reorder timer for this peer so
                 // both paths hand application datagrams to the app socket in order.
-                IReadOnlyList<byte[]> messages = _receiver.Accept(session, wirePayload);
+                IReadOnlyList<byte[]> messages = _receiver.Accept(session, wirePayload, receivingRemote);
                 foreach (byte[] message in messages)
                     _appSocket.SendTo(message, _appPeer);
                 nacks = _receiver.TakeReceivedNacks();
