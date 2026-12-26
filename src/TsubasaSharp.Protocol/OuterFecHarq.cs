@@ -4,14 +4,17 @@ namespace TsubasaSharp.Protocol;
 
 /// <summary>Timing and limits for the receiver-driven NACK requester.</summary>
 /// <remarks>
-/// A generation is eligible once a newer generation has been seen or it has been
-/// quiet for <see cref="Settle"/>. Each attempt carries <see cref="CopiesPerTry"/>
-/// copies separated by <see cref="CopyGap"/>; after the copies the next Try waits
-/// at least <see cref="RetryWait"/>. The requester stops after <see cref="MaxTries"/>
-/// attempts or once <see cref="Deadline"/> has elapsed since the generation was
-/// first observed. Unlike upstream, the wait is a configured interval rather than
-/// twice a measured RTT and no request is made for a generation of which no frame
-/// was ever observed (its size would be unknown).
+/// A generation is eligible once a later one has begun arriving, or once it has
+/// been quiet for <see cref="Settle"/>; the two newest positions are held back
+/// when they are unseen or still quiet so repairs that are merely in flight are
+/// not asked for. Each attempt carries <see cref="CopiesPerTry"/> copies
+/// separated by <see cref="CopyGap"/>; after the copies the next Try waits
+/// max(<see cref="MinRetryWait"/>, <see cref="RetryWait"/>, 2 x measured RTT).
+/// The requester stops after <see cref="MaxTries"/> attempts or once
+/// <see cref="Deadline"/> has elapsed since the generation was first observed.
+/// Shortfalls include ids never seen at all between the lowest open generation
+/// and the newest one, and generations whose repair has not yet revealed k: the
+/// sender knows k for what it kept and answers from the Have count.
 /// </remarks>
 public sealed record NackPolicy
 {
@@ -19,7 +22,10 @@ public sealed record NackPolicy
 
     public TimeSpan Settle { get; init; } = TimeSpan.FromMilliseconds(50);
     public TimeSpan CopyGap { get; init; } = TimeSpan.FromMilliseconds(20);
-    public TimeSpan RetryWait { get; init; } = TimeSpan.FromMilliseconds(100);
+    /// <summary>Optional explicit retry floor kept for callers that used the fixed wait; zero disables it.</summary>
+    public TimeSpan RetryWait { get; init; } = TimeSpan.Zero;
+    /// <summary>Shortest wait between tries, as upstream's harqMinWait (60 ms).</summary>
+    public TimeSpan MinRetryWait { get; init; } = TimeSpan.FromMilliseconds(60);
     public TimeSpan Deadline { get; init; } = TimeSpan.FromMilliseconds(400);
     public int CopiesPerTry { get; init; } = 2;
     public int MaxTries { get; init; } = 3;
@@ -31,6 +37,7 @@ public sealed record NackPolicy
         if (Settle < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(Settle));
         if (CopyGap < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(CopyGap));
         if (RetryWait < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(RetryWait));
+        if (MinRetryWait < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(MinRetryWait));
         if (Deadline <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(Deadline));
         ArgumentOutOfRangeException.ThrowIfLessThan(CopiesPerTry, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(CopiesPerTry, 255);
@@ -47,17 +54,19 @@ public sealed record OuterFecHarqOptions
 {
     public static OuterFecHarqOptions Default { get; } = new();
 
-    /// <summary>Maximum sealed generations kept for possible NACK answers.</summary>
-    public int MaxRetainedGenerations { get; init; } = 64;
+    /// <summary>Maximum sealed generations kept for possible NACK answers (upstream keeps 4096).</summary>
+    public int MaxRetainedGenerations { get; init; } = 4096;
     /// <summary>Maximum sum of retained raw source lengths, in bytes.</summary>
-    public int MaxRetainedBytes { get; init; } = 4 * 1024 * 1024;
-    /// <summary>Age after which a sealed generation is dropped from retention.</summary>
+    public int MaxRetainedBytes { get; init; } = 8 * 1024 * 1024;
+    /// <summary>Age after which a sealed generation is dropped from retention (2 x the 400 ms deadline).</summary>
     public TimeSpan Retention { get; init; } = TimeSpan.FromMilliseconds(800);
     /// <summary>Extra repairs allowed beyond the k static repairs sent at seal.</summary>
     public int ExtraRepairsPerGeneration { get; init; } = 8;
     public double InitialRepairTokens { get; init; } = 256;
     public double RepairTokenShare { get; init; } = 0.5;
     public double MaxRepairTokens { get; init; } = 256;
+    /// <summary>Egress loss (ppm) from which an answer carries a spare repair (upstream: 3%).</summary>
+    public int SpareLossPpm { get; init; } = 30000;
 
     public void Validate()
     {
@@ -69,6 +78,8 @@ public sealed record OuterFecHarqOptions
         if (!double.IsFinite(InitialRepairTokens) || InitialRepairTokens < 0) throw new ArgumentOutOfRangeException(nameof(InitialRepairTokens));
         if (!double.IsFinite(RepairTokenShare) || RepairTokenShare < 0) throw new ArgumentOutOfRangeException(nameof(RepairTokenShare));
         if (!double.IsFinite(MaxRepairTokens) || MaxRepairTokens < 0) throw new ArgumentOutOfRangeException(nameof(MaxRepairTokens));
+        ArgumentOutOfRangeException.ThrowIfNegative(SpareLossPpm);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(SpareLossPpm, 1_000_000);
     }
 }
 
@@ -77,7 +88,6 @@ public sealed record OuterFecHarqOptions
 /// entries for fresh-repair requests. The Have value counts distinct observed
 /// sources plus accepted repair equations (including dependent equations), which
 /// is the same meaning upstream gives NackEntry.Have. It is not a source bitmap.
-/// A generation with no repair yet has unknown k and is not requested.
 /// Not thread-safe; drive it under the receiver/owner lock.
 /// </summary>
 public sealed class OuterFecHarqRequester
@@ -88,32 +98,62 @@ public sealed class OuterFecHarqRequester
     private readonly NackPolicy _policy;
     private readonly int _maxGenerations;
     private readonly int _maxRetired;
+    private readonly Func<TimeSpan>? _rttProvider;
     private readonly Dictionary<uint, GenerationState> _generations = new();
     private readonly Queue<uint> _order = new();
     private readonly HashSet<uint> _retired = new();
     private readonly Queue<uint> _retiredOrder = new();
+    private readonly Dictionary<uint, AskState> _asks = new();
     private uint _newest;
     private bool _hasNewest;
+    private TimeSpan _rtt;
+    private bool _peerHarq = true;
 
-    public OuterFecHarqRequester(NackPolicy? policy = null, int maxGenerations = 32)
+    public OuterFecHarqRequester(NackPolicy? policy = null, int maxGenerations = 32, Func<TimeSpan>? rttProvider = null)
     {
         _policy = policy ?? NackPolicy.Default;
         _policy.Validate();
         ArgumentOutOfRangeException.ThrowIfLessThan(maxGenerations, 1);
         _maxGenerations = maxGenerations;
         _maxRetired = (int)Math.Max(16L, Math.Min((long)maxGenerations * 4, 65536L));
+        _rttProvider = rttProvider;
     }
 
     public NackPolicy Policy => _policy;
     public int OpenGenerations => _generations.Count;
+    /// <summary>False until the peer's declaration announced HARQ; no NACK is emitted while false.</summary>
+    public bool PeerHarqAllowed => _peerHarq;
+    /// <summary>The slowest measured round trip this receiver knows, if any.</summary>
+    public TimeSpan Rtt { get { var r = _rttProvider?.Invoke() ?? _rtt; return r > TimeSpan.Zero ? r : TimeSpan.Zero; } }
+
+    /// <summary>Sets the peer's announced HARQ capability. Upstream asks only a peer that has said it answers.</summary>
+    public void SetPeerHarq(bool capable) => _peerHarq = capable;
+
+    /// <summary>Records the slowest measured RTT to scale the wait between NACK tries (2 x RTT, floor 60 ms).</summary>
+    public void UpdateRtt(TimeSpan rtt)
+    {
+        if (rtt < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(rtt));
+        _rtt = rtt;
+    }
 
     public int ShortfallGenerations
     {
         get
         {
+            if (!TryGetScanRange(out uint low, out uint high)) return 0;
             int count = 0;
-            foreach (var state in _generations.Values)
-                if (IsShort(state)) count++;
+            for (uint gen = low; ; gen++)
+            {
+                if (_generations.TryGetValue(gen, out GenerationState? state))
+                {
+                    if (!state.Solved) count++;
+                }
+                else if (!_retired.Contains(gen))
+                {
+                    count++;
+                }
+                if (gen == high) break;
+            }
             return count;
         }
     }
@@ -202,50 +242,124 @@ public sealed class OuterFecHarqRequester
     /// <summary>Returns the NACK entries whose next copy or retry is due at <paramref name="now"/>.</summary>
     public IReadOnlyList<NackEntry> CollectDue(TimeSpan now)
     {
-        if (_generations.Count == 0) return Array.Empty<NackEntry>();
-        var due = new List<(uint Gen, GenerationState State)>();
-        foreach (var pair in _generations)
+        if (!_peerHarq || _generations.Count == 0) return Array.Empty<NackEntry>();
+        Expire(now);
+        if (_generations.Count == 0 || !TryGetScanRange(out uint low, out uint high)) return Array.Empty<NackEntry>();
+
+        var live = new HashSet<uint>();
+        var due = new List<(uint Gen, int Have)>(Math.Min(_policy.MaxShortfallsPerScan, 32));
+        for (uint gen = low; ; gen++)
         {
-            if (IsShort(pair.Value)) due.Add((pair.Key, pair.Value));
+            if (due.Count >= _policy.MaxShortfallsPerScan) break;
+            if (_generations.TryGetValue(gen, out GenerationState? state))
+            {
+                if (!state.Solved)
+                {
+                    live.Add(gen);
+                    due.Add((gen, state.DistinctSources + state.RepairCount));
+                }
+            }
+            else if (!_retired.Contains(gen))
+            {
+                live.Add(gen);
+                due.Add((gen, 0));
+            }
+            if (gen == high) break;
+        }
+        // Forget the send state of generations decoded or given up on.
+        if (_asks.Count > 0)
+        {
+            List<uint>? stale = null;
+            foreach (uint gen in _asks.Keys)
+                if (!live.Contains(gen)) (stale ??= new List<uint>()).Add(gen);
+            if (stale != null) foreach (uint gen in stale) _asks.Remove(gen);
         }
         if (due.Count == 0) return Array.Empty<NackEntry>();
-        due.Sort((a, b) => a.Gen.CompareTo(b.Gen));
 
-        var entries = new List<NackEntry>(Math.Min(due.Count, _policy.MaxShortfallsPerScan));
-        foreach (var (gen, state) in due)
+        TimeSpan wait = RetryWaitFor();
+        var entries = new List<NackEntry>(due.Count);
+        foreach ((uint gen, int have) in due)
         {
-            if (entries.Count >= _policy.MaxShortfallsPerScan) break;
+            GenerationState? state;
+            _generations.TryGetValue(gen, out state);
+            bool unseen = state == null;
+            // The newest two positions may still be filling, or repairs may be in flight.
+            if (_hasNewest && _newest - gen < 2 &&
+                (unseen || (now >= state!.LastEvidence && now - state.LastEvidence < _policy.Settle)))
+                continue;
+            if (!unseen && AtLeast(now, state!.FirstSeen, _policy.Deadline)) continue;
 
-            bool eligible = (_hasNewest && gen < _newest) || AtLeast(now, state.LastEvidence, _policy.Settle);
-            if (!eligible) continue;
-            if (AtLeast(now, state.FirstSeen, _policy.Deadline)) continue;
-
-            if (state.CopiesSent == 0)
+            _asks.TryGetValue(gen, out AskState? ask);
+            ask ??= new AskState();
+            if (ask.Sent == 1 && !AtLeast(now, ask.LastSent, _policy.CopyGap)) continue;
+            if (ask.Sent >= 2 && !AtLeast(now, ask.LastSent, wait)) continue;
+            if (ask.Sent >= 2)
             {
-                if (state.TryCount >= _policy.MaxTries) continue;
+                ask.Try++;
+                ask.Sent = 0;
             }
-            else if (state.CopiesSent < _policy.CopiesPerTry)
+            if (ask.Try >= _policy.MaxTries)
             {
-                if (!AtLeast(now, state.LastSent, _policy.CopyGap)) continue;
+                _asks[gen] = ask;
+                continue;
             }
-            else
-            {
-                if (!AtLeast(now, state.LastSent, _policy.RetryWait)) continue;
-                state.TryCount++;
-                state.CopiesSent = 0;
-                if (state.TryCount >= _policy.MaxTries) continue;
-            }
-
-            int have = state.DistinctSources + state.RepairCount;
-            entries.Add(new NackEntry(gen, (ushort)Math.Min(have, ushort.MaxValue), (byte)state.TryCount));
-            state.CopiesSent++;
-            state.LastSent = now;
+            entries.Add(new NackEntry(gen, (ushort)Math.Clamp(have, 0, ushort.MaxValue), (byte)ask.Try));
+            ask.Sent++;
+            ask.LastSent = now;
+            _asks[gen] = ask;
         }
         return entries.Count == 0 ? Array.Empty<NackEntry>() : entries;
     }
 
-    private bool IsShort(GenerationState state) =>
-        state.Known && !state.Solved && state.DistinctSources < state.SourceCount;
+    private TimeSpan RetryWaitFor()
+    {
+        TimeSpan wait = _policy.RetryWait > _policy.MinRetryWait ? _policy.RetryWait : _policy.MinRetryWait;
+        TimeSpan rttWait = Rtt * 2;
+        return rttWait > wait ? rttWait : wait;
+    }
+
+    private bool TryGetScanRange(out uint low, out uint high)
+    {
+        low = 0; high = 0;
+        if (!_hasNewest || _generations.Count == 0) return false;
+        bool found = false;
+        uint smallest = uint.MaxValue;
+        foreach (var pair in _generations)
+        {
+            if (pair.Value.Solved) continue;
+            if (!found || pair.Key < smallest) { smallest = pair.Key; found = true; }
+        }
+        if (!found) return false;
+        high = _newest;
+        uint span = (uint)Math.Min(4L * _maxGenerations, uint.MaxValue);
+        low = _newest - smallest > span ? _newest - span : smallest;
+        return low <= high;
+    }
+
+    private void Expire(TimeSpan now)
+    {
+        List<uint>? expired = null;
+        foreach (var pair in _generations)
+        {
+            if (pair.Value.Solved) continue;
+            if (!AtLeast(now, pair.Value.FirstSeen, _policy.Deadline)) continue;
+            (expired ??= new List<uint>()).Add(pair.Key);
+        }
+        if (expired == null) return;
+        foreach (uint gen in expired)
+        {
+            _generations.Remove(gen);
+            Retire(gen);
+        }
+    }
+
+    private void Retire(uint generation)
+    {
+        _retired.Add(generation);
+        _retiredOrder.Enqueue(generation);
+        while (_retired.Count > _maxRetired && _retiredOrder.Count > 0)
+            _retired.Remove(_retiredOrder.Dequeue());
+    }
 
     private static bool AtLeast(TimeSpan now, TimeSpan then, TimeSpan interval)
     {
@@ -268,10 +382,7 @@ public sealed class OuterFecHarqRequester
             {
                 uint oldest = _order.Dequeue();
                 if (!_generations.Remove(oldest)) continue;
-                _retired.Add(oldest);
-                _retiredOrder.Enqueue(oldest);
-                while (_retired.Count > _maxRetired && _retiredOrder.Count > 0)
-                    _retired.Remove(_retiredOrder.Dequeue());
+                Retire(oldest);
                 break;
             }
         }
@@ -285,6 +396,13 @@ public sealed class OuterFecHarqRequester
             _hasNewest = true;
         }
         return true;
+    }
+
+    private sealed class AskState
+    {
+        public int Try;
+        public int Sent;
+        public TimeSpan LastSent;
     }
 
     private sealed class GenerationState
@@ -308,9 +426,6 @@ public sealed class OuterFecHarqRequester
         public HashSet<uint> Seeds = new();
         public TimeSpan FirstSeen { get; }
         public TimeSpan LastEvidence;
-        public TimeSpan LastSent;
-        public int TryCount;
-        public int CopiesSent;
 
         public bool HasSource(int index) => _sources[index];
 
