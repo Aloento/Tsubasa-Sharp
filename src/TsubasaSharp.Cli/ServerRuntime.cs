@@ -11,7 +11,7 @@ internal static class ServerRuntime
 {
     internal const int DefaultMaxSessions = 64;
 
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, TimeSpan? postQuantumExchangeTimeout = null, Action<ServerPeer>? onSessionClosed = null, int maxSessions = DefaultMaxSessions, PeerTaskTracker? taskTracker = null)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, TimeSpan? postQuantumExchangeTimeout = null, Action<ServerPeer>? onSessionClosed = null, int maxSessions = DefaultMaxSessions, PeerTaskTracker? taskTracker = null, Action<ServerPeer>? onPeerAdmitted = null)
     {
         if (maxSessions < 1)
             throw new ArgumentOutOfRangeException(nameof(maxSessions));
@@ -41,6 +41,14 @@ internal static class ServerRuntime
             onSessionClosed?.Invoke(peer);
         }
         void OnExchangeFailed(ServerPeer peer) => RemoveAndDispose(peer);
+        async Task TrackPeerAsync(ServerPeer peer)
+        {
+            uint sessionId = peer.Session.SessionId;
+            try { await peer.Completion.ConfigureAwait(false); }
+            catch { /* RunAsync logs its own failures; completion still releases the session slot. */ }
+            try { RemoveAndDispose(peer); }
+            catch (Exception ex) { CliLog.Error("server", $"session {sessionId:x8}: cleanup after peer completion failed: {ex.Message}"); }
+        }
         try
         {
             while (!ct.IsCancellationRequested)
@@ -144,7 +152,13 @@ internal static class ServerRuntime
                             continue;
                         }
                         peer.Start(link.Token);
-                        peerTasks.Add(peer.Completion);
+                        Task trackedPeer = TrackPeerAsync(peer);
+                        peerTasks.Add(trackedPeer);
+                        // A peer can finish without FailExchange (for example an unexpected upstream failure).
+                        // Its entry must leave the admission table or a bounded number of such failures would
+                        // permanently consume every slot. The tracked task includes cleanup so shutdown waits
+                        // for completion callbacks, and RemoveAndDispose remains idempotent via its reference check.
+                        onPeerAdmitted?.Invoke(peer);
                         CliLog.Info("server", $"session {sid:x8} established peer={remote}");
                     }
                     else if (accepted.IsRefusal)

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using TsubasaSharp.Carrier;
@@ -126,6 +127,49 @@ public sealed class ServerPeerLimitsTests
             Assert.Equal(0, await serverTask.WaitAsync(TimeSpan.FromSeconds(10)));
         }
         Assert.Equal(1, Volatile.Read(ref closed));
+    }
+
+    [Fact]
+    public async Task ServerRuntime_ReleasesSlotsWhenPeersCompleteOutsideExchangeFailure()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var runCts = new CancellationTokenSource();
+        using Socket upstream = NewUdpSocket();
+        var upstreamEndpoint = (IPEndPoint)upstream.LocalEndPoint!;
+        var serverEndpoint = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
+        var admitted = new ConcurrentQueue<ServerPeer>();
+        var closedSessions = new ConcurrentQueue<uint>();
+        Task<int> serverTask = ServerRuntime.RunAsync(
+            serverEndpoint, upstreamEndpoint, Psk, runCts.Token,
+            onSessionClosed: peer => closedSessions.Enqueue(peer.Session.SessionId),
+            maxSessions: 2,
+            onPeerAdmitted: admitted.Enqueue);
+        const int churn = 5;
+        try
+        {
+            // Peer stop is a normal RunAsync completion outside the post-quantum failure path.
+            // Repeating it more than maxSessions times must keep freeing the admission slots.
+            for (int i = 0; i < churn; i++)
+            {
+                using Socket socket = NewUdpSocket();
+                socket.Connect(serverEndpoint);
+                using Session client = await HandshakeAsync(socket, Psk, 0, timeout.Token);
+                await WaitUntilAsync(() => !admitted.IsEmpty, $"peer {i} to be admitted", timeout.Token);
+                Assert.True(admitted.TryDequeue(out ServerPeer? peer));
+                uint sessionId = peer.Session.SessionId;
+                await peer.StopAsync().WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
+                await WaitUntilAsync(() => closedSessions.Count == i + 1, $"peer {i} completion to free its session slot", timeout.Token);
+                Assert.Contains(sessionId, closedSessions);
+            }
+            Assert.Equal(churn, closedSessions.Count);
+            Assert.False(serverTask.IsCompleted, $"server stopped during completion churn: {Describe(serverTask)}");
+        }
+        finally
+        {
+            runCts.Cancel();
+            Assert.Equal(0, await serverTask.WaitAsync(TimeSpan.FromSeconds(10)));
+        }
+        Assert.Equal(churn, closedSessions.Count);
     }
 
     [Fact]
