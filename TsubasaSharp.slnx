@@ -2,6 +2,8 @@
   <Project Path="src/TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj" />
   <Project Path="src/TsubasaSharp.Benchmarks/TsubasaSharp.Benchmarks.csproj" />
   <Project Path="tests/TsubasaSharp.Crypto.Tests/TsubasaSharp.Crypto.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.Transport/TsubasaSharp.Transport.csproj" />
+  <Project Path="tests/TsubasaSharp.Transport.Tests/TsubasaSharp.Transport.Tests.csproj" />
   <Project Path="src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj" />
   <Project Path="src/TsubasaSharp.Protocol/TsubasaSharp.Protocol.csproj" />
   <Project Path="src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" />
