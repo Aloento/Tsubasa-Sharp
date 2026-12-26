@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
 namespace TsubasaSharp.FakeTcp;
@@ -20,6 +21,14 @@ public static class FakeTcpPlatform
     internal static bool IsWindowsX64Supported =>
         OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
+    /// <summary>
+    /// True when the current OS/architecture has an implemented raw transport that can carry the
+    /// given address family (IPv4 or IPv6). Privileges, WinDivert files and firewall tooling are
+    /// runtime concerns checked by the transport itself and by <see cref="FakeTcpCapabilities"/>.
+    /// </summary>
+    public static bool Supports(AddressFamily addressFamily) =>
+        addressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6 && IsSupported;
+
     internal static void EnsureLinuxSupported(string operation)
     {
         if (IsLinuxSupported)
@@ -30,13 +39,25 @@ public static class FakeTcpPlatform
             "Linux raw-socket RST suppression is not available on this platform.");
     }
 
-    internal static void EnsureSupported(string operation)
+    internal static void EnsureSupported(string operation) => EnsureSupportedCore(operation, "The IPv4/TCP codec and reliable endpoint state machine remain portable; ");
+
+    /// <summary>Family-aware gate used by the IPv6 datagram plumbing; both transports are dual-stack by design.</summary>
+    internal static void EnsureSupported(AddressFamily addressFamily, string operation)
+    {
+        if (addressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
+            throw new ArgumentOutOfRangeException(nameof(addressFamily), "only IPv4 and IPv6 fake-TCP transports are implemented");
+        if (IsSupported)
+            return;
+        EnsureSupportedCore(operation, "The IPv4 and IPv6/TCP codecs and reliable endpoint state machine remain portable; ");
+    }
+
+    private static void EnsureSupportedCore(string operation, string codecSentence)
     {
         if (IsSupported)
             return;
         throw new PlatformNotSupportedException(
             $"{operation} requires Linux x64/arm64 raw sockets or Windows x64 with WinDivert; this process is {RuntimeInformation.OSDescription} " +
-            $"({RuntimeInformation.ProcessArchitecture}). The IPv4/TCP codec and reliable endpoint state machine remain portable; " +
+            $"({RuntimeInformation.ProcessArchitecture}). {codecSentence}" +
             "raw fake-TCP transports for macOS, Windows arm64, and other architectures are not implemented.");
     }
 }

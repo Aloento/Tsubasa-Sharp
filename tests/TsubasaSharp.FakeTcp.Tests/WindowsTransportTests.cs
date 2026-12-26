@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
@@ -47,6 +48,18 @@ public sealed class WindowsTransportTests
                 WinDivertAddress address = default;
                 if (validChecksumFlags)
                     address.FlagsAndLayer = WinDivertAddress.IpChecksumBit | WinDivertAddress.TcpChecksumBit;
+                _incoming.Enqueue(new ReceiveCall(packet.ToArray(), address));
+                Monitor.PulseAll(_gate);
+            }
+        }
+
+        public void EnqueueIpv6(byte[] packet, bool validChecksumFlags = true)
+        {
+            lock (_gate)
+            {
+                WinDivertAddress address = default;
+                address.FlagsAndLayer = WinDivertAddress.Ipv6Bit |
+                    (validChecksumFlags ? WinDivertAddress.TcpChecksumBit : 0u);
                 _incoming.Enqueue(new ReceiveCall(packet.ToArray(), address));
                 Monitor.PulseAll(_gate);
             }
@@ -157,6 +170,36 @@ public sealed class WindowsTransportTests
         Assert.Equal((1u << 17) | (1u << 19), address.FlagsAndLayer);
         Assert.False(address.HasValidIpChecksum);
         Assert.False(address.HasValidTcpChecksum);
+    }
+
+    [Fact]
+    public void Filter6_ScopesReceiveToLocalPortAndIPv6Address()
+    {
+        Assert.Equal("ipv6 and tcp and (inbound or loopback) and tcp.DstPort == 4433", WinDivertFilter.Build6(4433));
+        Ipv6Address local = Ipv6Address.Parse("2001:db8::1");
+        Assert.Equal(
+            "ipv6 and tcp and (inbound or loopback) and tcp.DstPort == 4433 and ipv6.DstAddr == 2001:db8::1",
+            WinDivertFilter.Build6(4433, local));
+        Assert.Throws<ArgumentOutOfRangeException>(() => WinDivertFilter.Build6(0));
+    }
+
+    [Fact]
+    public void Address6_InjectionMarksIPv6AndTcpChecksumWithoutIPv4HeaderChecksum()
+    {
+        Assert.Equal(80, Unsafe.SizeOf<WinDivertAddress>());
+
+        WinDivertAddress address = WinDivertAddress.ForOutboundInjection6();
+        Assert.Equal(0, address.Layer);
+        Assert.True(address.IsOutbound);
+        Assert.True(address.IsImpostor);
+        Assert.True(address.IsIpv6);
+        Assert.False(address.IsLoopback);
+        Assert.Equal((1u << 17) | (1u << 19) | (1u << 20) | (1u << 22), address.FlagsAndLayer);
+        Assert.False(address.HasValidIpChecksum);
+        Assert.True(address.HasValidTcpChecksum);
+
+        // IPv4 injection keeps its original flags.
+        Assert.Equal((1u << 17) | (1u << 19), WinDivertAddress.ForOutboundInjection().FlagsAndLayer);
     }
 
     [Fact]
@@ -275,6 +318,156 @@ public sealed class WindowsTransportTests
     }
 
     [Fact]
+    public async Task Socket6_OpensIPv6Handles_ReceivesScopedPackets_AndInjectsWithIPv6Flags()
+    {
+        var api = new RecordingWinDivertApi();
+        Ipv6Address localAddress = Ipv6Address.Parse("2001:db8::3");
+        Ipv6Address remoteAddress = Ipv6Address.Parse("2001:db8::2");
+        var received = new TaskCompletionSource<(Ipv6Address Source, ushort Port, byte[] Raw)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new ManualResetEventSlim();
+        nint receiveHandle;
+        nint sendHandle;
+        byte[] outboundPacket;
+
+        using (WindowsRawTcpSocket socket = WindowsRawTcpSocket.Open6(api, 4433, localAddress))
+        {
+            IRawTcpSocket6 socket6 = socket;
+            Assert.Collection(api.Opens,
+                receive =>
+                {
+                    Assert.Equal(WinDivertFilter.Build6(4433, localAddress), receive.Filter);
+                    Assert.Equal(WindowsRawTcpSocket.ReceivePriority, receive.Priority);
+                    Assert.Equal(WinDivertNative.FlagReceiveOnly, receive.Flags);
+                },
+                send =>
+                {
+                    Assert.Equal("false", send.Filter);
+                    Assert.Equal(WindowsRawTcpSocket.SendPriority, send.Priority);
+                    Assert.Equal(WinDivertNative.FlagSendOnly, send.Flags);
+                });
+            Assert.True(api.Opens[1].Priority > api.Opens[0].Priority);
+            receiveHandle = api.Opens[0].Handle;
+            sendHandle = api.Opens[1].Handle;
+
+            // The IPv4 entry points refuse an IPv6 socket without consuming its start slot.
+            Assert.Throws<InvalidOperationException>(() => socket.Start((_, _, _) => { }, closed.Set));
+            socket6.Start((source, sourcePort, raw) => received.TrySetResult((source, sourcePort, raw.ToArray())), closed.Set);
+
+            byte[] wrongAddress = TestHelpers.BuildIpv6Packet(TcpFlags.Ack, 1, 2, srcPort: 40000, dstPort: 4433,
+                source: remoteAddress, destination: Ipv6Address.Parse("2001:db8::4"));
+            byte[] wrongPort = TestHelpers.BuildIpv6Packet(TcpFlags.Ack, 3, 4, srcPort: 40000, dstPort: 4434,
+                source: remoteAddress, destination: localAddress);
+            byte[] wrongFamily = TestHelpers.BuildPacket(TcpFlags.Ack, 3, 4, srcPort: 40000, dstPort: 4433,
+                source: TestHelpers.ClientIp, destination: Ipv4Address.Parse("127.0.0.1"));
+            byte[] goodPacket = TestHelpers.BuildIpv6Packet(TcpFlags.Ack | TcpFlags.Psh, 5, 6, "hello-ipv6"u8,
+                srcPort: 50000, dstPort: 4433, source: remoteAddress, destination: localAddress);
+            api.EnqueueIpv6(wrongAddress);
+            api.EnqueueIpv6(wrongPort);
+            api.Enqueue(wrongFamily, validChecksumFlags: false);
+            api.EnqueueIpv6(goodPacket);
+
+            (Ipv6Address Source, ushort Port, byte[] Raw) packet = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(remoteAddress, packet.Source);
+            Assert.Equal((ushort)50000, packet.Port);
+            Assert.Equal(goodPacket, packet.Raw);
+
+            outboundPacket = TestHelpers.BuildIpv6Packet(TcpFlags.Ack, 7, 8, "reply-ipv6"u8,
+                srcPort: 4433, dstPort: 50000, source: localAddress, destination: remoteAddress);
+            Assert.Throws<InvalidOperationException>(() => socket.Send(outboundPacket, TestHelpers.ClientIp));
+            socket6.Send(outboundPacket, remoteAddress);
+            SendCall sent = Assert.Single(api.Sends);
+            Assert.Equal(sendHandle, sent.Handle);
+            Assert.Equal(outboundPacket, sent.Packet);
+            Assert.True(sent.Address.IsOutbound);
+            Assert.True(sent.Address.IsImpostor);
+            Assert.True(sent.Address.IsIpv6);
+            Assert.True(sent.Address.HasValidTcpChecksum);
+            Assert.False(sent.Address.HasValidIpChecksum);
+            Assert.Equal(0, sent.Address.Layer);
+            Assert.Equal(WinDivertAddress.ForOutboundInjection6().FlagsAndLayer, sent.Address.FlagsAndLayer);
+            Assert.True(api.Closes.Count == 0);
+        }
+
+        Assert.True(closed.IsSet);
+        Assert.Equal(new[] { receiveHandle, sendHandle }, api.Closes);
+        Assert.Single(api.Shutdowns);
+        Assert.Equal(WinDivertNative.ShutdownReceive, api.Shutdowns[0]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Socket6_RepairsMissingTcpChecksumsAndDeliversTheRepairedPacket(bool flagsClaimValid)
+    {
+        var api = new RecordingWinDivertApi();
+        var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        byte[] packet = TestHelpers.BuildIpv6Packet(TcpFlags.Ack | TcpFlags.Psh, 11, 12, "offload-ipv6"u8,
+            srcPort: 50000, dstPort: 4433, source: Ipv6Address.Parse("2001:db8::2"), destination: Ipv6Address.Parse("2001:db8::3"));
+        byte[] offloaded = packet.ToArray();
+        offloaded[40 + 16] = 0; // IPv6 has no header checksum; only the TCP checksum is offloaded.
+        offloaded[40 + 17] = 0;
+
+        using (WindowsRawTcpSocket socket = WindowsRawTcpSocket.Open6(api, 4433))
+        {
+            ((IRawTcpSocket6)socket).Start((_, _, raw) => received.TrySetResult(raw.ToArray()), () => { });
+            api.EnqueueIpv6(offloaded, validChecksumFlags: flagsClaimValid);
+            byte[] delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(Ipv6Tcp.TryParse(delivered, out ParsedIpv6TcpPacket _, out FakeTcpParseError error), error.ToString());
+            Assert.Equal(packet, delivered);
+        }
+    }
+
+    [Fact]
+    public async Task Socket6_ReceivesLargestStandardIPv6Packet_AndRepairsItsChecksum()
+    {
+        var api = new RecordingWinDivertApi();
+        Ipv6Address source = Ipv6Address.Parse("2001:db8::2");
+        Ipv6Address destination = Ipv6Address.Parse("2001:db8::3");
+        byte[] packet = new byte[Ipv6Tcp.Ipv6HeaderLength + ushort.MaxValue];
+        packet[0] = 0x60;
+        packet[6] = 6;
+        packet[7] = 64;
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(4, 2), ushort.MaxValue);
+        source.WriteTo(packet.AsSpan(8, 16));
+        destination.WriteTo(packet.AsSpan(24, 16));
+        Span<byte> tcp = packet.AsSpan(Ipv6Tcp.Ipv6HeaderLength);
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[0..2], 50000);
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[2..4], 4433);
+        tcp[12] = 0x50;
+        tcp[13] = (byte)(TcpFlags.Ack | TcpFlags.Psh);
+        for (int i = Ipv6Tcp.TcpHeaderLength; i < tcp.Length; i++)
+            tcp[i] = (byte)(i * 31 + 7);
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[16..18], Ipv6Tcp.TcpChecksum(source, destination, tcp));
+        Assert.True(Ipv6Tcp.TryParse(packet, out ParsedIpv6TcpPacket parsed, out FakeTcpParseError parseError), parseError.ToString());
+        Assert.Equal(ushort.MaxValue - Ipv6Tcp.TcpHeaderLength, parsed.Payload.Length);
+
+        byte[] offloaded = (byte[])packet.Clone();
+        offloaded[Ipv6Tcp.Ipv6HeaderLength + 16] = 0;
+        offloaded[Ipv6Tcp.Ipv6HeaderLength + 17] = 0;
+        var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (WindowsRawTcpSocket socket = WindowsRawTcpSocket.Open6(api, 4433, destination))
+        {
+            ((IRawTcpSocket6)socket).Start((_, _, raw) => received.TrySetResult(raw.ToArray()), () => { });
+            api.EnqueueIpv6(offloaded, validChecksumFlags: false);
+            byte[] delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(packet, delivered);
+            Assert.Equal(65575, delivered.Length);
+        }
+    }
+
+    [Fact]
+    public void Socket6_RejectsMalformedSendLengthsAndWrongVersion()
+    {
+        var api = new RecordingWinDivertApi();
+        Ipv6Address destination = Ipv6Address.Parse("2001:db8::2");
+        using WindowsRawTcpSocket socket = WindowsRawTcpSocket.Open6(api, 4433);
+        Assert.Throws<ArgumentOutOfRangeException>(() => ((IRawTcpSocket6)socket).Send(new byte[59], destination));
+        Assert.Throws<ArgumentException>(() => ((IRawTcpSocket6)socket).Send(new byte[60], destination));
+        Assert.Throws<ArgumentException>(() => ((IRawTcpSocket6)socket).Send(new byte[] { 0x40 }.Concat(new byte[59]).ToArray(), destination));
+        Assert.Empty(api.Sends);
+    }
+
+    [Fact]
     public void Open_WhenSendHandleFails_ClosesReceiveHandleAndExplainsAdministratorRequirement()
     {
         var api = new RecordingWinDivertApi { FailOpenAtCall = 1, OpenFailureError = 5 };
@@ -371,6 +564,60 @@ public sealed class WindowsTransportTests
             return;
 
         FakeTcpCapability capability = FakeTcpCapabilities.Probe();
+        if (capability.Supported)
+            return;
+
+        Assert.Contains("WinDivert", capability.Detail, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Socket6_RealWinDivert_DeliversLoopbackResetFromAnotherRawEndpoint()
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            return;
+        if (!FakeTcpCapabilities.Probe(AddressFamily.InterNetworkV6).Supported)
+            return;
+
+        static int ReserveLoopbackPort6()
+        {
+            var listener = new TcpListener(IPAddress.IPv6Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return port;
+        }
+
+        int senderPort = ReserveLoopbackPort6();
+        int receiverPort = ReserveLoopbackPort6();
+        while (receiverPort == senderPort)
+            receiverPort = ReserveLoopbackPort6();
+        Ipv6Address loopback = Ipv6Address.FromIPAddress(IPAddress.IPv6Loopback);
+        var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using WindowsRawTcpSocket receiver = WindowsRawTcpSocket.Open6((ushort)receiverPort, loopback);
+        ((IRawTcpSocket6)receiver).Start((_, _, raw) => received.TrySetResult(raw.ToArray()), () => { });
+        using WindowsRawTcpSocket sender = WindowsRawTcpSocket.Open6((ushort)senderPort, loopback);
+        byte[] reset = TestHelpers.BuildIpv6Packet(TcpFlags.Rst | TcpFlags.Ack, 13, 0, srcPort: (ushort)senderPort,
+            dstPort: (ushort)receiverPort, source: loopback, destination: loopback);
+        ((IRawTcpSocket6)sender).Send(reset, loopback);
+
+        byte[] delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(Ipv6Tcp.TryParse(delivered, out ParsedIpv6TcpPacket parsed, out FakeTcpParseError error), error.ToString());
+        Assert.Equal(TcpFlags.Rst | TcpFlags.Ack, parsed.Flags);
+        Assert.Equal((ushort)senderPort, parsed.SourcePort);
+        Assert.Equal((ushort)receiverPort, parsed.DestinationPort);
+        Assert.Equal(loopback, parsed.SourceAddress);
+        Assert.Equal(loopback, parsed.DestinationAddress);
+    }
+
+    [Fact]
+    public void CapabilityProbe_Ipv6_WindowsX64Failure_ReportsAddressFamilyAndWinDivertReason()
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            return;
+
+        FakeTcpCapability capability = FakeTcpCapabilities.Probe(AddressFamily.InterNetworkV6);
+        Assert.Equal(AddressFamily.InterNetworkV6, capability.AddressFamily);
         if (capability.Supported)
             return;
 

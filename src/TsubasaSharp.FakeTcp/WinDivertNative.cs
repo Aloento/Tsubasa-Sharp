@@ -30,10 +30,20 @@ internal unsafe struct WinDivertAddress
     internal readonly bool HasValidTcpChecksum => (FlagsAndLayer & TcpChecksumBit) != 0;
     internal readonly int Layer => (int)(FlagsAndLayer & 0xFFu);
 
-    /// <summary>Creates the network-layer address for an outbound, impostor packet injection.</summary>
+    /// <summary>Creates the network-layer address for an outbound, impostor IPv4 packet injection.</summary>
     internal static WinDivertAddress ForOutboundInjection() => new()
     {
         FlagsAndLayer = OutboundBit | ImpostorBit,
+    };
+
+    /// <summary>
+    /// IPv6 injection: WinDivert requires the IPv6 bit for an IPv6 packet and treats the TCP
+    /// checksum as valid when TCPChecksum is set. Our codec always supplies that checksum.
+    /// (IPv6 has no header checksum, so IPChecksum stays clear.)
+    /// </summary>
+    internal static WinDivertAddress ForOutboundInjection6() => new()
+    {
+        FlagsAndLayer = OutboundBit | ImpostorBit | Ipv6Bit | TcpChecksumBit,
     };
 }
 

@@ -95,6 +95,18 @@ public sealed class DatagramTcpWindowsWireTests
             }
         }
 
+        public void EnqueueIpv6(byte[] packet, bool validChecksumFlags)
+        {
+            WinDivertAddress address = default;
+            address.FlagsAndLayer = WinDivertAddress.Ipv6Bit |
+                (validChecksumFlags ? WinDivertAddress.TcpChecksumBit : 0u);
+            lock (_gate)
+            {
+                _incoming.Enqueue((packet.ToArray(), address));
+                Monitor.PulseAll(_gate);
+            }
+        }
+
         public List<(byte[] Packet, WinDivertAddress Address)> SentSnapshot()
         {
             lock (_gate)
@@ -110,6 +122,21 @@ public sealed class DatagramTcpWindowsWireTests
         damaged[20 + 16] = 0;
         damaged[20 + 17] = 0;
         return damaged;
+    }
+
+    private static byte[] ZeroIpv6Checksums(byte[] packet)
+    {
+        byte[] damaged = packet.ToArray();
+        // IPv6 has no header checksum; only the TCP checksum is offloaded/zeroed.
+        damaged[40 + 16] = 0;
+        damaged[40 + 17] = 0;
+        return damaged;
+    }
+
+    private static ParsedIpv6TcpPacket Parse6(byte[] packet)
+    {
+        Assert.True(Ipv6Tcp.TryParse(packet, out ParsedIpv6TcpPacket parsed, out FakeTcpParseError error), error.ToString());
+        return parsed;
     }
 
     [Fact]
@@ -202,6 +229,125 @@ public sealed class DatagramTcpWindowsWireTests
         sent = api.SentSnapshot();
         Assert.Equal(4, sent.Count);
         ParsedTcpPacket reset = DatagramTcpTestKit.Parse(sent[^1].Packet);
+        Assert.Equal(TcpFlags.Rst | TcpFlags.Ack, reset.Flags);
+        Assert.Equal(unchecked(DatagramTcpTestKit.ClientIsn + 1 + (uint)payload.Length), reset.SequenceNumber);
+        Assert.Equal(unchecked(DatagramTcpTestKit.ServerIsn + 1 + (uint)echo.Length), reset.AcknowledgmentNumber);
+        Assert.Single(api.Shutdowns);
+        Assert.Equal(2, api.Closes.Count);
+        connection.Dispose(); // idempotent after Close: no extra RST or handle churn
+        Assert.Equal(4, api.SentSnapshot().Count);
+        Assert.Equal(2, api.Closes.Count);
+    }
+
+    [Fact]
+    public async Task Dial6_OverWindowsRawMock_RepairsInboundChecksums_Handshakes_RoundTrips_AndResets()
+    {
+        MockWinDivertApi api = new();
+        DatagramTcpEndpoint server = new(
+            TestHelpers.ServerIp6,
+            DatagramTcpTestKit.ServerPort,
+            TestHelpers.ClientIp6,
+            DatagramTcpTestKit.ClientPort,
+            DatagramTcpTestKit.ServerIsn,
+            isServer: true);
+        List<byte[]> datagramsAtServer = new();
+        api.OnSend = packet =>
+        {
+            server.OnPacket(packet, out byte[]? reply, out byte[]? datagram);
+            if (datagram is not null)
+            {
+                lock (datagramsAtServer)
+                    datagramsAtServer.Add(datagram);
+            }
+            if (reply is not null)
+                api.EnqueueIpv6(ZeroIpv6Checksums(reply), validChecksumFlags: true);
+        };
+
+        DatagramTcpConnectionOptions options = new()
+        {
+            LocalIPAddress = TestHelpers.ClientIp6.ToIPAddress(),
+            LocalPort = DatagramTcpTestKit.ClientPort,
+            HandshakeRetryInterval = TimeSpan.FromMilliseconds(50),
+            SocketFactory6 = (port, address) => WindowsRawTcpSocket.Open6(api, port, address),
+        };
+        Task<DatagramTcpConnection> dialing = Task.Run(() => DatagramTcpConnection.Dial(
+            new Ipv6EndPoint(TestHelpers.ServerIp6, DatagramTcpTestKit.ServerPort),
+            TimeSpan.FromSeconds(5),
+            DatagramTcpTestKit.ClientIsn,
+            options));
+        using DatagramTcpConnection connection = await dialing.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(connection.IsEstablished);
+        Assert.True(server.Established);
+        Assert.Equal(0, connection.Statistics.HandshakeRetransmissions);
+        Assert.Equal(new Ipv6EndPoint(TestHelpers.ClientIp6, DatagramTcpTestKit.ClientPort), connection.LocalIpv6EndPoint);
+        Assert.Equal(new Ipv6EndPoint(TestHelpers.ServerIp6, DatagramTcpTestKit.ServerPort), connection.RemoteIpv6EndPoint);
+
+        // SYN (sent) + ACK (only emitted after the inbound SYN-ACK was checksum-repaired and parsed).
+        List<(byte[] Packet, WinDivertAddress Address)> sent = api.SentSnapshot();
+        Assert.Equal(2, sent.Count);
+        ParsedIpv6TcpPacket syn = Parse6(sent[0].Packet);
+        Assert.Equal(TcpFlags.Syn, syn.Flags);
+        Assert.Equal(DatagramTcpTestKit.ClientIsn, syn.SequenceNumber);
+        Assert.Equal(TestHelpers.ClientIp6, syn.SourceAddress);
+        Assert.Equal(TestHelpers.ServerIp6, syn.DestinationAddress);
+        Assert.Equal((ushort)DatagramTcpTestKit.ServerPort, syn.DestinationPort);
+        Assert.True(sent[0].Address.IsOutbound);
+        Assert.True(sent[0].Address.IsImpostor);
+        Assert.True(sent[0].Address.IsIpv6);
+        Assert.True(sent[0].Address.HasValidTcpChecksum);
+        Assert.False(sent[0].Address.HasValidIpChecksum);
+        Assert.Equal(0, sent[0].Address.Layer);
+        ParsedIpv6TcpPacket ack = Parse6(sent[1].Packet);
+        Assert.Equal(TcpFlags.Ack, ack.Flags);
+        Assert.Equal(unchecked(DatagramTcpTestKit.ClientIsn + 1), ack.SequenceNumber);
+        Assert.Equal(unchecked(DatagramTcpTestKit.ServerIsn + 1), ack.AcknowledgmentNumber);
+        Assert.Equal(TestHelpers.ClientIp6, ack.SourceAddress);
+        Assert.Equal(TestHelpers.ServerIp6, ack.DestinationAddress);
+
+        // One datagram = one PSH+ACK injection through the WinDivert send handle.
+        byte[] payload = "windows-ipv6-mock-datagram"u8.ToArray();
+        Assert.Equal(payload.Length, connection.Send(payload));
+        List<byte[]> receivedAtServer;
+        lock (datagramsAtServer)
+            receivedAtServer = new List<byte[]>(datagramsAtServer);
+        Assert.Equal(payload, Assert.Single(receivedAtServer));
+        Assert.Equal(unchecked(DatagramTcpTestKit.ClientIsn + 1 + (uint)payload.Length), server.ReceiveSequence);
+        sent = api.SentSnapshot();
+        Assert.Equal(3, sent.Count);
+        ParsedIpv6TcpPacket data = Parse6(sent[2].Packet);
+        Assert.Equal(TcpFlags.Psh | TcpFlags.Ack, data.Flags);
+        Assert.Equal(unchecked(DatagramTcpTestKit.ClientIsn + 1), data.SequenceNumber);
+        Assert.Equal(payload, data.Payload.ToArray());
+        Assert.Equal(TestHelpers.ClientIp6, data.SourceAddress);
+        Assert.Equal(TestHelpers.ServerIp6, data.DestinationAddress);
+
+        // A server datagram injected with its TCP checksum zeroed is repaired by the IPv6 raw socket.
+        byte[] echo = "repaired-ipv6-echo"u8.ToArray();
+        Assert.True(server.TrySend(echo, out byte[]? echoPacket));
+        ParsedIpv6TcpPacket serverData = Parse6(echoPacket!);
+        Assert.Equal(TcpFlags.Psh | TcpFlags.Ack, serverData.Flags);
+        Assert.Equal(echo, serverData.Payload.ToArray());
+        Assert.Equal(TestHelpers.ServerIp6, serverData.SourceAddress);
+        Assert.Equal(TestHelpers.ClientIp6, serverData.DestinationAddress);
+        api.EnqueueIpv6(ZeroIpv6Checksums(echoPacket!), validChecksumFlags: true);
+        byte[] delivered = await connection.ReceiveAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(echo, delivered);
+        Assert.Equal(unchecked(DatagramTcpTestKit.ServerIsn + 1 + (uint)echo.Length), connection.ReceiveSequence);
+
+        // Close injects an RST+ACK through the same IPv6 send handle, then shuts down and closes both handles.
+        connection.Close();
+        Assert.True(server.ClosedByReset);
+        sent = api.SentSnapshot();
+        Assert.Equal(4, sent.Count);
+        Assert.All(sent, call =>
+        {
+            Assert.True(call.Address.IsOutbound);
+            Assert.True(call.Address.IsImpostor);
+            Assert.True(call.Address.IsIpv6);
+            Assert.True(call.Address.HasValidTcpChecksum);
+            Assert.False(call.Address.HasValidIpChecksum);
+        });
+        ParsedIpv6TcpPacket reset = Parse6(sent[^1].Packet);
         Assert.Equal(TcpFlags.Rst | TcpFlags.Ack, reset.Flags);
         Assert.Equal(unchecked(DatagramTcpTestKit.ClientIsn + 1 + (uint)payload.Length), reset.SequenceNumber);
         Assert.Equal(unchecked(DatagramTcpTestKit.ServerIsn + 1 + (uint)echo.Length), reset.AcknowledgmentNumber);

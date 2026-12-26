@@ -4,39 +4,42 @@ using System.ComponentModel;
 namespace TsubasaSharp.FakeTcp;
 
 /// <summary>
-/// Windows x64 raw IPv4/TCP transport backed by the WinDivert 2.2.2 network layer.
+/// Windows x64 raw IPv4/TCP and IPv6/TCP transport backed by the WinDivert 2.2.2 network layer.
 /// A receive-only handle intercepts inbound and loopback packets for the local port; a
 /// higher-priority send-only handle injects outbound packets to local and remote peers.
 /// Captured packets are consumed rather than re-injected.
 /// </summary>
-internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
+internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IRawTcpSocket6, IDisposable
 {
     internal const short ReceivePriority = 0;
     internal const short SendPriority = 1;
-    private const int ReceiveBufferLength = 65535;
+    // IPv6 allows a 40-byte header plus a 65535-byte payload (65575 bytes total).
+    private const int ReceiveBufferLength = Ipv6Tcp.Ipv6HeaderLength + ushort.MaxValue;
     private const int Ipv4HeaderLengthForSend = 20;
 
     private readonly object _gate = new();
     private readonly IWinDivertApi _api;
     private readonly ushort _port;
-    private readonly Ipv4Address? _localAddress;
+    private readonly bool _isIpv6;
+    private readonly TcpAddress? _localAddress;
 
     private nint _receiveHandle;
     private nint _sendHandle;
     private int _closeStarted;
     private int _closed;
     private Thread? _rxThread;
-    private Action<Ipv4Address, ushort, ReadOnlySpan<byte>>? _onPacket;
+    private Action<TcpAddress, ushort, ReadOnlySpan<byte>>? _onPacket;
     private Action? _onClosed;
     private Exception? _rxError;
     private Exception? _cleanupError;
 
-    private WindowsRawTcpSocket(IWinDivertApi api, nint receiveHandle, nint sendHandle, ushort port, Ipv4Address? localAddress)
+    private WindowsRawTcpSocket(IWinDivertApi api, nint receiveHandle, nint sendHandle, ushort port, bool isIpv6, TcpAddress? localAddress)
     {
         _api = api;
         _receiveHandle = receiveHandle;
         _sendHandle = sendHandle;
         _port = port;
+        _isIpv6 = isIpv6;
         _localAddress = localAddress;
     }
 
@@ -49,15 +52,29 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
 
     internal static WindowsRawTcpSocket Open(IWinDivertApi api, ushort port, Ipv4Address? localAddress = null)
     {
+        string filter = WinDivertFilter.Build(port, localAddress);
+        return OpenCore(api, port, isIpv6: false, localAddress is Ipv4Address address ? TcpAddress.From(address) : null, filter);
+    }
+
+    /// <summary>Opens an IPv6/TCP WinDivert socket: receive filter scoped by IPv6 destination and port.</summary>
+    public static WindowsRawTcpSocket Open6(ushort port, Ipv6Address? localAddress = null) =>
+        Open6(WinDivertApi.Instance, port, localAddress);
+
+    internal static WindowsRawTcpSocket Open6(IWinDivertApi api, ushort port, Ipv6Address? localAddress = null)
+    {
+        string filter = WinDivertFilter.Build6(port, localAddress);
+        return OpenCore(api, port, isIpv6: true, localAddress is Ipv6Address address ? TcpAddress.From(address) : null, filter);
+    }
+
+    private static WindowsRawTcpSocket OpenCore(IWinDivertApi api, ushort port, bool isIpv6, TcpAddress? localAddress, string filter)
+    {
         if (port == 0)
             throw new ArgumentOutOfRangeException(nameof(port), "the local TCP port must be non-zero");
-
-        string filter = WinDivertFilter.Build(port, localAddress);
         nint receiveHandle = OpenHandle(api, filter, ReceivePriority, WinDivertNative.FlagReceiveOnly, "receive/RST filter");
         try
         {
             nint sendHandle = OpenHandle(api, "false", SendPriority, WinDivertNative.FlagSendOnly, "packet injection");
-            return new WindowsRawTcpSocket(api, receiveHandle, sendHandle, port, localAddress);
+            return new WindowsRawTcpSocket(api, receiveHandle, sendHandle, port, isIpv6, localAddress);
         }
         catch
         {
@@ -67,6 +84,18 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
     }
 
     public void Start(Action<Ipv4Address, ushort, ReadOnlySpan<byte>> onPacket, Action onClosed)
+    {
+        EnsureFamily(isIpv6: false);
+        StartCore((address, sourcePort, raw) => onPacket(address.AsIpv4, sourcePort, raw), onClosed);
+    }
+
+    void IRawTcpSocket6.Start(Action<Ipv6Address, ushort, ReadOnlySpan<byte>> onPacket, Action onClosed)
+    {
+        EnsureFamily(isIpv6: true);
+        StartCore((address, sourcePort, raw) => onPacket(address.AsIpv6, sourcePort, raw), onClosed);
+    }
+
+    private void StartCore(Action<TcpAddress, ushort, ReadOnlySpan<byte>> onPacket, Action onClosed)
     {
         lock (_gate)
         {
@@ -87,15 +116,45 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
 
     public void Send(ReadOnlySpan<byte> packet, Ipv4Address destination)
     {
-        if (packet.Length < Ipv4HeaderLengthForSend || packet.Length > ushort.MaxValue)
+        EnsureFamily(isIpv6: false);
+        SendCore(packet);
+    }
+
+    void IRawTcpSocket6.Send(ReadOnlySpan<byte> packet, Ipv6Address destination)
+    {
+        EnsureFamily(isIpv6: true);
+        SendCore(packet);
+    }
+
+    private void EnsureFamily(bool isIpv6)
+    {
+        if (_isIpv6 != isIpv6)
+            throw new InvalidOperationException(_isIpv6
+                ? "this raw socket carries IPv6; use the IPv6 send/receive API"
+                : "this raw socket carries IPv4; use the IPv4 send/receive API");
+    }
+
+    private void SendCore(ReadOnlySpan<byte> packet)
+    {
+        if (_isIpv6)
+        {
+            if (packet.Length < Ipv6Tcp.HeaderOverhead || packet.Length > ushort.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(packet), "not a complete IPv6/TCP packet");
+            if ((packet[0] >> 4) != 6)
+                throw new ArgumentException("the packet is not IPv6", nameof(packet));
+        }
+        else if (packet.Length < Ipv4HeaderLengthForSend || packet.Length > ushort.MaxValue)
+        {
             throw new ArgumentOutOfRangeException(nameof(packet), "not a complete IPv4 packet");
-        _ = destination; // The IPv4 destination is already encoded in the packet built by the reliable channel.
+        }
 
         lock (_gate)
         {
             if (Volatile.Read(ref _closed) != 0 || _sendHandle == 0)
                 throw new IOException("fake-TCP raw socket is closed");
-            WinDivertAddress address = WinDivertAddress.ForOutboundInjection();
+            WinDivertAddress address = _isIpv6
+                ? WinDivertAddress.ForOutboundInjection6()
+                : WinDivertAddress.ForOutboundInjection();
             if (!_api.Send(_sendHandle, packet, out int sent, ref address))
             {
                 int error = _api.LastError;
@@ -176,18 +235,38 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
                 // while still carrying incomplete checksum fields. Repair by parsing the
                 // packet contents, never by trusting the offload metadata alone.
                 CompleteCapturedChecksums(raw);
-                if (!Ipv4Tcp.TryParse(raw, out ParsedTcpPacket segment, out _))
+                TcpAddress sourceAddress;
+                ushort sourcePort;
+                TcpAddress destinationAddress;
+                ushort destinationPort;
+                if (_isIpv6)
+                {
+                    if (!Ipv6Tcp.TryParse(raw, out ParsedIpv6TcpPacket segment6, out _))
+                        continue;
+                    sourceAddress = TcpAddress.From(segment6.SourceAddress);
+                    sourcePort = segment6.SourcePort;
+                    destinationAddress = TcpAddress.From(segment6.DestinationAddress);
+                    destinationPort = segment6.DestinationPort;
+                }
+                else
+                {
+                    if (!Ipv4Tcp.TryParse(raw, out ParsedTcpPacket segment4, out _))
+                        continue;
+                    sourceAddress = TcpAddress.From(segment4.SourceAddress);
+                    sourcePort = segment4.SourcePort;
+                    destinationAddress = TcpAddress.From(segment4.DestinationAddress);
+                    destinationPort = segment4.DestinationPort;
+                }
+                if (destinationPort != _port)
                     continue;
-                if (segment.DestinationPort != _port)
+                if (_localAddress is TcpAddress localAddress && !destinationAddress.Equals(localAddress))
                     continue;
-                if (_localAddress is Ipv4Address localAddress && segment.DestinationAddress != localAddress)
-                    continue;
-                Action<Ipv4Address, ushort, ReadOnlySpan<byte>>? handler = _onPacket;
+                Action<TcpAddress, ushort, ReadOnlySpan<byte>>? handler = _onPacket;
                 if (handler is null)
                     continue;
                 try
                 {
-                    handler(segment.SourceAddress, segment.SourcePort, raw);
+                    handler(sourceAddress, sourcePort, raw);
                 }
                 catch (Exception)
                 {
@@ -245,6 +324,13 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
     /// </summary>
     private static void CompleteCapturedChecksums(Span<byte> packet)
     {
+        if (packet.Length == 0)
+            return;
+        if ((packet[0] >> 4) == 6)
+        {
+            CompleteCapturedIpv6Checksums(packet);
+            return;
+        }
         if (packet.Length < Ipv4HeaderLengthForSend || (packet[0] >> 4) != 4 || packet[9] != 6)
             return;
         int ipHeaderLength = (packet[0] & 0x0F) * 4;
@@ -267,6 +353,29 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
         tcp[16] = 0;
         tcp[17] = 0;
         BinaryPrimitives.WriteUInt16BigEndian(tcp[16..], Ipv4Tcp.TcpChecksum(source, destination, tcp));
+    }
+
+    /// <summary>
+    /// Recomputes the TCP checksum for a captured IPv6 packet using the IPv6 pseudo-header.
+    /// IPv6 has no header checksum, and the consumed packet is never re-injected.
+    /// </summary>
+    private static void CompleteCapturedIpv6Checksums(Span<byte> packet)
+    {
+        if (packet.Length < Ipv6Tcp.HeaderOverhead || packet[6] != 6)
+            return;
+        int payloadLength = BinaryPrimitives.ReadUInt16BigEndian(packet[4..]);
+        if (payloadLength < 20 || 40 + payloadLength > packet.Length)
+            return;
+        Span<byte> tcp = packet.Slice(40, payloadLength);
+        int tcpHeaderLength = (tcp[12] >> 4) * 4;
+        if (tcpHeaderLength < 20 || tcpHeaderLength > tcp.Length)
+            return;
+
+        Ipv6Address source = Ipv6Address.FromBytes(packet.Slice(8, 16));
+        Ipv6Address destination = Ipv6Address.FromBytes(packet.Slice(24, 16));
+        tcp[16] = 0;
+        tcp[17] = 0;
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[16..], Ipv6Tcp.TcpChecksum(source, destination, tcp));
     }
 
     private static nint OpenHandle(IWinDivertApi api, string filter, short priority, ulong flags, string role)

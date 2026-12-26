@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+
 namespace TsubasaSharp.FakeTcp;
 
 /// <summary>States of the upstream-equivalent unreliable fake-TCP datagram flow.</summary>
@@ -14,7 +17,8 @@ public enum DatagramTcpState
 /// Portable fake-TCP datagram state machine with upstream semantics (pinned upstream
 /// internal/faketcp Endpoint): a real SYN / SYN-ACK / ACK handshake so stateful middleboxes
 /// track the flow, then one PSH+ACK segment per datagram with plausible advancing
-/// sequence/acknowledgement numbers, window, options and IPv4 identification/TTL.
+/// sequence/acknowledgement numbers, window, options, and IPv4 identification/TTL or an
+/// IPv6 flow label/hop limit.
 /// There is no TCP reliability: data is never retransmitted, never buffered for
 /// reassembly or ordering, and acknowledged sequence numbers only mirror the highest
 /// byte seen. Out-of-order and duplicate payload segments are delivered as they arrive.
@@ -44,12 +48,13 @@ public sealed class DatagramTcpEndpoint
     private static readonly byte[] ServerOptionsMssSackScale = { 2, 4, 5, 0xB4, 1, 1, 4, 2, 1, 3, 3, ListenerScale };
 
     private readonly object _gate = new();
-    private readonly Ipv4Address _localAddress;
-    private readonly Ipv4Address _remoteAddress;
+    private readonly TcpAddress _localAddress;
+    private readonly TcpAddress _remoteAddress;
     private readonly ushort _localPort;
     private readonly ushort _remotePort;
     private readonly bool _isServer;
     private readonly uint _initialSequenceNumber;
+    private readonly uint _flowLabel;
 
     private DatagramTcpState _state;
     private uint _sendSequence;
@@ -70,6 +75,29 @@ public sealed class DatagramTcpEndpoint
         ushort remotePort,
         uint initialSequenceNumber,
         bool isServer)
+        : this(TcpAddress.From(localAddress), localPort, TcpAddress.From(remoteAddress), remotePort, initialSequenceNumber, isServer)
+    {
+    }
+
+    /// <summary>Creates the state for one IPv6/TCP flow. A dialer sends its first SYN with <see cref="Open"/>.</summary>
+    public DatagramTcpEndpoint(
+        Ipv6Address localAddress,
+        ushort localPort,
+        Ipv6Address remoteAddress,
+        ushort remotePort,
+        uint initialSequenceNumber,
+        bool isServer)
+        : this(TcpAddress.From(localAddress), localPort, TcpAddress.From(remoteAddress), remotePort, initialSequenceNumber, isServer)
+    {
+    }
+
+    private DatagramTcpEndpoint(
+        TcpAddress localAddress,
+        ushort localPort,
+        TcpAddress remoteAddress,
+        ushort remotePort,
+        uint initialSequenceNumber,
+        bool isServer)
     {
         if (localPort == 0)
             throw new ArgumentOutOfRangeException(nameof(localPort), "the local TCP port must be non-zero");
@@ -81,14 +109,47 @@ public sealed class DatagramTcpEndpoint
         _remotePort = remotePort;
         _isServer = isServer;
         _initialSequenceNumber = initialSequenceNumber;
+        // One constant flow label per flow, derived from the initial sequence number.
+        _flowLabel = unchecked(initialSequenceNumber * 2654435761u) >> 12 | 1u;
         _sendSequence = initialSequenceNumber;
         _state = DatagramTcpState.Init;
         _peerOffer = new Offer { Scale = -1 };
         _ipId = unchecked((ushort)((initialSequenceNumber >> 16) ^ initialSequenceNumber));
     }
 
-    public Ipv4EndPoint LocalEndPoint => new(_localAddress, _localPort);
-    public Ipv4EndPoint RemoteEndPoint => new(_remoteAddress, _remotePort);
+    /// <summary>The address family this flow's packets use.</summary>
+    public AddressFamily AddressFamily => _localAddress.AddressFamily;
+
+    /// <summary>The IPv4 local endpoint; throws when this flow is IPv6 (use <see cref="LocalIpv6EndPoint"/> or <see cref="LocalIPEndPoint"/>).</summary>
+    public Ipv4EndPoint LocalEndPoint => AddressFamily == AddressFamily.InterNetwork
+        ? new(_localAddress.AsIpv4, _localPort)
+        : throw new InvalidOperationException("an IPv6 flow has no IPv4 local endpoint; use LocalIpv6EndPoint or LocalIPEndPoint");
+
+    /// <summary>The IPv4 remote endpoint; throws when this flow is IPv6 (use <see cref="RemoteIpv6EndPoint"/> or <see cref="RemoteIPEndPoint"/>).</summary>
+    public Ipv4EndPoint RemoteEndPoint => AddressFamily == AddressFamily.InterNetwork
+        ? new(_remoteAddress.AsIpv4, _remotePort)
+        : throw new InvalidOperationException("an IPv6 flow has no IPv4 remote endpoint; use RemoteIpv6EndPoint or RemoteIPEndPoint");
+
+    /// <summary>The IPv6 local endpoint; throws when this flow is IPv4.</summary>
+    public Ipv6EndPoint LocalIpv6EndPoint => AddressFamily == AddressFamily.InterNetworkV6
+        ? new(_localAddress.AsIpv6, _localPort)
+        : throw new InvalidOperationException("an IPv4 flow has no IPv6 local endpoint; use LocalEndPoint or LocalIPEndPoint");
+
+    /// <summary>The IPv6 remote endpoint; throws when this flow is IPv4.</summary>
+    public Ipv6EndPoint RemoteIpv6EndPoint => AddressFamily == AddressFamily.InterNetworkV6
+        ? new(_remoteAddress.AsIpv6, _remotePort)
+        : throw new InvalidOperationException("an IPv4 flow has no IPv6 remote endpoint; use RemoteEndPoint or RemoteIPEndPoint");
+
+    /// <summary>The local endpoint in either address family.</summary>
+    public IPEndPoint LocalIPEndPoint => new(_localAddress.ToIPAddress(), _localPort);
+
+    /// <summary>The remote endpoint in either address family.</summary>
+    public IPEndPoint RemoteIPEndPoint => new(_remoteAddress.ToIPAddress(), _remotePort);
+
+    internal TcpAddress LocalAddress => _localAddress;
+    internal TcpAddress RemoteAddress => _remoteAddress;
+    internal ushort LocalPort => _localPort;
+    internal ushort RemotePort => _remotePort;
     public bool IsServer => _isServer;
     public uint InitialSequenceNumber => _initialSequenceNumber;
 
@@ -182,7 +243,7 @@ public sealed class DatagramTcpEndpoint
                 packet = null;
                 return false;
             }
-            packet = new byte[Ipv4Tcp.HeaderOverhead + datagram.Length];
+            packet = new byte[HeaderOverhead + datagram.Length];
             BuildDataSegment(datagram, packet, out _);
             _sendSequence = unchecked(_sendSequence + (uint)datagram.Length);
             return true;
@@ -197,8 +258,8 @@ public sealed class DatagramTcpEndpoint
     public bool TrySend(ReadOnlySpan<byte> datagram, Span<byte> destination, out int written)
     {
         ValidateDatagram(datagram);
-        if (destination.Length < Ipv4Tcp.HeaderOverhead + datagram.Length)
-            throw new ArgumentException($"destination must hold at least {Ipv4Tcp.HeaderOverhead + datagram.Length} bytes", nameof(destination));
+        if (destination.Length < HeaderOverhead + datagram.Length)
+            throw new ArgumentException($"destination must hold at least {HeaderOverhead + datagram.Length} bytes", nameof(destination));
         lock (_gate)
         {
             if (_state != DatagramTcpState.Established)
@@ -213,21 +274,21 @@ public sealed class DatagramTcpEndpoint
     }
 
     /// <summary>
-    /// Processes one received IPv4/TCP packet. Malformed or wrong-flow packets are
-    /// ignored. At most one handshake/reply packet and at most one payload datagram are
-    /// returned; payload datagrams are copies and are never reordered or held back.
+    /// Processes one received IPv4/TCP or IPv6/TCP packet. Malformed, wrong-family or
+    /// wrong-flow packets are ignored. At most one handshake/reply packet and at most one
+    /// payload datagram are returned; payload datagrams are copies and are never reordered
+    /// or held back.
     /// </summary>
     public void OnPacket(ReadOnlySpan<byte> raw, out byte[]? reply, out byte[]? datagram)
     {
         reply = null;
         datagram = null;
-        if (!Ipv4Tcp.TryParse(raw, out ParsedTcpPacket segment, out _))
+        if (!TcpPacketCodec.TryParse(raw, out ParsedTcpSegment segment, out _))
             return;
         ProcessParsed(segment, out reply, out datagram);
     }
 
-    /// <summary>Processes an already validated packet (avoids a second parse and checksum pass).</summary>
-    internal void ProcessParsed(in ParsedTcpPacket segment, out byte[]? reply, out byte[]? datagram)
+    internal void ProcessParsed(in ParsedTcpSegment segment, out byte[]? reply, out byte[]? datagram)
     {
         reply = null;
         datagram = null;
@@ -262,7 +323,7 @@ public sealed class DatagramTcpEndpoint
         }
     }
 
-    private void Process(in ParsedTcpPacket segment, ref byte[]? reply, ref byte[]? datagram)
+    private void Process(in ParsedTcpSegment segment, ref byte[]? reply, ref byte[]? datagram)
     {
         TcpFlags flags = segment.Flags;
         if ((flags & TcpFlags.Rst) != 0)
@@ -324,7 +385,7 @@ public sealed class DatagramTcpEndpoint
         }
     }
 
-    private void ProcessReset(in ParsedTcpPacket segment, ref byte[]? reply)
+    private void ProcessReset(in ParsedTcpSegment segment, ref byte[]? reply)
     {
         switch (_state)
         {
@@ -360,19 +421,47 @@ public sealed class DatagramTcpEndpoint
         _closedByFin = false;
     }
 
+    private int HeaderOverhead => _localAddress.IsIpv6 ? Ipv6Tcp.HeaderOverhead : Ipv4Tcp.HeaderOverhead;
+    private int MaxPayload => _localAddress.IsIpv6 ? Ipv6Tcp.MaxPayload : Ipv4Tcp.MaxPayload;
+
+    private Ipv6TcpPacketSpec Ipv6Spec(TcpFlags flags, ushort window, ReadOnlySpan<byte> options, ReadOnlySpan<byte> payload) => new()
+    {
+        SourceAddress = _localAddress.AsIpv6,
+        DestinationAddress = _remoteAddress.AsIpv6,
+        SourcePort = _localPort,
+        DestinationPort = _remotePort,
+        SequenceNumber = _sendSequence,
+        AcknowledgmentNumber = _receiveSequence,
+        Flags = flags,
+        Window = window,
+        TrafficClass = 0,
+        FlowLabel = _flowLabel,
+        HopLimit = _isServer ? ListenerTtl : DialerTtl,
+        Options = options,
+        Payload = payload,
+    };
+
     private void BuildDataSegment(ReadOnlySpan<byte> datagram, Span<byte> destination, out int written)
     {
+        const TcpFlags flags = TcpFlags.Psh | TcpFlags.Ack;
+        if (_localAddress.IsIpv6)
+        {
+            Ipv6TcpPacketSpec spec6 = Ipv6Spec(flags, WindowField(flags), ReadOnlySpan<byte>.Empty, datagram);
+            if (!Ipv6Tcp.TryBuild(spec6, destination, out written, out FakeTcpBuildError error6))
+                throw new InvalidOperationException($"fake-TCP datagram segment could not be built ({error6})");
+            return;
+        }
         TcpPacketSpec spec = new()
         {
-            SourceAddress = _localAddress,
-            DestinationAddress = _remoteAddress,
+            SourceAddress = _localAddress.AsIpv4,
+            DestinationAddress = _remoteAddress.AsIpv4,
             SourcePort = _localPort,
             DestinationPort = _remotePort,
             SequenceNumber = _sendSequence,
             AcknowledgmentNumber = _receiveSequence,
-            Flags = TcpFlags.Psh | TcpFlags.Ack,
-            Window = WindowField(TcpFlags.Psh | TcpFlags.Ack),
-            Identification = NextIdentification(TcpFlags.Psh | TcpFlags.Ack),
+            Flags = flags,
+            Window = WindowField(flags),
+            Identification = NextIdentification(flags),
             TimeToLive = _isServer ? ListenerTtl : DialerTtl,
             Options = ReadOnlySpan<byte>.Empty,
             Payload = datagram,
@@ -384,10 +473,15 @@ public sealed class DatagramTcpEndpoint
     private byte[] BuildSegment(TcpFlags flags, ReadOnlySpan<byte> payload)
     {
         bool syn = (flags & TcpFlags.Syn) != 0;
+        if (_localAddress.IsIpv6)
+        {
+            Ipv6TcpPacketSpec spec6 = Ipv6Spec(flags, WindowField(flags), syn ? SynOptions() : ReadOnlySpan<byte>.Empty, payload);
+            return Ipv6Tcp.Build(spec6);
+        }
         TcpPacketSpec spec = new()
         {
-            SourceAddress = _localAddress,
-            DestinationAddress = _remoteAddress,
+            SourceAddress = _localAddress.AsIpv4,
+            DestinationAddress = _remoteAddress.AsIpv4,
             SourcePort = _localPort,
             DestinationPort = _remotePort,
             SequenceNumber = _sendSequence,
@@ -496,12 +590,12 @@ public sealed class DatagramTcpEndpoint
         return _ipId;
     }
 
-    private static void ValidateDatagram(ReadOnlySpan<byte> datagram)
+    private void ValidateDatagram(ReadOnlySpan<byte> datagram)
     {
         if (datagram.Length == 0)
             throw new ArgumentException("a fake-TCP datagram must contain at least one byte", nameof(datagram));
-        if (datagram.Length > Ipv4Tcp.MaxPayload)
-            throw new ArgumentOutOfRangeException(nameof(datagram), $"a fake-TCP datagram cannot exceed {Ipv4Tcp.MaxPayload} bytes");
+        if (datagram.Length > MaxPayload)
+            throw new ArgumentOutOfRangeException(nameof(datagram), $"a fake-TCP datagram cannot exceed {MaxPayload} bytes");
     }
 
     private struct Offer

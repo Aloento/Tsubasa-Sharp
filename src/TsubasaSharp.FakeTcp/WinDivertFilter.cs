@@ -22,4 +22,20 @@ internal static class WinDivertFilter
             : string.Empty;
         return $"ip and tcp and (inbound or loopback) and tcp.DstPort == {portText}{destination}";
     }
+
+    /// <summary>
+    /// IPv6 form of <see cref="Build"/>: matches the IPv6 layer selector and, when an address is
+    /// supplied, ipv6.DstAddr. Outbound traffic is still left to the send handle's injection.
+    /// </summary>
+    public static string Build6(ushort port, Ipv6Address? localAddress = null)
+    {
+        if (port == 0)
+            throw new ArgumentOutOfRangeException(nameof(port), "the local TCP port must be non-zero");
+
+        string portText = port.ToString(CultureInfo.InvariantCulture);
+        string destination = localAddress is Ipv6Address address
+            ? " and ipv6.DstAddr == " + address.ToString()
+            : string.Empty;
+        return $"ipv6 and tcp and (inbound or loopback) and tcp.DstPort == {portText}{destination}";
+    }
 }

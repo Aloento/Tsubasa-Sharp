@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using TsubasaSharp.FakeTcp;
 using Xunit;
@@ -211,6 +212,140 @@ public sealed class LinuxSupportTests
         Assert.Equal(3, runner.Calls.Count);
     }
 
+    private static ScriptedRunner Ip6tablesRunner(Func<string, string[], CommandResult> handler) =>
+        new((file, args) => file == "ip6tables" ? handler(file, args.ToArray()) : throw new InvalidOperationException("unexpected executable " + file));
+
+    [Fact]
+    public void RstRule_Ipv6ExistingTaggedRule_IsNotOwnedAndNotRemoved()
+    {
+        ScriptedRunner runner = Ip6tablesRunner((_, _) => Ok());
+        RstDropRule rule = RstDropRule.Acquire(4433, AddressFamily.InterNetworkV6, runner);
+        Assert.False(rule.Owned);
+        Assert.False(rule.UsedNft);
+        Assert.Equal(AddressFamily.InterNetworkV6, rule.AddressFamily);
+        Assert.Equal((ushort)4433, rule.Port);
+        Assert.Single(runner.Calls);
+        Assert.Equal("ip6tables", runner.Calls[0].File);
+        Assert.Equal(RstDropRule.IptablesArguments("-C", 4433), runner.Calls[0].Args);
+
+        rule.Dispose();
+        rule.Dispose();
+        Assert.Single(runner.Calls); // an existing IPv6 rule is not ours to delete
+    }
+
+    [Fact]
+    public void RstRule_Ipv6InsertsScopedIp6tablesRule_AndDeletesOnlyThatRule()
+    {
+        ScriptedRunner runner = Ip6tablesRunner((_, args) => args[1] switch
+        {
+            "-C" => Fail("ip6tables: Bad rule (does a matching rule exist in that chain?)."),
+            "-I" => Ok(),
+            "-D" => Ok(),
+            _ => throw new InvalidOperationException("unexpected ip6tables op " + args[1]),
+        });
+        RstDropRule rule = RstDropRule.Acquire(4433, AddressFamily.InterNetworkV6, runner);
+        Assert.True(rule.Owned);
+        Assert.False(rule.UsedNft);
+        Assert.Equal(AddressFamily.InterNetworkV6, rule.AddressFamily);
+        Assert.Equal(2, runner.Calls.Count);
+        Assert.All(runner.Calls, call => Assert.Equal("ip6tables", call.File));
+        Assert.Equal(RstDropRule.IptablesArguments("-I", 4433), runner.Calls[1].Args);
+
+        rule.Dispose();
+        Assert.Equal(3, runner.Calls.Count);
+        Assert.Equal("ip6tables", runner.Calls[2].File);
+        Assert.Equal(RstDropRule.IptablesArguments("-D", 4433), runner.Calls[2].Args);
+        rule.Dispose();
+        Assert.Equal(3, runner.Calls.Count);
+    }
+
+    [Fact]
+    public void RstRule_Ipv6InsertFailure_MentionsIp6tablesAndPrivilege()
+    {
+        ScriptedRunner runner = Ip6tablesRunner((_, args) => args[1] switch
+        {
+            "-C" => Fail("Bad rule"),
+            "-I" => Fail("ip6tables v1.8.7 (legacy): Permission denied (you must be root)"),
+            _ => throw new InvalidOperationException("unexpected delete after failed insert"),
+        });
+        InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => RstDropRule.Acquire(4433, AddressFamily.InterNetworkV6, runner));
+        Assert.Contains("4433", ex.Message);
+        Assert.Contains("ip6tables -I", ex.Message);
+        Assert.Contains("CAP_NET_ADMIN", ex.Message);
+        Assert.Contains("Permission denied", ex.Message);
+        Assert.Equal(2, runner.Calls.Count);
+        Assert.DoesNotContain(runner.Calls, call => call.Args.Contains("-D"));
+    }
+
+    [Fact]
+    public void RstRule_Ipv6FallsBackToIp6NftTable_AndDeletesOnlyOwnTable()
+    {
+        ScriptedRunner runner = new((file, args) =>
+        {
+            if (file == "ip6tables")
+            {
+                if (args[1] == "-C")
+                    return Missing();
+                throw new InvalidOperationException("unexpected ip6tables op " + args[1]);
+            }
+            if (file == "nft")
+            {
+                if (args[0] == "list")
+                    return Fail("Error: No such file or directory");
+                if (args[0] is "add" or "delete")
+                    return Ok();
+            }
+            throw new InvalidOperationException("unexpected executable or nft op");
+        });
+        RstDropRule rule = RstDropRule.Acquire(4433, AddressFamily.InterNetworkV6, runner);
+        Assert.True(rule.Owned);
+        Assert.True(rule.UsedNft);
+        Assert.Equal(AddressFamily.InterNetworkV6, rule.AddressFamily);
+        Assert.Equal("tsubasa_faketcp6_4433", RstDropRule.NftTableName(4433, AddressFamily.InterNetworkV6));
+        Assert.Equal(5, runner.Calls.Count);
+        Assert.Equal("ip6tables", runner.Calls[0].File);
+        Assert.Equal(RstDropRule.IptablesArguments("-C", 4433), runner.Calls[0].Args);
+        Assert.Equal(new[] { "list", "table", "ip6", "tsubasa_faketcp6_4433" }, runner.Calls[1].Args);
+        string[][] adds = RstDropRule.NftAddCommands(4433, AddressFamily.InterNetworkV6);
+        Assert.Equal(3, adds.Length);
+        for (int i = 0; i < adds.Length; i++)
+        {
+            Assert.Equal(adds[i], runner.Calls[2 + i].Args);
+            Assert.Equal("ip6", adds[i][2]);
+            Assert.Equal("tsubasa_faketcp6_4433", adds[i][3]);
+        }
+
+        rule.Dispose();
+        Assert.Equal(6, runner.Calls.Count);
+        Assert.Equal("nft", runner.Calls[5].File);
+        Assert.Equal(new[] { "delete", "table", "ip6", "tsubasa_faketcp6_4433" }, runner.Calls[5].Args);
+        rule.Dispose();
+        Assert.Equal(6, runner.Calls.Count);
+    }
+
+    [Fact]
+    public void RstRule_Ipv6ExistingNftTable_IsNotOwnedAndNotRemoved()
+    {
+        ScriptedRunner runner = new((file, args) =>
+        {
+            if (file == "ip6tables")
+            {
+                Assert.Equal("-C", args[1]);
+                return Missing();
+            }
+            if (file == "nft" && args[0] == "list")
+                return Ok();
+            throw new InvalidOperationException("must not add or delete a pre-existing IPv6 table");
+        });
+        RstDropRule rule = RstDropRule.Acquire(4433, AddressFamily.InterNetworkV6, runner);
+        Assert.False(rule.Owned);
+        Assert.True(rule.UsedNft);
+        Assert.Equal(2, runner.Calls.Count);
+        Assert.Equal(new[] { "list", "table", "ip6", "tsubasa_faketcp6_4433" }, runner.Calls[1].Args);
+        rule.Dispose();
+        Assert.Equal(2, runner.Calls.Count);
+    }
+
     private static uint RunBpf(SockFilter[] program, byte[] packet)
     {
         uint a = 0, x = 0;
@@ -222,6 +357,10 @@ public sealed class LinuxSupportTests
             {
                 case BpfFilter.BpfLoadByteAbsolute:
                     a = packet[(int)ins.K];
+                    pc++;
+                    break;
+                case BpfFilter.BpfLoadHalfAbsolute:
+                    a = (uint)((packet[(int)ins.K] << 8) | packet[(int)ins.K + 1]);
                     pc++;
                     break;
                 case BpfFilter.BpfAndConstant:
@@ -280,6 +419,48 @@ public sealed class LinuxSupportTests
         Assert.Equal(BpfFilter.AcceptAll, RunBpf(filter, udp));
         Assert.False(Ipv4Tcp.TryParse(udp, out ParsedTcpPacket _, out FakeTcpParseError error));
         Assert.Equal(FakeTcpParseError.NotTcp, error);
+    }
+
+    [Fact]
+    public void BpfFilter6_MatchesTcpDestinationPortAtOffsetTwo()
+    {
+        SockFilter[] filter = BpfFilter.BuildPortFilter6(443);
+        Assert.Equal(4, filter.Length);
+        Assert.Equal(BpfFilter.BpfLoadHalfAbsolute, filter[0].Code);
+        Assert.Equal(2u, filter[0].K);
+        Assert.Equal(BpfFilter.BpfJumpEqualConstant, filter[1].Code);
+        Assert.Equal(443u, filter[1].K);
+        Assert.Equal(BpfFilter.BpfReturnConstant, filter[2].Code);
+        Assert.Equal(BpfFilter.AcceptAll, filter[2].K);
+        Assert.Equal(BpfFilter.BpfReturnConstant, filter[3].Code);
+        Assert.Equal(0u, filter[3].K);
+
+        byte[] syn = TestHelpers.BuildIpv6Packet(TcpFlags.Syn, 1000, 0, srcPort: 40000, dstPort: 443, fromClient: true);
+        byte[] synSegment = syn[40..]; // raw IPv6/TCP sockets deliver the TCP segment without its IPv6 header
+        Assert.Equal(BpfFilter.AcceptAll, RunBpf(filter, synSegment));
+        Assert.Equal(0u, RunBpf(BpfFilter.BuildPortFilter6(8443), synSegment));
+
+        byte[] withOptions = TestHelpers.BuildIpv6Packet(TcpFlags.Syn, 1000, 0, srcPort: 40000, dstPort: 443,
+            options: new byte[] { 1, 1, 8, 10, 0, 0, 0, 1, 0, 0, 0, 2 });
+        Assert.Equal(BpfFilter.AcceptAll, RunBpf(filter, withOptions[40..]));
+        byte[] data = TestHelpers.BuildIpv6Packet(TcpFlags.Ack | TcpFlags.Psh, 1, 2, "abc"u8, srcPort: 40000, dstPort: 443);
+        Assert.Equal(BpfFilter.AcceptAll, RunBpf(filter, data[40..]));
+
+        // Only the destination port halfword is inspected; a matching source port does not pass.
+        byte[] matchingSourceOnly = TestHelpers.BuildIpv6Packet(TcpFlags.Syn, 1000, 0, srcPort: 443, dstPort: 8443);
+        Assert.Equal(0u, RunBpf(filter, matchingSourceOnly[40..]));
+        byte[] otherPeer = TestHelpers.BuildIpv6Packet(TcpFlags.Syn, 1000, 0, srcPort: 5555, dstPort: 443);
+        Assert.Equal(BpfFilter.AcceptAll, RunBpf(filter, otherPeer[40..]));
+        // The synthesized IPv6 header must not be passed to this program: offset 2 is then a flow-label byte.
+        Assert.Equal(0u, RunBpf(filter, syn));
+    }
+
+    [Fact]
+    public void PlatformSupport_ReportsBothFamiliesEqually_AndUnknownFamilyAsUnsupported()
+    {
+        Assert.Equal(FakeTcpPlatform.IsSupported, FakeTcpPlatform.Supports(AddressFamily.InterNetwork));
+        Assert.Equal(FakeTcpPlatform.IsSupported, FakeTcpPlatform.Supports(AddressFamily.InterNetworkV6));
+        Assert.False(FakeTcpPlatform.Supports((AddressFamily)999));
     }
 
     private sealed class ManualTimeProvider : TimeProvider
@@ -440,6 +621,51 @@ public sealed class LinuxSupportTests
         Assert.Equal((byte)0, loopback.C);
         Assert.Equal((byte)1, loopback.D);
         Assert.Equal(unchecked((nuint)0), loopback.Zero);
+    }
+
+    [Fact]
+    public void LinuxAbiConstants_Ipv6SockAddrAndControlMessageLayouts()
+    {
+        Assert.Equal(28, Marshal.SizeOf<SockAddrIn6>());
+        Assert.Equal(56, Marshal.SizeOf<MsgHdr>());
+        Assert.Equal(16, Marshal.SizeOf<IoVector>());
+        Assert.Equal(16, Marshal.SizeOf<CmsgHdr>());
+        Assert.Equal(10, Libc.AF_INET6);
+        Assert.Equal(41, Libc.IPPROTO_IPV6);
+        Assert.Equal(36, Libc.IPV6_HDRINCL);
+        Assert.Equal(49, Libc.IPV6_RECVPKTINFO);
+        Assert.Equal(50, Libc.IPV6_PKTINFO);
+        Assert.Equal(0x20, Libc.MSG_TRUNC);
+
+        Ipv6Address address = Ipv6Address.Parse("2001:db8::1");
+        SockAddrIn6 endpoint = SockAddrIn6.For(address, 0x1234);
+        Assert.Equal((ushort)Libc.AF_INET6, endpoint.Family);
+        Assert.Equal((ushort)0x3412, endpoint.Port); // 0x1234 in network byte order on little-endian Linux
+        Assert.Equal(0u, endpoint.FlowInfo);
+        Assert.Equal(0u, endpoint.ScopeId);
+
+        byte[] raw = new byte[28];
+        nint buffer = Marshal.AllocHGlobal(raw.Length);
+        try
+        {
+            Marshal.StructureToPtr(endpoint, buffer, false);
+            Marshal.Copy(buffer, raw, 0, raw.Length);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+        Assert.Equal((byte)10, raw[0]); // sa_family_t AF_INET6 in host byte order
+        Assert.Equal((byte)0, raw[1]);
+        Assert.Equal((byte)0x12, raw[2]); // sin6_port network byte order: 0x1234 is stored as 12 34
+        Assert.Equal((byte)0x34, raw[3]);
+        for (int i = 4; i < 8; i++)
+            Assert.Equal((byte)0, raw[i]); // flowinfo
+        byte[] expectedAddress = new byte[16];
+        address.WriteTo(expectedAddress);
+        Assert.Equal(expectedAddress, raw[8..24]);
+        for (int i = 24; i < 28; i++)
+            Assert.Equal((byte)0, raw[i]); // scope_id
     }
 
 }

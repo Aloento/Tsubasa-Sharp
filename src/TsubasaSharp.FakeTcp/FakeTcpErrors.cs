@@ -11,6 +11,9 @@ public enum FakeTcpParseError
     InvalidTcpHeaderLength,
     BadIpv4Checksum,
     BadTcpChecksum,
+    NotIpv6,
+    InvalidIpv6PayloadLength,
+    UnsupportedIpv6ExtensionHeader,
 }
 
 public enum FakeTcpBuildError
