@@ -27,6 +27,9 @@ internal sealed class TunnelDatagramSender
     private readonly MultipathSession? _multipath;
     private readonly Action<byte[], byte>? _sendWireWithPath;
     private OuterFecSender? _fec;
+    private AdaptiveFecController? _adaptiveController;
+    private TunnelDatagramReceiver? _adaptivePeer;
+    private readonly TaskCompletionSource<bool> _fecEnabled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _harq;
     private byte[] _fields;
     private readonly bool _adaptive;
@@ -88,6 +91,10 @@ internal sealed class TunnelDatagramSender
     public bool FecEnabled => Volatile.Read(ref _fec) != null;
     public bool HarqEnabled => _harq;
     public bool AdaptiveEnabled => _adaptive;
+    /// <summary>True once continuous (FieldFEC-declared) adaptation was enabled on this sender.</summary>
+    public bool ContinuousAdaptiveFecEnabled => Volatile.Read(ref _adaptiveController) != null;
+    /// <summary>The continuous adaptation controller, or null while fixed/off FEC is in use.</summary>
+    public AdaptiveFecController? AdaptiveFecController => Volatile.Read(ref _adaptiveController);
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromMilliseconds(20);
 
     /// <summary>Switches an adaptive basic tunnel to FEC+HARQ without renegotiating the session.</summary>
@@ -110,8 +117,106 @@ internal sealed class TunnelDatagramSender
                 OuterFecHarqOptions.Default,
                 fields);
             _harq = true;
+            _fecEnabled.TrySetResult(true);
             return true;
         }
+    }
+
+    /// <summary>
+    /// Opts this sender into continuous adaptive FEC: FieldFEC declarations drive
+    /// the peer's repairs, rest/wide come from the peer's measured calm state and
+    /// redundancy is sized for the residual-loss target from a Wilson bound.
+    /// Replaces a disabled FEC encoder; returns false if FEC is already configured.
+    /// Call <see cref="AttachAdaptivePeer"/> with the session's receiver so the
+    /// flush loop can feed loss samples back and apply the peer's declarations.
+    /// </summary>
+    public bool EnableContinuousAdaptiveFec(FecAdaptiveOptions? options = null)
+    {
+        options ??= FecAdaptiveOptions.Default;
+        options.Validate();
+        lock (_gate)
+        {
+            if (_fec != null || _adaptiveController != null) return false;
+            OuterFecHarqOptions? harq = options.Harq ? OuterFecHarqOptions.Default : null;
+            OuterFecSender fec = AdaptiveFecController.CreateSender(
+                options,
+                OuterFecSender.MaxInnerFrameBytesForMtu(MaxWireDatagram - FecFieldConfig.WireOverhead),
+                harq);
+            var controller = new AdaptiveFecController(fec, options);
+            _fec = fec;
+            _adaptiveController = controller;
+            _harq = options.Harq;
+            // The first ask names what we know before any sample: keep the peer's
+            // current redundancy, plus HARQ capability when we opted in to it.
+            FecDeclaration initial = controller.Ask(TimeSpan.Zero, FecLossSample.None, 0, 0, 0, 0);
+            _fields = FecFieldConfig.Build(initial);
+            _fecEnabled.TrySetResult(true);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Connects the receiver whose loss sample and rebuilt-symbol count drive
+    /// continuous adaptation, and whose parsed peer declarations are applied to
+    /// this sender. Call after both objects exist; safe to call while sending.
+    /// </summary>
+    public void AttachAdaptivePeer(TunnelDatagramReceiver receiver)
+    {
+        ArgumentNullException.ThrowIfNull(receiver);
+        Volatile.Write(ref _adaptivePeer, receiver);
+    }
+
+    /// <summary>
+    /// Applies a peer's FieldFEC declaration to continuous egress control. Fixed-FEC
+    /// callers keep their configured redundancy and are not altered. Returns whether
+    /// egress changed.
+    /// </summary>
+    public bool ApplyPeerFecDeclaration(FecDeclaration declaration)
+    {
+        lock (_gate)
+        {
+            AdaptiveFecController? controller = _adaptiveController;
+            return controller != null && controller.ApplyPeerDeclaration(declaration);
+        }
+    }
+
+    /// <summary>
+    /// One continuous-adaptation step: asks for new repairs when the adapt interval
+    /// elapsed or a calm ask was contradicted, then sends the declaration on its
+    /// own field-only frame (rest-mode data frames carry no fields, so the peer
+    /// would otherwise never learn that rest ended). Returns true when an ask was made.
+    /// </summary>
+    public bool TickAdaptiveFec(TimeSpan now, FecLossSample sample, ulong got, ulong of, ulong rebuilt, int peerSourceK, bool force = false)
+    {
+        if (Volatile.Read(ref _adaptiveController) == null) return false;
+        SealedSend? declarationFrame = null;
+        lock (_gate)
+        {
+            AdaptiveFecController? controller = _adaptiveController;
+            if (controller == null) return false;
+            bool stirred = controller.IsStirred(now, got, of, rebuilt);
+            if (!stirred && controller.HasAdapted && now < controller.NextAdaptAt && !force) return false;
+            controller.Ask(now, sample, got, of, rebuilt, peerSourceK);
+            _fields = FecFieldConfig.Build(controller.CurrentDeclaration!.Value);
+            declarationFrame = SealFrameLocked(TunnelFrameCodec.BuildNone(0, _fields));
+        }
+        if (declarationFrame is { } frame) EmitSealed(frame.Wire, frame.Path);
+        return true;
+    }
+
+    /// <summary>One auto-adaptation step for the flush loop when a receiver is attached.</summary>
+    private void StepAdaptive()
+    {
+        TunnelDatagramReceiver? peer = Volatile.Read(ref _adaptivePeer);
+        AdaptiveFecController? controller = Volatile.Read(ref _adaptiveController);
+        if (peer == null || controller == null) return;
+        FecDeclaration? peerDeclaration = peer.PeerFecDeclaration;
+        if (peerDeclaration is { } declaration)
+            ApplyPeerFecDeclaration(declaration);
+        TimeSpan now = peer.Now;
+        FecLossSample sample = peer.GetLossSample(now);
+        (ulong received, ulong of) = _session.Arrived;
+        TickAdaptiveFec(now, sample, received, of, (ulong)peer.RecoveredSymbols, peer.PeerSourceK);
     }
 
     public void Send(ReadOnlySpan<byte> datagram)
@@ -127,7 +232,7 @@ internal sealed class TunnelDatagramSender
                 return;
             }
             uint seq = _sequence++;
-            int fieldReserve = (_harq ? FecFieldConfig.WireOverhead : 0) + (_multipath != null ? MultipathFieldReserve : 0);
+            int fieldReserve = (_fields.Length != 0 ? FecFieldConfig.WireOverhead : 0) + (_multipath != null ? MultipathFieldReserve : 0);
             int outerReserve = _fec == null ? 0 : OuterFecSender.FecDataHeaderSize + OuterFecSender.RepairWireReserve;
             int dataBudget = MaxDataPayload - fieldReserve - outerReserve;
             if (datagram.Length <= dataBudget)
@@ -283,15 +388,20 @@ internal sealed class TunnelDatagramSender
             // Must not complete while FEC is off: callers include this task in a
             // WhenAny that governs the session lifetime. Completing here used to
             // tear down every non-FEC tunnel immediately after the handshake.
-            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
+            // A later EnableAdaptiveFec/EnableContinuousAdaptiveFec wakes this loop
+            // so the timer (and adaptation) really starts once FEC is turned on.
+            try { await _fecEnabled.Task.WaitAsync(ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            return;
+            if (ct.IsCancellationRequested) return;
         }
         using var timer = new PeriodicTimer(FlushInterval);
         try
         {
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
                 Flush();
+                StepAdaptive();
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -322,11 +432,15 @@ internal sealed class TunnelDatagramReceiver
     private readonly MultipathSession? _multipath;
     private int _receivedFec;
     private int _peerRequestedFec;
+    private FecDeclaration? _peerFecDeclaration;
 
-    public TunnelDatagramReceiver(bool harq = false, NackPolicy? policy = null, ReadOnlyMemory<byte> nackFields = default, ReorderConfig? reorder = null, Func<TimeSpan>? clock = null, MultipathSession? multipath = null)
+    public TunnelDatagramReceiver(bool harq = false, NackPolicy? policy = null, ReadOnlyMemory<byte> nackFields = default, ReorderConfig? reorder = null, Func<TimeSpan>? clock = null, MultipathSession? multipath = null, Func<TimeSpan>? rttProvider = null)
     {
         _multipath = multipath;
-        _fec = new OuterFecReceiver(32, harq, policy);
+        _fec = new OuterFecReceiver(32, harq, policy, rttProvider);
+        // HARQ NACKs go out only once the peer's FieldFEC declaration says it
+        // answers them; an old/plain peer must never be sent NACK frames.
+        if (harq) _fec.SetPeerHarq(false);
         _nackFields = nackFields.ToArray();
         if (!harq && _nackFields.Length != 0)
             throw new ArgumentException("NACK fields require HARQ to be enabled", nameof(nackFields));
@@ -341,6 +455,31 @@ internal sealed class TunnelDatagramReceiver
     public long RecoveredSymbols => _fec.RecoveredSymbols;
     public int OpenGenerations => _fec.OpenGenerations;
     public bool HarqEnabled => _fec.HarqEnabled;
+    /// <summary>Current time on this receiver's clock (same base as loss observations and reorder).</summary>
+    public TimeSpan Now => _clock();
+    /// <summary>Peer generation size as learned from its repairs (0 until known); sizes our ask.</summary>
+    public int PeerSourceK
+    {
+        get
+        {
+            lock (_gate) return _fec.PeerSourceK;
+        }
+    }
+    /// <summary>Inbound loss estimate (Wilson inputs) over finalized generations, finalized-due first.</summary>
+    public FecLossSample GetLossSample(TimeSpan now)
+    {
+        lock (_gate) return _fec.GetLossSample(now);
+    }
+    /// <summary>True once the peer declared it answers HARQ NACKs (requires local HARQ).</summary>
+    public bool PeerHarqAllowed => _fec.PeerHarqAllowed;
+    /// <summary>Latest FieldFEC declaration received from the peer, if any.</summary>
+    public FecDeclaration? PeerFecDeclaration
+    {
+        get
+        {
+            lock (_gate) return _peerFecDeclaration;
+        }
+    }
     /// <summary>True after any authenticated outer-FEC frame arrived on this session.</summary>
     public bool ReceivedFec => Volatile.Read(ref _receivedFec) != 0;
     /// <summary>True after the peer explicitly reported loss on its incoming direction and asked this sender for FEC.</summary>
@@ -395,7 +534,8 @@ internal sealed class TunnelDatagramReceiver
         if (status != SessionOpenStatus.Ok) return 0;
         ReadOnlySpan<byte> opened = plaintext[..plaintextLength];
         _multipath?.ObserveInbound(opened, header, wire.Length, remote);
-        if (!ReorderEnabled && TunnelFrameCodec.TryParseDataView(opened, out _, out ReadOnlySpan<byte> payload))
+        if (!ReorderEnabled && (opened[0] & TunnelFrameCodec.FlagFields) == 0
+            && TunnelFrameCodec.TryParseDataView(opened, out _, out ReadOnlySpan<byte> payload))
         {
             sink(payload);
             return 1;
@@ -413,6 +553,12 @@ internal sealed class TunnelDatagramReceiver
     {
         ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(plaintext);
         if (!parsed.Success || parsed.Frame is not { } frame) return Array.Empty<byte[]>();
+
+        // FieldFEC declarations can ride any frame (DATA/FRAG/None/FEC) in the
+        // plaintext fields trailer. Read them before routing; they are control
+        // only and never change the message delivered for the frame.
+        if (parsed.Split != null && parsed.Split.FieldsBytes.Length != 0)
+            ApplyFieldsLocked(parsed.Split.FieldsBytes);
 
         if (frame.Type == (byte)TunnelFrameType.ProbeRequest)
         {
@@ -466,6 +612,23 @@ internal sealed class TunnelDatagramReceiver
         RouteInner(frame, _clock(), ref direct, directScratch);
         return direct == null ? Array.Empty<byte[]>() : direct;
     }
+
+    private void ApplyFieldsLocked(byte[] fieldsBytes)
+    {
+        FieldDecodeResult decoded = FieldCodec.DecodeFields(fieldsBytes);
+        IReadOnlyList<TunnelField> fields = decoded.Fields;
+        for (int i = 0; i < fields.Count; i++)
+        {
+            TunnelField field = fields[i];
+            if (field.Tag != FecFieldConfig.Tag) continue;
+            if (!FecFieldConfig.TryDecode(field.Value, out FecDeclaration declaration)) continue;
+            _peerFecDeclaration = declaration;
+            _fec.SetPeerHarq(declaration.Harq);
+        }
+    }
+
+    /// <summary>Feeds an RTT estimate (from handshake probe or session timing) to HARQ retry scaling.</summary>
+    public void UpdateRtt(TimeSpan rtt) => _fec.UpdateRtt(rtt);
 
     private void RouteInner(TunnelFrame frame, TimeSpan now, ref List<byte[]>? messages, List<byte[]>? reorderScratch)
     {
