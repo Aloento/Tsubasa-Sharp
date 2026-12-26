@@ -27,14 +27,14 @@ public sealed class RelayLiveCarrierTests
     }
 
     [Fact]
-    public void AutoMode_DualOffersStreamProtocols_AndOnlyAutoOffersLiveCarrier()
+    public void AutoMode_KeepsTsmStreamOffer_AndOnlyAutoOffersLiveCarrier()
     {
         var auto = new RelayStreamClientOptions();
         ulong offered = RelayStreamClient.OfferedCapabilities(auto, CarrierKind.Udp, autoSelection: true);
-        Assert.NotEqual(0UL, offered & ProtocolV2.CapStream);
+        Assert.Equal(0UL, offered & ProtocolV2.CapStream);
         Assert.NotEqual(0UL, offered & ProtocolV2.CapTsm);
         Assert.NotEqual(0UL, offered & RelayLiveCarrierProtocol.Capability);
-        Assert.Equal(0UL, offered & L3VpnProtocol.Capability);
+        Assert.NotEqual(0UL, offered & L3VpnProtocol.Capability);
         Assert.Equal(0UL, offered & TunnelDatagramProtocol.Capability);
 
         var fixedUdp = new RelayStreamClientOptions { Carrier = CarrierSelectionMode.Udp };
@@ -42,6 +42,7 @@ public sealed class RelayLiveCarrierTests
         Assert.NotEqual(0UL, udp & ProtocolV2.CapTsm);
         Assert.Equal(0UL, udp & ProtocolV2.CapStream);
         Assert.Equal(0UL, udp & RelayLiveCarrierProtocol.Capability);
+        Assert.NotEqual(0UL, udp & L3VpnProtocol.Capability);
 
         var l3 = new RelayStreamClientOptions { L3Datagrams = new TunnelDatagramRailOptions() };
         ulong l3Offered = RelayStreamClient.OfferedCapabilities(l3, CarrierKind.Udp, autoSelection: true);

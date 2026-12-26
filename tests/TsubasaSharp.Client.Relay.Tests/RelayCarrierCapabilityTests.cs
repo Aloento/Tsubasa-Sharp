@@ -75,9 +75,8 @@ public sealed class RelayCarrierCapabilityTests
                 ulong expectedPublic = ProtocolV2.CapPq | (upstream ? ProtocolV2.CapStream : 0UL);
                 Assert.Equal(expectedPublic, RelayStreamClient.OfferedCapabilities(options, carrier) & upstreamLowBits);
                 ulong autoOffered = RelayStreamClient.OfferedCapabilities(options, carrier, autoSelection: options.Carrier == CarrierSelectionMode.Auto);
+                Assert.Equal(expectedPublic, autoOffered & upstreamLowBits);
                 Assert.Equal(0UL, autoOffered & ~upstreamLowBits & ~(RelayLiveCarrierProtocol.Capability | ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability));
-                if (options.Carrier == CarrierSelectionMode.Auto && !options.UseUpstreamStreams && options.L3Datagrams is null)
-                    Assert.Equal(0UL, autoOffered & upstreamLowBits & ~(ProtocolV2.CapPq | ProtocolV2.CapStream));
             }
         }
     }

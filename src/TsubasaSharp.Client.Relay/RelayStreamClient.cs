@@ -18,8 +18,8 @@ namespace TsubasaSharp.Client.Relay;
 /// outer obfuscation, reliable streams over STREAM (0x0F) tunnel frames, and the negotiated relay UDP
 /// datagram extension (0x10 outer frames) when the peer advertises <see cref="RelayDatagramProtocol.Capability"/>.
 /// Streams use the upstream Tsubasa protocol (capability <see cref="ProtocolV2.CapStream"/>) when
-/// selected by <see cref="RelayStreamClientOptions.UseUpstreamStreams"/>, the fake-TCP default, or the
-/// peer's choice from the auto dual offer; fixed UDP and the L3 datagram opt-in use TsubasaSharp TSMS/1
+/// selected by <see cref="RelayStreamClientOptions.UseUpstreamStreams"/> or the non-L3 fake-TCP default;
+/// fixed UDP, the initial auto UDP offer and the L3 datagram opt-in use TsubasaSharp TSMS/1
 /// (capability <see cref="ProtocolV2.CapTsm"/>). The two are distinct multiplexers and only one is used at a time.
 /// </summary>
 /// <remarks>
@@ -47,28 +47,20 @@ public sealed class RelayStreamClient : IAsyncDisposable
     internal static ulong RequiredCapabilities(RelayStreamClientOptions options, CarrierKind carrier) =>
         UsesUpstreamStreamsOnCarrier(options, carrier) ? ProtocolV2.CapStream : ProtocolV2.CapTsm;
 
-    // Auto mode with the default stream policy offers both reliable stream protocols on its
-    // initial UDP handshake. A peer that knows only TSMS/1 selects it; a peer that knows both
-    // (including an upstream v2 peer, which knows only CapStream) selects the upstream protocol.
-    // The constructor then uses the negotiated protocol. Fixed UDP keeps TSMS/1, fixed fake-TCP
-    // keeps upstream streams, and the L3 datagram opt-in keeps the TSMS/1 control mux.
-    private static bool AutoDualStreamOffer(RelayStreamClientOptions options, CarrierKind carrier) =>
-        options.Carrier == CarrierSelectionMode.Auto && options.LookName is null && carrier == CarrierKind.Udp &&
-        !options.UseUpstreamStreams && options.L3Datagrams is null;
-
+    // Auto mode keeps the established initial UDP offer: TSMS/1 unless the caller explicitly
+    // selected upstream streams, which offers CapStream instead. Auto mode additionally offers
+    // the private live-carrier capability only on the initial non-Look handshake; fixed carriers
+    // keep their original offer and never advertise live migration.
     internal static ulong OfferedCapabilities(RelayStreamClientOptions options, CarrierKind carrier, bool autoSelection = false)
     {
         bool upstream = UsesUpstreamStreamsOnCarrier(options, carrier);
-        bool dual = autoSelection && AutoDualStreamOffer(options, carrier);
-        ulong streamCapabilities = dual ? ProtocolV2.CapTsm | ProtocolV2.CapStream : RequiredCapabilities(options, carrier);
         // The relay UDP extension, layer 3 stream, and datagram rail are TsubasaSharp-private.
         // An upstream-stream session only carries CapStream plus the public post-quantum bit;
         // never advertise private capabilities on a path that speaks the upstream stream layer.
-        ulong offer = streamCapabilities | ProtocolV2.CapPq |
+        ulong offer = RequiredCapabilities(options, carrier) | ProtocolV2.CapPq |
             (upstream
                 ? 0
-                : RelayDatagramProtocol.Capability |
-                  (!dual ? L3VpnProtocol.Capability : 0) |
+                : RelayDatagramProtocol.Capability | L3VpnProtocol.Capability |
                   (options.L3Datagrams is not null ? TunnelDatagramProtocol.Capability : 0));
         if (!upstream && autoSelection && options.Carrier == CarrierSelectionMode.Auto && options.LookName is null)
             offer |= RelayLiveCarrierProtocol.Capability;
@@ -274,11 +266,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
             (wire, session) = await ConnectWithCarrierAsync(server, pskCopy, obfs, options, ct).ConfigureAwait(false);
             bool upstreamStreams = UsesUpstreamStreamsOnCarrier(options, wire.Carrier);
             ulong required = RequiredCapabilities(options, wire.Carrier);
-            bool dualOffer = AutoDualStreamOffer(options, wire.Carrier) && options.Carrier == CarrierSelectionMode.Auto;
-            bool streamNegotiated = dualOffer
-                ? (session.NegotiatedCapabilities & (ProtocolV2.CapStream | ProtocolV2.CapTsm)) != 0
-                : (session.NegotiatedCapabilities & required) == required;
-            if (!streamNegotiated)
+            if ((session.NegotiatedCapabilities & required) != required)
                 throw new InvalidOperationException(upstreamStreams
                     ? $"relay did not negotiate the upstream stream capability (negotiated=0x{session.NegotiatedCapabilities:x})"
                     : $"relay did not negotiate the TSMS/1 stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
