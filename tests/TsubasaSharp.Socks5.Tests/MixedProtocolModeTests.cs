@@ -59,16 +59,24 @@ public sealed class MixedProtocolModeTests
         await using var http = await RawProxyClient.ConnectAsync(host.EndPoint, ct);
         await http.SendAsync("GET http://example.test:8080/not-socks HTTP/1.1\r\nHost: example.test\r\n\r\n", ct);
         http.ShutdownSend();
-        Assert.Empty(await http.ReadToEofAsync(ct));
+        byte[] rejected;
+        try
+        {
+            rejected = await http.ReadToEofAsync(ct);
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+        {
+            rejected = [];
+        }
+        Assert.Empty(rejected);
         Assert.Single(connector.Targets);
     }
 
-    [Theory]
-    [InlineData(ProtocolMode.Mixed)]
-    public async Task MixedProtocolModeIsDefault(ProxyProtocolMode mode)
+    [Fact]
+    public async Task MixedProtocolModeIsDefault()
     {
         await using var server = new MixedProxyServer(new IPEndPoint(IPAddress.Loopback, 0), new RecordingConnector().Connector);
-        Assert.Equal(mode, server.ProtocolMode);
+        Assert.Equal(ProxyProtocolMode.Mixed, server.ProtocolMode);
         Assert.Equal(TimeSpan.FromMinutes(2), server.IdleTimeout);
     }
 

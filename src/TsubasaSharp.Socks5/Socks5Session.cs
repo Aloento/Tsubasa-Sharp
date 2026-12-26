@@ -45,6 +45,7 @@ internal static class Socks5Session
                     await Socks5Relay.RejectAsync(client, Socks5Protocol.AuthenticationFailed, lifetimeToken).ConfigureAwait(false);
                     return;
                 }
+                await client.WriteAsync(Socks5Protocol.AuthenticationSucceeded, setupToken).ConfigureAwait(false);
             }
             else
             {
