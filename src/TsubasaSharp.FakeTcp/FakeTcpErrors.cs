@@ -27,11 +27,10 @@ public enum FakeTcpBuildError
 public sealed class FakeTcpFormatException : Exception
 {
     public FakeTcpFormatException(FakeTcpParseError error)
-        : base($"invalid IPv4/TCP packet ({error})")
+        : base($"invalid fake-TCP packet ({error})")
     {
         Error = error;
     }
 
     public FakeTcpParseError Error { get; }
 }
-

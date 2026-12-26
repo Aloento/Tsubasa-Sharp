@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace TsubasaSharp.FakeTcp;
 
-/// <summary>Platform gate for the raw-socket transport (the wire codec and reliable endpoint are portable).</summary>
+/// <summary>Platform gate for the raw-socket transport (the IPv4/TCP and IPv6/TCP codecs remain portable).</summary>
 public static class FakeTcpPlatform
 {
     /// <summary>
@@ -35,11 +35,11 @@ public static class FakeTcpPlatform
             return;
         throw new PlatformNotSupportedException(
             $"{operation} requires Linux x64 or arm64 raw sockets; this process is {RuntimeInformation.OSDescription} " +
-            $"({RuntimeInformation.ProcessArchitecture}). The IPv4/TCP codec and reliable endpoint state machine remain portable; " +
+            $"({RuntimeInformation.ProcessArchitecture}). The IPv4/TCP and IPv6/TCP codecs remain portable; " +
             "Linux raw-socket RST suppression is not available on this platform.");
     }
 
-    internal static void EnsureSupported(string operation) => EnsureSupportedCore(operation, "The IPv4/TCP codec and reliable endpoint state machine remain portable; ");
+    internal static void EnsureSupported(string operation) => EnsureSupportedCore(operation, "The IPv4/TCP and IPv6/TCP codecs remain portable; ");
 
     /// <summary>Family-aware gate used by the IPv6 datagram plumbing; both transports are dual-stack by design.</summary>
     internal static void EnsureSupported(AddressFamily addressFamily, string operation)
@@ -48,7 +48,7 @@ public static class FakeTcpPlatform
             throw new ArgumentOutOfRangeException(nameof(addressFamily), "only IPv4 and IPv6 fake-TCP transports are implemented");
         if (IsSupported)
             return;
-        EnsureSupportedCore(operation, "The IPv4 and IPv6/TCP codecs and reliable endpoint state machine remain portable; ");
+        EnsureSupportedCore(operation, "The IPv4/TCP and IPv6/TCP codecs remain portable; ");
     }
 
     private static void EnsureSupportedCore(string operation, string codecSentence)

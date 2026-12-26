@@ -24,7 +24,7 @@ public sealed record DatagramTcpListenerOptions
     /// <summary>
     /// Optional SYN admission gate. When set, only new flows whose initial sequence
     /// number the gate admits become peers; existing peers bypass the gate. A null gate
-    /// keeps the original behavior of accepting every valid SYN.
+    /// accepts every valid SYN.
     /// </summary>
     public FakeTcpSynGate? SynGate { get; init; }
 
