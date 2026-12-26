@@ -5,12 +5,11 @@ using TsubasaSharp.Client.Core;
 namespace TsubasaSharp.Presentation;
 
 /// <summary>
-/// Desktop capture-mode router. TUN (the default on Windows/Linux) is served by a <see cref="DesktopTunSessionService"/> child
+/// Desktop capture-mode router. TUN (the fresh-install default on Windows, Linux and macOS) is served by a <see cref="DesktopTunSessionService"/> child
 /// process; system proxy and no-capture sessions keep using the coordinator-backed service. The choice and the
 /// TUN options are persisted through <see cref="ICapturePreferencesStore"/> and survive restarts. Capture mode
 /// or options can only change while no session is connecting or connected. Starting a TUN session without
-/// elevation returns the TUN backend's informative error snapshot instead of launching a child. macOS has no TUN
-/// host: a stored TUN choice is normalized to system proxy, and choosing TUN again is refused.
+/// elevation returns the TUN backend's informative error snapshot instead of launching a child.
 /// </summary>
 public sealed class CaptureModeSessionService : IClientSessionService, ISystemProxySessionControl, ICaptureModeSessionControl, IAsyncDisposable
 {
