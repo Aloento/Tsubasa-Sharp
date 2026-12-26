@@ -40,9 +40,8 @@ public sealed class DesktopElevationHandoffTests
         Assert.NotNull(client);
         File.WriteAllText(Path.Combine(directory, "ready.txt"), new string('x', 64));
         Assert.False(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromMilliseconds(200)));
-        // The real child will not replace an existing marker; once the stray file is removed, a
-        // correct 64-character challenge succeeds.
-        File.Delete(Path.Combine(directory, "ready.txt"));
+        // A wrong stale marker is never accepted, but it must not permanently block the real
+        // child from replacing it with the correct challenge and completing the handoff.
         Assert.True(client!.TrySignalReady());
         Assert.True(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromSeconds(5)));
     }

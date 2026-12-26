@@ -16,7 +16,7 @@ public sealed class DesktopElevationHandoff : IDisposable
     private const string HandoffSwitch = "--tsubasa-elevation-handoff";
     private const string RequestFileName = "request.txt";
     private const string ReadyFileName = "ready.txt";
-    private const int ChallengeLength = 64;
+    internal const int ChallengeLength = 64;
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(50);
     private readonly string _directory;
     private readonly string _challenge;
@@ -210,11 +210,33 @@ public sealed class DesktopElevationHandoffClient
             if (_signaled) return true;
             if (!DesktopElevationHandoff.IsSafeLocalDirectory(_directory)) return false;
             string temporary = Path.Combine(_directory, "ready-" + Guid.NewGuid().ToString("N") + ".tmp");
+            string marker = Path.Combine(_directory, ReadyFileName);
             try
             {
                 File.WriteAllText(temporary, _challenge, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-                // CreateNew semantics: never replace an existing marker in the target directory.
-                File.Move(temporary, Path.Combine(_directory, ReadyFileName));
+                try
+                {
+                    // CreateNew semantics first. If a stale marker already exists, only an exact length-
+                    // checked match of our challenge is accepted; any other content is stale and is
+                    // replaced inside the directory validated above.
+                    File.Move(temporary, marker);
+                }
+                catch (IOException) when (File.Exists(marker))
+                {
+                    var existing = new FileInfo(marker);
+                    string content = existing.Length == DesktopElevationHandoff.ChallengeLength
+                        ? File.ReadAllText(marker, Encoding.ASCII).Trim()
+                        : string.Empty;
+                    if (!string.Equals(content, _challenge, StringComparison.Ordinal))
+                    {
+                        File.Delete(marker);
+                        File.Move(temporary, marker);
+                    }
+                    else
+                    {
+                        try { File.Delete(temporary); } catch (Exception) { }
+                    }
+                }
                 _signaled = true;
                 return true;
             }

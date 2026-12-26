@@ -8,8 +8,8 @@ using TsubasaSharp.Presentation;
 namespace TsubasaSharp.App.Avalonia;
 
 /// <summary>
-/// Desktop privilege request used by TUN capture: a UAC prompt on Windows, pkexec (PolicyKit) on
-/// Linux, and the standard administrator dialog driven by osascript on macOS. When no prompt tool is
+/// Desktop privilege request used by TUN capture: a UAC prompt on Windows and pkexec (PolicyKit) on
+/// Linux. macOS has no TUN host, so capture elevation is refused there. When no prompt tool is
 /// available (or the user cancels it) the caller receives a message explaining how to restart with
 /// administrator/root rights. Passwords are always entered in the platform dialog, never stored here.
 /// </summary>
@@ -53,6 +53,8 @@ internal sealed class DesktopElevationService : ICaptureElevationService
 
     public async Task<ElevationRequestResult> RequestElevationAsync(CancellationToken cancellationToken = default)
     {
+        if (OperatingSystem.IsMacOS())
+            return ElevationRequestResult.Failed("TUN capture is not available on macOS. Choose System proxy instead.");
         if (IsElevated)
             return ElevationRequestResult.Success;
 
@@ -70,8 +72,6 @@ internal sealed class DesktopElevationService : ICaptureElevationService
                 return await RequestWindowsAsync(executable, launchArguments, _dataDirectory, handoff, cancellationToken).ConfigureAwait(false);
             if (OperatingSystem.IsLinux())
                 return await RequestLinuxAsync(executable, launchArguments, _dataDirectory, handoff, cancellationToken).ConfigureAwait(false);
-            if (OperatingSystem.IsMacOS())
-                return await RequestMacOsAsync(executable, launchArguments, _dataDirectory, handoff, cancellationToken).ConfigureAwait(false);
             return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
         }
         catch (OperationCanceledException)
@@ -156,43 +156,6 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         return ElevationRequestResult.Failed(child.HasExited && child.ExitCode != 0 ? CancelledMessage : TunElevationMessages.LaunchFailed);
     }
 
-    private static async Task<ElevationRequestResult> RequestMacOsAsync(string executable, string[] arguments, string dataDirectory, DesktopElevationHandoff handoff, CancellationToken cancellationToken)
-    {
-        if (!File.Exists("/usr/bin/osascript"))
-            return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
-        string[] launchArguments = DesktopElevationDataPath.WithDataDirectoryArgument(arguments, dataDirectory);
-        string command = "do shell script " + AppleScriptQuote(ShellJoin(executable, launchArguments) + " >/dev/null 2>&1 &") + " with administrator privileges";
-        var startInfo = new ProcessStartInfo
-        {
-            FileName = "/usr/bin/osascript",
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        startInfo.ArgumentList.Add("-e");
-        startInfo.ArgumentList.Add(command);
-        ElevationRequestResult prompt = await RunPromptAsync(startInfo, cancellationToken).ConfigureAwait(false);
-        if (!prompt.Succeeded) return prompt;
-        bool ready = await handoff.WaitForReadyAsync(null, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
-        return ready ? ElevationRequestResult.Success : ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
-    }
-
-    private static async Task<ElevationRequestResult> RunPromptAsync(ProcessStartInfo startInfo, CancellationToken cancellationToken)
-    {
-        using Process? process = Process.Start(startInfo);
-        if (process is null)
-            return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
-        Task<string> errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        Task<string> outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        string output = (await outputTask.ConfigureAwait(false)).Trim();
-        string error = (await errorTask.ConfigureAwait(false)).Trim();
-        if (process.ExitCode == 0)
-            return ElevationRequestResult.Success;
-        string detail = error.Length > 0 ? error : output;
-        return ElevationRequestResult.Failed(detail.Length > 0 ? CancelledMessage + " " + detail : CancelledMessage);
-    }
-
     private static void TryStopPendingElevation(Process process)
     {
         try
@@ -228,18 +191,5 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         value.Length > 0 && value.All(c => char.IsLetterOrDigit(c) || "-_./:=@,+%".Contains(c))
             ? value
             : "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
-
-    private static string ShellJoin(string executable, IEnumerable<string> arguments)
-    {
-        var builder = new System.Text.StringBuilder(ShellQuote(executable));
-        foreach (string argument in arguments)
-        {
-            builder.Append(' ').Append(ShellQuote(argument));
-        }
-        return builder.ToString();
-    }
-
-    internal static string AppleScriptQuote(string value) =>
-        "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 }
 #endif

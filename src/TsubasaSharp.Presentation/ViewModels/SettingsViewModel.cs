@@ -399,7 +399,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>Asks the platform for an elevated instance (UAC / pkexec / osascript).</summary>
+    /// <summary>Asks the platform for an elevated instance (UAC / pkexec); macOS refuses TUN elevation.</summary>
     public async Task<bool> RequestElevationAsync()
     {
         if (_captureControl is null)
