@@ -127,8 +127,11 @@ jobs:
           fi
           if gh release view "$tag" >/dev/null 2>&1; then
             target="$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)"
-            if [ "$target" != "$COMMIT" ]; then
-              echo "existing release $tag targets $target, not the checked-out commit $COMMIT" >&2
+            # gh may report targetCommitish as a branch name (for example main) even when the
+            # release tag itself resolves to the checked-out commit. The tag checks above are the
+            # identity proof; only fall back to targetCommitish when no local tag commit confirms it.
+            if [ "$tag_commit" != "$COMMIT" ] && [ "$target" != "$COMMIT" ]; then
+              echo "existing release $tag targets $target and tag resolves to ${tag_commit:-no local commit}, not the checked-out commit $COMMIT" >&2
               exit 1
             fi
           fi
@@ -945,8 +948,15 @@ jobs:
           else
             echo "GitHub Release ${tag} already exists; updating its notes and assets"
             edit_args=(release edit "$tag" --notes-file "${out}/RELEASE-NOTES.md")
+            if [ "${DRAFT:-}" = "true" ]; then
+              edit_args+=(--draft=true)
+            else
+              edit_args+=(--draft=false)
+            fi
             if [ "$CHANNEL" != "stable" ]; then
-              edit_args+=(--prerelease)
+              edit_args+=(--prerelease=true)
+            else
+              edit_args+=(--prerelease=false)
             fi
             gh "${edit_args[@]}"
           fi

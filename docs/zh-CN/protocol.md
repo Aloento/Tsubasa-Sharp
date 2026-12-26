@@ -60,7 +60,7 @@ fake-TCP 是中继路径的一等载体：它用原始 TCP 套接字承载同一
 
 - **监听与地址语法**：通配监听 `*` 绑定 `IPv6Any` 并使用双模式（同时接受 IPv4 与 IPv6）。默认 `--listen *:PORT`，`setup server` 默认 `*:443`。配置、命令行与 URI 接受 IPv6 字面量，端点使用 `[addr]:port` 方括号语法。
 - **代理与规则**：`relay`、`socks5` 的 SOCKS5 `CONNECT` 接受 IPv6 目标，规则库支持 IPv6 与 `IP-CIDR6`。但 `tun` 仍拒绝 `IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME` 等规则类型，只接受域名规则与 `MATCH`。
-- **TUN IPv6**：`tun --ipv6` 打开 `TunnelHostOptions.EnableIpv6`，默认 IPv6 隧道地址 `fd00:111:222::1`、前缀长度 126。Windows 与 Linux 的捕获、应用与恢复包括 IPv6 地址、路由与 DNS；gVisor 处理 IPv6 TCP，UDP NAT 与 DNS 也支持 IPv6。`EnableIpv6` 与 `EnableFakeIp` 同时为真时校验失败并故障关闭；CLI `tun` 在 `--ipv6` 下自动关闭 TUN fake-IP。恢复日志 schema 2 保存 IPv6 设置，读取 schema 1 时视为关闭。
+- **TUN IPv6**：`tun --ipv6` 打开 `TunnelHostOptions.EnableIpv6`，默认 IPv6 隧道地址 `fd00:111:222::1`、前缀长度 126。Windows 与 Linux 的捕获、应用与恢复包括 IPv6 地址、路由与 DNS；gVisor 处理 IPv6 TCP，UDP NAT 与 DNS 也支持 IPv6。`EnableIpv6` 与 `EnableFakeIp` 同时为真时校验失败并故障关闭；CLI `tun` 在 `--ipv6` 下自动关闭 TUN fake-IP，并为直接与代理 DNS 层都配置真实地址解析。`--ipv6` 下拒绝非 MATCH 的 `PROXY` 规则，非 MATCH 的 `REJECT` 仅在 DNS 层生效。恢复日志 schema 2 保存 IPv6 设置，读取 schema 1 时视为关闭。
 - **DNS**：独立 `DnsResolver` 支持 fake-IP 与 IPv6。fake-IP 合成 `A`；`AAAA` 等非 A 查询交给配置的代理传输（绝不直连），代理池为空时返回空 NODATA。启用 fake-IP 时，代理层应答中任何区段的真实 A/AAAA 记录以及 SVCB/HTTPS 中的 IPv4/IPv6 地址提示都会在缓存和返回之前被剥离。
 - **移动端**：Android 与 iOS 隧道引擎保持 IPv4 故障关闭，不提供 IPv6 隧道；iOS 扩展虽请求 `NEIPv6` 路由，但 `AllowIpv6=false` / `Ipv6Enabled=false`。macOS 没有 TUN 宿主实现。
 - **验证范围**：真实操作系统的路由/DNS 变更与完整 TUN 路径仅在 Windows/Linux 上做过单元测试与模拟验证；没有完成提权后的端到端运行验证。

@@ -106,6 +106,10 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 if (_disposed) throw new ObjectDisposedException(nameof(DesktopTunSessionService));
                 if (_snapshot.State is ClientConnectionState.Connecting or ClientConnectionState.Connected)
                     return _snapshot;
+                // A previous helper (ready timeout or unexpected exit) may still be exiting while the
+                // snapshot already reports Error. Never overwrite it while its process can still own
+                // routes/DNS; a replacement is accepted only after its exit monitor cleared _run.
+                if (_run is not null) return _snapshot;
             }
 
             CapturePreferences preferences;
@@ -652,6 +656,12 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         finally
         {
             await CleanupRunAsync(run).ConfigureAwait(false);
+            lock (_stateLock)
+            {
+                // WaitForExitAsync completed, so the process is gone even if an earlier Stop cleanup
+                // pass ran before the exit was observed. A replacement is now safe.
+                if (ReferenceEquals(_run, run)) _run = null;
+            }
             run.ExitFinished.TrySetResult(true);
         }
     }
@@ -665,10 +675,6 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             Task.Delay(TimeSpan.FromMilliseconds(800), _time)).ConfigureAwait(false);
         try { await run.Process.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
         DeleteDirectory(run.Directory);
-        lock (_stateLock)
-        {
-            if (ReferenceEquals(_run, run)) _run = null;
-        }
     }
 
     private ClientSessionSnapshot PublishFailure(ClientProfile profile, string message, long generation = 0)

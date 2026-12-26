@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using TsubasaSharp.Presentation;
 using Xunit;
 
@@ -25,7 +27,110 @@ public sealed class ElevationDataPathTests : IDisposable
     }
 
     private static string AbsoluteDirectory(string suffix) =>
-        Path.Combine(Path.GetTempPath(), "Tsubasa Sharp 数据 " + suffix + " " + Guid.NewGuid().ToString("N"));
+        Path.Combine(PlainTempBase(), "Tsubasa Sharp 数据 " + suffix + " " + Guid.NewGuid().ToString("N"));
+
+    // On macOS the default temp path is reached through /var, a system symlink. Resolve symlinked
+    // ancestors of the test base so the tests exercise acceptance of a normal temp directory under
+    // the hardened validator on every platform.
+    private static string PlainTempBase()
+    {
+        string temp = Path.GetTempPath();
+        if (OperatingSystem.IsWindows())
+            return temp;
+        try
+        {
+            string full = Path.GetFullPath(temp);
+            string root = Path.GetPathRoot(full) ?? string.Empty;
+            string current = root;
+            foreach (string segment in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, segment);
+                var info = new DirectoryInfo(current);
+                if (!info.Exists || info.LinkTarget is null)
+                    continue;
+                FileSystemInfo? target = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (target is not null)
+                    current = Path.TrimEndingDirectorySeparator(target.FullName);
+            }
+            return current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or NotSupportedException)
+        {
+            return temp;
+        }
+    }
+
+    private static bool TryCreateDirectoryLink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or NotSupportedException)
+        {
+        }
+
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        // Directory symlinks need SeCreateSymbolicLinkPrivilege (or Developer Mode) on Windows;
+        // junctions are an unprivileged reparse-point directory and exercise the same rejection.
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add("/d");
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add("mklink");
+            startInfo.ArgumentList.Add("/J");
+            startInfo.ArgumentList.Add(link);
+            startInfo.ArgumentList.Add(target);
+            using var process = Process.Start(startInfo);
+            if (process is null)
+                return false;
+            if (!process.WaitForExit(10_000))
+            {
+                try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+                return false;
+            }
+            return process.ExitCode == 0 && Directory.Exists(link);
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException or PlatformNotSupportedException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static void TryDeleteLink(string link)
+    {
+        try
+        {
+            if (Directory.Exists(link) || new DirectoryInfo(link).LinkTarget is not null)
+                Directory.Delete(link);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or PlatformNotSupportedException)
+        {
+        }
+    }
+
+    private static void TryDeleteDirectory(string directory)
+    {
+        try
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or PlatformNotSupportedException)
+        {
+        }
+    }
 
     private static string Normalized(string path) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
@@ -338,6 +443,188 @@ public sealed class ElevationDataPathTests : IDisposable
         Assert.Equal(
             "--profile \"My Profile\" --other value",
             DesktopElevationDataPath.BuildWindowsElevationArguments(arguments, string.Empty));
+    }
+
+    [Fact]
+    public void UncDeviceAndMalformedPaths_AreRejected()
+    {
+        string root = Path.GetPathRoot(Path.GetTempPath()) ?? string.Empty;
+        Assert.False(string.IsNullOrEmpty(root));
+        Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(root, out string normalizedRoot));
+        Assert.Equal(string.Empty, normalizedRoot);
+
+        string[] rejected = OperatingSystem.IsWindows()
+            ? new[]
+            {
+                @"\\attacker.invalid\share",
+                @"\\attacker.invalid\share\TsubasaSharp",
+                @"\\?\C:\Temp\TsubasaSharp",
+                @"\\?\UNC\attacker.invalid\share",
+                @"\\.\C:\Temp",
+                "//attacker.invalid/share",
+                @"\/attacker.invalid\share",
+                "/\\attacker.invalid/share",
+                "C:relative",
+                "C:",
+                @"\rooted-without-drive",
+                @"C:\Temp\TsubasaSharp:stream",
+                @"C:\Temp\NUL",
+                @"C:\Temp\CON.txt",
+                @"C:\Temp\COM1",
+                @"C:\Temp\name.",
+                @"C:\Temp\name \child",
+                @"C:\Temp\bad?name",
+                @"C:\Temp\bad*name",
+                "C:\\Temp\\bad" + '\0' + "name",
+            }
+            : new[]
+            {
+                "//attacker.invalid/share",
+                "//?/tmp/device",
+                "///tmp/triple-slash",
+                @"\\attacker.invalid\share",
+                "relative/path",
+                "/tmp/bad" + '\0' + "name",
+                "/tmp/bad\nnewline",
+            };
+
+        foreach (string candidate in rejected)
+        {
+            Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(candidate, out string normalized), candidate);
+            Assert.Equal(string.Empty, normalized);
+            Assert.False(AppPaths.SetDataDirectoryOverride(candidate), candidate);
+            Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+        }
+    }
+
+    [Fact]
+    public void ApplyStartupOverride_RejectsUnsafePathFromArgumentAndEnvironment()
+    {
+        string[] unsafePaths = OperatingSystem.IsWindows()
+            ? new[] { @"\\attacker.invalid\share", @"\\?\C:\Temp", @"\\.\C:\Temp", "C:relative", @"C:\Temp\name:stream" }
+            : new[] { "//attacker.invalid/share", "//?/tmp/device", "relative/path" };
+
+        foreach (string unsafePath in unsafePaths)
+        {
+            string[] remaining = DesktopElevationDataPath.ApplyStartupOverride(
+                new[] { DesktopElevationDataPath.ArgumentSwitch, unsafePath, "--keep" }, null);
+            Assert.Equal(new[] { "--keep" }, remaining);
+            Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+            Assert.Null(Environment.GetEnvironmentVariable(DesktopElevationDataPath.EnvironmentVariable));
+
+            remaining = DesktopElevationDataPath.ApplyStartupOverride(new[] { "--keep" }, unsafePath);
+            Assert.Equal(new[] { "--keep" }, remaining);
+            Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+            Assert.Null(Environment.GetEnvironmentVariable(DesktopElevationDataPath.EnvironmentVariable));
+
+            Assert.Equal(new[] { "--keep" }, DesktopElevationDataPath.WithDataDirectoryArgument(new[] { "--keep" }, unsafePath));
+            Assert.Empty(DesktopElevationDataPath.BuildLinuxElevationEnvironment(_ => null, unsafePath));
+        }
+    }
+
+    [Fact]
+    public void Normalizer_AcceptsExistingPlainDirectoryAndRejectsFileComponents()
+    {
+        string baseDirectory = AbsoluteDirectory("existing");
+        string existing = Path.Combine(baseDirectory, "nested");
+        Directory.CreateDirectory(existing);
+        try
+        {
+            Assert.True(DesktopElevationDataPath.TryNormalizeDataDirectory(existing, out string normalized));
+            Assert.Equal(Normalized(existing), normalized);
+            Assert.True(DesktopElevationDataPath.TryNormalizeDataDirectory(existing + Path.DirectorySeparatorChar, out normalized));
+            Assert.Equal(Normalized(existing), normalized);
+
+            string futureChild = Path.Combine(existing, "future", "TsubasaSharp");
+            Assert.True(DesktopElevationDataPath.TryNormalizeDataDirectory(futureChild, out normalized));
+            Assert.Equal(Normalized(futureChild), normalized);
+
+            string file = Path.Combine(existing, "plain-file");
+            File.WriteAllText(file, "not a directory");
+            Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(file, out _));
+            Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(Path.Combine(file, "child"), out _));
+            Assert.False(AppPaths.SetDataDirectoryOverride(file));
+            Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+        }
+        finally
+        {
+            TryDeleteDirectory(baseDirectory);
+        }
+    }
+
+    [Fact]
+    public void SymlinkedOrJunctionDirectory_AndDescendants_AreRejected()
+    {
+        string baseDirectory = AbsoluteDirectory("reparse");
+        string target = Path.Combine(baseDirectory, "target");
+        string link = Path.Combine(baseDirectory, "link");
+        Directory.CreateDirectory(target);
+        try
+        {
+            Assert.True(DesktopElevationDataPath.TryNormalizeDataDirectory(target, out string normalizedTarget));
+            Assert.Equal(Normalized(target), normalizedTarget);
+
+            if (!TryCreateDirectoryLink(link, target))
+                return;
+
+            try
+            {
+                Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(link, out _));
+                Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(Path.Combine(link, "nested"), out _));
+                Assert.False(AppPaths.SetDataDirectoryOverride(link));
+                Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+
+                string[] remaining = DesktopElevationDataPath.ApplyStartupOverride(
+                    new[] { DesktopElevationDataPath.ArgumentSwitch, link, "--keep" }, target);
+                Assert.Equal(new[] { "--keep" }, remaining);
+                Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+                Assert.Null(Environment.GetEnvironmentVariable(DesktopElevationDataPath.EnvironmentVariable));
+
+                remaining = DesktopElevationDataPath.ApplyStartupOverride(new[] { "--keep" }, link);
+                Assert.Equal(new[] { "--keep" }, remaining);
+                Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+
+                Assert.Equal(new[] { "--profile", "My Profile" },
+                    DesktopElevationDataPath.WithDataDirectoryArgument(new[] { "--profile", "My Profile" }, link));
+                Assert.Empty(DesktopElevationDataPath.BuildLinuxElevationEnvironment(_ => null, link));
+
+                Assert.True(DesktopElevationDataPath.TryNormalizeDataDirectory(target, out normalizedTarget));
+                Assert.Equal(Normalized(target), normalizedTarget);
+            }
+            finally
+            {
+                TryDeleteLink(link);
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(baseDirectory);
+        }
+    }
+
+    [Fact]
+    public void DanglingDirectoryLink_IsRejectedAsAncestor()
+    {
+        string baseDirectory = AbsoluteDirectory("dangling");
+        string target = Path.Combine(baseDirectory, "target");
+        string link = Path.Combine(baseDirectory, "link");
+        Directory.CreateDirectory(target);
+        bool created = false;
+        try
+        {
+            if (!TryCreateDirectoryLink(link, target))
+                return;
+            created = true;
+            Directory.Delete(target);
+            Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(link, out _));
+            Assert.False(DesktopElevationDataPath.TryNormalizeDataDirectory(Path.Combine(link, "child"), out _));
+        }
+        finally
+        {
+            if (created)
+                TryDeleteLink(link);
+            TryDeleteDirectory(baseDirectory);
+        }
     }
 
     [Fact]

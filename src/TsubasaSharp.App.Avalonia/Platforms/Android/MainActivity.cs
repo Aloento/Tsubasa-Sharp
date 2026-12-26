@@ -41,6 +41,9 @@ public class MainActivity : AvaloniaMainActivity
 
     protected override void OnDestroy()
     {
+        // A system consent/permission prompt owned by this Activity cannot deliver its result after destruction;
+        // let the controller release that pending request (resetting a pending-only state to Stopped).
+        TsubasaVpnController.HandleActivityDestroyed(this);
         lock (CurrentGate)
         {
             if (_current is not null && _current.TryGetTarget(out var current) && ReferenceEquals(current, this))

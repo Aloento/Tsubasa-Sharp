@@ -13,7 +13,7 @@ public static class TsubasaVpnAndroidHost
 {
     private static readonly object Gate = new();
     private static readonly TsubasaVpnAndroidEngineFactory ProductionFactory = new();
-    private static Func<ClientProfile, string?>? _passwordProvider;
+    private static Func<string?, ClientProfile, string?>? _passwordProvider;
     private static bool _initialized;
 
     /// <summary>
@@ -49,6 +49,17 @@ public static class TsubasaVpnAndroidHost
     public static IDisposable RegisterPasswordProvider(Func<ClientProfile, string?> provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
+        return RegisterPasswordProvider((_, profile) => provider(profile));
+    }
+
+    /// <summary>
+    /// Registers a provider that receives the authoritative catalog profile id as well as the profile.
+    /// The id overload lets the engine resolve an in-memory password for the active profile even when
+    /// another profile has the same display name or the catalog re-read produced a fresh instance.
+    /// </summary>
+    public static IDisposable RegisterPasswordProvider(Func<string?, ClientProfile, string?> provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
         lock (Gate)
         {
             if (_passwordProvider is not null)
@@ -62,18 +73,21 @@ public static class TsubasaVpnAndroidHost
     public static IDisposable RegisterPasswordProvider(ProfilePasswordStore passwords)
     {
         ArgumentNullException.ThrowIfNull(passwords);
-        return RegisterPasswordProvider(passwords.ResolveFor);
+        return RegisterPasswordProvider((profileId, profile) =>
+            string.IsNullOrEmpty(profileId) ? passwords.ResolveFor(profile) : passwords.ResolveFor(profileId, profile));
     }
 
-    internal static string? ResolvePassword(ClientProfile profile)
+    internal static string? ResolvePassword(ClientProfile profile) => ResolvePassword(null, profile);
+
+    internal static string? ResolvePassword(string? profileId, ClientProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        Func<ClientProfile, string?>? provider = Volatile.Read(ref _passwordProvider);
+        Func<string?, ClientProfile, string?>? provider = Volatile.Read(ref _passwordProvider);
         if (provider is not null)
         {
             try
             {
-                string? provided = provider(profile);
+                string? provided = provider(profileId, profile);
                 if (!string.IsNullOrEmpty(provided))
                     return provided;
             }
@@ -94,7 +108,7 @@ public static class TsubasaVpnAndroidHost
         }
     }
 
-    private static void UnregisterPasswordProvider(Func<ClientProfile, string?> provider)
+    private static void UnregisterPasswordProvider(Func<string?, ClientProfile, string?> provider)
     {
         lock (Gate)
         {
@@ -105,10 +119,10 @@ public static class TsubasaVpnAndroidHost
 
     private sealed class PasswordRegistration : IDisposable
     {
-        private readonly Func<ClientProfile, string?> _provider;
+        private readonly Func<string?, ClientProfile, string?> _provider;
         private int _disposed;
 
-        public PasswordRegistration(Func<ClientProfile, string?> provider)
+        public PasswordRegistration(Func<string?, ClientProfile, string?> provider)
         {
             _provider = provider;
         }

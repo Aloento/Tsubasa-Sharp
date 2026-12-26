@@ -29,7 +29,7 @@ tsubasa-sharp --version [--json]
 ### `doctor`
 
 ```text
-tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]
+tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]
 ```
 
 `doctor` 是离线预检，从不联系服务器、不修改系统。默认检查运行时与平台、可执行文件可读性与内嵌密码学自测（Argon2id、X25519、AES-256-GCM），并报告本机载体与 fake-TCP 能力（carrier/fakeTcp）。可选检查：
@@ -37,9 +37,10 @@ tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [-
 - `--profile PATH`：严格加载并校验一个版本 1 配置档案；不会读取或打印它指向的密码环境变量。
 - `--listen HOST:PORT`：校验监听地址（数字 IP、`*` 或 `localhost`，不做 DNS 解析）并尝试绑定一次；`--transport udp|tcp`（默认 `udp`）选择探测 UDP 还是 TCP，端口需在 1..65535。
 - `--check`：仅报告模式，不提示也不修复。
+- `--recovery`：追加本地文件系统的只读检查（`checks[].id="recovery"`）。默认在桌面数据目录中检查 TUN 恢复日志与系统代理恢复账本；`--data-dir PATH` 指定其它目录并隐含 `--recovery`，且优先于 `TSUBASA_ELEVATION_DATA_DIR`。两份文件都不存在时通过；有效的待恢复文件返回 `E_DOCTOR_RECOVERY_PENDING`（实时捕获期间也可能存在，需先停止捕获再重试）；另有 `E_DOCTOR_RECOVERY_CORRUPT`、`E_DOCTOR_RECOVERY_UNREADABLE`、`E_DOCTOR_RECOVERY_DATA_DIRECTORY`。`data` 给出 `dataDirectory`、`tunnelJournal`、`systemProxyLedger`（`absent`/`present`/`corrupt`/`unreadable`），不包含文件内容。该检查不创建目录或锁，不恢复、不删除任何文件，也不验证实时操作系统路由、DNS、代理设置或捕获所有权。未传 `--recovery` 时检查集合与输出不变。
 - `--json`：输出 `tsubasa-sharp.doctor` v1：`mode:'preflight'`、`ok`、`complete:false`、`check`、`checkedAt`、`summary:{pass,fail,skipped,runtimeOnly,unavailable}`、`checks:[{id,status,code,detail,data}]`、`notRun:[{id,status:'runtime-only|unavailable',code,detail}]`。
 
-`ok` 只根据已执行的检查计算；`notRun` 中的项目（服务、时钟偏差、对外可达性、本地握手、监听器健康、TUN、路由/DNS/代理残留、安装权限）不计为通过。成功绑定只证明检查时可用。退出码：0 所有已执行检查通过，1 至少一项失败，2 用法错误。
+`ok` 只根据已执行的检查计算；`notRun` 中的项目（服务、时钟偏差、对外可达性、本地握手、监听器健康、TUN、实时路由/DNS/代理残留、安装权限）不计为通过。成功绑定只证明检查时可用。`--recovery` 只查看本地恢复文件，不能验证实时路由、DNS 或系统代理状态。退出码：0 所有已执行检查通过，1 至少一项失败，2 用法错误。
 
 ### `status`
 
@@ -194,7 +195,7 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
 | `--linux-dns-backend resolvectl\|resolvconf`、`--system-dns IP[,IP]` | Linux：选择系统 DNS 后端（默认 `resolvectl`；`resolvconf` 原子改写 `/etc/resolv.conf` 并记录恢复信息）；`--system-dns` 覆盖写入系统的隧道内 DNS 接收地址（必须是隧道子网内的可用主机地址，不能是隧道地址、上游或绕过地址）。默认接收地址是隧道地址 +1。 |
 | `--run-seconds N` | 1..86400 秒后自动正常停止并恢复；用于自动化验证。 |
 | `--netstack gvisor\|managed`、`--gvisor-helper PATH` | 默认 `gvisor`：使用可执行文件旁的辅助程序、`--gvisor-helper` 或 `TSUBASA_GVISOR_HELPER`；缺失直接返回 `E_TUN_GVISOR_HELPER`，不静默回退。`managed` 是显式的进程内 TCP 终结器。 |
-| `--ipv6` | 启用 IPv6 包处理（TCP 经 gVisor、UDP NAT 与 DNS 支持 IPv6 应答），默认 IPv6 隧道地址 `fd00:111:222::1`、前缀长度 126；Windows 与 Linux 的捕获/应用/恢复包含 IPv6 地址、路由与 DNS。需要操作系统 IPv6 路由。`TunnelHostOptions.Validate` 在 `EnableIpv6` 与 fake-IP 同时启用时故障关闭；`tun` 在 `--ipv6` 下关闭 TUN 自身的 fake-IP，直接规则依然需要显式套接字保护器。 |
+| `--ipv6` | 启用 IPv6 包处理（TCP 经 gVisor、UDP NAT 与 DNS 支持 IPv6 应答），默认 IPv6 隧道地址 `fd00:111:222::1`、前缀长度 126；Windows 与 Linux 的捕获/应用/恢复包含 IPv6 地址、路由与 DNS。需要操作系统 IPv6 路由。`TunnelHostOptions.Validate` 在 `EnableIpv6` 与 fake-IP 同时启用时故障关闭；`tun` 在 `--ipv6` 下关闭 TUN 自身的 fake-IP，并同时配置直接与代理 DNS 层返回真实 A/AAAA 记录；非 MATCH 的 `PROXY` 规则会被拒绝（真实 IP 流无法重新关联域名），非 MATCH 的 `REJECT` 只在 DNS 层生效；直接规则依然需要显式套接字保护器。 |
 | `--control` | 标准输出 NDJSON 事件：`ready`（`command:'tun'`、`interface`、`netstack`、`ipv6`、`server`）、周期性 `stats`（`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`）与 `stopped`；日志写标准错误。 |
 
 规则子集：只接受 `GROUP`、`DOMAIN`/`DOMAIN-SUFFIX`/`DOMAIN-KEYWORD` 到 `PROXY`/`REJECT` 的规则、仅由这些类型组成的 GEOSITE 与 RULE-SET 数据集，以及最后的 `MATCH,PROXY(group)`、`MATCH,REJECT` 或 `MATCH,DIRECT`。非 `MATCH` 的 `DIRECT`、`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME`、包含 `DOMAIN-REGEX` 的 GEOSITE 以及混合/IP 型数据集都会被拒绝。`MATCH,DIRECT`（以及任何 DIRECT 规则）只在平台提供套接字保护器时可用：Linux 为 `SO_BINDTODEVICE` 加 CAP_NET_RAW，Windows 为 `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 加上游绑定；此时默认 DNS 解析器改为直连的真实 IP DNS。

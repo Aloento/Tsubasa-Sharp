@@ -26,11 +26,13 @@ public sealed class CaptureModeSessionRevisionTests
     {
         public bool IsSystemProxySupported { get; set; } = true;
         public Func<bool, ClientCaptureControlResult>? OnSet;
+        public Func<bool, CancellationToken, Task<ClientCaptureControlResult>>? OnSetAsync;
         public List<bool> Calls { get; } = new();
 
         public Task<ClientCaptureControlResult> SetSystemProxyEnabledAsync(bool enabled, CancellationToken ct = default)
         {
             Calls.Add(enabled);
+            if (OnSetAsync is not null) return OnSetAsync(enabled, ct);
             return Task.FromResult(OnSet?.Invoke(enabled)
                 ?? new ClientCaptureControlResult(true, ClientCaptureState.Inactive, null, SystemProxyCaptureFailure.None));
         }
@@ -406,5 +408,177 @@ public sealed class CaptureModeSessionRevisionTests
             last = snapshot.Revision;
         }
         Assert.Equal(eventRevisions[^1], service.Snapshot.Revision);
+    }
+
+    [Fact]
+    public async Task ModeSwitch_DuringStart_IsSerializedAndDoesNotOrphanTheLaunchedBackend()
+    {
+        var store = new CaptureStore { Current = new CapturePreferences { Mode = ClientCaptureMode.Tun } };
+        var proxy = new FakeSession(FakeSession.MakeSnapshot(revision: 0));
+        var tun = new FakeSession();
+        var armEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseArm = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var control = new ProxyControl
+        {
+            OnSetAsync = async (enabled, ct) =>
+            {
+                armEntered.TrySetResult(true);
+                await releaseArm.Task.WaitAsync(ct);
+                return new ClientCaptureControlResult(true, ClientCaptureState.Inactive, null, SystemProxyCaptureFailure.None);
+            },
+        };
+        await using var service = new CaptureModeSessionService(proxy, control, tun, store);
+        tun.OnStart = (_, _) =>
+        {
+            ClientSessionSnapshot snapshot = TunRunning(100);
+            tun.SetSnapshot(snapshot);
+            return Task.FromResult(snapshot);
+        };
+        proxy.OnStart = (_, _) =>
+        {
+            ClientSessionSnapshot snapshot = ProxyRunning(200);
+            proxy.SetSnapshot(snapshot);
+            return Task.FromResult(snapshot);
+        };
+
+        Task<ClientCaptureControlResult> switchTask = service.SetCaptureModeAsync(ClientCaptureMode.SystemProxy);
+        await armEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Task<ClientSessionSnapshot> startTask = service.StartAsync(ClientProfile.Basic);
+
+        // Start must not race past the in-flight mode switch and then be orphaned by its cleanup.
+        await Task.Delay(100);
+        Assert.False(startTask.IsCompleted);
+        Assert.Equal(0, tun.StartCalls);
+        Assert.Equal(0, proxy.StartCalls);
+
+        releaseArm.TrySetResult(true);
+        ClientCaptureControlResult switched = await switchTask.WaitAsync(TimeSpan.FromSeconds(5));
+        ClientSessionSnapshot started = await startTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(switched.Succeeded);
+        Assert.Equal(new[] { true }, control.Calls);
+        Assert.Equal(ClientCaptureMode.SystemProxy, store.Current.Mode);
+        // Start runs after the switch, samples the new preferences, and launches the matching backend.
+        Assert.Equal(0, tun.StartCalls);
+        Assert.Equal(1, proxy.StartCalls);
+        Assert.True(started.IsProtected);
+        Assert.Equal(ClientCaptureMode.SystemProxy, started.CaptureMode);
+        Assert.Equal(ClientConnectionState.Connected, service.Snapshot.State);
+        Assert.Equal(ClientCaptureMode.SystemProxy, service.Snapshot.CaptureMode);
+
+        ClientSessionSnapshot stopped = await service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, proxy.StopCalls);
+        Assert.Equal(0, tun.StopCalls);
+        Assert.Equal(ClientConnectionState.Disconnected, stopped.State);
+        Assert.Equal(ClientCaptureMode.SystemProxy, service.Snapshot.CaptureMode);
+    }
+
+    [Fact]
+    public async Task ModeSwitch_DuringGatedStart_IsRejectedAndNeverClearsTheActiveBackend()
+    {
+        var store = new CaptureStore { Current = new CapturePreferences { Mode = ClientCaptureMode.Tun } };
+        var proxy = new FakeSession();
+        var tun = new FakeSession();
+        var control = new ProxyControl();
+        var startEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStart = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var service = new CaptureModeSessionService(proxy, control, tun, store);
+        tun.OnStart = async (_, _) =>
+        {
+            startEntered.TrySetResult(true);
+            await releaseStart.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            ClientSessionSnapshot snapshot = TunRunning(300);
+            tun.SetSnapshot(snapshot);
+            return snapshot;
+        };
+
+        Task<ClientSessionSnapshot> startTask = service.StartAsync(ClientProfile.Basic);
+        await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Task<ClientCaptureControlResult> switchTask = service.SetCaptureModeAsync(ClientCaptureMode.SystemProxy);
+
+        await Task.Delay(100);
+        Assert.False(switchTask.IsCompleted);
+        Assert.Empty(control.Calls);
+        Assert.Equal(ClientCaptureMode.Tun, store.Current.Mode);
+
+        releaseStart.TrySetResult(true);
+        ClientSessionSnapshot started = await startTask.WaitAsync(TimeSpan.FromSeconds(5));
+        ClientCaptureControlResult switched = await switchTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(started.IsProtected);
+        Assert.Equal(ClientCaptureMode.Tun, started.CaptureMode);
+        Assert.False(switched.Succeeded);
+        Assert.Contains("Stop the current connection", switched.ErrorMessage);
+        Assert.Empty(control.Calls);
+        Assert.Equal(ClientCaptureMode.Tun, store.Current.Mode);
+        Assert.Equal(ClientCaptureMode.Tun, service.Preferences.Mode);
+        Assert.True(service.Snapshot.IsProtected);
+
+        tun.OnStop = _ =>
+        {
+            ClientSessionSnapshot snapshot = Stopped(301, ClientCaptureMode.Tun);
+            tun.SetSnapshot(snapshot);
+            return Task.FromResult(snapshot);
+        };
+        ClientSessionSnapshot stopped = await service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, tun.StopCalls);
+        Assert.Equal(0, proxy.StopCalls);
+        Assert.False(stopped.IsProtected);
+        Assert.Equal(ClientCaptureMode.Tun, stopped.CaptureMode);
+    }
+
+    [Fact]
+    public async Task PreferencesUpdate_DuringGatedStart_IsRejectedInsteadOfSavingOverInFlightOptions()
+    {
+        var store = new CaptureStore { Current = new CapturePreferences { Mode = ClientCaptureMode.Tun } };
+        var proxy = new FakeSession();
+        var tun = new FakeSession();
+        var control = new ProxyControl();
+        var startEntered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStart = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var service = new CaptureModeSessionService(proxy, control, tun, store);
+        tun.OnStart = async (_, _) =>
+        {
+            startEntered.TrySetResult(true);
+            await releaseStart.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            ClientSessionSnapshot snapshot = TunRunning(400);
+            tun.SetSnapshot(snapshot);
+            return snapshot;
+        };
+        CapturePreferences before = service.Preferences;
+        CapturePreferences next = before with { EnableIpv6 = !before.EnableIpv6, RulesPath = "/new/rules.json" };
+
+        Task<ClientSessionSnapshot> startTask = service.StartAsync(ClientProfile.Basic);
+        await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Task<ClientCaptureControlResult> updateTask = service.UpdateCapturePreferencesAsync(next);
+
+        // The options save must wait for the in-flight start, then refuse rather than report Saved
+        // while the backend that just launched used the old options.
+        await Task.Delay(100);
+        Assert.False(updateTask.IsCompleted);
+        Assert.Equal(0, store.SaveCalls);
+        Assert.Equal(before.EnableIpv6, store.Current.EnableIpv6);
+        Assert.Equal(before.RulesPath, store.Current.RulesPath);
+
+        releaseStart.TrySetResult(true);
+        ClientSessionSnapshot started = await startTask.WaitAsync(TimeSpan.FromSeconds(5));
+        ClientCaptureControlResult updated = await updateTask.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(started.IsProtected);
+        Assert.Equal(ClientCaptureMode.Tun, started.CaptureMode);
+        Assert.False(updated.Succeeded);
+        Assert.Contains("Stop the current connection", updated.ErrorMessage);
+        Assert.Equal(0, store.SaveCalls);
+        Assert.Equal(before.EnableIpv6, store.Current.EnableIpv6);
+        Assert.Equal(before.RulesPath, store.Current.RulesPath);
+        Assert.Equal(before.EnableIpv6, service.Preferences.EnableIpv6);
+        Assert.Equal(before.RulesPath, service.Preferences.RulesPath);
+        Assert.True(service.Snapshot.IsProtected);
+
+        await service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        ClientCaptureControlResult savedAfterStop = await service.UpdateCapturePreferencesAsync(next);
+        Assert.True(savedAfterStop.Succeeded);
+        Assert.Equal(1, store.SaveCalls);
+        Assert.Equal(next.EnableIpv6, store.Current.EnableIpv6);
+        Assert.Equal("/new/rules.json", store.Current.RulesPath);
+        Assert.Equal(next.EnableIpv6, service.Preferences.EnableIpv6);
+        Assert.Equal("/new/rules.json", service.Preferences.RulesPath);
     }
 }

@@ -61,6 +61,10 @@ internal static class ClientSessionTestKit
             CliPath = cliPath,
             TempDirectoryRoot = SessionsRoot(temp),
             ReadyTimeout = readyTimeout ?? DefaultReadyTimeout,
+            // Real-time controller tests exercise explicit engine events, not the wall-clock health monitor.
+            // Keep its background warning/revision bump out of their assertions when CI pauses for seconds;
+            // the health timeout itself is covered deterministically with ManualTimeProvider in coordinator tests.
+            HealthTimeout = TimeSpan.FromDays(1),
             StopTimeout = TimeSpan.FromMilliseconds(600),
             LogCapacity = logCapacity,
             MaxLogMessageLength = maxLogLength,

@@ -96,6 +96,9 @@ internal static class TunCommand
         writer.WriteLine("--netstack managed uses the in-process managed TCP terminator instead; it is never selected");
         writer.WriteLine("implicitly when the gVisor helper is missing. --ipv6 enables IPv6 packet handling (TCP through");
         writer.WriteLine("gVisor, UDP NAT and DNS) and IPv6 DNS answers; it requires OS IPv6 routes supplied by the platform.");
+        writer.WriteLine("--ipv6 disables fake-IP and resolves real A/AAAA through the configured resolver in both PROXY and");
+        writer.WriteLine("DIRECT policy tiers, so the default MATCH,PROXY works. Flow routing cannot recover a domain from a");
+        writer.WriteLine("real IP, so non-MATCH PROXY rules are refused with --ipv6; non-MATCH REJECT rules remain accepted.");
         writer.WriteLine("The default rules are GROUP g type=manual nodes=relay selected=relay + RULE MATCH,PROXY(g).");
         writer.WriteLine("--rules reads a rule file (max 1 MiB). The command accepts GROUP lines; DOMAIN, DOMAIN-SUFFIX and");
         writer.WriteLine("DOMAIN-KEYWORD rules; GEOSITE sites whose entries are DOMAIN, DOMAIN-SUFFIX or DOMAIN-KEYWORD (no");
@@ -439,6 +442,7 @@ internal static class TunCommand
                     continue;
                 throw UnsupportedRule(rule);
             }
+            bool domainScoped = false;
             if (rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject)
             {
                 switch (rule.Type)
@@ -446,16 +450,26 @@ internal static class TunCommand
                     case RuleType.Domain:
                     case RuleType.DomainSuffix:
                     case RuleType.DomainKeyword:
-                        continue;
+                        domainScoped = true;
+                        break;
                     case RuleType.GeoSite:
                         ValidateGeoSiteRule(engine, rule);
-                        continue;
+                        domainScoped = true;
+                        break;
                     case RuleType.RuleSet:
                         ValidateRuleSetRule(engine, rule);
-                        continue;
+                        domainScoped = true;
+                        break;
                 }
             }
-            throw UnsupportedRule(rule);
+            if (!domainScoped)
+                throw UnsupportedRule(rule);
+            if (parsed.EnableIpv6 && rule.Action.Kind == RuleActionKind.Proxy)
+            {
+                throw new CliOperationException(
+                    "E_TUN_RULES_UNSUPPORTED",
+                    $"rule {rule.Index} ({rule.Type},PROXY) is refused with --ipv6: IPv6 mode disables fake-IP and resolves real addresses, so a non-MATCH domain-scoped PROXY rule cannot select flows by domain at TCP/UDP time and could fall through to the final MATCH action. Use REJECT for domain rules under --ipv6 and a final MATCH, or omit --ipv6 to keep fake-IP domain routing. No tunnel was started.");
+            }
         }
         DnsPolicyBridgeResult bridge = DnsPolicyRoutingBridge.Build(engine);
         // MATCH becomes the bridge's default action; pass it to the resolver so MATCH,DIRECT resolves
@@ -620,6 +634,28 @@ internal static class TunCommand
 
     private sealed record DnsCliPlan(IReadOnlyList<IPAddress> Servers, DnsTransportStackConfig? TransportConfig);
 
+    private static DnsTransportStackConfig BuildDnsTransportConfig(TunCliOptions parsed, DnsNameserverConfig[] direct)
+    {
+        if (!parsed.EnableIpv6)
+            return new DnsTransportStackConfig { Direct = direct };
+        // --ipv6 disables fake-IP, so policy-Proxy queries must also reach the configured resolver
+        // instead of selecting an empty Proxy tier (which would turn every A/AAAA lookup into SERVFAIL).
+        DnsNameserverConfig[] proxy = direct.Select(static (entry, index) => entry with
+        {
+            Name = "proxy-" + DnsProtocolTierName(entry.Protocol) + "-" + (index + 1).ToString(CultureInfo.InvariantCulture),
+        }).ToArray();
+        return new DnsTransportStackConfig { Direct = direct, Proxy = proxy };
+    }
+
+    private static string DnsProtocolTierName(DnsTransportProtocol protocol) => protocol switch
+    {
+        DnsTransportProtocol.Udp => "udp",
+        DnsTransportProtocol.Tcp => "tcp",
+        DnsTransportProtocol.DnsOverHttp => "doh",
+        DnsTransportProtocol.DnsOverTls => "dot",
+        _ => "dns",
+    };
+
     private static async Task<DnsCliPlan> PrepareDnsAsync(
         TunCliOptions parsed,
         CancellationToken cancellationToken,
@@ -635,14 +671,24 @@ internal static class TunCommand
                 throw new CommandLineException("--doh-url, --dot-host, --dot-port, --dns-bootstrap and --dns-server-name require --dns-protocol doh or dot. No tunnel was started.");
             }
             if (parsed.DnsProtocol == DnsTransportProtocol.Udp)
-                return new DnsCliPlan(parsed.DnsServers, null);
+            {
+                if (!parsed.EnableIpv6)
+                    return new DnsCliPlan(parsed.DnsServers, null);
+                DnsNameserverConfig[] udpDirect = parsed.DnsServers.Select(static server => new DnsNameserverConfig
+                {
+                    Protocol = DnsTransportProtocol.Udp,
+                    Server = new IPEndPoint(server, 53),
+                    Name = "udp:" + server,
+                }).ToArray();
+                return new DnsCliPlan(parsed.DnsServers, BuildDnsTransportConfig(parsed, udpDirect));
+            }
             DnsNameserverConfig[] tcpDirect = parsed.DnsServers.Select(static server => new DnsNameserverConfig
             {
                 Protocol = DnsTransportProtocol.Tcp,
                 Server = new IPEndPoint(server, 53),
                 Name = "tcp:" + server,
             }).ToArray();
-            return new DnsCliPlan(parsed.DnsServers, new DnsTransportStackConfig { Direct = tcpDirect });
+            return new DnsCliPlan(parsed.DnsServers, BuildDnsTransportConfig(parsed, tcpDirect));
         }
 
         if (parsed.DnsSpecified)
@@ -737,7 +783,7 @@ internal static class TunCommand
             ServerName = parsed.DnsServerName,
             Name = protocolName + ":" + targetHost + "@" + bootstrap,
         }).ToArray();
-        return new DnsCliPlan(bootstraps, new DnsTransportStackConfig { Direct = direct });
+        return new DnsCliPlan(bootstraps, BuildDnsTransportConfig(parsed, direct));
     }
 
     private static async Task<IPAddress> ResolveRelayAddressAsync(

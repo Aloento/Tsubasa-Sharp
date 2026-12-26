@@ -10,7 +10,7 @@ Tsubasa-Sharp 提供桌面 GUI、Android、iOS 与命令行四种客户端形态
 
 桌面应用位于发布页的 `tsubasa-sharp-client-<version>-<rid>` 归档：支持 Windows x64/arm64（zip）、Linux x64/arm64（tar.gz）与 macOS arm64（tar.gz）。归档是自包含的 CoreCLR 发布，不需要另装 .NET 运行时，并带有与 CLI 匹配的 `cli/` 目录与 gVisor 辅助程序。
 
-- **安装**：Windows 解压后运行 `install.ps1`；Linux 解压后运行 `./install.sh`；macOS 解压后运行 `zsh install.zsh`。脚本与 `README.txt`、`uninstall.*` 都在归档内。
+- **安装**：Windows 解压后运行 `install.ps1`；Linux 解压后运行 `./install.sh`；macOS 解压后运行 `zsh install.zsh`。脚本与 `README.txt`、`uninstall.*` 都在归档内。默认 CLI 前缀为 `~/.local`，安装后的应用会自动找到该前缀下的 CLI；若使用自定义 `--prefix`，请通过 `TSUBASA_CLI_PATH` 指向已安装的 CLI 可执行文件后再启动应用。
 - **配置档案**：在“配置档案”页导入分享 URI，或手动创建配置档案（服务器主机、端口、FEC/HARQ/重排、混淆、载体、密码环境变量名）。可以保存多个配置档案，下次启动仍然存在；当前激活的配置档案指针与命令行 `profile` 命令共用同一目录（用户本地应用数据下的 `TsubasaSharp/profiles`）。
 - **密码**：配置档案文件只保存密码环境变量的名字（默认 `TSUBASA_PASSWORD`）。GUI 可以在掩码框中输入密码供当前进程使用，但不会写入配置档案或 `capture.json`；重启后可通过环境变量提供。
 - **连接**：在仪表盘选择配置档案并按 **Start**。仪表盘显示本地引擎状态与流量计数；连接中的错误、退出码与超时在界面中报告。停止后恢复系统代理设置，或由 TUN 子进程恢复路由与 DNS。
@@ -35,10 +35,10 @@ Windows 与 Linux 的全新安装默认选择 TUN；macOS 全新安装默认选�
 TUN 模式下 GUI 可配置的选项（与 `tun` 命令对应）：
 
 - **受管 netstack 回退**（对应 `--netstack managed`，默认关闭）：默认使用随应用提供的 gVisor 辅助程序终结 TCP；只有显式勾选后才会改用进程内的 managed 终结器。
-- **启用 IPv6**（对应 `--ipv6`，默认关闭）：处理 IPv6 流量与 IPv6 DNS 应答，需要操作系统提供 IPv6 路由。
+- **启用 IPv6**（对应 `--ipv6`，默认关闭）：处理 IPv6 流量与 IPv6 DNS 应答，需要操作系统提供 IPv6 路由。解析器直接与代理 DNS 层都返回真实地址；非 MATCH 的 `PROXY` 规则会被拒绝，非 MATCH 的 `REJECT` 仅在 DNS 层生效，无法约束后续真实 IP 流。
 - **规则路径**（`--rules PATH`）。
 
-**DNS 设置**：协议可选 **UDP**、**DoH** 或 **DoT**（明文 TCP 仅 CLI）。**明文 DNS 服务器**输入只在 UDP 模式下显示，非空时作为 `--dns` 传入。DoH 显示 **DoH URL**；DoT 显示 **DoT 主机**，并使用 CLI 默认端口 853，GUI 不提供自定义端口。加密模式还显示可选的 **Bootstrap IPv4 地址**与 **TLS 服务器名**字段。未启用加密协议对应的字段会以修剪后的草稿保留在 `capture.json` 中，但不会传给 CLI，UDP 会话也会忽略它们。
+**DNS 设置**：协议可选 **UDP**、**DoH** 或 **DoT**（明文 TCP 仅 CLI）。**明文 DNS 服务器**输入只在 UDP 模式下显示，非空时作为 `--dns` 传入。DoH 显示 **DoH URL**；DoT 显示 **DoT 主机**，并使用 CLI 默认端口 853，GUI 不提供自定义端口。加密模式还显示可选的 **Bootstrap IPv4 地址**与 **TLS 服务器名**字段。未启用加密协议对应的字段会以修剪后的草稿保留在 `capture.json` 中，但不会传给 CLI，UDP 会话也会忽略它们。如果已有的 `capture.json` 不可读或含无效值，捕获设置卡会显示警告，启动或重启会按失败关闭处理，不会启动 TUN 或应用捕获，也不会使用明文默认值；保存有效选项或重新选择捕获方式即可替换该文件。
 
 **GUI 中的 DNS 输入校验**：当前启用的加密设置在保存时校验。
 

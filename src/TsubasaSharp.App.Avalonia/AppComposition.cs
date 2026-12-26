@@ -122,7 +122,8 @@ public sealed class AppComposition : IDisposable
         }
         catch (Exception)
         {
-            // A broken or unreadable capture preferences file falls back to the platform default capture method.
+            // A broken or unreadable capture preferences file displays the platform default here; CaptureModeSessionService
+            // separately records the invalid file and refuses to launch capture until the user saves valid settings.
         }
         var elevation = new DesktopElevationService();
         var systemProxy = new AvaloniaSystemProxyService(new SystemProxyManager(AppPaths.DataDirectory));
@@ -176,7 +177,8 @@ public sealed class AppComposition : IDisposable
             updateService);
 #if ANDROID
         // Share the exact in-memory store owned by the shell and password prompt with the VPN engine host.
-        IDisposable passwordProviderRegistration = TsubasaVpnAndroidHost.RegisterPasswordProvider(passwords);
+        IDisposable passwordProviderRegistration = TsubasaVpnAndroidHost.RegisterPasswordProvider(
+            (profileId, profile) => passwords.ResolveFor(profileId, profile));
         return new AppComposition(shell, preferences, session, proxyService, passwordProviderRegistration);
 #else
         return new AppComposition(shell, preferences, session, proxyService);

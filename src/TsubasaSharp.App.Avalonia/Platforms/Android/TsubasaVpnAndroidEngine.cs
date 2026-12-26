@@ -64,7 +64,7 @@ public sealed class TsubasaVpnAndroidEngineFactory : ITsubasaVpnEngineFactory
         if (profile.Carrier == CarrierSelectionMode.FakeTcp)
             throw new TsubasaVpnConfigurationException("The Android VPN engine does not support the fake-TCP carrier; use udp or auto.");
 
-        string? password = TsubasaVpnAndroidHost.ResolvePassword(profile);
+        string? password = TsubasaVpnAndroidHost.ResolvePassword(active.Id, profile);
         if (string.IsNullOrEmpty(password))
             throw new TsubasaVpnConfigurationException("No password is available for the active client profile.");
 

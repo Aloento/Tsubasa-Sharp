@@ -146,9 +146,9 @@ tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs
 
 版本号仍为 1，旧文件缺少新字段时按 `dnsProtocol: udp` 与空的可选值读取。加密 DNS 字段在未启用时也会以修剪后的草稿保留在文件中，但只有当前启用协议的字段参与校验并传给 CLI。UDP 忽略加密草稿，只传递非空的 `dnsServers`；加密模式从不传递 `dnsServers` 或未启用协议模式的字段。
 
-当前启用的 DoH/DoT 设置会在 `Normalize`、保存与首选项更新时校验。DoH URL 必须是无 userinfo、无 `#` 片段的绝对 `https://` URL，长度为 1–2048 个字符，且端点不能是 IPv6 字面量。DoT 主机必须是不带协议方案或端口的主机名或 IPv4 字面量（拒绝 IPv6），长度 1–253 个字符。可选的引导地址文本必须是 1–8 个逗号分隔的 IPv4 地址，最多 256 个字符。可选服务器名必须是不带端口的主机名（不能是 IP 字面量），最多 253 个字符。JSON 语法错误、加密 DNS 字段类型错误、未知协议值或当前启用的加密 DNS 值无效时，`CapturePreferencesJson.TryDeserialize` 返回 null；`FileCapturePreferencesStore.Load` 会按上文回退到平台缺省值（Windows/Linux 为 TUN，macOS 为系统代理），不会把无效加密设置静默转换为 UDP。配置无效时，保存或更新会被拒绝，且不会覆盖之前的文件。
+当前启用的 DoH/DoT 设置会在 `Normalize`、保存与首选项更新时校验。DoH URL 必须是无 userinfo、无 `#` 片段的绝对 `https://` URL，长度为 1–2048 个字符，且端点不能是 IPv6 字面量。DoT 主机必须是不带协议方案或端口的主机名或 IPv4 字面量（拒绝 IPv6），长度 1–253 个字符。可选的引导地址文本必须是 1–8 个逗号分隔的 IPv4 地址，最多 256 个字符。可选服务器名必须是不带端口的主机名（不能是 IP 字面量），最多 253 个字符。JSON 语法错误、加密 DNS 字段类型错误、未知协议值或当前启用的加密 DNS 值无效时，`CapturePreferencesJson.TryDeserialize` 返回 null；`FileCapturePreferencesStore.LoadWithStatus` 会对此类文档（以及空文件、超过 16 KiB、不可读文件，或该路径是目录）报告 `Invalid`，仅在没有文件时报告 `Missing`。`Load` 仍宽容地为显示或诊断返回平台缺省值，但捕获服务绝不会用 `Invalid` 的回退值启动后端：捕获设置页显示警告，启动或重启返回 `Error`/`Failed` 快照，不启动后端也不应用捕获。直到用户明确保存有效选项或重新选择捕获方式，才会写入有效文件并清除警告。无效加密 DNS 绝不会静默变成明文 UDP。配置无效时，保存或更新会被拒绝，且不会覆盖之前的文件。
 
-文件缺失、超过 16 KiB、不可读或格式错误时按平台缺省值处理（Windows/Linux 为 TUN，macOS 为系统代理）；macOS 会把存储的 `tun` 归一化为 `systemProxy` 并保留其它选项。保存时校验并原子写入。文件不含任何密码或凭据。GUI 启动 `tun` 时先传 `--profile <临时配置档案> --control --netstack gvisor|managed`，按需传 `--ipv6` 与 `--rules PATH`，再按所选 DNS 模式追加参数：UDP 仅在列表非空时加 `--dns LIST`；DoH 加 `--dns-protocol doh --doh-url URL`；DoT 加 `--dns-protocol dot --dot-host HOST`。加密模式仅在非空时追加 `--dns-bootstrap LIST` 和 `--dns-server-name HOST`，从不传 `--dns` 或未启用协议模式的参数。GUI 没有明文 TCP 选择器，DoT 使用默认端口 853，没有 `--dot-port`。以下 TUN 选项仍只在 CLI 提供：规则清单、恢复日志、适配器创建、Wintun DLL 路径、Linux DNS 后端、relay IP、MTU、接口名、运行时长、系统 DNS 与 gVisor 辅助程序路径。未暴露的选项使用缺省值；其它部分校验错误仍以 CLI 标准错误输出的末尾文本呈现。捕获方式与 TUN 选项只能在会话未连接或未连接中时修改，保存后于下次**启动**生效。
+文件不存在时使用上面的平台缺省值（Windows/Linux 为 TUN，macOS 为系统代理）。已有文件若为空、超过 16 KiB、不可读、格式错误或含无效值，则视为无效而非全新默认：捕获设置页显示本地化警告，启动或重启返回 `Error`/`Failed` 而不启动任何后端或应用捕获；明确保存有效选项或重新选择捕获方式会替换该文件并清除警告。macOS 仍会把有效存储的 `tun` 归一化为 `systemProxy` 并保留其它选项。保存时校验并原子写入。文件不含任何密码或凭据。GUI 启动 `tun` 时先传 `--profile <临时配置档案> --control --netstack gvisor|managed`，按需传 `--ipv6` 与 `--rules PATH`，再按所选 DNS 模式追加参数：UDP 仅在列表非空时加 `--dns LIST`；DoH 加 `--dns-protocol doh --doh-url URL`；DoT 加 `--dns-protocol dot --dot-host HOST`。加密模式仅在非空时追加 `--dns-bootstrap LIST` 和 `--dns-server-name HOST`，从不传 `--dns` 或未启用协议模式的参数。GUI 没有明文 TCP 选择器，DoT 使用默认端口 853，没有 `--dot-port`。以下 TUN 选项仍只在 CLI 提供：规则清单、恢复日志、适配器创建、Wintun DLL 路径、Linux DNS 后端、relay IP、MTU、接口名、运行时长、系统 DNS 与 gVisor 辅助程序路径。未暴露的选项使用缺省值；其它部分校验错误仍以 CLI 标准错误输出的末尾文本呈现。捕获方式与 TUN 选项只能在会话未连接或未连接中时修改，保存后于下次**启动**生效。
 
 ## 系统代理捕获账本
 
@@ -167,7 +167,7 @@ tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs
 
 `--rule-manifest PATH` 指向本地哈希校验的规则数据包，提供 GEOSITE 与仅域名 RULE-SET 数据集，不下载数据；缺失/不可读为 `E_TUN_RULES_UNREADABLE`，非法/被篡改/不支持为 `E_TUN_RULE_DATA_INVALID`，都在修改系统状态前校验。规则文件上限 1 MiB。
 
-DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-protocol tcp` 或 DoH/DoT 可选，DoH/DoT 始终校验证书与主机名且无明文回退。`--dns` 不能与 DoH/DoT 合用；`--doh-url`/`--dot-host` 隐含协议；`--dns-bootstrap` 固定解析器 IPv4 地址并加入绕过；`--dns-server-name` 设置 SNI/Host；没有引导地址时主机名在修改路由前解析一次。代理 DNS 使用 fake-IP，由中继解析真实地址；`--system-dns` 可覆盖写入系统的隧道内 DNS 接收地址（默认隧道地址 +1）。IPv6 TUN 默认地址 `fd00:111:222::1`、前缀长度 126；`--ipv6` 与 TUN fake-IP 不能同时启用，`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP。
+DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-protocol tcp` 或 DoH/DoT 可选，DoH/DoT 始终校验证书与主机名且无明文回退。`--dns` 不能与 DoH/DoT 合用；`--doh-url`/`--dot-host` 隐含协议；`--dns-bootstrap` 固定解析器 IPv4 地址并加入绕过；`--dns-server-name` 设置 SNI/Host；没有引导地址时主机名在修改路由前解析一次。代理 DNS 使用 fake-IP，由中继解析真实地址；`--system-dns` 可覆盖写入系统的隧道内 DNS 接收地址（默认隧道地址 +1）。IPv6 TUN 默认地址 `fd00:111:222::1`、前缀长度 126；`--ipv6` 与 TUN fake-IP 不能同时启用，`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP，并同时配置直接与代理 DNS 层返回真实 A/AAAA 记录。该模式下非 MATCH 的 `PROXY` 规则会被拒绝；非 MATCH 的 `REJECT` 只停止 DNS 应答，不能重新关联后续真实 IP 流。
 
 恢复日志（`--journal PATH`）记录修改前的路由、DNS、代理设置与 TUN 状态，供异常退出后的恢复使用。schema 2 保存 IPv6 相关设置；读取 schema 1 日志时 IPv6 视为关闭。`rollout` 的 `status`/`recover` 与 TUN 恢复见[运维与故障排查](operations.md)。
 
@@ -177,7 +177,7 @@ DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-p
 | --- | --- | --- |
 | `TSUBASA_PASSWORD` | 客户端命令、默认配置档案变量 | 省略 `--password` 时提供隧道密码；在连接时读取 |
 | `TSUBASA_GVISOR_HELPER` | `tun` | gVisor 辅助程序路径，先于应用目录查找 |
-| `TSUBASA_CLI_PATH` | 桌面 GUI | 在找不到随包 CLI 时显式指定 CLI 位置 |
+| `TSUBASA_CLI_PATH` | 桌面 GUI | 显式指定 CLI 位置；macOS 默认前缀安装会自动发现，自定义 `--prefix` 安装需设置它 |
 | `TSUBASA_UPDATE_FEED` | `update`；桌面设置 | 已签名更新源 URL，等同于 `--feed`。CLI 没有默认值；桌面设置默认使用最新官方 GitHub Release 更新源 |
 | `TSUBASA_UPDATE_CHANNEL` | `update`；桌面设置 | 省略 `--channel` 时的通道（`stable`）；也覆盖桌面设置的通道。桌面端非 `stable` 通道必须显式设置 `TSUBASA_UPDATE_FEED`。 |
 | `TSUBASA_UPDATE_PUBLIC_KEY`、`TSUBASA_UPDATE_KEY_ID` | 仅 `update` | 自定义发布公钥路径与本地密钥 ID；必须成对设置，CLI 标志优先 |

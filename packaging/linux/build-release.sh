@@ -3,9 +3,9 @@
 #
 # Publishes the CLI as a self-contained NativeAOT binary for one Linux RID and
 # writes a versioned tar.gz plus its .sha256 checksum under artifacts/linux.
-# The tar.gz is a FLAT payload: tsubasa-sharp, VERSION, tsubasa-sharp.service,
-# install.sh, uninstall.sh and INSTALL.txt are at the archive root (no
-# directory wrapper), together with SHA256SUMS. That lets the same archive act
+# The tar.gz is a FLAT payload: tsubasa-sharp, gvisor-helper, VERSION,
+# tsubasa-sharp.service, install.sh, uninstall.sh and INSTALL.txt are at the
+# archive root (no directory wrapper), together with SHA256SUMS. That lets the same archive act
 # as the install bundle (unpack into an empty directory, run ./install.sh) and
 # as the artifact referenced by a signed rollout upgrade manifest (the rollout
 # extractor requires the payload files at the archive root).
@@ -34,15 +34,21 @@ Publishes src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj as a self-contained
 NativeAOT binary for one Linux RID and writes:
   artifacts/linux/tsubasa-sharp-<version>-<rid>.tar.gz
   artifacts/linux/tsubasa-sharp-<version>-<rid>.tar.gz.sha256
-The archive is FLAT (no top-level directory): tsubasa-sharp, VERSION,
-tsubasa-sharp.service, install.sh, uninstall.sh, INSTALL.txt and SHA256SUMS
-are at the archive root. Unpack it into an empty directory before running
+The archive is FLAT (no top-level directory): tsubasa-sharp, gvisor-helper,
+VERSION, tsubasa-sharp.service, install.sh, uninstall.sh, INSTALL.txt and
+SHA256SUMS are at the archive root. Unpack it into an empty directory before running
 ./install.sh. The same tar.gz is the payload layout expected at the root of a
 signed rollout upgrade manifest artifact; this script does not create signed
-manifests. SHA256SUMS lists the six payload files in this fixed order:
-tsubasa-sharp, VERSION, tsubasa-sharp.service, install.sh, uninstall.sh,
-INSTALL.txt. The archive also contains SHA256SUMS itself (unhashed) so a
+manifests. SHA256SUMS lists the seven payload files in this fixed order:
+tsubasa-sharp, gvisor-helper, VERSION, tsubasa-sharp.service, install.sh,
+uninstall.sh, INSTALL.txt. The archive also contains SHA256SUMS itself
+(unhashed) so a
 freshly unpacked release can be verified by install.sh without extra files.
+
+The gvisor-helper is built separately by scripts/native/build-gvisor-helper.sh.
+The script accepts it from the dotnet publish output directory or from
+native/<rid>/gvisor-helper in this checkout and verifies it is a Linux ELF for
+the selected RID before packaging.
 
 Options (the uppercase environment variables are defaults):
   --rid RID           linux-x64 (default) or linux-arm64
@@ -230,6 +236,25 @@ done
 [[ -n "$BIN_SRC" ]] || die "dotnet publish succeeded but neither 'tsubasa-sharp' nor 'TsubasaSharp.Cli' was found in $PUBLISH_DIR"
 [[ -s "$BIN_SRC" ]] || die "published binary is empty: $BIN_SRC"
 
+# The default gVisor netstack needs its helper next to the installed CLI.
+# Accept it from the publish output or a locally built native/<rid> copy.
+HELPER_SRC=""
+for candidate in "$PUBLISH_DIR/gvisor-helper" "$REPO_ROOT/native/$RID/gvisor-helper"; do
+  if [[ -f "$candidate" ]]; then
+    HELPER_SRC="$candidate"
+    break
+  fi
+done
+[[ -n "$HELPER_SRC" ]] || die "gvisor-helper was not found for $RID; build it with scripts/native/build-gvisor-helper.sh $RID (or place it in the publish output directory) before packaging"
+[[ -s "$HELPER_SRC" ]] || die "gvisor-helper is empty: $HELPER_SRC"
+
+check_linux_elf_machine() {
+  local label=$1 file=$2 magic machine
+  magic=$(LC_ALL=C od -An -tx1 -N4 "$file" | tr -d ' \n\r')
+  [[ "$magic" == "7f454c46" ]] || die "$label is not a Linux ELF executable (magic '$magic'); refusing to package"
+  machine=$(LC_ALL=C od -An -tx1 -j18 -N2 "$file" | tr -d ' \n\r')
+  [[ "$machine" == "$expected_machine" ]] || die "$label ELF machine '$machine' does not match $RID (expected '$expected_machine'); refusing to package"
+}
 # Refuse a wrong-host or wrong-architecture file: ELF magic 7f 45 4c 46, then
 # e_machine 3e 00 for x86-64 or b7 00 for AArch64 (little-endian, both RIDs).
 magic=$(LC_ALL=C od -An -tx1 -N4 "$BIN_SRC" | tr -d ' \n\r')
@@ -240,10 +265,12 @@ case "$RID" in
   linux-arm64) expected_machine=b700 ;;
 esac
 [[ "$machine" == "$expected_machine" ]] || die "published ELF machine '$machine' does not match $RID (expected '$expected_machine'); refusing to package"
+check_linux_elf_machine "gvisor-helper" "$HELPER_SRC"
 
 say "Staging flat payload for $PACKAGE_NAME"
 mkdir -p -- "$STAGE_DIR"
 install -m 0755 -- "$BIN_SRC" "$STAGE_DIR/tsubasa-sharp"
+install -m 0755 -- "$HELPER_SRC" "$STAGE_DIR/gvisor-helper"
 printf '%s\n' "$VERSION" > "$STAGE_DIR/VERSION"
 chmod 0644 "$STAGE_DIR/VERSION"
 install -m 0755 -- "$PACKAGE_SRC/install.sh" "$STAGE_DIR/install.sh"
@@ -252,9 +279,9 @@ install -m 0644 -- "$PACKAGE_SRC/tsubasa-sharp.service" "$STAGE_DIR/tsubasa-shar
 install -m 0644 -- "$PACKAGE_SRC/INSTALL.txt" "$STAGE_DIR/INSTALL.txt"
 
 # Fixed order makes SHA256SUMS byte-for-byte stable for the same staged files.
-PACKAGE_FILES=(tsubasa-sharp VERSION tsubasa-sharp.service install.sh uninstall.sh INSTALL.txt)
+PACKAGE_FILES=(tsubasa-sharp gvisor-helper VERSION tsubasa-sharp.service install.sh uninstall.sh INSTALL.txt)
 # SHA256SUMS cannot contain its own hash; every other staged file is listed in
-# it. The archive must ship SHA256SUMS itself as the seventh root entry so a
+# it. The archive must ship SHA256SUMS itself as the eighth root entry so a
 # stock unpacked release can run install.sh's verification without a workaround.
 ARCHIVE_FILES=("${PACKAGE_FILES[@]}" SHA256SUMS)
 : > "$STAGE_DIR/SHA256SUMS"
@@ -297,4 +324,4 @@ fi
 say "Built $OUTPUT_DIR/$TAR_NAME"
 say "Built $OUTPUT_DIR/$SUM_NAME"
 say "Flavor: NativeAOT Release, self-contained, RID $RID, version $VERSION, commit $COMMIT"
-say "Layout: flat payload at archive root (tsubasa-sharp, VERSION, tsubasa-sharp.service, install.sh, uninstall.sh, INSTALL.txt, SHA256SUMS)"
+say "Layout: flat payload at archive root (tsubasa-sharp, gvisor-helper, VERSION, tsubasa-sharp.service, install.sh, uninstall.sh, INSTALL.txt, SHA256SUMS)"

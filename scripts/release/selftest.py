@@ -1666,6 +1666,30 @@ def server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_roll
 
 
 @test
+def release_installer_layout_and_payload_static_checks():
+    packaging = package_desktop.PACKAGING_DIR
+    locator = (REPO_ROOT / "src" / "TsubasaSharp.App.Avalonia" / "BundledCliLocator.cs").read_text(encoding="utf-8")
+    assert "TryFind(string? baseDirectory, bool isWindows, bool isMacOS, string? homeDirectory)" in locator
+    assert "if (isMacOS && !string.IsNullOrWhiteSpace(homeDirectory))" in locator
+    assert 'Path.Combine(homeDirectory, ".local", "share", "tsubasa-sharp", executable)' in locator
+    mac = (packaging / "macos" / "install.zsh").read_text(encoding="utf-8")
+    assert 'prefix="${HOME}/.local"' in mac
+    assert 'share_dir="$prefix/share/tsubasa-sharp"' in mac
+    assert mac.count("TSUBASA_CLI_PATH") >= 2
+    assert "the app only auto-detects the CLI at the default prefix" in mac
+
+    linux_install = (packaging / "linux" / "install.sh").read_text(encoding="utf-8")
+    assert "HELPER_NAME=gvisor-helper" in linux_install
+    assert 'verify_file "$HELPER_NAME" "$SRC_HELPER"' in linux_install
+    assert 'install_atomic 0755 "$SRC_HELPER" "$PAYLOAD_DIR/$HELPER_NAME"' in linux_install
+    linux_uninstall = (packaging / "linux" / "uninstall.sh").read_text(encoding="utf-8")
+    assert 'for owned_name in "$BINARY_NAME" "$HELPER_NAME" VERSION; do' in linux_uninstall
+    windows_uninstall = (packaging / "windows" / "uninstall.ps1").read_text(encoding="utf-8")
+    assert "Remove-Item -LiteralPath $target -Recurse -Force" not in windows_uninstall
+    assert "other files were left untouched" in windows_uninstall
+
+
+@test
 def linux_desktop_installer_roundtrip_manifest_and_quoting():
     packaging = package_desktop.PACKAGING_DIR
     bash = shutil.which("bash")
@@ -1821,6 +1845,57 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
                 entries[key] = value
         assert "Icon" not in entries, entries
 
+        # Linux server tarball: the gVisor helper next to the CLI is verified and installed,
+        # remains reachable through current, and is removed again by the installed uninstaller.
+        server_bundle = root / "server bundle"
+        server_bundle.mkdir()
+        (server_bundle / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
+        server_binary = server_bundle / "tsubasa-sharp"
+        server_binary.write_text("#!/bin/sh\necho server-cli\n", encoding="utf-8")
+        server_binary.chmod(0o755)
+        helper = server_bundle / "gvisor-helper"
+        helper.write_text("#!/bin/sh\necho gvisor-helper\n", encoding="utf-8")
+        helper.chmod(0o755)
+        for name in ("install.sh", "uninstall.sh", "tsubasa-sharp.service"):
+            shutil.copyfile(packaging / "linux" / name, server_bundle / name)
+        (server_bundle / "install.sh").chmod(0o755)
+        (server_bundle / "uninstall.sh").chmod(0o755)
+        archive_utils.write_sha256sums(server_bundle)
+        server_root = root / "server root with spaces"
+        server_env = os.environ.copy()
+        server_env["TSUBASA_VERSION"] = ""
+        server_env["VERSION"] = ""
+        server_install = _run_command([
+            bash, str(server_bundle / "install.sh"), "--root", str(server_root),
+        ], env=server_env)
+        assert server_install.returncode == 0, f"{server_install.stdout}\n{server_install.stderr}"
+        server_lib = server_root / "usr" / "local" / "lib" / "tsubasa-sharp"
+        server_payload = server_lib / "releases" / VERSION
+        assert (server_payload / "tsubasa-sharp").is_file()
+        installed_helper = server_payload / "gvisor-helper"
+        assert installed_helper.read_bytes() == helper.read_bytes()
+        assert (installed_helper.stat().st_mode & 0o111) != 0
+        assert (server_lib / "current" / "gvisor-helper").resolve() == installed_helper.resolve()
+        assert "SHA-256 verified: gvisor-helper" in server_install.stdout
+
+        missing_helper_bundle = root / "server bundle missing helper"
+        shutil.copytree(server_bundle, missing_helper_bundle)
+        (missing_helper_bundle / "gvisor-helper").unlink()
+        archive_utils.write_sha256sums(missing_helper_bundle)
+        missing_root = root / "server root missing helper"
+        missing_install = _run_command([
+            bash, str(missing_helper_bundle / "install.sh"), "--root", str(missing_root),
+        ], env=server_env)
+        assert missing_install.returncode != 0 and "gvisor-helper" in missing_install.stderr, (missing_install.stdout, missing_install.stderr)
+        assert not (missing_root / "usr" / "local" / "lib" / "tsubasa-sharp" / "releases" / VERSION / "tsubasa-sharp").exists()
+
+        server_uninstall = _run_command([
+            bash, str(server_lib / "uninstall.sh"), "--root", str(server_root),
+        ], env=server_env)
+        assert server_uninstall.returncode == 0, f"{server_uninstall.stdout}\n{server_uninstall.stderr}"
+        assert not server_payload.exists()
+        assert not (server_lib / "current").exists()
+
 
 @test
 def windows_installer_copies_build_info_and_manifest():
@@ -1873,6 +1948,7 @@ def windows_installer_copies_build_info_and_manifest():
         forced_target = root / "force target"
         forced_target.mkdir()
         (forced_target / "keep.txt").write_text("keep\n", encoding="utf-8")
+        (forced_target / "notes.txt").write_text("notes\n", encoding="utf-8")
         (forced_target / "BUILD-INFO.txt").write_text("stale\n", encoding="utf-8")
         forced = _run_command(powershell + [
             "-File", str(bundle / "install.ps1"), "-InstallDir", str(forced_target),
@@ -1881,6 +1957,19 @@ def windows_installer_copies_build_info_and_manifest():
         assert forced.returncode == 0, f"{forced.stdout}\n{forced.stderr}"
         assert (forced_target / "keep.txt").is_file()
         assert (forced_target / "BUILD-INFO.txt").read_text(encoding="utf-8") == build_info
+
+        # A marked install in a shared directory must also preserve unrelated user files when
+        # uninstalled without -Force; only the installer-owned entries are removed.
+        notes_uninstall = _run_command(powershell + [
+            "-File", str(forced_target / "uninstall.ps1"), "-InstallDir", str(forced_target),
+            "-NoPath", "-NoShortcuts", "-NoRegistry",
+        ])
+        assert notes_uninstall.returncode == 0, f"{notes_uninstall.stdout}\n{notes_uninstall.stderr}"
+        for removed in ("BUILD-INFO.txt", "SHA256SUMS", "install.ps1", "uninstall.ps1", "VERSION", "README.txt", "cli", "app", ".tsubasa-install-marker"):
+            assert not (forced_target / removed).exists(), removed
+        assert (forced_target / "notes.txt").read_text(encoding="utf-8") == "notes\n"
+        assert (forced_target / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+        shutil.rmtree(forced_target)
 
         (target / ".tsubasa-install-marker").unlink()
         (target / "keep.txt").write_text("keep\n", encoding="utf-8")

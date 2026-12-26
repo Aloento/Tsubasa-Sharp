@@ -13,7 +13,7 @@ namespace TsubasaSharp.Presentation;
 public static class DesktopElevationDataPath
 {
     /// <summary>Dedicated variable forwarded through <c>pkexec env</c> on Linux.</summary>
-    public const string EnvironmentVariable = ElevationDataDirectory.EnvironmentVariable;
+    public const string EnvironmentVariable = "TSUBASA_ELEVATION_DATA_DIR";
 
     /// <summary>Dedicated switch used when the elevated process cannot inherit the variable (UAC).</summary>
     public const string ArgumentSwitch = "--tsubasa-elevation-data-dir";
@@ -24,9 +24,15 @@ public static class DesktopElevationDataPath
     };
 
     /// <summary>
-    /// Validates an explicit data-directory override. Only absolute paths are accepted; the result is
-    /// canonicalized so callers and the elevated child see the same directory. Invalid values return
-    /// false and never throw, allowing startup to fall back to <see cref="AppPaths.DataDirectory"/>.
+    /// Validates and canonicalizes an explicit data-directory override. The accepted boundary is a
+    /// plain local absolute directory: a classic drive-absolute path (<c>X:\...</c>) on Windows and a
+    /// single-leading-slash path on POSIX. UNC/network paths (<c>\\server\share</c>,
+    /// <c>//host/share</c>), Windows device/extended namespaces (<c>\\?\...</c>, <c>\\.\...</c>),
+    /// drive-relative and root-relative forms, alternate data streams, reserved device names, filesystem
+    /// roots and other malformed paths are rejected before any filesystem access. Every existing
+    /// component of the target (the directory itself and each ancestor) must be a plain directory: a
+    /// symlink, junction, volume mount point or other reparse point, or a plain file, causes rejection.
+    /// Missing components are allowed as long as every existing ancestor is a plain directory.
     /// </summary>
     public static bool TryNormalizeDataDirectory(string? candidate, out string normalized) =>
         ElevationDataDirectory.TryNormalize(candidate, out normalized);
@@ -70,7 +76,7 @@ public static class DesktopElevationDataPath
     /// from the elevated account's profile.
     /// </summary>
     public static bool TryResolveProcessOverride(out string dataDirectory) =>
-        ElevationDataDirectory.TryResolveProcessOverride(out dataDirectory);
+        TryNormalizeDataDirectory(Environment.GetEnvironmentVariable(EnvironmentVariable), out dataDirectory);
 
     /// <summary>Removes all internal data-directory switches and their values from launch arguments.</summary>
     public static string[] StripDataDirectoryArguments(IEnumerable<string> arguments) =>

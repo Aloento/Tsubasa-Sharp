@@ -8,13 +8,13 @@ Server CLI archives exist for Windows x64/arm64, Linux x64/arm64, and macOS arm6
 
 ## Install
 
-Each release publishes self-contained archives named `tsubasa-sharp-<version>-<rid>.zip` or `.tar.gz`, plus one-click scripts `install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, and `install-server-zh-CN.sh`. The CLI is a NativeAOT executable named `tsubasa-sharp` (`tsubasa-sharp.exe` on Windows). Verify the archive and `SHA256SUMS` before running anything; read `SIGNING.txt` for the signing status of that release.
+Each release publishes self-contained archives named `tsubasa-sharp-<version>-<rid>.zip` or `.tar.gz`, plus one-click scripts `install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, and `install-server-zh-CN.sh`. The CLI is a NativeAOT executable named `tsubasa-sharp` (`tsubasa-sharp.exe` on Windows). Verify the archive and `SHA256SUMS` before running anything; read `SIGNING.txt` for the signing status of that release. On Linux, `install.sh` verifies and seeds `gvisor-helper` next to the CLI for `tun`; `serve` does not use it.
 
 ### Windows: per-user Scheduled Task
 
 Run the English or Simplified Chinese Windows installer script from an elevated or user PowerShell as directed by its help. It verifies the checksum, copies the server under `%LOCALAPPDATA%\Programs\Tsubasa-Sharp\server` by default, and registers the per-user Scheduled Task **Tsubasa-Sharp Server** that runs the server at sign-in. It does not register a Windows SCM service and does not create firewall rules. The same archive has `install-server.ps1` for an offline or manual install with options to skip the task or the initial start.
 
-The generated `server.json` lives with the server installation by default and contains the shared password. Treat it as a credential. If the machine has multiple interactive users, each user installs and runs their own server; the port can only be bound by one process at a time. Use Task Scheduler or the Task Scheduler logs to confirm the task is running.
+The generated `server.json` lives with the server installation by default and contains the shared password. Treat it as a credential. If the machine has multiple interactive users, each user installs and runs their own server; the port can only be bound by one process at a time. Use Task Scheduler or the Task Scheduler logs to confirm the task is running. The Windows uninstaller removes only known Tsubasa-Sharp-owned files and preserves unrelated files in the install directory.
 
 ### Linux: systemd service
 

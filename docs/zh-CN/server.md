@@ -108,7 +108,7 @@ journalctl -u tsubasa-sharp.service -f
 
 ### Windows 后台计划任务
 
-服务端归档中的 `install-server.ps1`（以及发布页一键脚本）为当前用户注册登录时启动的计划任务 `Tsubasa-Sharp Server`，运行 `tsubasa-sharp.exe serve --config <配置路径>`。它不是 Windows SCM 服务，也不能在未登录时运行。`uninstall-server.ps1` 移除任务。
+服务端归档中的 `install-server.ps1`（以及发布页一键脚本）为当前用户注册登录时启动的计划任务 `Tsubasa-Sharp Server`，运行 `tsubasa-sharp.exe serve --config <配置路径>`。它不是 Windows SCM 服务，也不能在未登录时运行。`uninstall-server.ps1` 移除任务；Windows 卸载只删除已知的本产品文件，保留安装目录中的无关文件。
 
 ```powershell
 .\install-server.ps1

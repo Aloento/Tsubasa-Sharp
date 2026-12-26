@@ -15,6 +15,7 @@ them in production.
 Contents
 --------
   tsubasa-sharp            CLI executable (built for linux-x64 or linux-arm64)
+  gvisor-helper            gVisor TCP netstack helper for the default TUN mode
   VERSION                  strict SemVer 2.0.0 version of this release
   tsubasa-sharp.service    hardened systemd unit
   install.sh               installs the versioned payload, links and unit
@@ -37,8 +38,8 @@ Next to the downloaded archive and its .sha256 file:
     cd tsubasa-sharp-<version>-<rid>
     sha256sum -c SHA256SUMS
 
-SHA256SUMS covers tsubasa-sharp, VERSION, tsubasa-sharp.service, install.sh,
-uninstall.sh and INSTALL.txt. SHA-256 proves the bytes match these files; it
+SHA256SUMS covers tsubasa-sharp, gvisor-helper, VERSION, tsubasa-sharp.service,
+install.sh, uninstall.sh and INSTALL.txt. SHA-256 proves the bytes match these files; it
 is not a signature and does not identify the publisher. build-release.sh
 leaves signing to an optional external hook.
 

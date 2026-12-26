@@ -4,8 +4,11 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Obfs;
+using TsubasaSharp.SystemProxy;
+using TsubasaSharp.TunnelHost;
 
 namespace TsubasaSharp.Protocol.Tests;
 
@@ -455,6 +458,9 @@ public sealed class CliOperationsTests
             new[] { "doctor", "--json=1" },
             new[] { "doctor", "--listen", "missing-port" },
             new[] { "doctor", "--transport", "http" },
+            new[] { "doctor", "--recovery=1" },
+            new[] { "doctor", "--data-dir=" },
+            new[] { "doctor", "--data-dir" },
             new[] { "status", "--json=1" },
             new[] { "status", "--state-file" },
             new[] { "status", sampleValue },
@@ -498,6 +504,9 @@ public sealed class CliOperationsTests
         Assert.Contains("--check", doctor.Stdout);
         Assert.Contains("--transport", doctor.Stdout);
         Assert.Contains("--profile", doctor.Stdout);
+        Assert.Contains("--recovery", doctor.Stdout);
+        Assert.Contains("--data-dir PATH", doctor.Stdout);
+        Assert.Contains("E_DOCTOR_RECOVERY_PENDING", doctor.Stdout);
         Assert.Contains("complete=false", doctor.Stdout);
         Assert.Contains("runtime-only", doctor.Stdout);
         Assert.Contains("unavailable", doctor.Stdout);
@@ -512,6 +521,186 @@ public sealed class CliOperationsTests
         Assert.Contains("unsupported", status.Stdout);
         Assert.Contains("30 s", status.Stdout);
         Assert.Contains("Exit codes: 0", status.Stdout);
+    }
+
+    private const string DoctorRecoveryLedgerJson = """{"schema":"tsubasa.system-proxy.ledger","version":1,"backendName":"windows-registry","endpoint":{"host":"127.0.0.1","port":7890},"original":{"windows":{"proxyEnable":{"kind":2,"dWordValue":1},"proxyServer":{"kind":0,"stringValue":"old.proxy.example.test:3128"},"proxyOverride":{"kind":1,"stringValue":"<local>"}}},"appliedAtUtc":"2025-01-02T03:04:05+00:00"}""";
+
+    [Fact]
+    public async Task Doctor_Recovery_WithoutArtifacts_PassesWithoutCreatingTheDataDirectory()
+    {
+        using var dir = new TempDir();
+        string nested = Path.Combine(dir.Path, "not-created");
+
+        CliResult result = await RunCliAsync(new[] { "doctor", "--json", "--recovery", "--data-dir", nested });
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(string.Empty, result.Stderr);
+        Assert.False(Directory.Exists(nested));
+        JsonElement root = ParseJson(result);
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        JsonElement summary = root.GetProperty("summary");
+        Assert.Equal(4, summary.GetProperty("pass").GetInt32());
+        Assert.Equal(0, summary.GetProperty("fail").GetInt32());
+        Assert.Equal(2, summary.GetProperty("skipped").GetInt32());
+        Assert.Equal(new[] { "runtime", "executable", "profile", "listen", "crypto", "recovery" },
+            root.GetProperty("checks").EnumerateArray().Select(c => c.GetProperty("id").GetString()).ToArray());
+        JsonElement recovery = FindCheck(root, "recovery");
+        Assert.Equal("pass", recovery.GetProperty("status").GetString());
+        Assert.Equal("E_DOCTOR_OK", recovery.GetProperty("code").GetString());
+        JsonElement data = recovery.GetProperty("data");
+        Assert.Equal(Path.GetFullPath(nested), data.GetProperty("dataDirectory").GetString());
+        Assert.Equal("absent", data.GetProperty("tunnelJournal").GetString());
+        Assert.Equal("absent", data.GetProperty("systemProxyLedger").GetString());
+        Assert.Contains("live OS routes", recovery.GetProperty("detail").GetString());
+
+        CliResult text = await RunCliAsync(new[] { "doctor", "--recovery", "--data-dir", nested });
+        Assert.Equal(0, text.ExitCode);
+        Assert.Contains("[pass] recovery", text.Stdout);
+        Assert.Contains("tunnelJournal: absent", text.Stdout);
+        Assert.False(Directory.Exists(nested));
+    }
+
+    [Fact]
+    public async Task Doctor_Recovery_ReportsValidArtifactsAsPendingWithoutChangingThem()
+    {
+        using var dir = new TempDir();
+        var journalStore = new TunnelJournalStore(Path.Combine(dir.Path, "tunnel-host.journal.json"));
+        var journal = new TunnelJournal
+        {
+            CreatedAtUtc = new DateTimeOffset(2025, 1, 2, 3, 4, 5, TimeSpan.Zero),
+            Request = new TunnelPlatformRequest
+            {
+                InterfaceName = "tsubasa0",
+                TunnelAddress = IPAddress.Parse("10.111.222.1"),
+                PrefixLength = 30,
+                Mtu = 1400,
+                DnsServers = [IPAddress.Parse("192.0.2.53")],
+                BypassAddresses = [IPAddress.Parse("203.0.113.10")],
+            },
+            PlatformSnapshot = new TunnelPlatformSnapshot
+            {
+                PlatformId = "doctor-test-platform",
+                InterfaceName = "tsubasa0",
+                OriginalState = JsonDocument.Parse("{\"marker\":\"doctor-journal-sample\"}").RootElement.Clone(),
+            },
+        };
+        journalStore.Write(journal);
+        byte[] journalBefore = File.ReadAllBytes(journalStore.FilePath);
+
+        CliResult journalResult = await RunCliAsync(new[] { "doctor", "--json", "--recovery", "--data-dir", dir.Path });
+
+        Assert.Equal(1, journalResult.ExitCode);
+        Assert.Equal(string.Empty, journalResult.Stderr);
+        JsonElement journalRoot = ParseJson(journalResult);
+        Assert.False(journalRoot.GetProperty("ok").GetBoolean());
+        Assert.Equal(1, journalRoot.GetProperty("summary").GetProperty("fail").GetInt32());
+        JsonElement journalCheck = FindCheck(journalRoot, "recovery");
+        Assert.Equal("fail", journalCheck.GetProperty("status").GetString());
+        Assert.Equal("E_DOCTOR_RECOVERY_PENDING", journalCheck.GetProperty("code").GetString());
+        Assert.Equal("present", journalCheck.GetProperty("data").GetProperty("tunnelJournal").GetString());
+        Assert.Equal("absent", journalCheck.GetProperty("data").GetProperty("systemProxyLedger").GetString());
+        Assert.Contains("changed nothing", journalCheck.GetProperty("detail").GetString());
+        Assert.DoesNotContain("doctor-journal-sample", journalResult.Stdout);
+        Assert.DoesNotContain("doctor-journal-sample", journalResult.Stderr);
+        Assert.Equal(journalBefore, File.ReadAllBytes(journalStore.FilePath));
+        Assert.Equal(new[] { journalStore.FilePath }, Directory.GetFiles(dir.Path));
+
+        var ledgerStore = new SystemProxyLedgerStore(Path.Combine(dir.Path, "ledger"));
+        Directory.CreateDirectory(ledgerStore.DirectoryPath);
+        File.WriteAllText(ledgerStore.LedgerPath, DoctorRecoveryLedgerJson);
+        byte[] ledgerBefore = File.ReadAllBytes(ledgerStore.LedgerPath);
+
+        CliResult ledgerResult = await RunCliAsync(new[] { "doctor", "--json", "--recovery", "--data-dir", ledgerStore.DirectoryPath });
+
+        Assert.Equal(1, ledgerResult.ExitCode);
+        JsonElement ledgerRoot = ParseJson(ledgerResult);
+        JsonElement ledgerCheck = FindCheck(ledgerRoot, "recovery");
+        Assert.Equal("E_DOCTOR_RECOVERY_PENDING", ledgerCheck.GetProperty("code").GetString());
+        Assert.Equal("absent", ledgerCheck.GetProperty("data").GetProperty("tunnelJournal").GetString());
+        Assert.Equal("present", ledgerCheck.GetProperty("data").GetProperty("systemProxyLedger").GetString());
+        Assert.Equal(ledgerBefore, File.ReadAllBytes(ledgerStore.LedgerPath));
+        Assert.Equal(new[] { ledgerStore.LedgerPath }, Directory.GetFiles(ledgerStore.DirectoryPath));
+
+        CliResult text = await RunCliAsync(new[] { "doctor", "--recovery", "--data-dir", ledgerStore.DirectoryPath });
+        Assert.Equal(1, text.ExitCode);
+        Assert.Contains("[fail] recovery (E_DOCTOR_RECOVERY_PENDING)", text.Stdout);
+        Assert.Contains("systemProxyLedger: present", text.Stdout);
+    }
+
+    [Fact]
+    public async Task Doctor_Recovery_DistinguishesCorruptAndUnreadableArtifactsAndPreservesThem()
+    {
+        using var dir = new TempDir();
+        var journalStore = new TunnelJournalStore(Path.Combine(dir.Path, "tunnel-host.journal.json"));
+        var ledgerStore = new SystemProxyLedgerStore(dir.Path);
+        byte[] corruptJournal = Encoding.UTF8.GetBytes("{not-json doctor-recovery-sample");
+        byte[] corruptLedger = Encoding.UTF8.GetBytes("{\"schema\":\"bad-doctor-recovery\"}");
+        File.WriteAllBytes(journalStore.FilePath, corruptJournal);
+        File.WriteAllBytes(ledgerStore.LedgerPath, corruptLedger);
+
+        CliResult corrupt = await RunCliAsync(new[] { "doctor", "--json", "--recovery", "--data-dir", dir.Path });
+
+        Assert.Equal(1, corrupt.ExitCode);
+        Assert.Equal(string.Empty, corrupt.Stderr);
+        JsonElement recovery = FindCheck(ParseJson(corrupt), "recovery");
+        Assert.Equal("fail", recovery.GetProperty("status").GetString());
+        Assert.Equal("E_DOCTOR_RECOVERY_CORRUPT", recovery.GetProperty("code").GetString());
+        Assert.Equal("corrupt", recovery.GetProperty("data").GetProperty("tunnelJournal").GetString());
+        Assert.Equal("corrupt", recovery.GetProperty("data").GetProperty("systemProxyLedger").GetString());
+        Assert.DoesNotContain("doctor-recovery-sample", corrupt.Stdout);
+        Assert.DoesNotContain("doctor-recovery-sample", corrupt.Stderr);
+        Assert.Equal(corruptJournal, File.ReadAllBytes(journalStore.FilePath));
+        Assert.Equal(corruptLedger, File.ReadAllBytes(ledgerStore.LedgerPath));
+
+        using var unreadableDir = new TempDir();
+        Directory.CreateDirectory(Path.Combine(unreadableDir.Path, "tunnel-host.journal.json"));
+        CliResult unreadable = await RunCliAsync(new[] { "doctor", "--recovery", "--data-dir", unreadableDir.Path });
+        Assert.Equal(1, unreadable.ExitCode);
+        Assert.Contains("[fail] recovery (E_DOCTOR_RECOVERY_UNREADABLE)", unreadable.Stdout);
+        Assert.Contains("tunnelJournal: unreadable", unreadable.Stdout);
+        Assert.Contains("systemProxyLedger: absent", unreadable.Stdout);
+    }
+
+    [Fact]
+    public async Task Doctor_Recovery_UsesElevatedDataDirectoryByDefaultAndExplicitDataDirectoryWins()
+    {
+        using var envDir = new TempDir();
+        string ledgerPath = Path.Combine(envDir.Path, SystemProxyLedgerStore.FileName);
+        File.WriteAllText(ledgerPath, DoctorRecoveryLedgerJson);
+
+        CliResult fromEnvironment = await RunCliAsync(
+            new[] { "doctor", "--json", "--recovery" },
+            new Dictionary<string, string?> { [TunnelJournalStore.DataDirectoryEnvironmentVariable] = envDir.Path });
+
+        Assert.Equal(1, fromEnvironment.ExitCode);
+        JsonElement recovery = FindCheck(ParseJson(fromEnvironment), "recovery");
+        Assert.Equal("E_DOCTOR_RECOVERY_PENDING", recovery.GetProperty("code").GetString());
+        Assert.Equal(Path.GetFullPath(envDir.Path), recovery.GetProperty("data").GetProperty("dataDirectory").GetString());
+        Assert.Equal("present", recovery.GetProperty("data").GetProperty("systemProxyLedger").GetString());
+
+        using var otherDir = new TempDir();
+        CliResult explicitDirectory = await RunCliAsync(
+            new[] { "doctor", "--json", "--recovery", "--data-dir", otherDir.Path },
+            new Dictionary<string, string?> { [TunnelJournalStore.DataDirectoryEnvironmentVariable] = envDir.Path });
+
+        Assert.Equal(0, explicitDirectory.ExitCode);
+        JsonElement explicitRecovery = FindCheck(ParseJson(explicitDirectory), "recovery");
+        Assert.Equal("E_DOCTOR_OK", explicitRecovery.GetProperty("code").GetString());
+        Assert.Equal(Path.GetFullPath(otherDir.Path), explicitRecovery.GetProperty("data").GetProperty("dataDirectory").GetString());
+        Assert.Equal("absent", explicitRecovery.GetProperty("data").GetProperty("systemProxyLedger").GetString());
+    }
+
+    [Fact]
+    public void Doctor_Recovery_InvalidExplicitDirectory_IsAReportedCheckFailure()
+    {
+        using var output = new StringWriter(CultureInfo.InvariantCulture);
+        int exitCode = DoctorCommand.Run(new[] { "--json", "--recovery", "--data-dir", "bad\0path" }, output);
+
+        Assert.Equal(1, exitCode);
+        using JsonDocument document = JsonDocument.Parse(output.ToString());
+        JsonElement recovery = FindCheck(document.RootElement, "recovery");
+        Assert.Equal("fail", recovery.GetProperty("status").GetString());
+        Assert.Equal("E_DOCTOR_RECOVERY_DATA_DIRECTORY", recovery.GetProperty("code").GetString());
     }
 
     private static async Task<CliResult> RunCliAsync(string[] args, IReadOnlyDictionary<string, string?>? environment = null)

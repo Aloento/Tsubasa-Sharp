@@ -324,16 +324,39 @@ public sealed record CapturePreferences
     }
 }
 
+/// <summary>Whether an existing capture preferences document can be trusted for a capture launch.</summary>
+public enum CapturePreferencesLoadStatus
+{
+    /// <summary>No file exists yet; the platform default is a fresh-install choice.</summary>
+    Missing,
+    /// <summary>The stored document parsed and validated.</summary>
+    Valid,
+    /// <summary>A file exists but is unreadable, oversized, malformed, or contains invalid values.</summary>
+    Invalid,
+}
+
+/// <summary>A parsed capture preferences snapshot together with its persistence trust status.</summary>
+public sealed record CapturePreferencesLoadResult(CapturePreferences Preferences, CapturePreferencesLoadStatus Status);
+
 /// <summary>Persistence boundary for capture preferences.</summary>
 public interface ICapturePreferencesStore
 {
     CapturePreferences Load();
     void Save(CapturePreferences preferences);
+
+    /// <summary>
+    /// Loads preferences and reports whether an existing stored document was usable. Custom stores default to
+    /// <see cref="CapturePreferencesLoadStatus.Valid"/> when <see cref="Load"/> returns; file-backed stores override
+    /// this to distinguish a missing file from an unreadable or invalid one.
+    /// </summary>
+    CapturePreferencesLoadResult LoadWithStatus() => new(Load(), CapturePreferencesLoadStatus.Valid);
 }
 
 /// <summary>
 /// File-backed capture preferences (JSON, version 1). <see cref="Load"/> is forgiving: a missing,
 /// oversized, unreadable or malformed file yields <see cref="CapturePreferences.Default"/> for this platform.
+/// <see cref="LoadWithStatus"/> additionally reports <see cref="CapturePreferencesLoadStatus.Invalid"/> so callers
+/// can refuse a capture launch instead of treating a broken saved configuration as an intentional default.
 /// <see cref="Save"/> validates input and writes the file atomically through a sibling temporary file.
 /// </summary>
 public sealed class FileCapturePreferencesStore : ICapturePreferencesStore
@@ -352,18 +375,44 @@ public sealed class FileCapturePreferencesStore : ICapturePreferencesStore
 
     public static FileCapturePreferencesStore CreateDefault() => new(Path.Combine(AppPaths.DataDirectory, FileName));
 
-    public CapturePreferences Load()
+    public CapturePreferences Load() => LoadWithStatus().Preferences;
+
+    /// <summary>
+    /// Distinguishes an absent file (safe fresh-install default) from an existing file that is empty, oversized,
+    /// unreadable or invalid. The latter returns the platform default as a fallback value with status Invalid;
+    /// capture services must not launch from that fallback until the user explicitly saves valid preferences.
+    /// </summary>
+    public CapturePreferencesLoadResult LoadWithStatus()
     {
         try
         {
+            if (Directory.Exists(FilePath)) return new(CapturePreferences.Default, CapturePreferencesLoadStatus.Invalid);
             var info = new FileInfo(FilePath);
-            if (!info.Exists || info.Length <= 0 || info.Length > MaximumBytes) return CapturePreferences.Default;
+            if (!info.Exists)
+            {
+                // A dangling link is an existing but unusable path, not an absent file. FileInfo.Exists can
+                // also hide access failures; probe with an open so only a genuinely missing path is Missing.
+                if (info.LinkTarget is not null) return new(CapturePreferences.Default, CapturePreferencesLoadStatus.Invalid);
+                try
+                {
+                    using var probe = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    return new(CapturePreferences.Default, CapturePreferencesLoadStatus.Missing);
+                }
+            }
+            if (info.Length <= 0 || info.Length > MaximumBytes)
+                return new(CapturePreferences.Default, CapturePreferencesLoadStatus.Invalid);
             string json = File.ReadAllText(FilePath, Encoding.UTF8);
-            return CapturePreferencesJson.TryDeserialize(json) ?? CapturePreferences.Default;
+            CapturePreferences? parsed = CapturePreferencesJson.TryDeserialize(json);
+            return parsed is null
+                ? new(CapturePreferences.Default, CapturePreferencesLoadStatus.Invalid)
+                : new(parsed, CapturePreferencesLoadStatus.Valid);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            return CapturePreferences.Default;
+            return new(CapturePreferences.Default, CapturePreferencesLoadStatus.Invalid);
         }
     }
 
@@ -610,6 +659,8 @@ public interface ICaptureModeSessionControl
     bool IsElevated { get; }
     /// <summary>Whether this desktop platform has a TUN host (Windows, Linux and macOS).</summary>
     bool IsTunSupported { get; }
+    /// <summary>True while an existing capture.json could not be read or validated; capture launches must fail closed until valid settings are saved.</summary>
+    bool HasInvalidStoredPreferences { get; }
     Task<ClientCaptureControlResult> SetCaptureModeAsync(ClientCaptureMode mode, CancellationToken ct = default);
     Task<ClientCaptureControlResult> UpdateCapturePreferencesAsync(CapturePreferences preferences, CancellationToken ct = default);
     Task<ElevationRequestResult> RequestElevationAsync(CancellationToken ct = default);

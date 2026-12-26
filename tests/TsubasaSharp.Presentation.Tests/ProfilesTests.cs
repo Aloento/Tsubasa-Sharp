@@ -10,14 +10,19 @@ public sealed class ProfilesTests
 {
     private sealed class Fixture : IDisposable
     {
-        public Fixture(NodeLatencyProbe? probe = null, TimeSpan? latencyTimeout = null, string language = LocalizationService.ChineseSimplified)
+        public Fixture(
+            NodeLatencyProbe? probe = null,
+            TimeSpan? latencyTimeout = null,
+            string language = LocalizationService.ChineseSimplified,
+            ProfilePasswordStore? passwords = null,
+            Action<string>? profileSecretRemoved = null)
         {
             Dir = new TempDirectory();
             Catalog = new ClientProfileCatalog(Path.Combine(Dir.Path, "profiles"));
             Hooked = new HookedProfileCatalog(new ProfileCatalogService(Catalog));
             Loc = new LocalizationService();
             Loc.SetLanguage(language);
-            Vm = new ProfilesViewModel(Hooked, Loc, probe, latencyTimeout);
+            Vm = new ProfilesViewModel(Hooked, Loc, probe, latencyTimeout, passwords, profileSecretRemoved);
         }
 
         public TempDirectory Dir { get; }
@@ -518,6 +523,112 @@ public sealed class ProfilesTests
         Assert.False(f.Vm.HasPendingDelete);
         Assert.Single(f.Vm.Profiles);
         Assert.Equal("home", f.Vm.SelectedProfile!.Id);
+    }
+
+    [Fact]
+    public async Task Delete_Success_RemovesMemoryPasswordAndCleansSharedSecretOnceForTheDeletedId()
+    {
+        var passwords = new ProfilePasswordStore();
+        var cleanedIds = new List<string>();
+        using var f = new Fixture(passwords: passwords, profileSecretRemoved: cleanedIds.Add);
+        await SeedAsync(f, ("work", TestData.Profile(name: "Work")), ("home", TestData.Profile(name: "Home")));
+        passwords.Set("work", "work-secret");
+        passwords.Set("home", "home-secret");
+        await f.Vm.LoadAsync();
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "work");
+        f.Vm.RequestDeleteSelected();
+
+        await f.Vm.ConfirmDeleteAsync();
+
+        Assert.Equal(new[] { "work" }, cleanedIds);
+        Assert.False(passwords.Has("work"));
+        Assert.True(passwords.Has("home"));
+        Assert.False(await f.Catalog.ExistsAsync("work"));
+        Assert.Single(f.Vm.Profiles);
+        Assert.False(f.Vm.HasPendingDelete);
+        Assert.False(f.Vm.HasDeleteError);
+        Assert.Equal(1, f.Hooked.DeleteCalls);
+    }
+
+    [Fact]
+    public async Task Delete_Cancel_DoesNotRemovePasswordOrCleanSharedSecret()
+    {
+        var passwords = new ProfilePasswordStore();
+        var cleanedIds = new List<string>();
+        using var f = new Fixture(passwords: passwords, profileSecretRemoved: cleanedIds.Add);
+        await SeedAsync(f, ("work", TestData.Profile(name: "Work")), ("home", TestData.Profile(name: "Home")));
+        passwords.Set("work", "work-secret");
+        await f.Vm.LoadAsync();
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "work");
+
+        f.Vm.RequestDeleteSelected();
+        f.Vm.CancelDelete();
+
+        Assert.Empty(cleanedIds);
+        Assert.True(passwords.Has("work"));
+        Assert.Equal(2, f.Vm.Profiles.Count);
+        Assert.True(await f.Catalog.ExistsAsync("work"));
+    }
+
+    [Fact]
+    public async Task Delete_CatalogFailure_DoesNotRemovePasswordOrCleanSharedSecret()
+    {
+        var passwords = new ProfilePasswordStore();
+        var cleanedIds = new List<string>();
+        using var f = new Fixture(passwords: passwords, profileSecretRemoved: cleanedIds.Add);
+        await SeedAsync(f, ("work", TestData.Profile(name: "Work")), ("home", TestData.Profile(name: "Home")));
+        passwords.Set("work", "work-secret");
+        await f.Vm.LoadAsync();
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "work");
+        f.Hooked.DeleteError = new IOException("file in use");
+        f.Vm.RequestDeleteSelected();
+
+        await f.Vm.ConfirmDeleteAsync();
+
+        Assert.Empty(cleanedIds);
+        Assert.True(passwords.Has("work"));
+        Assert.True(f.Vm.HasDeleteError);
+        Assert.Equal("file in use", f.Vm.DeleteErrorDetail);
+        Assert.True(f.Vm.HasPendingDelete);
+        Assert.Equal(2, f.Vm.Profiles.Count);
+        Assert.True(await f.Catalog.ExistsAsync("work"));
+    }
+
+    [Fact]
+    public async Task Delete_SharedSecretCleanupFailure_RemovesProfileAndMemoryPasswordAndShowsLocalizedError()
+    {
+        var passwords = new ProfilePasswordStore();
+        var cleanedIds = new List<string>();
+        using var f = new Fixture(passwords: passwords, profileSecretRemoved: id =>
+        {
+            cleanedIds.Add(id);
+            throw new IOException("keychain delete failed with status -25300 for secret value must not leak");
+        });
+        await SeedAsync(f, ("work", TestData.Profile(name: "Work")), ("home", TestData.Profile(name: "Home")));
+        passwords.Set("work", "work-secret");
+        passwords.Set("home", "home-secret");
+        await f.Vm.LoadAsync();
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "work");
+        f.Vm.RequestDeleteSelected();
+
+        await f.Vm.ConfirmDeleteAsync();
+
+        Assert.Equal(new[] { "work" }, cleanedIds);
+        Assert.False(passwords.Has("work"));
+        Assert.True(passwords.Has("home"));
+        Assert.False(await f.Catalog.ExistsAsync("work"));
+        Assert.Single(f.Vm.Profiles);
+        Assert.Equal("home", f.Vm.SelectedProfile!.Id);
+        Assert.False(f.Vm.HasPendingDelete);
+        Assert.False(f.Vm.IsSaving);
+        Assert.True(f.Vm.HasDeleteError);
+        Assert.Equal(f.Loc[LocKeys.NodesDeleteError], f.Vm.DeleteErrorText);
+        Assert.False(f.Vm.HasDeleteErrorDetail);
+        Assert.Equal(1, f.Hooked.DeleteCalls);
+
+        // The confirmation was cleared, so a second confirm cannot invoke cleanup again.
+        await f.Vm.ConfirmDeleteAsync();
+        Assert.Equal(new[] { "work" }, cleanedIds);
     }
 
     [Fact]

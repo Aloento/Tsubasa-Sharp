@@ -612,6 +612,10 @@
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.Hint}" />
                         </StackPanel>
 
+                        <Border Classes="notice" IsVisible="{Binding HasInvalidStoredCapturePreferences}">
+                            <TextBlock Classes="body" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Text="{ui:Loc Settings.Capture.StoredInvalid}" />
+                        </Border>
+
                         <Border Classes="error" IsVisible="{Binding HasCaptureError}">
                             <StackPanel Spacing="4">
                                 <TextBlock Classes="section" Text="{ui:Loc Settings.Capture.ErrorTitle}" />

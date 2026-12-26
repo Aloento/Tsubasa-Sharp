@@ -1086,6 +1086,7 @@ internal sealed class ScriptedEngineProcess : IClientEngineProcess
     public int? ExitCode => _exit.Task.IsCompletedSuccessfully ? _exit.Task.Result : null;
     public int StopCalls;
     public TimeSpan LastGrace;
+    public Func<ScriptedEngineProcess, TimeSpan, Task>? OnStop;
 
     public void Emit(string line) => _output.Writer.TryWrite(line);
     public void EmitError(string line) => _error.Writer.TryWrite(line);
@@ -1131,8 +1132,9 @@ internal sealed class ScriptedEngineProcess : IClientEngineProcess
 
     public Task StopAsync(TimeSpan gracePeriod, CancellationToken cancellationToken = default)
     {
-        StopCalls++;
+        Interlocked.Increment(ref StopCalls);
         LastGrace = gracePeriod;
+        if (OnStop is not null) return OnStop(this, gracePeriod);
         Exit(0);
         return Task.CompletedTask;
     }
@@ -1145,6 +1147,7 @@ internal sealed class RecordingEngineHost : IClientEngineHost
     public readonly List<ClientEngineStartInfo> Starts = new();
     public ScriptedEngineProcess? Process;
     public ClientEngineStartInfo? LastStart => Starts.Count == 0 ? null : Starts[^1];
+    public Action<ScriptedEngineProcess>? OnProcessCreated;
 
     public Task<IClientEngineProcess> StartAsync(ClientEngineStartInfo startInfo, CancellationToken cancellationToken = default)
     {
@@ -1152,6 +1155,7 @@ internal sealed class RecordingEngineHost : IClientEngineHost
         {
             Starts.Add(startInfo);
             Process = new ScriptedEngineProcess();
+            OnProcessCreated?.Invoke(Process);
             return Task.FromResult<IClientEngineProcess>(Process);
         }
     }
@@ -1592,5 +1596,102 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.Equal(ClientCaptureState.Failed, failed.CaptureState);
         await WaitUntilAsync(() => host.Process is not null && host.Process.StopCalls >= 1, "helper termination after timeout");
         await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task ReadyTimeout_RetryIsRefusedUntilPreviousHelperExitsAndCleansUp()
+    {
+        var (service, host) = Create(readyTimeout: TimeSpan.FromMilliseconds(150));
+        bool isFirstProcess = true;
+        host.OnProcessCreated = process =>
+        {
+            if (!isFirstProcess) return;
+            isFirstProcess = false;
+            process.OnStop = (helper, _) =>
+            {
+                // Ignore the timeout's first stop signal; a later Stop still terminates the helper.
+                if (helper.StopCalls >= 2) helper.Exit(0);
+                return Task.CompletedTask;
+            };
+        };
+
+        ClientSessionSnapshot connecting = await service.StartAsync(Profile);
+        Assert.Equal(ClientConnectionState.Connecting, connecting.State);
+        ScriptedEngineProcess old = host.Process!;
+        await WaitUntilAsync(() => service.Snapshot.State == ClientConnectionState.Error, "ready timeout");
+        Assert.Contains("Timed out", service.Snapshot.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        await WaitUntilAsync(() => old.StopCalls >= 1, "timeout stop attempt");
+        Assert.False(old.HasExited);
+        string? oldDirectory = Path.GetDirectoryName(host.Starts[0].ProfilePath);
+
+        // The error state alone must not allow a replacement that overwrites the still-running helper.
+        ClientSessionSnapshot refused = await service.StartAsync(Profile);
+        Assert.Equal(ClientConnectionState.Error, refused.State);
+        Assert.Contains("Timed out", refused.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(host.Starts);
+        Assert.Same(old, host.Process);
+        Assert.False(old.HasExited);
+
+        ClientSessionSnapshot stopped = await service.StopAsync();
+        Assert.True(old.HasExited);
+        Assert.True(old.StopCalls >= 2);
+        Assert.Equal(ClientConnectionState.Disconnected, stopped.State);
+        await WaitUntilAsync(() => oldDirectory is null || !Directory.Exists(oldDirectory), "old helper cleanup");
+        Assert.Single(host.Starts);
+
+        // Once the old helper has exited and been cleaned up, a retry is accepted.
+        ClientSessionSnapshot restarted = await service.StartAsync(Profile);
+        Assert.Equal(2, host.Starts.Count);
+        Assert.NotSame(old, host.Process);
+        Assert.Equal(ClientConnectionState.Connecting, restarted.State);
+        Assert.False(Directory.Exists(oldDirectory!));
+        Assert.True(File.Exists(host.Starts[1].ProfilePath));
+
+        await service.DisposeAsync();
+        Assert.True(host.Process!.HasExited);
+        await WaitUntilAsync(() => !Directory.Exists(Path.GetDirectoryName(host.Starts[1].ProfilePath)), "replacement helper cleanup");
+    }
+
+    [Fact]
+    public async Task ReadyTimeout_DisposeAccountsForSlowHelperBeforeCompleting()
+    {
+        var (service, host) = Create(readyTimeout: TimeSpan.FromMilliseconds(150));
+        var termination = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool isFirstProcess = true;
+        host.OnProcessCreated = process =>
+        {
+            if (!isFirstProcess) return;
+            isFirstProcess = false;
+            process.OnStop = async (helper, _) =>
+            {
+                await termination.Task;
+                helper.Exit(0);
+            };
+        };
+
+        await service.StartAsync(Profile);
+        ScriptedEngineProcess old = host.Process!;
+        await WaitUntilAsync(() => service.Snapshot.State == ClientConnectionState.Error, "ready timeout");
+        await WaitUntilAsync(() => old.StopCalls >= 1, "timeout stop attempt");
+        Assert.False(old.HasExited);
+        string? oldDirectory = Path.GetDirectoryName(host.Starts[0].ProfilePath);
+
+        ClientSessionSnapshot refused = await service.StartAsync(Profile);
+        Assert.Single(host.Starts);
+        Assert.Same(old, host.Process);
+        Assert.Contains("Timed out", refused.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        Task disposing = service.DisposeAsync().AsTask();
+        await Task.Delay(100);
+        Assert.False(disposing.IsCompleted);
+        Assert.Single(host.Starts);
+
+        termination.TrySetResult(true);
+        await disposing.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(old.HasExited);
+        Assert.True(old.StopCalls >= 2);
+        await WaitUntilAsync(() => oldDirectory is null || !Directory.Exists(oldDirectory), "old helper cleanup after dispose");
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => service.StartAsync(Profile));
+        Assert.Single(host.Starts);
     }
 }

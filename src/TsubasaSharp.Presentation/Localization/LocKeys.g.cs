@@ -833,6 +833,7 @@ public static class LocKeys
     public const string SettingsCaptureElevated = "Settings.Capture.Elevated";
     /// <summary><c>Settings.Capture.Saved</c></summary>
     public const string SettingsCaptureSaved = "Settings.Capture.Saved";
+    public const string SettingsCaptureStoredInvalid = "Settings.Capture.StoredInvalid";
     /// <summary><c>Settings.Capture.RulesWatermark</c></summary>
     public const string SettingsCaptureRulesWatermark = "Settings.Capture.RulesWatermark";
     /// <summary><c>Settings.Capture.DnsWatermark</c></summary>

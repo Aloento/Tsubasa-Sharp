@@ -173,6 +173,68 @@ public sealed class PasswordTests
         }
     }
 
+    [Fact]
+    public async Task Store_ResolveForId_ResolvesFreshDuplicateNameActiveProfile()
+    {
+        string envName = UniqueEnvName();
+        Environment.SetEnvironmentVariable(envName, null);
+        using var dir = new TempDirectory();
+        var catalog = new ClientProfileCatalog(Path.Combine(dir.Path, "profiles"));
+        await catalog.SaveAsync("first", TestData.Profile(name: "Shared", host: "first.example", env: envName));
+        await catalog.SaveAsync("second", TestData.Profile(name: "Shared", host: "second.example", env: envName));
+        await catalog.SetActiveIdAsync("second");
+        ClientProfileCatalogSnapshot uiSnapshot = await catalog.LoadAsync();
+        var store = new ProfilePasswordStore();
+        store.BindProfiles(uiSnapshot);
+        store.Set("first", "first-secret");
+        store.Set("second", "second-secret");
+
+        ClientProfileActiveState active = await catalog.GetActiveAsync();
+        Assert.True(active.IsActive);
+        Assert.Equal("second", active.Id);
+        Assert.NotNull(active.Profile);
+        ClientProfile fresh = active.Profile!;
+        Assert.Null(store.FindProfileId(fresh)); // duplicate display names make the legacy lookup ambiguous
+        Assert.Equal("second-secret", store.ResolveFor(active.Id, fresh));
+        Assert.Equal("first-secret", store.ResolveFor("first", fresh));
+        Assert.Equal("second-secret", store.ResolveFor("second", fresh));
+        Assert.Null(store.ResolveFor("missing", fresh));
+        Assert.True(store.Remove("second"));
+        Assert.Null(store.ResolveFor(active.Id, fresh)); // never borrow the other duplicate-name profile's secret
+        Assert.Equal("first-secret", store.ResolveFor("first", fresh));
+    }
+
+    [Fact]
+    public void Store_ResolveForId_EnvironmentFallbackAndNoSameNameBorrowing()
+    {
+        string envName = UniqueEnvName();
+        Environment.SetEnvironmentVariable(envName, null);
+        ClientProfile first = TestData.Profile(name: "Shared", host: "first.example", env: envName);
+        ClientProfile second = TestData.Profile(name: "Shared", host: "second.example", env: envName);
+        var store = new ProfilePasswordStore();
+        store.BindProfiles(new[] { ("first", first), ("second", second) });
+        store.Set("second", "second-secret");
+        ClientProfile fresh = first with { Harq = true };
+        try
+        {
+            Assert.Null(store.FindProfileId(fresh));
+            Assert.Null(store.ResolveFor("first", fresh));
+            Assert.Null(store.ResolveFor(null, fresh));
+            Assert.Equal("second-secret", store.ResolveFor("second", fresh));
+            Environment.SetEnvironmentVariable(envName, "environment-secret");
+            Assert.Equal("environment-secret", store.ResolveFor("first", fresh));
+            Assert.Equal("environment-secret", store.ResolveFor(null, fresh));
+            Assert.Equal("environment-secret", store.ResolveFor(string.Empty, fresh));
+            Assert.Equal("second-secret", store.ResolveFor("second", fresh));
+            store.Set("first", SampleText);
+            Assert.Equal(SampleText, store.ResolveFor("first", fresh));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envName, null);
+        }
+    }
+
     // ------------------------------------------------------------ dashboard
 
     [Fact]

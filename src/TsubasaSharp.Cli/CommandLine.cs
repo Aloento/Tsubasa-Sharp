@@ -40,7 +40,7 @@ internal static class CommandLine
         writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("  tsubasa-sharp version [--json]");
         writer.WriteLine("  tsubasa-sharp --version [--json]                 (same as version --json)");
-        writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]");
+        writer.WriteLine("  tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]");
         writer.WriteLine("  tsubasa-sharp status [--json] [--state-file PATH]");
         writer.WriteLine("  tsubasa-sharp profile <list|show|use|delete|import|export> [options]");
         writer.WriteLine("  tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]");
@@ -58,6 +58,7 @@ internal static class CommandLine
         writer.WriteLine("");
         writer.WriteLine("Version prints build/runtime metadata (--version --json is the JSON form);");
         writer.WriteLine("doctor runs offline preflight checks and lists runtime-only/unavailable checks in notRun;");
+        writer.WriteLine("  --recovery adds a read-only filesystem check for pending TUN journal / system-proxy restore-ledger files (optional --data-dir); it never restores OS routing, DNS or proxy state;");
         writer.WriteLine("status reports stopped/running/unknown from a service state file with explicit evidence sources.");
         writer.WriteLine("doctor exit codes: 0 all executed checks pass, 1 any executed check fails, 2 usage error;");
         writer.WriteLine("status returns 0 for any reported state (including unknown) and 2 for usage. See command --help for schemas.");
