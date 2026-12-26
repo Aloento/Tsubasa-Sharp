@@ -18,6 +18,10 @@ Install the bundled Tsubasa-Sharp CLI (and desktop app) for the current user.
 Options:
   --prefix DIR       CLI prefix (default: \$HOME/.local)
                      installs DIR/bin/tsubasa-sharp and DIR/share/tsubasa-sharp/
+                     The app auto-detects the CLI only at the default prefix.
+                     With a custom --prefix, launch the app with
+                     TSUBASA_CLI_PATH="DIR/bin/tsubasa-sharp" (or the installed
+                     CLI path) when starting it from a terminal.
   --app-dir DIR      where to place TsubasaSharp.app (default: \$HOME/Applications)
   --no-app           do not install the desktop app (CLI only)
   --skip-verify      skip SHA256SUMS verification (not recommended)
@@ -239,6 +243,10 @@ case ":${PATH}:" in
   *":${bin_dir}:"*) ;;
   *) echo "Note: $bin_dir is not on your PATH. Add: export PATH=\"$bin_dir:\$PATH\"" ;;
 esac
+if [ "$install_app" -eq 1 ] && [ "$prefix" != "${HOME}/.local" ]; then
+  echo "Note: the app only auto-detects the CLI at the default prefix ($HOME/.local)."
+  echo "For custom --prefix $prefix, start the app with TSUBASA_CLI_PATH=\"$cli_link\" (or pass it in the environment)."
+fi
 echo "Verify the CLI with: $cli_link --version --json"
 echo "The app is ad-hoc signed, not Developer ID signed or notarized. macOS Gatekeeper may"
 echo "block the first launch. If you trust the release SHA256SUMS, see README.txt for the"

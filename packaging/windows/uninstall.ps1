@@ -5,7 +5,9 @@
 .DESCRIPTION
   Removes the owned cli/app directories, shortcuts, HKCU uninstall entry and the
   cli entry in the user PATH. Refuses to delete a directory without the install
-  marker unless -Force is passed; with -Force only known owned paths are removed.
+  marker unless -Force is passed. Only known owned paths are removed (with or
+  without the marker); unrelated files in the install directory are preserved
+  and the directory itself is removed only when empty.
   -NoShortcuts, -NoRegistry and -NoPath skip those integration side effects
   while still removing the owned installation files (safe for tests/partial uninstall).
 .PARAMETER InstallDir
@@ -97,17 +99,14 @@ if (-not $NoPath) {
     }
 }
 
-if ($hasMarker) {
-    Remove-Item -LiteralPath $target -Recurse -Force
+foreach ($owned in @('cli', 'app', 'install.ps1', 'uninstall.ps1', 'VERSION', 'README.txt', 'BUILD-INFO.txt', 'SHA256SUMS', $MarkerName)) {
+    $candidate = Join-Path $target $owned
+    if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Recurse -Force }
+}
+if ((Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $target -Force).Count -eq 0) {
+    Remove-Item -LiteralPath $target -Force
     Write-Host "Removed $target"
 } else {
-    foreach ($owned in @('cli', 'app', 'install.ps1', 'uninstall.ps1', 'VERSION', 'README.txt', 'BUILD-INFO.txt', 'SHA256SUMS', $MarkerName)) {
-        $candidate = Join-Path $target $owned
-        if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Recurse -Force }
-    }
-    if ((Test-Path -LiteralPath $target) -and @(Get-ChildItem -LiteralPath $target -Force).Count -eq 0) {
-        Remove-Item -LiteralPath $target -Force
-    }
     Write-Host "Removed known Tsubasa-Sharp files from $target (other files were left untouched)"
 }
 

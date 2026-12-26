@@ -68,6 +68,7 @@ PROJECT_REL = "src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj"
 # same layout is consumed by install.sh and by the rollout upgrade extractor.
 EXPECTED_ARCHIVE_FILES = (
     "tsubasa-sharp",
+    "gvisor-helper",
     "VERSION",
     "tsubasa-sharp.service",
     "install.sh",
@@ -741,7 +742,7 @@ def check_archive_contract(package_dir: Path, texts: dict[Path, str], chk: Findi
         chk.error("build-release.sh: the archive must contain tsubasa-sharp at its root")
 
     for name in archive_files:
-        if name in ("tsubasa-sharp", "VERSION"):
+        if name in ("tsubasa-sharp", "gvisor-helper", "VERSION"):
             continue
         if not (package_dir / name).is_file():
             chk.error(f"build-release.sh: archive entry {name!r} has no source file under packaging/linux")
