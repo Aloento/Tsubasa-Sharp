@@ -324,6 +324,8 @@ public sealed class QuicLookSiteRelay : IDisposable
         destination = default;
         source = default;
         if (datagram.Length < 7 || (datagram[0] & 0x80) == 0) return false;
+        // Version negotiation packets carry no connection ID owned by either endpoint.
+        if (datagram[1] == 0 && datagram[2] == 0 && datagram[3] == 0 && datagram[4] == 0) return false;
         int destinationLength = datagram[5];
         if (datagram.Length < 6 + destinationLength + 1) return false;
         destination = datagram.Slice(6, destinationLength);
