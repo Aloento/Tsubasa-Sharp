@@ -95,6 +95,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private readonly List<Task> _retiredReceiveTasks = new();
     private readonly StreamMux? _mux;
     private readonly StreamConnection? _upstream;
+    private readonly LinkReportTracker? _linkReports;
+    private byte _lastLinkPath;
     private readonly RelayDatagramClient _udp;
     private readonly TunnelDatagramChannel? _l3Rail;
     private readonly RelayL3DatagramChannel? _l3Packets;
@@ -130,6 +132,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
             }, SendMuxPacket)
             : null;
         _mux = _upstream is null ? new StreamMux(SendMuxPacket, muxOptions) : null;
+        // The upstream link's congestion and pacing account is driven by link-level delivery
+        // reports carried as field trailers. Stream acknowledgements only settle the stream
+        // sender's own accounting and cannot advance that path account.
+        if (_upstream is not null) _linkReports = new LinkReportTracker();
         _streamToken = _upstream is not null && !session.Has(ProtocolV2.CapCarry)
             ? (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue)
             : 0;
@@ -608,7 +614,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private static TimeoutException HandshakeTimeoutException(IPEndPoint server, TimeSpan timeout) =>
         new($"Timed out after {timeout} waiting for a v2 relay handshake response from {server}.");
 
-    private void StartReceiving()
+    internal void StartReceiving()
     {
         if (_l3Rail is not null)
         {
@@ -644,7 +650,13 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             while (await timer.WaitForNextTickAsync(_stop.Token).ConfigureAwait(false))
             {
-                try { _upstream!.Tick(); }
+                try
+                {
+                    byte[] dueFields = _linkReports?.TakeDueFields() ?? Array.Empty<byte>();
+                    if (dueFields.Length != 0)
+                        SendLinkReportOnly(dueFields, _lastLinkPath);
+                    _upstream!.Tick();
+                }
                 catch (ObjectDisposedException) { break; }
                 catch (StreamWireException) { }
             }
@@ -918,7 +930,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
         SendOuterFrame(RelayStreamFrameCodec.BuildStreamFrame(packet.Span));
     }
 
-    private void SendOuterFrame(byte[] frame)
+    private void SendOuterFrame(byte[] frame) => SendOuterFrame(frame, 0);
+
+    private void SendOuterFrame(byte[] frame, byte path)
     {
         // Sends are still allowed while DisposeAsync is stopping the mux (RESET frames), but not
         // after the receive loop has retired the state/socket.
@@ -927,7 +941,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
             lock (_sendGate)
             {
                 lock (_stateGate) { if (_alive == 0) return; }
-                SendSealedLocked(_session.Send(frame));
+                if (_linkReports is not null)
+                {
+                    byte[] fields = _linkReports.TakeFields();
+                    if (fields.Length != 0) frame = TunnelFrameCodec.JoinFields(frame, fields);
+                }
+                SendSealedLocked(_session.Send(frame, path));
             }
         }
         catch (Exception ex)
@@ -947,6 +966,25 @@ public sealed class RelayStreamClient : IAsyncDisposable
             {
                 lock (_stateGate) { if (_alive == 0) return; }
                 SendSealedLocked(sealedFrame);
+            }
+        }
+        catch (Exception ex)
+        {
+            SignalFault(ex);
+            throw;
+        }
+    }
+
+    private void SendLinkReportOnly(byte[] fields, byte path)
+    {
+        try
+        {
+            lock (_sendGate)
+            {
+                lock (_stateGate) { if (_alive == 0) return; }
+                // These fields are already complete. Do not append a second trailer from TakeFields:
+                // the frame parser accepts only one trailing field block.
+                SendSealedLocked(_session.Send(TunnelFrameCodec.BuildNone(fields: fields), path));
             }
         }
         catch (Exception ex)
@@ -1033,6 +1071,19 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
                 SessionOpenResult opened = _session.Open(wirePayload);
                 if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) continue;
+                if (_linkReports is not null)
+                {
+                    _lastLinkPath = opened.Header.Path;
+                    bool wantsReport = _linkReports.ObserveInbound(opened.Plaintext, opened.Header, wirePayload.Length);
+                    if (wantsReport)
+                    {
+                        // An upstream link keepalive asks for the delivery state of this path
+                        // even when the application has nothing to send back.
+                        byte[] reportFields = _linkReports.TakeFieldsForPath(opened.Header.Path);
+                        if (reportFields.Length != 0)
+                            SendLinkReportOnly(reportFields, opened.Header.Path);
+                    }
+                }
                 ParsedPlaintext parsed = _shortEnvelope.Parse(opened.Plaintext);
                 if (!parsed.Success || parsed.Split is null) continue;
                 if (parsed.Split.Type == RelayLiveCarrierProtocol.FrameType &&
