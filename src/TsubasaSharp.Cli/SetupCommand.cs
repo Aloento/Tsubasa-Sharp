@@ -1,6 +1,7 @@
 using System.Globalization;
 using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
+using TsubasaSharp.Protocol;
 using TsubasaSharp.Share;
 
 namespace TsubasaSharp.Cli;
@@ -9,13 +10,16 @@ internal sealed record SetupServerOptions(
     int Port,
     string? Host,
     string? Listen,
-    string Name,
+    string? Name,
     string? ConfigPath,
     string? UriFile,
     string? QrPng,
     bool Force,
     bool Json,
-    CarrierSelectionMode Transport = CarrierSelectionMode.Auto);
+    CarrierSelectionMode Transport = CarrierSelectionMode.Auto,
+    ClientPreset Preset = ClientPreset.Recommended,
+    string? LookSite = null,
+    PostQuantumPolicy? PostQuantum = null);
 
 internal static class SetupCommand
 {
@@ -40,25 +44,45 @@ internal static class SetupCommand
             throw new CommandLineException("--listen: " + ex.Message);
         }
 
-        string password = SharePassword.Generate(32);
-        var profile = new ShareProfile
+        string? lookName = null;
+        System.Net.IPEndPoint? lookEndpoint = null;
+        if (options.LookSite is not null)
         {
-            Name = options.Name,
-            ServerHost = advertisedHost,
-            ServerPort = options.Port,
-            FecGeneration = 16,
-            FecRepairs = 0,
-            Harq = false,
-            Reorder = false,
-            ObfsPrefix = ObfsPrefix.Off,
-            Password = password,
-            Carrier = options.Transport,
-        };
+            lookName = ParseLookSiteName(options.LookSite);
+            try
+            {
+                lookEndpoint = ServerConfigFile.ParseLookSite(options.LookSite);
+            }
+            catch (CliOperationException ex) when (ex.Code == "E_SERVER_CONFIG_INVALID")
+            {
+                throw new CommandLineException("--look-site: " + ex.Message);
+            }
+        }
+        PostQuantumPolicy postQuantum = options.PostQuantum
+            ?? (options.Preset == ClientPreset.Recommended ? PostQuantumPolicy.Required : PostQuantumPolicy.Opportunistic);
+        if (lookEndpoint is not null && postQuantum == PostQuantumPolicy.Disabled)
+            throw new CommandLineException("--pq off cannot be combined with --look-site: the QUIC look handshake is inherently hybrid post-quantum; use --pq auto or require");
+
+        string password = SharePassword.Generate(32);
+        ShareProfile profile;
+        try
+        {
+            profile = SharePresets.Create(options.Preset, advertisedHost, options.Port, password, options.Name,
+                options.Transport, lookName);
+        }
+        catch (ClientProfileValidationException ex)
+        {
+            throw new CommandLineException("invalid setup server option: " + ex.Message);
+        }
+        catch (ShareUriException ex)
+        {
+            throw new CommandLineException($"invalid setup server option ({ex.Error}): {ex.Message}");
+        }
 
         ServerConfigFile config;
         try
         {
-            config = ServerConfigFile.Create(profile, listen, options.Transport);
+            config = ServerConfigFile.Create(profile, listen, options.Transport, postQuantum: postQuantum, lookSite: lookEndpoint);
         }
         catch (CliOperationException ex) when (ex.Code == "E_SERVER_CONFIG_INVALID")
         {
@@ -129,7 +153,13 @@ internal static class SetupCommand
             CarrierSelectionMode.Auto => " transport auto uses UDP and also listens on fake-TCP on Linux x64/arm64 (raw sockets and iptables/nftables) or Windows x64 (Administrator and WinDivert.dll/WinDivert64.sys beside the executable) when the runtime probe succeeds.",
             _ => string.Empty,
         };
-        string warning = secretWarning + endpointWarning + qrPngWarning + transportWarning + " No firewall rules were changed.";
+        string presetWarning = options.Preset == ClientPreset.Recommended
+            ? $" recommended preset: obfsPrefix={ServerConfigFile.ObfsPrefixToText(profile.ObfsPrefix)}, carrier={ServerConfigFile.TransportToText(profile.Carrier)}, postQuantum={ServerConfigFile.PostQuantumToText(postQuantum)}. The generated share profile carries the matching client settings."
+            : $" upstream-compatible preset (explicit baseline opt-out): obfsPrefix={ServerConfigFile.ObfsPrefixToText(profile.ObfsPrefix)}, no QUIC look, carrier={ServerConfigFile.TransportToText(profile.Carrier)}, postQuantum={ServerConfigFile.PostQuantumToText(postQuantum)}.";
+        string lookWarning = lookEndpoint is not null
+            ? " QUIC look uses UDP only and replaces outer obfuscation; the look-site must serve HTTP/3 and match the look name. Setup did not probe it."
+            : string.Empty;
+        string warning = secretWarning + endpointWarning + qrPngWarning + transportWarning + presetWarning + lookWarning + " No firewall rules were changed.";
 
         var steps = new List<string>
         {
@@ -156,6 +186,10 @@ internal static class SetupCommand
             steps.Add($"The share URI file at '{uriFile}' contains a secret password; keep it owner-only and delete it after import.");
         if (qrPng is not null)
             steps.Add($"The QR PNG at '{qrPng}' contains the share URI and password; keep it owner-only and delete it after import.");
+        steps.Add($"Preset '{ClientPresets.ToId(options.Preset)}' was applied with obfsPrefix={ServerConfigFile.ObfsPrefixToText(profile.ObfsPrefix)}, carrier={ServerConfigFile.TransportToText(profile.Carrier)}, postQuantum={ServerConfigFile.PostQuantumToText(postQuantum)}; the generated share profile carries the matching client settings.");
+        if (lookEndpoint is not null)
+            steps.Add("QUIC look uses UDP only and replaces outer obfuscation. Ensure the look-site serves HTTP/3 and matches the look name; setup did not probe it and did not add a fallback to the ordinary handshake.");
+        steps.Add("Relay stream mode does not apply profile FEC, HARQ, or reorder; the generated values are baseline compatibility fields. Direct-tunnel adaptive FEC defaults are unchanged.");
         steps.Add("No service was installed or started and no look-site probe was run; service installation and upgrade/rollback commands are not available.");
         string[] nextSteps = steps.ToArray();
 
@@ -264,9 +298,9 @@ internal static class SetupCommand
             stdout.WriteLine("transport: " + ServerConfigFile.TransportToText(config.Transport));
             stdout.WriteLine("fecGeneration: " + profile.FecGeneration.ToString(CultureInfo.InvariantCulture));
             stdout.WriteLine("fecRepairs: " + profile.FecRepairs.ToString(CultureInfo.InvariantCulture));
-            stdout.WriteLine("harq: false");
-            stdout.WriteLine("reorder: false");
-            stdout.WriteLine("obfsPrefix: off");
+            stdout.WriteLine($"harq: {(profile.Harq ? "true" : "false")}");
+            stdout.WriteLine($"reorder: {(profile.Reorder ? "true" : "false")}");
+            stdout.WriteLine("obfsPrefix: " + ServerConfigFile.ObfsPrefixToText(profile.ObfsPrefix));
             stdout.WriteLine($"terminalQr: {(terminalQr ? "true" : "false")}");
             stdout.WriteLine("qrPng: " + (qrPng ?? "<none>"));
             stdout.WriteLine($"qrPngContainsSecret: {(qrPngContainsSecret ? "true" : "false")}");
@@ -289,13 +323,16 @@ internal static class SetupCommand
         int? port = null;
         string? host = null;
         string? listen = null;
-        string name = "basic-v1";
+        string? name = null;
         string? configPath = null;
         string? uriFile = null;
         string? qrPng = null;
         bool force = false;
         bool json = false;
         CarrierSelectionMode transport = CarrierSelectionMode.Auto;
+        ClientPreset preset = ClientPresets.DefaultPreset;
+        string? lookSite = null;
+        PostQuantumPolicy? postQuantum = null;
         for (int i = 1; i < args.Length; i++)
         {
             string raw = args[i];
@@ -368,6 +405,27 @@ internal static class SetupCommand
                         throw new CommandLineException($"--transport: expected udp, fake-tcp or auto, got '{transportValue}'");
                     }
                     break;
+                case "--preset":
+                    string presetText = TakeValue();
+                    if (!ClientPresets.TryParse(presetText, out preset))
+                        throw new CommandLineException("--preset: expected recommended, upstream-compatible or basic");
+                    break;
+                case "--look-site":
+                    string lookValue = TakeValue();
+                    ParseLookSiteName(lookValue);
+                    lookSite = lookValue;
+                    break;
+                case "--pq":
+                    string pqText = TakeValue();
+                    try
+                    {
+                        postQuantum = ServerConfigFile.ParsePostQuantum(pqText);
+                    }
+                    catch (CliOperationException)
+                    {
+                        throw new CommandLineException("--pq: expected off, auto or require");
+                    }
+                    break;
                 default:
                     throw new CommandLineException(option.StartsWith('-', StringComparison.Ordinal)
                         ? "unknown option for setup server"
@@ -376,12 +434,37 @@ internal static class SetupCommand
         }
 
         if (port is null) throw new CommandLineException("missing required option --port PORT");
-        return new SetupServerOptions(port.Value, host, listen, name, configPath, uriFile, qrPng, force, json, transport);
+        if (lookSite is not null && preset == ClientPreset.UpstreamCompatible)
+            throw new CommandLineException("--look-site is not available with --preset upstream-compatible; use --preset recommended");
+        if (lookSite is not null && transport == CarrierSelectionMode.FakeTcp)
+            throw new CommandLineException("--look-site requires UDP; use --transport udp or auto (auto stays on UDP for look)");
+        if (lookSite is not null && postQuantum == PostQuantumPolicy.Disabled)
+            throw new CommandLineException("--pq off cannot be combined with --look-site: the QUIC look handshake is inherently hybrid post-quantum; use --pq auto or require");
+        return new SetupServerOptions(Port: port.Value, Host: host, Listen: listen, Name: name, ConfigPath: configPath,
+            UriFile: uriFile, QrPng: qrPng, Force: force, Json: json, Transport: transport, Preset: preset,
+            LookSite: lookSite, PostQuantum: postQuantum);
+    }
+
+    private static string ParseLookSiteName(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.StartsWith('[', StringComparison.Ordinal))
+            throw new CommandLineException("--look-site: expected a DNS host name usable as the QUIC look name and a port, e.g. www.example.com:443");
+        int colon = value.LastIndexOf(':');
+        if (colon <= 0 || colon == value.Length - 1)
+            throw new CommandLineException("--look-site: expected a DNS host name usable as the QUIC look name and a port, e.g. www.example.com:443");
+        string host = value[..colon];
+        string portText = value[(colon + 1)..];
+        if (!ClientProfile.IsValidLookName(host))
+            throw new CommandLineException("--look-site: the host must be a DNS name (not an IP address) usable as the QUIC look name");
+        if (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out int port) || port is < 1 or > 65535)
+            throw new CommandLineException("--look-site: port must be an integer in 1..65535");
+        return host;
     }
 
     public static void WriteHelp(TextWriter writer)
     {
         writer.WriteLine("Usage: tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]");
+        writer.WriteLine("                                    [--preset recommended|upstream-compatible|basic] [--look-site HOST:PORT] [--pq off|auto|require]");
         writer.WriteLine("                                    [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto] [--force] [--json]");
         writer.WriteLine("");
         writer.WriteLine("Generates a 32-byte random share password and a strict v1 server configuration (schema tsubasa-sharp.server.config).");
@@ -389,7 +472,19 @@ internal static class SetupCommand
         writer.WriteLine("non-loopback, non-tunnel network interface (excluding loopback and 169.254.0.0/16), falling back to 127.0.0.1.");
         writer.WriteLine("Explicit --host and --listen values are preserved. When the advertised host is loopback, text and JSON output");
         writer.WriteLine("include a warning that the share URI is local-only and suggest --host <reachable-IPv4-or-DNS-name>.");
-        writer.WriteLine("Other defaults: --name basic-v1, --transport auto, FEC generation=16 repairs=0, harq=false, reorder=false, obfsPrefix=off,");
+        writer.WriteLine("Defaults: --preset recommended, --transport auto, --name recommended-v1, obfsPrefix=tls (TLS-record outer obfuscation),");
+        writer.WriteLine("FEC generation=16 repairs=0, harq=false, reorder=false, and --pq require (the server requires hybrid post-quantum negotiation).");
+        writer.WriteLine("The generated share profile uses the same preset, carrier, obfsPrefix, FEC/HARQ/reorder, and look values as the config.");
+        writer.WriteLine("Preset upstream-compatible (alias basic) is the explicit baseline opt-out: --name basic-v1, obfsPrefix=off, no QUIC look,");
+        writer.WriteLine("the same baseline FEC/HARQ/reorder values, and --pq auto (opportunistic). It restores the previous setup baseline.");
+        writer.WriteLine("--look-site HOST:PORT enables QUIC look (UDP only) with the recommended preset; the host is also the look name, so it must be a DNS name.");
+        writer.WriteLine("Look replaces outer obfuscation: obfsPrefix becomes off and transport auto behaves as UDP for the look handshake. The host is resolved");
+        writer.WriteLine("during setup and its endpoint is stored without probing it. Use a reachable HTTP/3 site; there is no fallback to the ordinary handshake.");
+        writer.WriteLine("--preset upstream-compatible rejects --look-site. --transport fake-tcp cannot be combined with --look-site. --pq off cannot be combined with");
+        writer.WriteLine("--look-site and explicitly disables the PQ requirement otherwise. --pq defaults to require for recommended and auto for upstream-compatible.");
+        writer.WriteLine("FEC, HARQ, and reorder are baseline compatibility values for the relay profile; relay stream mode does not apply them. Direct-tunnel");
+        writer.WriteLine("adaptive FEC defaults are unchanged by this command. The server config schema is unchanged: postQuantum records an explicit requirement");
+        writer.WriteLine("and is omitted for auto; lookSite records the resolved look endpoint.");
         writer.WriteLine("transport udp listens on UDP only; transport fake-tcp requires Linux x64/arm64 with root or CAP_NET_RAW/CAP_NET_ADMIN and iptables/nftables,");
         writer.WriteLine("or Windows x64 run as Administrator with WinDivert.dll and WinDivert64.sys beside the executable. Windows arm64 is unsupported for fake-TCP.");
         writer.WriteLine("transport auto (default) listens on UDP and adds fake-TCP on the same port when the server supports it, staying on UDP otherwise.");
@@ -415,6 +510,7 @@ internal static class SetupCommand
         writer.WriteLine("Text output reports the same contract fields plus shareUri and terminalQr unless --uri-file suppresses them.");
         writer.WriteLine("This command never starts or installs a service and does not probe look-site connectivity; firewall/next steps are advisory only.");
         writer.WriteLine("Exit codes: 0 created, 1 operational/config failure, 2 usage error.");
+        writer.WriteLine("Client profiles: use 'profile create --preset recommended|upstream-compatible --server HOST:PORT [--look-name NAME]' or import the generated share URI.");
     }
 
     // Only used for a file whose absence was confirmed before this run created it.
