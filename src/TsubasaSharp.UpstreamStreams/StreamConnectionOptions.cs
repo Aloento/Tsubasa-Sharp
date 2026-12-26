@@ -1,9 +1,11 @@
 namespace TsubasaSharp.UpstreamStreams;
 
 /// <summary>
-/// Configuration for one upstream stream connection. Defaults mirror upstream conn defaults:
-/// 8 MiB stream window, 32 MiB connection window, 8 MiB send buffer, 1200-byte packets,
-/// 1024 streams. Receive windows are advertised through MAXDATA/WINDOWS as upstream does.
+/// Configuration for one upstream stream connection. Local defaults are a 32 MiB stream
+/// window, 64 MiB connection window, 32 MiB application send buffer, 1200-byte packets, and
+/// 4096 streams. These are local policy and are negotiated on the wire through MAXDATA/WINDOWS;
+/// they do not advertise a new capability. Buffers grow on demand rather than preallocating
+/// the whole window per stream.
 /// </summary>
 public sealed class StreamConnectionOptions
 {
