@@ -10,7 +10,7 @@ namespace TsubasaSharp.Presentation;
 /// </summary>
 public static class ShareProfileMapping
 {
-    /// <summary>Copies every shareable profile field, including the relay carrier policy.</summary>
+    /// <summary>Copies every shareable profile field, including the carrier policy, upstream streams and QUIC look name.</summary>
     public static ShareProfile FromClientProfile(ClientProfile profile, string password)
     {
         ArgumentNullException.ThrowIfNull(profile);
@@ -26,6 +26,8 @@ public static class ShareProfileMapping
             Reorder = profile.Reorder,
             ObfsPrefix = profile.ObfsPrefix,
             Carrier = profile.Carrier,
+            UpstreamStreams = profile.UpstreamStreams,
+            LookName = profile.LookName,
             PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
             Password = password,
         };

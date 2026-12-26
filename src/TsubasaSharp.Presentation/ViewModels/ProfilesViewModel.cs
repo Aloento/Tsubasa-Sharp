@@ -165,6 +165,9 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     private string _editorFecRepairs = string.Empty;
     private bool _editorHarq;
     private bool _editorReorder;
+    // The editor does not expose these advanced connection options yet; preserve them across edits.
+    private bool _editorUpstreamStreams;
+    private string? _editorLookName;
     private ObfsOptionViewModel _selectedObfs;
     private CarrierOptionViewModel _selectedCarrier;
 
@@ -515,6 +518,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorFecRepairs = defaults.FecRepairs.ToString(CultureInfo.InvariantCulture);
         _editorHarq = defaults.Harq;
         _editorReorder = defaults.Reorder;
+        _editorUpstreamStreams = defaults.UpstreamStreams;
+        _editorLookName = defaults.LookName;
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == defaults.ObfsPrefix) ?? ObfsOptions[0];
         _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == defaults.Carrier) ?? CarrierOptions[0];
         _pendingDelete = null;
@@ -542,6 +547,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorFecRepairs = profile.FecRepairs.ToString(CultureInfo.InvariantCulture);
         _editorHarq = profile.Harq;
         _editorReorder = profile.Reorder;
+        _editorUpstreamStreams = profile.UpstreamStreams;
+        _editorLookName = profile.LookName;
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == profile.ObfsPrefix) ?? ObfsOptions[0];
         _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == profile.Carrier) ?? CarrierOptions[0];
         _pendingDelete = null;
@@ -707,6 +714,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             Reorder = _editorReorder,
             ObfsPrefix = _selectedObfs?.Value ?? ObfsPrefix.Off,
             Carrier = _selectedCarrier?.Value ?? CarrierSelectionMode.Auto,
+            UpstreamStreams = _editorUpstreamStreams,
+            LookName = _editorLookName,
         };
 
         try

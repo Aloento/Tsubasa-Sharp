@@ -18,6 +18,11 @@ public static class AppPaths
             if (overridden is not null)
                 return overridden;
 
+            // An elevated launch publishes the invoking user's data directory through the narrow
+            // elevation variable. Child processes that never call ApplyStartupOverride still honor it.
+            if (DesktopElevationDataPath.TryResolveProcessOverride(out string published))
+                return published;
+
             string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(root))
                 root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -43,7 +48,7 @@ public static class AppPaths
         return false;
     }
 
-    /// <summary>Removes any process-wide override so the default location is used.</summary>
+    /// <summary>Removes the in-process override so the published elevation override or default location is used.</summary>
     public static void ClearDataDirectoryOverride() => Volatile.Write(ref s_dataDirectoryOverride, null);
 
     /// <summary>Kept under the historical name and format so existing theme choices keep working.</summary>

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.L3Vpn;
+using TsubasaSharp.Look;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Tun.Runtime;
 
@@ -69,10 +70,32 @@ internal static class ServeCommand
                 _ => null,
             };
 
+            LookFirstFlightShape? lookShape = null;
+            if (config.LookShapePath is not null)
+            {
+                string shapeJson;
+                try
+                {
+                    shapeJson = File.ReadAllText(config.LookShapePath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    throw new CliOperationException("E_SERVER_CONFIG_INVALID", $"lookShapePath could not be read: {ex.Message}");
+                }
+                try
+                {
+                    lookShape = LookShapeCatalog.LoadJson(shapeJson).Samples[0];
+                }
+                catch (Exception ex) when (ex is LookFormatException or LookCalibrationException)
+                {
+                    throw new CliOperationException("E_SERVER_CONFIG_INVALID", "lookShapePath is not a valid schemaVersion 1 QUIC look calibration: " + ex.Message);
+                }
+            }
+
             Task<int> relay;
             try
             {
-                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs, config.Transport, vpnGateway: l3Gateway);
+                relay = StreamRelayRuntime.RunRelayAsync(config.ListenEndpoint, psk, linked.Token, obfs, config.Transport, config.PostQuantum, config.LookSite, lookShape, l3Gateway);
             }
             catch (Exception ex)
             {
@@ -216,8 +239,12 @@ internal static class ServeCommand
         writer.WriteLine("of a console; it must be launched by the SCM and is installed by the Windows server installer.");
         writer.WriteLine("");
         writer.WriteLine("Deterministic config mode is 'relay'. The fields are schema, version, mode, transport (optional; absent means auto),");
-        writer.WriteLine("listen{host,port}, advertise{host,port}, name, password, fecGeneration, fecRepairs, harq, reorder, and");
-        writer.WriteLine("obfsPrefix (off|tls|random); unknown, duplicate, missing, or out-of-range fields are rejected without echoing config contents.");
+        writer.WriteLine("listen{host,port}, advertise{host,port}, name, password, fecGeneration, fecRepairs, harq, reorder,");
+        writer.WriteLine("obfsPrefix (off|tls|random), and optional vpn, postQuantum (off|auto|require; absent means auto), lookSite (HOST:PORT),") ;
+        writer.WriteLine("and lookShapePath (schemaVersion 1 look calibration JSON file). Unknown, duplicate, missing, or out-of-range fields are rejected without echoing config contents.");
+        writer.WriteLine("postQuantum controls the relay's post-quantum key-exchange requirement, as with relay --pq.");
+        writer.WriteLine("lookSite enables the QUIC look handshake on the UDP listener: non-look datagrams are carried to that real HTTP/3 site.");
+        writer.WriteLine("It requires obfsPrefix 'off' and transport udp or auto (auto stays UDP when look is enabled); lookShapePath requires lookSite.");
         writer.WriteLine("transport udp listens on UDP only. transport fake-tcp listens on raw-TCP fake-TCP only. Linux x64/arm64 needs raw sockets plus");
         writer.WriteLine("RST-suppression privileges (root or CAP_NET_RAW/CAP_NET_ADMIN with iptables/nftables). Windows x64 needs an Administrator process with");
         writer.WriteLine("WinDivert.dll and WinDivert64.sys beside the executable. Other platforms, including Windows arm64, fail clearly (E_TRANSPORT_UNSUPPORTED).");
@@ -234,7 +261,7 @@ internal static class ServeCommand
         writer.WriteLine("Running state is written only after the listener is bound, refreshed every 5 seconds, and replaced by stopped on Ctrl+C");
         writer.WriteLine("or service stop. Running state includes pid, processStartTimeUtc and listen, with health=unknown. A state-file write");
         writer.WriteLine("failure stops the relay and is reported as an error; it never reports running after a failed write. Default state path:");
-        writer.WriteLine("platform default for status. This command does not install/start a system service, probe look-site, or manage TUN.");
+        writer.WriteLine("platform default for status. This command does not install/start a system service, probe lookSite, or manage TUN.");
         writer.WriteLine("No password or share URI is logged. Exit codes: 0 normal shutdown, 1 config/listen/state/runtime failure, 2 usage error.");
     }
 

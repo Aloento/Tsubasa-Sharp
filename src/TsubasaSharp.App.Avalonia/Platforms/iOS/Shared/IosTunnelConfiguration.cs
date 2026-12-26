@@ -28,6 +28,15 @@ internal sealed record IosTunnelConfiguration
     /// <summary>Numeric client <c>ObfsPrefix</c> value: 0 = off, 1 = tls record prefix, 2 = random prefix.</summary>
     internal required int ObfsPrefix { get; init; }
 
+    /// <summary>Numeric client <c>CarrierSelectionMode</c> value: 0 = udp, 1 = fake-tcp (unsupported on iOS), 2 = auto. Absent legacy values default to auto.</summary>
+    internal int Carrier { get; init; } = 2;
+
+    /// <summary>Whether relay streams negotiate the upstream Tsubasa stream layer. Absent legacy values default to false.</summary>
+    internal bool UpstreamStreams { get; init; }
+
+    /// <summary>Optional QUIC look site name. Absent legacy values default to no QUIC look handshake.</summary>
+    internal string? LookName { get; init; }
+
     internal required string[] DnsServers { get; init; }
     internal required int Mtu { get; init; }
 
@@ -48,6 +57,9 @@ internal sealed record IosTunnelConfiguration
             writer.WriteBoolean("harq", Harq);
             writer.WriteBoolean("reorder", Reorder);
             writer.WriteNumber("obfsPrefix", ObfsPrefix);
+            writer.WriteNumber("carrier", Carrier);
+            writer.WriteBoolean("upstreamStreams", UpstreamStreams);
+            writer.WriteString("lookName", LookName);
             writer.WriteStartArray("dnsServers");
             foreach (string server in DnsServers)
                 writer.WriteStringValue(server);
@@ -119,6 +131,34 @@ internal sealed record IosTunnelConfiguration
                 dnsServers.Add(entry.GetString() ?? string.Empty);
             }
 
+            // These members were added after schema version 1 shipped. Missing members keep their
+            // legacy defaults; a present member with the wrong JSON type is rejected.
+            int carrier = 2;
+            if (root.TryGetProperty("carrier", out _) && !TryGetInt32(root, "carrier", out carrier))
+            {
+                error = "The tunnel configuration has an invalid carrier.";
+                return false;
+            }
+
+            bool upstreamStreams = false;
+            if (root.TryGetProperty("upstreamStreams", out _) && !TryGetBoolean(root, "upstreamStreams", out upstreamStreams))
+            {
+                error = "The tunnel configuration has an invalid upstream streams setting.";
+                return false;
+            }
+
+            string? lookName = null;
+            if (root.TryGetProperty("lookName", out JsonElement lookNameElement) && lookNameElement.ValueKind != JsonValueKind.Null)
+            {
+                if (lookNameElement.ValueKind != JsonValueKind.String)
+                {
+                    error = "The tunnel configuration has an invalid look name.";
+                    return false;
+                }
+
+                lookName = lookNameElement.GetString();
+            }
+
             var parsed = new IosTunnelConfiguration
             {
                 SchemaVersion = schemaVersion,
@@ -131,6 +171,9 @@ internal sealed record IosTunnelConfiguration
                 Harq = harq,
                 Reorder = reorder,
                 ObfsPrefix = obfsPrefix,
+                Carrier = carrier,
+                UpstreamStreams = upstreamStreams,
+                LookName = lookName,
                 DnsServers = dnsServers.ToArray(),
                 Mtu = mtu,
             };
@@ -206,6 +249,33 @@ internal sealed record IosTunnelConfiguration
             return false;
         }
 
+        if (Carrier is < 0 or > 2)
+        {
+            error = "The tunnel configuration has an invalid carrier.";
+            return false;
+        }
+
+        if (Carrier == 1)
+        {
+            error = "The iOS tunnel does not support the fake-TCP carrier; use udp or auto.";
+            return false;
+        }
+
+        if (LookName is not null)
+        {
+            if (!IsValidLookName(LookName))
+            {
+                error = "The tunnel configuration has an invalid look name.";
+                return false;
+            }
+
+            if (ObfsPrefix != 0)
+            {
+                error = "The tunnel configuration cannot combine a look name with an obfuscation prefix.";
+                return false;
+            }
+        }
+
         if (DnsServers is null || DnsServers.Length == 0 || DnsServers.Length > IosTunnelConstants.MaxDnsServers)
         {
             error = "The tunnel configuration has an invalid DNS server list.";
@@ -257,6 +327,22 @@ internal sealed record IosTunnelConfiguration
                 return false;
         }
 
+        return true;
+    }
+
+    private static bool IsValidLookName(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 253) return false;
+        if (IPAddress.TryParse(name, out _)) return false;
+        string body = name.EndsWith('.', StringComparison.Ordinal) ? name[..^1] : name;
+        if (body.Length == 0) return false;
+        foreach (string label in body.Split('.'))
+        {
+            if (label.Length is 0 or > 63) return false;
+            if (label[0] == '-' || label[^1] == '-') return false;
+            foreach (char c in label)
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+        }
         return true;
     }
 

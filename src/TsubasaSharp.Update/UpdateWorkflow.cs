@@ -1,3 +1,5 @@
+using TsubasaSharp.Client.Core;
+
 namespace TsubasaSharp.Update;
 
 /// <summary>Result categories of a request to download and stage a verified update. Only Staged means a file is ready.</summary>
@@ -96,9 +98,13 @@ public sealed class UpdateWorkflow : IDisposable
     /// <summary>
     /// Default per-user updates directory: LocalApplicationData/TsubasaSharp/updates (temp fallback when the OS has no
     /// local application-data location). The staging store restricts permissions and verifies files independently.
+    /// A valid <c>TSUBASA_ELEVATION_DATA_DIR</c> published by an elevated launch takes precedence.
     /// </summary>
     public static string GetDefaultUpdatesRoot()
     {
+        if (ElevationDataDirectory.TryResolveProcessOverride(out string elevatedDataDirectory))
+            return Path.Combine(elevatedDataDirectory, "updates");
+
         string baseDirectory = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrWhiteSpace(baseDirectory)) baseDirectory = Path.GetTempPath();
         return Path.Combine(baseDirectory, "TsubasaSharp", "updates");

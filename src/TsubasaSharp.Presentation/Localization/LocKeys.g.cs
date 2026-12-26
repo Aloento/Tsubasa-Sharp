@@ -675,8 +675,6 @@ public static class LocKeys
     public const string SharePanelFileHint = "Share.Panel.FileHint";
     /// <summary><c>Share.Panel.PrivacyNote</c></summary>
     public const string SharePanelPrivacyNote = "Share.Panel.PrivacyNote";
-    /// <summary><c>Share.Panel.CaptureNote</c></summary>
-    public const string SharePanelCaptureNote = "Share.Panel.CaptureNote";
     /// <summary><c>Share.Panel.Busy</c></summary>
     public const string SharePanelBusy = "Share.Panel.Busy";
     /// <summary><c>Share.Panel.Close</c></summary>

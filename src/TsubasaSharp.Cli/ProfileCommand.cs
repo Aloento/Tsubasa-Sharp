@@ -33,6 +33,9 @@ internal static class ProfileCommand
 
     public static string DefaultProfileCatalogDirectory()
     {
+        if (ElevationDataDirectory.TryResolveProcessOverride(out string elevatedDataDirectory))
+            return Path.Combine(elevatedDataDirectory, "profiles");
+
         string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrEmpty(root)) root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (string.IsNullOrEmpty(root)) root = Path.GetTempPath();
@@ -333,6 +336,8 @@ internal static class ProfileCommand
         Reorder = profile.Reorder,
         ObfsPrefix = profile.ObfsPrefix,
         Carrier = profile.Carrier,
+        UpstreamStreams = profile.UpstreamStreams,
+        LookName = profile.LookName,
         PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
         Password = password,
     };
@@ -392,7 +397,7 @@ internal static class ProfileCommand
             ClientProfile profile = entry.Profile!;
             bool active = IsActive(snapshot.Active, entry.Id);
             writer.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                $"{(active ? "*" : " ")} {entry.Id}\t{profile.Name}\t{FormatEndpoint(profile.ServerHost, profile.ServerPort)}\tenv={profile.PasswordEnvironmentVariable}\tfec={profile.FecGeneration}/{profile.FecRepairs}\tharq={(profile.Harq ? "true" : "false")}\treorder={(profile.Reorder ? "true" : "false")}\tobfs={ObfsPrefixText(profile.ObfsPrefix)}\tcarrier={CarrierText(profile.Carrier)}"));
+                $"{(active ? "*" : " ")} {entry.Id}\t{profile.Name}\t{FormatEndpoint(profile.ServerHost, profile.ServerPort)}\tenv={profile.PasswordEnvironmentVariable}\tfec={profile.FecGeneration}/{profile.FecRepairs}\tharq={(profile.Harq ? "true" : "false")}\treorder={(profile.Reorder ? "true" : "false")}\tobfs={ObfsPrefixText(profile.ObfsPrefix)}\tcarrier={CarrierText(profile.Carrier)}\tupstreamStreams={(profile.UpstreamStreams ? "true" : "false")}\tlookName={profile.LookName ?? "none"}"));
         }
         if (snapshot.InvalidEntries.Count > 0)
         {
@@ -454,6 +459,8 @@ internal static class ProfileCommand
             stdout.WriteLine("Reorder: " + (profile.Reorder ? "true" : "false"));
             stdout.WriteLine("ObfsPrefix: " + ObfsPrefixText(profile.ObfsPrefix));
             stdout.WriteLine("Carrier: " + CarrierText(profile.Carrier));
+            stdout.WriteLine("UpstreamStreams: " + (profile.UpstreamStreams ? "true" : "false"));
+            stdout.WriteLine("LookName: " + (profile.LookName ?? "none"));
             stdout.WriteLine("Password environment variable: " + profile.PasswordEnvironmentVariable);
             stdout.WriteLine("Password: <redacted>");
         }
@@ -473,6 +480,8 @@ internal static class ProfileCommand
         writer.WriteBoolean("reorder", profile.Reorder);
         writer.WriteString("obfsPrefix", ObfsPrefixText(profile.ObfsPrefix));
         writer.WriteString("carrier", CarrierText(profile.Carrier));
+        writer.WriteBoolean("upstreamStreams", profile.UpstreamStreams);
+        WriteNullableString(writer, "lookName", profile.LookName);
         writer.WriteBoolean("active", active);
         writer.WriteEndObject();
     }
@@ -709,7 +718,7 @@ internal static class ProfileCommand
         writer.WriteLine("Profiles live in the same version-1 ClientProfileCatalog as the GUI (default: the current user's TsubasaSharp/profiles directory).");
         writer.WriteLine("--dir PATH selects another catalog directory. Profile files contain only a password environment-variable reference; plaintext passwords are never saved.");
         writer.WriteLine("");
-        writer.WriteLine("list       Lists valid profiles (id, name, endpoint, env, FEC, HARQ, reorder, obfs) and invalid profile files; marks the active profile with '*'.");
+        writer.WriteLine("list       Lists valid profiles (id, name, endpoint, env, FEC, HARQ, reorder, obfs, carrier, upstreamStreams, lookName) and invalid profile files; marks the active profile with '*'.");
         writer.WriteLine("json       schema=tsubasa-sharp.profile.list, v=1, ok=true, directory, active {status,id,message}, profiles [profile objects], invalid [entries].");
         writer.WriteLine("           active.status is none, active, missingProfile, invalidProfile or invalidActiveFile; an unusable active pointer is reported but list still exits 0.");
         writer.WriteLine("show       With no ID, shows the active profile. With an ID, shows that profile and whether it is active. No active pointer is a successful 'none' result; a broken active pointer exits 1.");
@@ -725,7 +734,9 @@ internal static class ProfileCommand
         writer.WriteLine("           --share-uri is SECRET OUTPUT: it reads the profile's password environment variable, prints a warning to stderr, and writes the full share URI (contains the password) to stdout.");
         writer.WriteLine("           --share-uri cannot be combined with --json. Missing/invalid environment passwords fail without echoing the value.");
         writer.WriteLine("");
-        writer.WriteLine("Profile objects contain id, name, serverHost, serverPort, passwordEnvironmentVariable, fecGeneration, fecRepairs, harq, reorder, obfsPrefix, active.");
+        writer.WriteLine("Profile objects contain id, name, serverHost, serverPort, passwordEnvironmentVariable, fecGeneration, fecRepairs, harq, reorder, obfsPrefix, carrier, upstreamStreams, lookName, active.");
+        writer.WriteLine("carrier is auto, udp or fake-tcp; upstreamStreams selects the upstream Tsubasa stream layer instead of TSMS/1; lookName is the optional QUIC look server name (null/none when off).");
+        writer.WriteLine("Import and export preserve all three fields: share URIs/JSON exports include carrier, upstreamStreams (when true) and lookName (when set), and old URIs/exports without them still parse.");
         writer.WriteLine("Operational failures exit 1: non-JSON prints 'tsubasa-sharp: CODE: message' to stderr; --json prints schema tsubasa-sharp.profile.error, v=1, ok=false, command, code, message to stdout.");
         writer.WriteLine("Usage errors exit 2. Codes include E_PROFILE_INVALID_ID, E_PROFILE_NOT_FOUND, E_PROFILE_EXISTS, E_PROFILE_PASSWORD_MISSING, E_PROFILE_PASSWORD_INVALID,");
         writer.WriteLine("E_PROFILE_ACTIVE_MISSING, E_PROFILE_ACTIVE_INVALID, E_PROFILE_ACTIVE_INVALID_FILE, E_PROFILE_INVALID_PROFILE_FILE, E_PROFILE_LIMIT_REACHED, E_PROFILE_IO_FAILURE,");

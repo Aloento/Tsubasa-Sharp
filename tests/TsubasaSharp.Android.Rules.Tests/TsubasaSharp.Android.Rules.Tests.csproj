@@ -11,6 +11,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/TsubasaSharp.Rules/TsubasaSharp.Rules.csproj" />
     <ProjectReference Include="../../src/TsubasaSharp.Routing/TsubasaSharp.Routing.csproj" />
+    <ProjectReference Include="../../src/TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
+    <ProjectReference Include="../../src/TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
   </ItemGroup>
   <!-- The Android head compiles these two pure-.NET files only for an Android TFM. Link
        them into a host test assembly so the VPN routing validation and options run in CI
@@ -18,5 +20,6 @@
   <ItemGroup>
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptions.cs" Link="Android/TsubasaVpnOptions.cs" />
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnRoutingRules.cs" Link="Android/TsubasaVpnRoutingRules.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnAndroidRelayOptions.cs" Link="Android/TsubasaVpnAndroidRelayOptions.cs" />
   </ItemGroup>
 </Project>

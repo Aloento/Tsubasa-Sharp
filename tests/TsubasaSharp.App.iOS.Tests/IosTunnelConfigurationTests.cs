@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using TsubasaSharp.App.Avalonia.Platforms.iOS;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using Xunit;
 
@@ -48,6 +49,9 @@ public sealed class IosTunnelConfigurationTests
         Assert.Equal(original.Harq, parsed.Harq);
         Assert.Equal(original.Reorder, parsed.Reorder);
         Assert.Equal(original.ObfsPrefix, parsed.ObfsPrefix);
+        Assert.Equal(original.Carrier, parsed.Carrier);
+        Assert.Equal(original.UpstreamStreams, parsed.UpstreamStreams);
+        Assert.Equal(original.LookName, parsed.LookName);
         Assert.Equal(original.DnsServers, parsed.DnsServers);
         Assert.Equal(original.Mtu, parsed.Mtu);
         Assert.Null(error);
@@ -85,6 +89,92 @@ public sealed class IosTunnelConfigurationTests
             configuration.DnsServers);
         Assert.Equal(1400, configuration.Mtu);
         Assert.True(configuration.Validate(out string? error), error);
+    }
+
+    [Fact]
+    public void CreateConfiguration_CopiesCarrierUpstreamStreamsAndLookName()
+    {
+        ClientProfile profile = CreateProfile() with
+        {
+            ObfsPrefix = ObfsPrefix.Off,
+            Carrier = CarrierSelectionMode.Udp,
+            UpstreamStreams = true,
+            LookName = "www.example.test",
+        };
+
+        IosTunnelConfiguration configuration = CreateConfiguration(profile, "carrier-profile");
+
+        Assert.Equal((int)CarrierSelectionMode.Udp, configuration.Carrier);
+        Assert.True(configuration.UpstreamStreams);
+        Assert.Equal("www.example.test", configuration.LookName);
+        Assert.True(IosTunnelConfiguration.TryParse(configuration.ToJson(), out IosTunnelConfiguration? parsed, out string? error), error);
+        Assert.NotNull(parsed);
+        Assert.Equal(configuration.Carrier, parsed.Carrier);
+        Assert.Equal(configuration.UpstreamStreams, parsed.UpstreamStreams);
+        Assert.Equal(configuration.LookName, parsed.LookName);
+
+        ClientProfile restored = IosTunnelSessionMapping.CreateDisplayProfile(parsed);
+        Assert.Equal(CarrierSelectionMode.Udp, restored.Carrier);
+        Assert.True(restored.UpstreamStreams);
+        Assert.Equal("www.example.test", restored.LookName);
+    }
+
+    [Fact]
+    public void TryParse_LegacyConfigurationDefaultsToAutoCarrierWithoutStreamsOrLook()
+    {
+        JsonObject value = CreateJsonObject();
+        value.Remove("carrier");
+        value.Remove("upstreamStreams");
+        value.Remove("lookName");
+
+        Assert.True(IosTunnelConfiguration.TryParse(Serialize(value), out IosTunnelConfiguration? parsed, out string? error), error);
+        Assert.NotNull(parsed);
+        Assert.Equal((int)CarrierSelectionMode.Auto, parsed.Carrier);
+        Assert.False(parsed.UpstreamStreams);
+        Assert.Null(parsed.LookName);
+        ClientProfile restored = IosTunnelSessionMapping.CreateDisplayProfile(parsed);
+        Assert.Equal(CarrierSelectionMode.Auto, restored.Carrier);
+        Assert.False(restored.UpstreamStreams);
+        Assert.Null(restored.LookName);
+    }
+
+    [Fact]
+    public void TryParse_RejectsInvalidMobileRelayOptions()
+    {
+        (string Name, Action<JsonObject> Mutate)[] cases =
+        [
+            ("carrier out of range", json => json["carrier"] = 3),
+            ("carrier wrong type", json => json["carrier"] = "2"),
+            ("carrier fake-tcp unsupported", json => json["carrier"] = 1),
+            ("streams wrong type", json => json["upstreamStreams"] = "true"),
+            ("look wrong type", json => { json["obfsPrefix"] = 0; json["lookName"] = 5; }),
+            ("look empty", json => { json["obfsPrefix"] = 0; json["lookName"] = ""; }),
+            ("look ip literal", json => { json["obfsPrefix"] = 0; json["lookName"] = "127.0.0.1"; }),
+            ("look invalid host", json => { json["obfsPrefix"] = 0; json["lookName"] = "bad name"; }),
+            ("look with obfs", json => json["lookName"] = "www.example.test"),
+        ];
+        foreach ((string name, Action<JsonObject> mutate) in cases)
+        {
+            JsonObject value = CreateJsonObject();
+            mutate(value);
+
+            Assert.False(IosTunnelConfiguration.TryParse(Serialize(value), out IosTunnelConfiguration? parsed, out string? error), name);
+            Assert.Null(parsed);
+            Assert.False(string.IsNullOrWhiteSpace(error), name);
+        }
+    }
+
+    [Fact]
+    public void CreateConfiguration_ExplicitFakeTcpFailsValidationInsteadOfBecomingAuto()
+    {
+        ClientProfile profile = CreateProfile() with { ObfsPrefix = ObfsPrefix.Off, Carrier = CarrierSelectionMode.FakeTcp };
+
+        IosTunnelConfiguration configuration = CreateConfiguration(profile);
+
+        Assert.Equal((int)CarrierSelectionMode.FakeTcp, configuration.Carrier);
+        Assert.False(configuration.Validate(out string? error));
+        Assert.Contains("fake-TCP", error);
+        Assert.False(IosTunnelConfiguration.TryParse(configuration.ToJson(), out _, out _));
     }
 
     [Theory]

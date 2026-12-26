@@ -323,7 +323,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             arguments.Add("--mtu");
             arguments.Add(normalized.Mtu.ToString(CultureInfo.InvariantCulture));
         }
-        if (!string.Equals(normalized.InterfaceName, TunOptionValidation.DefaultInterfaceName, StringComparison.Ordinal))
+        if (!string.Equals(normalized.InterfaceName, TunOptionValidation.DefaultInterfaceNameFor(targetPlatform), StringComparison.Ordinal))
         {
             arguments.Add("--interface");
             arguments.Add(normalized.InterfaceName);
@@ -492,7 +492,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         {
             return;
         }
-        string interfaceName = ReadString(root, "interface") ?? "tsubasa0";
+        string interfaceName = ReadString(root, "interface") ?? TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform);
         string netstack = ReadString(root, "netstack") ?? "unknown";
         bool ipv6 = root.TryGetProperty("ipv6", out JsonElement ipv6Element) && ipv6Element.ValueKind == JsonValueKind.True;
         bool changed = false;

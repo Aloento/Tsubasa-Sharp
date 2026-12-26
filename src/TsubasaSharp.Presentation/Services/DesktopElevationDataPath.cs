@@ -1,3 +1,5 @@
+using TsubasaSharp.Client.Core;
+
 namespace TsubasaSharp.Presentation;
 
 /// <summary>
@@ -11,7 +13,7 @@ namespace TsubasaSharp.Presentation;
 public static class DesktopElevationDataPath
 {
     /// <summary>Dedicated variable forwarded through <c>pkexec env</c> on Linux.</summary>
-    public const string EnvironmentVariable = "TSUBASA_ELEVATION_DATA_DIR";
+    public const string EnvironmentVariable = ElevationDataDirectory.EnvironmentVariable;
 
     /// <summary>Dedicated switch used when the elevated process cannot inherit the variable (UAC).</summary>
     public const string ArgumentSwitch = "--tsubasa-elevation-data-dir";
@@ -26,29 +28,8 @@ public static class DesktopElevationDataPath
     /// canonicalized so callers and the elevated child see the same directory. Invalid values return
     /// false and never throw, allowing startup to fall back to <see cref="AppPaths.DataDirectory"/>.
     /// </summary>
-    public static bool TryNormalizeDataDirectory(string? candidate, out string normalized)
-    {
-        normalized = string.Empty;
-        if (string.IsNullOrWhiteSpace(candidate))
-            return false;
-
-        string trimmed = candidate.Trim();
-        if (trimmed.IndexOf('\0') >= 0 || !Path.IsPathFullyQualified(trimmed))
-            return false;
-
-        try
-        {
-            string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
-            if (full.Length == 0)
-                return false;
-            normalized = full;
-            return true;
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return false;
-        }
-    }
+    public static bool TryNormalizeDataDirectory(string? candidate, out string normalized) =>
+        ElevationDataDirectory.TryNormalize(candidate, out normalized);
 
     /// <summary>
     /// Parses startup arguments (stripping every internal override switch) and resolves the override:
@@ -89,7 +70,7 @@ public static class DesktopElevationDataPath
     /// from the elevated account's profile.
     /// </summary>
     public static bool TryResolveProcessOverride(out string dataDirectory) =>
-        TryNormalizeDataDirectory(Environment.GetEnvironmentVariable(EnvironmentVariable), out dataDirectory);
+        ElevationDataDirectory.TryResolveProcessOverride(out dataDirectory);
 
     /// <summary>Removes all internal data-directory switches and their values from launch arguments.</summary>
     public static string[] StripDataDirectoryArguments(IEnumerable<string> arguments) =>
