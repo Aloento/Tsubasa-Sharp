@@ -130,7 +130,8 @@ public sealed class RelayUdpCloseTests
         using var releaseClose = new ManualResetEventSlim();
         var sentFrames = new ConcurrentQueue<byte[]>();
         int blockCloses = 1;
-        var datagrams = new RelayDatagramClient(
+        RelayDatagramClient datagrams = null!;
+        datagrams = new RelayDatagramClient(
             frame =>
             {
                 if (Volatile.Read(ref blockCloses) != 0
@@ -142,6 +143,15 @@ public sealed class RelayUdpCloseTests
                     return;
                 }
                 sentFrames.Enqueue(frame);
+                // Acknowledge OPEN synchronously from the test send sink. Under a loaded CI
+                // thread pool, waiting for an OpenAsync continuation before injecting the ACK
+                // can take longer than the test deadline even though the protocol exchange is
+                // local; this keeps the backpressure test about CLOSE queueing only.
+                if (RelayDatagramProtocol.TryParseFrame(frame, out RelayDatagramPacket sent)
+                    && sent.Type == RelayDatagramPacketType.Open)
+                {
+                    datagrams.HandleFrame(RelayDatagramProtocol.BuildOpenAckFrame(sent.FlowId));
+                }
             },
             new RelayUdpOptions(),
             TimeProvider.System);

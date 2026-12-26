@@ -63,6 +63,7 @@ _WINDOWS_EXPECTED_POSIX_SKIPS = frozenset({
     "linux_desktop_installer_roundtrip_manifest_and_quoting",
     "macos_installer_validates_stages_and_rolls_back",
     "macos_uninstaller_preflights_before_removing_anything",
+    "bootstrap_posix_linux_desktop_and_server_wrappers_download_verify_and_pipe",
 })
 
 
@@ -2563,6 +2564,8 @@ def bootstrap_windows_server_ps_wrappers_latest_verify_and_piped_install():
 
 @test
 def bootstrap_posix_linux_desktop_and_server_wrappers_download_verify_and_pipe():
+    if os.name == "nt":
+        raise _SkipTest("requires a POSIX host; the Ubuntu CI job runs the Linux bootstrap tests")
     bash = shutil.which("bash")
     if not bash:
         raise _SkipTest("bash is unavailable")
