@@ -18,6 +18,8 @@ public sealed class TunnelDatagramSender
     public const int MaxWireDatagram = 1200;
     public const int MaxDataPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.DataHeaderSize;
     public const int MaxFragmentPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.FragHeaderSize;
+    /// <summary>Largest whole message accepted: an IPv6 maximum packet (40-byte header + 65535-byte payload). Messages above 65535 use extended fragments.</summary>
+    public const int MaxMessageBytes = ushort.MaxValue + 40;
 
     private const int MultipathFieldReserve = 128;
     private readonly Session _session;
@@ -135,14 +137,16 @@ public sealed class TunnelDatagramSender
                 EmitInner(frame);
                 return;
             }
-            if (datagram.Length > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65535 bytes");
+            if (datagram.Length > MaxMessageBytes) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65575 bytes");
             ushort messageId = _nextMessageId++;
-            ushort total = (ushort)datagram.Length;
-            int fragmentBudget = MaxFragmentPayload - fieldReserve - outerReserve;
+            bool extended = datagram.Length > ushort.MaxValue;
+            int fragmentBudget = MaxFragmentPayload - fieldReserve - outerReserve - (extended ? 4 : 0);
             for (int offset = 0; offset < datagram.Length; offset += fragmentBudget)
             {
                 int length = Math.Min(fragmentBudget, datagram.Length - offset);
-                byte[] frame = TunnelFrameCodec.BuildFrag(messageId, seq, (ushort)offset, total, datagram.Slice(offset, length));
+                byte[] frame = extended
+                    ? TunnelFrameCodec.BuildFragExtended(messageId, seq, (uint)offset, (uint)datagram.Length, datagram.Slice(offset, length))
+                    : TunnelFrameCodec.BuildFrag(messageId, seq, (ushort)offset, (ushort)datagram.Length, datagram.Slice(offset, length));
                 EmitInner(frame);
             }
         }
@@ -160,13 +164,16 @@ public sealed class TunnelDatagramSender
             sink(wire[..wireLength]);
             return;
         }
-        if (datagram.Length > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65535 bytes");
+        if (datagram.Length > MaxMessageBytes) throw new ArgumentOutOfRangeException(nameof(datagram), "UDP datagram exceeds 65575 bytes");
         ushort messageId = _nextMessageId++;
-        ushort total = (ushort)datagram.Length;
-        for (int offset = 0; offset < datagram.Length; offset += MaxFragmentPayload)
+        bool extended = datagram.Length > ushort.MaxValue;
+        int fragmentBudget = MaxFragmentPayload - (extended ? 4 : 0);
+        for (int offset = 0; offset < datagram.Length; offset += fragmentBudget)
         {
-            int length = Math.Min(MaxFragmentPayload, datagram.Length - offset);
-            int plainLength = TunnelFrameCodec.BuildFragInto(plaintext, messageId, seq, (ushort)offset, total, datagram.Slice(offset, length));
+            int length = Math.Min(fragmentBudget, datagram.Length - offset);
+            int plainLength = extended
+                ? TunnelFrameCodec.BuildFragExtendedInto(plaintext, messageId, seq, (uint)offset, (uint)datagram.Length, datagram.Slice(offset, length))
+                : TunnelFrameCodec.BuildFragInto(plaintext, messageId, seq, (ushort)offset, (ushort)datagram.Length, datagram.Slice(offset, length));
             int wireLength = _session.SealInto(plaintext[..plainLength], wire);
             sink(wire[..wireLength]);
         }
@@ -487,6 +494,7 @@ public sealed class TunnelDatagramReceiver
                 RoutePayload(frame.Seq, frame.Data, now, ref messages, reorderScratch);
                 break;
             case TunnelFrameType.Frag:
+            case TunnelFrameType.FragExtended:
                 if (_reassembler.TryPush(frame, out byte[]? complete) && complete != null)
                     RoutePayload(frame.Seq, complete, now, ref messages, reorderScratch);
                 break;
