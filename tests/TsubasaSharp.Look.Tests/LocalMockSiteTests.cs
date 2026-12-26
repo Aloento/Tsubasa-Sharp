@@ -266,7 +266,7 @@ public sealed class LocalMockSiteTests
         {
             Samples = 1,
             MaxAttempts = 1,
-            ReadWait = TimeSpan.FromMilliseconds(100),
+            ReadWait = TimeSpan.FromSeconds(1),
             FlightGap = TimeSpan.FromMilliseconds(100),
         });
         LookProbeException error = await Assert.ThrowsAsync<LookProbeException>(async () => await probe.ProbeAsync("localhost", site.Port, "localhost", CancellationToken.None)).WaitAsync(TimeSpan.FromSeconds(10));

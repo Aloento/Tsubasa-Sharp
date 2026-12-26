@@ -153,6 +153,7 @@ public sealed class L3VpnGatewayTests
         Assert.Equal(129, reply6[echo6Reply.TransportOffset]);
         Assert.Equal(64, echo6Reply.HopLimit);
         Assert.Equal("ping6"u8.ToArray(), reply6.AsSpan(echo6Reply.TransportOffset + 8).ToArray());
+        await L3VpnTestWait.UntilAsync(() => gateway.GetSnapshot().PacketsOut == 2, "packet-out statistics after both echo replies");
 
         L3VpnGatewaySnapshot snapshot = gateway.GetSnapshot();
         Assert.Equal(1, snapshot.Forwarded);
