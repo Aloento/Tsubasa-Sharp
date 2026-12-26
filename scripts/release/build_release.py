@@ -7,9 +7,13 @@ Input layout (as downloaded by actions/download-artifact with pattern release-*)
   release-android/tsubasa-sharp-android-<version>-universal.apk(+.sha256, .cert.pem, .cert.der)
   release-android/android-signing.json, signing-info.txt, apksigner-verify.txt
   release-ios/tsubasa-sharp-ios-<version>-selfsigned.ipa(+.sha256)
+  release-ios-applesigned/tsubasa-sharp-ios-<version>-applesigned.ipa(+.sha256)
+  release-ios-applesigned/ios-signing.json
 
 Output: every release asset (5 server CLI archives, 5 desktop client archives,
-Android universal APK + signing evidence, ad-hoc signed iOS IPA, bilingual server
+Android universal APK + signing evidence, the ad-hoc signed iOS IPA and (when the
+Apple Developer signing secrets are configured) the Apple Developer-signed iOS IPA
+with its signing evidence, bilingual server
 install scripts, release tools zip, signed Rollout manifest for the Linux x64
 server tarball, signed update feed, public key, unsigned release summary,
 SIGNING.txt, README.txt, RELEASE-NOTES.md and SHA256SUMS).
@@ -52,12 +56,15 @@ from rollout_manifest import (
     verify_manifest_document,
 )
 from update_feed import build_update_feed, sign_update_feed, verify_feed
+import ios_sign
 
 CLI_RIDS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")
 DESKTOP_RIDS = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64")
 ANDROID_ABIS = ("arm64-v8a", "x86_64")
 IOS_RID = "ios-arm64"
 IOS_BUNDLE_ID = "io.github.aloento.tsubasharp"
+IOS_SIGNING_EVIDENCE = ios_sign.EVIDENCE_FILENAME
+IOS_APPLE_SIGNED_INPUT = "release-ios-applesigned"
 INSTALLER_FILES = (
     "install-server-en.ps1", "install-server-zh-CN.ps1",
     "install-server-en.sh", "install-server-zh-CN.sh",
@@ -119,6 +126,10 @@ def android_certificate_names(version: str) -> tuple[str, str]:
 
 def ios_ipa_name(version: str) -> str:
     return f"tsubasa-sharp-ios-{version}-selfsigned.ipa"
+
+
+def ios_applesigned_ipa_name(version: str) -> str:
+    return f"tsubasa-sharp-ios-{version}-applesigned.ipa"
 
 
 def _prepare_output_dir(output_dir: str | Path) -> Path:
@@ -259,6 +270,13 @@ def _validate_ios_ipa(path: Path, version: str) -> None:
         raise ReleaseError(f"{path.name} is missing its extension CFBundleExecutable")
 
 
+def _validate_ios_apple_evidence(document: dict, *, version: str, ipa: str, ipa_sha256: str) -> dict:
+    try:
+        return ios_sign.validate_apple_evidence(document, version=version, ipa=ipa, ipa_sha256=ipa_sha256)
+    except ios_sign.IOSSigningError as exc:
+        raise ReleaseError(f"{IOS_SIGNING_EVIDENCE} is invalid: {exc}") from exc
+
+
 def _select_signing_key() -> tuple[PrivateKey, str, str]:
     raw_key = os.environ.get(DEFAULT_KEY_ENV, "")
     key_id_env = os.environ.get(DEFAULT_KEY_ID_ENV, "").strip()
@@ -296,7 +314,10 @@ def _asset(platform: str, kind: str, path: Path, *, rid: str | None = None, abis
     return record
 
 
-def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_sha: str, android: dict) -> str:
+def _signing_text(
+    *, version: str, commit: str, mode: str, key_id: str, public_sha: str, android: dict,
+    ios_apple: dict | None = None,
+) -> str:
     lines = [
         f"Tsubasa-Sharp {version} (commit {commit}) — signing record",
         "=" * 72,
@@ -336,6 +357,21 @@ def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_s
         "  Without that paid signing setup the IPA is limited to profile management and inspection.",
         "",
     ]
+    if ios_apple is not None:
+        lines += [
+            "iOS Apple Developer-signed IPA (optional):",
+            f"  {ios_apple['file']} is signed for Apple Developer team {ios_apple['teamId']}.",
+            f"  Signing identity: {ios_apple['identity']}",
+            "  The host app and the embedded PlugIns/TsubasaSharp.App.iOS.Extension.appex are signed",
+            "  with their own provisioning profiles; signed entitlements grant Network Extensions",
+            "  (packet-tunnel-provider) and the shared App Group.",
+            "  Verification evidence: ios-signing.json (codesign verification, signed entitlements and",
+            "  embedded provisioning profiles for both bundles).",
+            "  The ad-hoc self-signed IPA above is still included. Neither IPA is notarized or submitted",
+            "  to the App Store. Tunnel activation on a device depends on the Apple team's capabilities",
+            "  and is not runtime-validated by this release pipeline.",
+            "",
+        ]
     if mode == MODE_DEMO:
         lines += [
             "WARNING — EPHEMERAL DEMO RELEASE KEY:",
@@ -359,12 +395,17 @@ def _signing_text(*, version: str, commit: str, mode: str, key_id: str, public_s
         "Repository secrets (names only; values are never written to artifacts):",
         "  RELEASE_SIGNING_KEY_PEM, RELEASE_SIGNING_KEY_ID,",
         "  ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD",
+        "  IOS_SIGNING_P12_BASE64, IOS_SIGNING_P12_PASSWORD, IOS_SIGNING_KEYCHAIN_PASSWORD, IOS_TEAM_ID,",
+        "  IOS_APP_PROVISIONING_PROFILE_BASE64, IOS_EXTENSION_PROVISIONING_PROFILE_BASE64",
         "",
     ]
     return "\n".join(lines)
 
 
-def _readme_text(*, version: str, commit: str, channel: str, published_at: str, generated_at: str) -> str:
+def _readme_text(
+    *, version: str, commit: str, channel: str, published_at: str, generated_at: str,
+    ios_apple: dict | None = None,
+) -> str:
     lines = [
         f"Tsubasa-Sharp release {version}",
         "=" * 72,
@@ -437,10 +478,36 @@ def _readme_text(*, version: str, commit: str, channel: str, published_at: str, 
         "desktop archive with the built-in demo trust store; no automatic installer is shipped.",
         "",
     ]
+    if ios_apple is not None:
+        anchor = f"  {ios_ipa_name(version)}   ad-hoc signed iOS IPA (no Apple Developer account)"
+        index = lines.index(anchor) + 1
+        lines[index:index] = [
+            f"  {ios_apple['file']}   Apple Developer-signed iOS IPA (team {ios_apple['teamId']}; signed host app + extension)",
+            f"  {IOS_SIGNING_EVIDENCE}   signature, entitlements and provisioning-profile evidence for the Apple-signed IPA",
+        ]
+        install_anchor = "  iOS:            the IPA is ad-hoc signed for sideloading/re-signing only; not App Store."
+        install_index = lines.index(install_anchor) + 1
+        lines[install_index:install_index] = [
+            f"  iOS signed:     {ios_apple['file']} is signed with Apple Developer team {ios_apple['teamId']} for the host app and extension;",
+            "                  device tunnel activation is not runtime-validated in this release and depends on the team's capabilities.",
+        ]
     return "\n".join(lines)
 
 
-def _notes_markdown(*, version: str, commit: str, channel: str, mode: str, android_mode: str) -> str:
+def _notes_markdown(
+    *, version: str, commit: str, channel: str, mode: str, android_mode: str,
+    ios_apple: dict | None = None,
+) -> str:
+    ios_note = (
+        "- The Android client includes a VPN-service tunnel engine but has not been validated on physical hardware here. "
+        "The iOS app embeds a Network Extension packet-tunnel provider and app-side profile bridge, but the self-signed IPA cannot activate the extension on a stock device: tunnel use requires re-signing the app and extension with an Apple Developer team and provisioning profiles that carry Network Extensions and App Groups. Without that signing the iOS build is limited to profile management and inspection; the extension is not runtime-validated in this release."
+    )
+    if ios_apple is not None:
+        ios_note = (
+            "- The Android client includes a VPN-service tunnel engine but has not been validated on physical hardware here. "
+            "The iOS app embeds a Network Extension packet-tunnel provider and app-side profile bridge. The self-signed IPA cannot activate the extension on a stock device. "
+            f"The Apple Developer-signed IPA in this release (team `{ios_apple['teamId']}`) signs the host app and extension with provisioning profiles that carry Network Extensions and App Groups, but tunnel activation still depends on the team's Apple capabilities and the target device; the extension is not runtime-validated in this release."
+        )
     lines = [
         f"# Tsubasa-Sharp {version}",
         "",
@@ -485,12 +552,23 @@ def _notes_markdown(*, version: str, commit: str, channel: str, mode: str, andro
         f"- Release signing key mode: `{mode}`. With `RELEASE_SIGNING_KEY_PEM`/`RELEASE_SIGNING_KEY_ID` set the signed documents use the provided key; otherwise an ephemeral demo key is only a consistency proof for this run.",
         f"- Android signing mode: `{android_mode}`. Without `ANDROID_KEYSTORE_*` secrets the APK uses an ephemeral self-signed demo key; later builds will not update it in place.",
         "- Windows executables are unsigned; SmartScreen may warn. The macOS app is ad-hoc signed only, not notarized; Gatekeeper may block it.",
-        "- The Android client includes a VPN-service tunnel engine but has not been validated on physical hardware here. The iOS app embeds a Network Extension packet-tunnel provider and app-side profile bridge, but the self-signed IPA cannot activate the extension on a stock device: tunnel use requires re-signing the app and extension with an Apple Developer team and provisioning profiles that carry Network Extensions and App Groups. Without that signing the iOS build is limited to profile management and inspection; the extension is not runtime-validated in this release.",
+        ios_note,
         "- The update feed and release manifest are informational; no app-side automatic installer is included.",
         "",
         "Full signing scope is in SIGNING.txt; installation details are in README.txt.",
         "",
     ]
+    if ios_apple is not None:
+        ios_bullet = f"- iOS self-signed IPA: `{ios_ipa_name(version)}` (ad-hoc signed; no Apple Developer account)"
+        lines.insert(
+            lines.index(ios_bullet) + 1,
+            f"- iOS Apple Developer-signed IPA: `{ios_apple['file']}` (team `{ios_apple['teamId']}`; verification evidence: `{IOS_SIGNING_EVIDENCE}`)",
+        )
+        ios_install = "- **iOS:** the IPA is ad-hoc signed (`codesign --force --sign -`) for manual sideloading or re-signing. Stock devices may need a sideload tool or your own signing identity; no Apple account, provisioning profile or App Store distribution is involved."
+        lines.insert(
+            lines.index(ios_install) + 1,
+            f"- **iOS (Apple Developer-signed):** `{ios_apple['file']}` is signed with Apple Developer team `{ios_apple['teamId']}`. The host app and extension embed provisioning profiles and entitlements for Network Extensions and the shared App Group. It is not notarized or an App Store submission; device tunnel activation is not runtime-validated in this release.",
+        )
     return "\n".join(lines)
 
 
@@ -518,6 +596,7 @@ def build_release(
     run_id: str = "",
     run_attempt: str = "",
     ref: str = "",
+    require_ios_apple_signing: bool = False,
 ) -> dict:
     if not is_release_version(version):
         raise ReleaseError(f"version must be strict SemVer without build metadata and at most 64 characters: {version!r}")
@@ -577,8 +656,35 @@ def build_release(
     ios_dir = inputs / "release-ios"
     ios_ipa = _require_file(ios_dir / ios_ipa_name(version))
     _require_file(ios_dir / (ios_ipa.name + ".sha256"))
-    verify_sha256_sidecar(ios_ipa)
+    ios_adhoc_sha = verify_sha256_sidecar(ios_ipa)
     _validate_ios_ipa(ios_ipa, version)
+    apple_dir = inputs / IOS_APPLE_SIGNED_INPUT
+    ios_apple: dict | None = None
+    apple_sources: tuple[Path, ...] = ()
+    if apple_dir.is_symlink() or (apple_dir.exists() and not apple_dir.is_dir()):
+        raise ReleaseError(f"{IOS_APPLE_SIGNED_INPUT} must be a directory of Apple-signed iOS artifacts")
+    if apple_dir.is_dir():
+        apple_ipa = _require_file(apple_dir / ios_applesigned_ipa_name(version))
+        _require_file(apple_dir / (apple_ipa.name + ".sha256"))
+        apple_sha = verify_sha256_sidecar(apple_ipa)
+        _validate_ios_ipa(apple_ipa, version)
+        evidence_path = _require_file(apple_dir / IOS_SIGNING_EVIDENCE)
+        evidence = _validate_ios_apple_evidence(
+            _load_json(evidence_path), version=version, ipa=apple_ipa.name, ipa_sha256=apple_sha,
+        )
+        ios_apple = {
+            "file": apple_ipa.name,
+            "teamId": evidence["teamId"],
+            "sha256": apple_sha,
+            "identity": f"{evidence['identity']['name']} ({evidence['identity']['sha1']})",
+            "evidence": IOS_SIGNING_EVIDENCE,
+        }
+        apple_sources = (apple_ipa, apple_dir / (apple_ipa.name + ".sha256"), evidence_path)
+    elif require_ios_apple_signing:
+        raise ReleaseError(
+            "iOS Apple Developer signing was required, but release-ios-applesigned with an applesigned IPA "
+            f"and {IOS_SIGNING_EVIDENCE} was not provided"
+        )
     installer_sources: dict[str, Path] = {}
     for name in INSTALLER_FILES:
         installer_sources[name] = _require_file(PACKAGING_DIR / "install-server" / name)
@@ -599,6 +705,8 @@ def build_release(
         shutil.copyfile(source, out / source.name)
     shutil.copyfile(ios_ipa, out / ios_ipa.name)
     shutil.copyfile(ios_dir / (ios_ipa.name + ".sha256"), out / (ios_ipa.name + ".sha256"))
+    for source in apple_sources:
+        shutil.copyfile(source, out / source.name)
     for name, source in installer_sources.items():
         shutil.copyfile(source, out / name)
         if name.endswith(".sh"):
@@ -635,6 +743,17 @@ def build_release(
     feed_signed = sign_update_feed(feed_unsigned, key, key_id)
     (out / FEED_FILE).write_text(document_text(feed_signed), encoding="utf-8", newline="\n")
 
+    ios_signing: dict = {
+        "modes": ["adhoc", "apple"] if ios_apple is not None else ["adhoc"],
+        "adhoc": {"file": ios_ipa.name, "sha256": ios_adhoc_sha},
+    }
+    if ios_apple is not None:
+        ios_signing["apple"] = {
+            "file": ios_apple["file"],
+            "sha256": ios_apple["sha256"],
+            "teamId": ios_apple["teamId"],
+            "evidence": IOS_SIGNING_EVIDENCE,
+        }
     bundle: dict = {
         "schema": SCHEMA_RELEASE_BUNDLE,
         "schemaVersion": SCHEMA_VERSION,
@@ -657,6 +776,7 @@ def build_release(
             "certSha256": android_cert_sha,
             "certSha256Fingerprint": android_meta.get("certSha256Fingerprint"),
         },
+        "iosSigning": ios_signing,
         "artifacts": shared_assets,
     }
     source = {"workflow": workflow, "runId": run_id, "runAttempt": run_attempt, "ref": ref}
@@ -667,15 +787,24 @@ def build_release(
     (out / BUNDLE_FILE).write_text(document_text(bundle), encoding="utf-8", newline="\n")
 
     (out / "SIGNING.txt").write_text(
-        _signing_text(version=version, commit=commit, mode=mode, key_id=key_id, public_sha=public_sha, android=android_meta),
+        _signing_text(
+            version=version, commit=commit, mode=mode, key_id=key_id, public_sha=public_sha,
+            android=android_meta, ios_apple=ios_apple,
+        ),
         encoding="utf-8", newline="\n",
     )
     (out / "README.txt").write_text(
-        _readme_text(version=version, commit=commit, channel=channel, published_at=published, generated_at=generated),
+        _readme_text(
+            version=version, commit=commit, channel=channel, published_at=published, generated_at=generated,
+            ios_apple=ios_apple,
+        ),
         encoding="utf-8", newline="\n",
     )
     (out / NOTES_FILE).write_text(
-        _notes_markdown(version=version, commit=commit, channel=channel, mode=mode, android_mode=android_mode),
+        _notes_markdown(
+            version=version, commit=commit, channel=channel, mode=mode, android_mode=android_mode,
+            ios_apple=ios_apple,
+        ),
         encoding="utf-8", newline="\n",
     )
 
@@ -702,6 +831,8 @@ def build_release(
         "files": file_count,
         "feed_assets": len(verified_feed["assets"]),
         "ios_ipa": ios_ipa.name,
+        "ios_applesigned_ipa": ios_apple["file"] if ios_apple is not None else None,
+        "ios_signing_modes": list(ios_signing["modes"]),
         "tools_zip": tools_zip.name,
     }
 
@@ -719,6 +850,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-id", default="")
     parser.add_argument("--run-attempt", default="")
     parser.add_argument("--ref", default="")
+    parser.add_argument(
+        "--require-ios-apple-signing", action="store_true",
+        help="fail when the Apple Developer-signed iOS artifact directory is missing",
+    )
     return parser
 
 
@@ -730,6 +865,7 @@ def main(argv: list[str] | None = None) -> int:
             release_input=args.release_input, output_dir=args.output_dir,
             published_at=args.published_at, generated_at=args.generated_at,
             workflow=args.workflow, run_id=args.run_id, run_attempt=args.run_attempt, ref=args.ref,
+            require_ios_apple_signing=args.require_ios_apple_signing,
         )
     except (ReleaseError, ArchiveError, SchemaError, PackagingError, P256Error, OSError, ValueError) as exc:
         print(f"release bundle: FAIL: {exc}", file=sys.stderr)
@@ -737,7 +873,8 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"release bundle: PASS version={summary['version']} signing={summary['mode']} "
         f"keyId={summary['key_id']} android={summary['android_mode']} artifacts={summary['artifacts']} "
-        f"files={summary['files']} output={summary['output_dir']}"
+        f"files={summary['files']} ios_signing={','.join(summary['ios_signing_modes'])} "
+        f"output={summary['output_dir']}"
     )
     return 0
 

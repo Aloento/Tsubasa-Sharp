@@ -249,6 +249,26 @@ def check_plists_and_entitlements(
     checker.check(supported_os == "15.0", "iOS SupportedOSPlatformVersion is expected to be 15.0")
 
 
+def check_manifest_and_profile_properties(checker: Checker, csproj, *, provision_variable: str, label: str) -> None:
+    provision_props = property_elements(csproj, "CodesignProvision")
+    checker.check(
+        any((prop.text or "").strip() == f"$({provision_variable})"
+            and provision_variable in condition(prop) and "!= ''" in condition(prop)
+            for prop in provision_props),
+        f"{label} csproj must set CodesignProvision from {provision_variable} when the profile UUID is provided",
+    )
+    manifest_entries = items(csproj, "AppManifestEntry")
+    for key, variable in (("CFBundleShortVersionString", "ApplicationDisplayVersion"), ("CFBundleVersion", "ApplicationVersion")):
+        checker.check(
+            any(item.attrib.get("Include") == key
+                and item.attrib.get("Type") == "String"
+                and item.attrib.get("Value") == f"$({variable})"
+                and f"$({variable})" in condition(item) and "!= ''" in condition(item)
+                for item in manifest_entries),
+            f"{label} csproj must declare AppManifestEntry {key} from $({variable}) when it is non-empty",
+        )
+
+
 def check_app_csproj(checker: Checker, app_id: str, display_version: str, bundle_version: str) -> None:
     csproj = checker.csproj(APP_CSPROJ)
     ios = ios_property_group(csproj)
@@ -270,6 +290,7 @@ def check_app_csproj(checker: Checker, app_id: str, display_version: str, bundle
     checker.check(any((prop.text or "").strip() == "Platforms/iOS/Entitlements.plist"
                       and "EnableCodeSigning" in condition(prop) for prop in entitlements_props),
                   "app csproj must set CodesignEntitlements to Platforms/iOS/Entitlements.plist when EnableCodeSigning is not false")
+    check_manifest_and_profile_properties(checker, csproj, provision_variable="TsubasaIosAppProvision", label="app")
 
     extension_references = [
         item for item in items(csproj, "ProjectReference")
@@ -319,6 +340,7 @@ def check_extension_csproj(checker: Checker, supported_os: str) -> None:
                       for prop in entitlements_props)
                   and property_value(csproj, "EnableDefaultCodesignEntitlements") == "false",
                   "extension csproj must select Entitlements.plist only when EnableCodeSigning is not false and disable the SDK's default root Entitlements.plist detection")
+    check_manifest_and_profile_properties(checker, csproj, provision_variable="TsubasaIosExtensionProvision", label="extension")
 
     compile_includes = {item.attrib.get("Include", "").replace("\\", "/") for item in items(csproj, "Compile")}
     for shared in ("IosTunnelConstants.cs", "IosTunnelConfiguration.cs", "IosTunnelSecretStore.cs"):
