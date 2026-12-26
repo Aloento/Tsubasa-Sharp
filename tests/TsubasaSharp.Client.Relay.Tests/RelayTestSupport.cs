@@ -106,7 +106,7 @@ internal sealed class LoopbackRelay : IAsyncDisposable
 
     public LoopbackRelay(
         byte[]? psk = null,
-        ulong capabilities = ProtocolV2.CapTsm,
+        ulong capabilities = ProtocolV2.CapTsm | ProtocolV2.Cap312,
         byte minVersion = ProtocolConstants.Version,
         byte maxVersion = ProtocolConstants.Version,
         ObfsCodec? obfs = null,
@@ -187,7 +187,7 @@ internal sealed class LoopbackRelay : IAsyncDisposable
 
     public void HandlerFinished() => Interlocked.Decrement(ref _activeHandlers);
 
-    public byte[] Wrap(byte[] sealedPayload) => _obfs is null ? sealedPayload : _obfs.Wrap(sealedPayload);
+    public byte[] Wrap(byte[] sealedPayload) => _obfs is null ? sealedPayload : _obfs.WrapShort(sealedPayload);
 
     public bool TrySendWire(byte[] wire, IPEndPoint remote)
     {
@@ -237,8 +237,19 @@ internal sealed class LoopbackRelay : IAsyncDisposable
             ReadOnlySpan<byte> datagram = buffer.AsSpan(0, received.ReceivedBytes);
             if (_obfs is not null)
             {
-                if (!_obfs.TryUnwrap(datagram, out byte[] unwrapped)) continue;
-                datagram = unwrapped;
+                if (_obfs.TryPeekSessionId(datagram, out uint legacySid) && legacySid == 0
+                    && _obfs.TryUnwrap(datagram, out byte[] handshake))
+                {
+                    datagram = handshake;
+                }
+                else if (_obfs.TryUnwrapShort(datagram, out byte[] sessionWire))
+                {
+                    datagram = sessionWire;
+                }
+                else
+                {
+                    continue;
+                }
             }
             if (datagram.Length < 4) continue;
             Volatile.Write(ref _lastRemote, remote);
@@ -256,7 +267,7 @@ internal sealed class LoopbackRelay : IAsyncDisposable
                 {
                     continue;
                 }
-                if (accepted.Response is { } response) TrySendWire(Wrap(response), remote);
+                if (accepted.Response is { } response) TrySendWire(_obfs is null ? response : _obfs.Wrap(response), remote);
                 if (accepted.Succeeded && accepted.Session is { } session)
                 {
                     var peer = new RelayPeer(this, session, remote, _maxPacketBytes, _handler, _cts.Token);

@@ -16,7 +16,7 @@ public sealed class RelayStreamClientDisposeTests
         using var wire = new StallableRelayWire();
         byte[] key = new byte[32];
         RandomNumberGenerator.Fill(key);
-        ulong capabilities = ProtocolV2.CapTsm | RelayDatagramProtocol.Capability;
+        ulong capabilities = ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | ProtocolV2.Cap312;
         Session session = Session.CreateFromKeys(0x51, initiator: true, version: 2, capabilities, capabilities, key, key);
         var muxOptions = new StreamMuxOptions
         {
