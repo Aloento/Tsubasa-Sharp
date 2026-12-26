@@ -46,6 +46,9 @@ public sealed class RelayUdpClientTests
         Assert.Equal(2, echo.Received);
 
         await RelayTestData.UntilAsync(() => relay.LastUdpSnapshot.ActiveFlows == 1, "server flow active");
+        // The server records DatagramsToClient after handing the reply to its send loop,
+        // which can be after the client already received it on a loaded CI machine.
+        await RelayTestData.UntilAsync(() => relay.LastUdpSnapshot.DatagramsToClient >= 2, "server reply statistics");
         Assert.True(relay.LastUdpSnapshot.FlowsOpened >= 1);
         Assert.True(relay.LastUdpSnapshot.DatagramsFromClient >= 2);
         Assert.True(relay.LastUdpSnapshot.DatagramsToClient >= 2);
