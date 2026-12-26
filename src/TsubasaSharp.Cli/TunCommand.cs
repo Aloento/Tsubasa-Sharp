@@ -453,7 +453,7 @@ internal static class TunCommand
             obfs = obfsStyle is { } style ? new ObfsCodec(psk, style) : null;
             var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
             ObfsCodec? capturedObfs = obfs;
-            var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier };
+            var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier, LookName = profile.LookName };
             IReadOnlyList<IPAddress>? systemDnsServers = parsed.SystemDnsServers;
             if (systemDnsServers is null)
             {

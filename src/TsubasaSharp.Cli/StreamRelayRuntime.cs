@@ -7,6 +7,7 @@ using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.FakeTcp;
+using TsubasaSharp.Look;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Socks5;
@@ -33,8 +34,10 @@ internal static class StreamRelayRuntime
     private static readonly TimeSpan HealthProbeInterval = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
-    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto)
+    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, string? lookName = null)
     {
+        if (lookName is not null && obfs is not null)
+            throw new ArgumentException("QUIC look replaces OBFS and cannot be combined with an obfs codec.", nameof(obfs));
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         RelayStreamClient? client = null;
         MixedProxyServer? listener = null;
@@ -48,9 +51,9 @@ internal static class StreamRelayRuntime
             CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
             try
             {
-                client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier }, ct).ConfigureAwait(false);
+                client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier, LookName = lookName }, ct).ConfigureAwait(false);
             }
-            catch (PlatformNotSupportedException ex)
+            catch (Exception ex) when (ex is PlatformNotSupportedException or NotSupportedException)
             {
                 throw new CliOperationException("E_TRANSPORT_UNSUPPORTED", ex.Message);
             }
@@ -210,8 +213,15 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, IPEndPoint? lookSite = null)
     {
+        if (lookSite is not null)
+        {
+            if (obfs is not null)
+                throw new ArgumentException("QUIC look replaces OBFS and cannot be combined with an obfs codec.", nameof(obfs));
+            if (transport == CarrierSelectionMode.FakeTcp)
+                throw new NotSupportedException("QUIC look is only available on the UDP carrier; fake-TCP is not supported.");
+        }
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities);
         var responderGate = new object();
@@ -223,6 +233,11 @@ internal static class StreamRelayRuntime
         FakeTcpListener? fake = null;
         bool useUdp = transport is CarrierSelectionMode.Udp or CarrierSelectionMode.Auto;
         bool useFake = transport is CarrierSelectionMode.FakeTcp or CarrierSelectionMode.Auto;
+        // QUIC look is defined over UDP only; auto keeps its UDP listener and never probes fake-TCP in this mode.
+        if (lookSite is not null) useFake = false;
+        QuicLookServerFront? lookFront = null;
+        QuicLookSiteRelay? siteRelay = null;
+        QuicLookDataShaper? lookShaper = null;
 
         if (useFake)
         {
@@ -244,6 +259,19 @@ internal static class StreamRelayRuntime
         {
             if (useUdp)
                 wire = UdpSupport.Bind(listen);
+
+            if (lookSite is not null)
+            {
+                if (wire is null) throw new InvalidOperationException("QUIC look requires a UDP listener.");
+                lookShaper = new QuicLookDataShaper(psk.Span, client: false);
+                lookFront = new QuicLookServerFront(psk.Span, RelayCapabilities);
+                Socket lookSocket = wire;
+                siteRelay = new QuicLookSiteRelay(lookSite, (prober, data) =>
+                {
+                    SendWire(lookSocket, sendGate, data.ToArray(), prober, "look site reply");
+                    return ValueTask.CompletedTask;
+                });
+            }
 
             if (useFake)
             {
@@ -271,6 +299,83 @@ internal static class StreamRelayRuntime
 
             Action<byte[], IPEndPoint>? udpSend = wire is null ? null : (data, destination) => SendWire(wire, sendGate, data, destination, "stream data", obfs);
             Action<byte[], IPEndPoint>? fakeSend = fake is null ? null : (data, destination) => SendFakeTcp(fake, sendGate, data, destination, "stream data", obfs);
+
+            Action<byte[], IPEndPoint>? lookSend = lookShaper is null || wire is null
+                ? null
+                : (data, destination) => SendWire(wire, sendGate, lookShaper.Wrap(data), destination, "look data");
+
+            void HandleLookDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote, Action<byte[], IPEndPoint> sendRaw)
+            {
+                if (datagram.Length == 0 || lookFront is null || siteRelay is null || lookShaper is null) return;
+                if ((datagram[0] & 0x80) != 0)
+                {
+                    QuicLookServerAnswer answer = lookFront.Offer(remote, datagram);
+                    switch (answer.Verdict)
+                    {
+                        case QuicLookServerVerdict.Replied:
+                            if (answer.Session is { } session)
+                            {
+                                RelayPeer? peer = null;
+                                bool duplicate = false;
+                                lock (peers)
+                                {
+                                    if (peers.ContainsKey(answer.SessionId))
+                                    {
+                                        duplicate = true;
+                                    }
+                                    else
+                                    {
+                                        try
+                                        {
+                                            peer = new RelayPeer(session, remote, lookSend!);
+                                            peers.Add(answer.SessionId, peer);
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            session.Dispose();
+                                            CliLog.Error("relay", $"could not open look session for {remote}: {ex.Message}");
+                                            return;
+                                        }
+                                    }
+                                }
+                                if (duplicate)
+                                {
+                                    session.Dispose();
+                                    CliLog.Error("relay", $"duplicate session id {answer.SessionId:x8} from {remote} ignored");
+                                    return;
+                                }
+                                peer!.Start(link.Token);
+                                lock (tasks) tasks.Add(peer.Completion);
+                                CliLog.Info("relay", $"look session {answer.SessionId:x8} established peer={remote} caps=0x{session.NegotiatedCapabilities:x}");
+                            }
+                            foreach (byte[] reply in answer.Datagrams) sendRaw(reply, remote);
+                            break;
+                        case QuicLookServerVerdict.Repeat:
+                            foreach (byte[] reply in answer.Datagrams) sendRaw(reply, remote);
+                            break;
+                        case QuicLookServerVerdict.Refused:
+                            CliLog.Info("relay", $"refused look handshake from {remote}: {answer.ErrorMessage}");
+                            break;
+                        case QuicLookServerVerdict.NotOurs:
+                            foreach (byte[] siteDatagram in answer.SiteDatagrams) siteRelay.Forward(remote, siteDatagram);
+                            break;
+                    }
+                    return;
+                }
+
+                if (lookShaper.TryPeekSessionId(datagram, out uint sid))
+                {
+                    RelayPeer? peer;
+                    lock (peers) peers.TryGetValue(sid, out peer);
+                    if (peer is not null && lookShaper.TryUnwrap(datagram, out byte[] inner))
+                    {
+                        peer.HandleWireDatagram(inner);
+                        return;
+                    }
+                }
+                // Unknown short-header packets are only carried to the site for a prober that already has a site flow.
+                if (siteRelay.HasFlow(remote)) siteRelay.Forward(remote, datagram);
+            }
 
             void HandleDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote, Action<byte[], IPEndPoint> send)
             {
@@ -351,7 +456,7 @@ internal static class StreamRelayRuntime
                 (null, not null) => "fake-tcp",
                 _ => "udp",
             };
-            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}{(lookSite is null ? "" : $" look=quic lookSite={lookSite}")}");
 
             if (wire is not null)
             {
@@ -376,7 +481,8 @@ internal static class StreamRelayRuntime
                             continue;
                         }
                         var remote = (IPEndPoint)received.RemoteEndPoint;
-                        HandleDatagram(buffer.AsSpan(0, received.ReceivedBytes), remote, send);
+                        if (lookFront is not null) HandleLookDatagram(buffer.AsSpan(0, received.ReceivedBytes), remote, send);
+                        else HandleDatagram(buffer.AsSpan(0, received.ReceivedBytes), remote, send);
                     }
                 }, CancellationToken.None));
             }
@@ -423,6 +529,8 @@ internal static class StreamRelayRuntime
             catch (OperationCanceledException) when (link.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("relay", $"peer tasks ended with an error: {ex.Message}"); }
             lock (peers) peers.Clear();
+            try { siteRelay?.Dispose(); } catch (Exception ex) { CliLog.Error("relay", $"look site relay cleanup: {ex.Message}"); }
+            try { lookFront?.Dispose(); } catch (Exception ex) { CliLog.Error("relay", $"look handshake cleanup: {ex.Message}"); }
             try { fake?.Dispose(); } catch (Exception ex) { CliLog.Error("relay", $"fake-TCP listener cleanup: {ex.Message}"); }
             wire?.Dispose();
             CliLog.Info("relay", "stopped");

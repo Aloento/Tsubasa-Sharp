@@ -50,4 +50,13 @@ public sealed class RelayStreamClientOptions
     /// 5 seconds. After an auto-mode fake-TCP failure the client returns to UDP for the remaining overall deadline.
     /// </summary>
     public TimeSpan FakeTcpConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Server name for the QUIC look handshake (the SNI placed in the synthetic ClientHello and the
+    /// ECH payload bound to the handshake). When set, the client establishes its relay session with
+    /// the look handshake instead of the v2 handshake, shapes every data packet as a QUIC
+    /// 1-RTT short-header packet, and uses only the UDP carrier (explicit fake-TCP is rejected and
+    /// auto never leaves UDP). Cannot be combined with <see cref="RelayStreamClient.ConnectAsync"/>'s obfs argument.
+    /// </summary>
+    public string? LookName { get; init; }
 }

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using TsubasaSharp.Carrier;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.FakeTcp;
+using TsubasaSharp.Look;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Streams;
@@ -133,6 +134,14 @@ public sealed class RelayStreamClient : IAsyncDisposable
             throw new ArgumentException("PSK must be 32 bytes", nameof(psk));
         options ??= new RelayStreamClientOptions();
         ValidateOptions(options);
+        if (options.LookName is not null)
+        {
+            ValidateLookName(options.LookName);
+            if (obfs is not null)
+                throw new ArgumentException("QUIC look replaces outer obfuscation; obfs must be null when LookName is set.", nameof(obfs));
+            if (options.Carrier == CarrierSelectionMode.FakeTcp)
+                throw new NotSupportedException("QUIC look is only available on the UDP carrier; fake-TCP is not supported with LookName.");
+        }
         ct.ThrowIfCancellationRequested();
 
         byte[] pskCopy = psk.ToArray();
@@ -162,6 +171,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private static async ValueTask<(IRelayWireTransport Wire, Session Session)> ConnectWithCarrierAsync(
         IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, CancellationToken ct)
     {
+        if (options.LookName is not null)
+            return await ConnectLookUdpAsync(server, psk, options, ct).ConfigureAwait(false);
+
         switch (options.Carrier)
         {
             case CarrierSelectionMode.Udp:
@@ -274,6 +286,132 @@ public sealed class RelayStreamClient : IAsyncDisposable
         }
     }
 
+    private static async ValueTask<(IRelayWireTransport Wire, Session Session)> ConnectLookUdpAsync(
+        IPEndPoint server, byte[] psk, RelayStreamClientOptions options, CancellationToken ct)
+    {
+        var socket = new Socket(server.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+        var udpWire = new UdpRelayWire(socket);
+        QuicLookClientHandshake? look = null;
+        try
+        {
+            socket.Connect(server);
+            look = await LookHandshakeAsync(udpWire, server, psk, options, options.HandshakeTimeout, ct).ConfigureAwait(false);
+            // The cover flight is best effort: the session is already established, and a lost cover
+            // datagram only means the peer's loss detection has nothing to repair yet.
+            try
+            {
+                foreach (byte[] cover in look.BuildSecondFlight())
+                    udpWire.Send(cover);
+            }
+            catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
+            {
+            }
+            var shaper = new QuicLookDataShaper(psk, client: true);
+            Session session = look.DetachSession();
+            var wire = new QuicLookDataRelayWire(udpWire, shaper);
+            look.Dispose();
+            look = null;
+            return (wire, session);
+        }
+        catch
+        {
+            look?.Dispose();
+            udpWire.Dispose();
+            throw;
+        }
+    }
+
+    private static async ValueTask<QuicLookClientHandshake> LookHandshakeAsync(
+        IRelayWireTransport wire, IPEndPoint server, byte[] psk, RelayStreamClientOptions options, TimeSpan handshakeTimeout, CancellationToken ct)
+    {
+        TimeProvider time = options.TimeProvider;
+        var receiveBuffer = new byte[UdpBufferSize];
+        var handshake = new QuicLookClientHandshake(psk, options.LookName!, OfferedCapabilities, QuicLookClientHandshake.DefaultDatagramSize, null, time);
+        TimeSpan interval = TimeSpan.FromMilliseconds(300);
+        TimeSpan maxInterval = TimeSpan.FromMilliseconds(2400);
+        using var overallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using ITimer? overallTimer = handshakeTimeout == Timeout.InfiniteTimeSpan
+            ? null
+            : time.CreateTimer(CancelTimerCallback, overallCts, handshakeTimeout, Timeout.InfiniteTimeSpan);
+        bool handedOver = false;
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                overallCts.Token.ThrowIfCancellationRequested();
+                foreach (byte[] initial in handshake.Resend())
+                {
+                    try { wire.Send(initial); }
+                    catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode)) { }
+                }
+
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(overallCts.Token);
+                using ITimer? attemptTimer = time.CreateTimer(CancelTimerCallback, attemptCts, interval, Timeout.InfiniteTimeSpan);
+                try
+                {
+                    while (true)
+                    {
+                        int n = await wire.ReceiveAsync(receiveBuffer.AsMemory(), attemptCts.Token).ConfigureAwait(false);
+                        if (n <= 0) continue;
+                        QuicLookHandshakeStatus status = handshake.Receive(receiveBuffer.AsSpan(0, n));
+                        if (status == QuicLookHandshakeStatus.Completed)
+                        {
+                            handedOver = true;
+                            return handshake;
+                        }
+                        if (status == QuicLookHandshakeStatus.Failed)
+                            throw new InvalidOperationException($"QUIC look handshake failed: {handshake.ErrorMessage ?? handshake.Error.ToString()}");
+                    }
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
+                {
+                }
+                catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode) && !ct.IsCancellationRequested && !overallCts.IsCancellationRequested)
+                {
+                    try { await Task.Delay(Timeout.InfiniteTimeSpan, time, attemptCts.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { }
+                }
+                catch (SocketException) when (!ct.IsCancellationRequested && attemptCts.IsCancellationRequested)
+                {
+                }
+
+                ct.ThrowIfCancellationRequested();
+                overallCts.Token.ThrowIfCancellationRequested();
+                long doubled = Math.Min(interval.Ticks * 2, maxInterval.Ticks);
+                interval = TimeSpan.FromTicks(doubled);
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Timed out after {handshakeTimeout} waiting for a QUIC look handshake response from {server}.");
+        }
+        finally
+        {
+            overallTimer?.Dispose();
+            if (!handedOver) handshake.Dispose();
+        }
+    }
+
+    private static void ValidateLookName(string name)
+    {
+        if (name.Length is 0 or > 253)
+            throw new ArgumentException("LookName must be 1..253 characters of an ASCII host name.", nameof(name));
+        if (IPAddress.TryParse(name, out _))
+            throw new ArgumentException("LookName must be a DNS name, not an IP address.", nameof(name));
+        string body = name.EndsWith('.') ? name[..^1] : name;
+        if (body.Length == 0) throw new ArgumentException("LookName must be a DNS name, not a dot.", nameof(name));
+        foreach (string label in body.Split('.'))
+        {
+            if (label.Length is 0 or > 63)
+                throw new ArgumentException("LookName contains an empty or overlong label.", nameof(name));
+            if (label[0] == '-' || label[^1] == '-')
+                throw new ArgumentException("LookName labels must not start or end with a hyphen.", nameof(name));
+            foreach (char c in label)
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'))
+                    throw new ArgumentException("LookName must contain only ASCII letters, digits, hyphens and dots.", nameof(name));
+        }
+    }
     private static async ValueTask<(IRelayWireTransport Wire, Session Session)> ConnectFakeTcpAsync(
         IPEndPoint server, byte[] psk, ObfsCodec? obfs, RelayStreamClientOptions options, TimeSpan window, CancellationToken ct)
     {

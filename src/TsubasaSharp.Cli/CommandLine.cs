@@ -13,7 +13,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, string? Look = null, string? LookName = null, IPEndPoint? LookSite = null);
 
 internal static class CommandLine
 {
@@ -32,8 +32,8 @@ internal static class CommandLine
         writer.WriteLine("Usage:");
         writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
-        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto]");
-        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--control]");
+        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--look quic --look-site HOST:PORT]");
+        writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control]");
         writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--control]");
         writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
         writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
@@ -101,6 +101,10 @@ internal static class CommandLine
         writer.WriteLine("  --obfs-prefix STYLE    With --obfs: none/random (default, random 5-byte prefix) or tls (17 03 03 + length).");
         writer.WriteLine("  --carrier MODE         relay and socks5 only: udp, fake-tcp or auto (default). auto starts on UDP and tries fake-TCP when");
         writer.WriteLine("                         the relay is silent and the current platform has raw-socket/RST-suppression support.");
+        writer.WriteLine("  --look quic            relay and socks5 only: establish the relay session with the QUIC look handshake and send data as");
+        writer.WriteLine("                         QUIC 1-RTT short-header packets over UDP. Replaces --obfs and cannot be combined with it.");
+        writer.WriteLine("  --look-name NAME       socks5 (or a client profile): site name used as the SNI of the look ClientHello.");
+        writer.WriteLine("  --look-site HOST:PORT  relay: real HTTP/3 site that datagrams without a look handshake of this relay are carried to.");
         writer.WriteLine("  -h, --help             Show help; also works after client/server.");
         writer.WriteLine("");
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
@@ -151,13 +155,17 @@ internal static class CommandLine
 
     public static void WriteRelay(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto]");
+        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--look quic --look-site HOST:PORT]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen for v2 relay sessions (password PSK, capabilities=0x8 stream plus optional");
         writer.WriteLine("authenticated UDP datagram extension 0x100). Decodes TSMS/1 STREAM frames, opens each accepted");
         writer.WriteLine("stream as a TCP connection to its target, and forwards relay datagrams to their destination.");
         writer.WriteLine("Domain names are resolved on this relay. No outer FEC, reorder, or PQ.");
         writer.WriteLine("With --obfs, the relay speaks only to obfuscated clients.");
+        writer.WriteLine("With --look quic --look-site HOST:PORT the relay accepts sessions only through the QUIC look");
+        writer.WriteLine("handshake and shapes data packets as QUIC 1-RTT short headers on UDP. Datagrams that are not a look");
+        writer.WriteLine("handshake of this relay are carried to the look site (one UDP flow per sender, bounded by the site's");
+        writer.WriteLine("reply budget until the sender is validated). --look quic cannot be combined with --obfs or fake-TCP.");
         writer.WriteLine("");
         writer.WriteLine("Carrier selection:");
         writer.WriteLine("  udp       Listen on UDP only.");
@@ -168,8 +176,8 @@ internal static class CommandLine
 
     public static void WriteSocks5(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--control]");
-        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--control]");
+        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--look quic --look-name NAME] [--control]");
+        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--look quic --look-name NAME] [--control]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port: the first byte 0x05");
         writer.WriteLine("selects SOCKS5 CONNECT; HTTP proxy clients can send absolute-form http:// requests or");
@@ -180,6 +188,9 @@ internal static class CommandLine
         writer.WriteLine("set Host from the request-target authority, strip hop-by-hop proxy headers, and");
         writer.WriteLine("relay the request body and response (one request per client connection).");
         writer.WriteLine("With --obfs, the link to the relay is wrapped in the PSK obfuscation layer.");
+        writer.WriteLine("With --look quic and --look-name NAME the session is established with the QUIC look handshake and data");
+        writer.WriteLine("is sent as QUIC 1-RTT short-header shaped packets over UDP only (auto stays on UDP). Look replaces");
+        writer.WriteLine("obfuscation and cannot be combined with --obfs. A profile with lookName enables look implicitly.");
         writer.WriteLine("");
         writer.WriteLine("Options:");
         writer.WriteLine("  --profile PATH         Strictly load an existing version-1 client profile (Client.Core ProfileStore).");
@@ -253,6 +264,9 @@ internal static class CommandLine
         string? profilePath = null;
         bool control = false;
         CarrierSelectionMode? carrier = null;
+        string? look = null;
+        string? lookName = null;
+        IPEndPoint? lookSite = null;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -302,6 +316,25 @@ internal static class CommandLine
                     break;
                 case "--carrier":
                     throw new CommandLineException("--carrier is only supported by relay and socks5 (and by a client profile); the direct client/server UDP tunnel is UDP-only");
+                case "--look" when command is "relay" or "socks5":
+                {
+                    string value = TakeValue().ToLowerInvariant();
+                    if (value != "quic") throw new CommandLineException($"--look: expected quic, got '{value}'");
+                    look = "quic";
+                    break;
+                }
+                case "--look":
+                    throw new CommandLineException("--look is only supported by relay and socks5; the direct client/server UDP tunnel does not use the QUIC look handshake");
+                case "--look-name" when command == "socks5":
+                    lookName = TakeValue();
+                    break;
+                case "--look-name":
+                    throw new CommandLineException("--look-name is only supported by socks5 (and by a client profile)");
+                case "--look-site" when command == "relay":
+                    lookSite = ParseEndpoint(TakeValue(), "--look-site");
+                    break;
+                case "--look-site":
+                    throw new CommandLineException("--look-site is only supported by the relay command");
                 case "--control" when command == "socks5":
                     if (inline != null) throw new CommandLineException("--control takes no value");
                     control = true;
@@ -410,6 +443,11 @@ internal static class CommandLine
 
         if (profile != null)
         {
+            if (profile.LookName is { } profileLookName)
+            {
+                look ??= "quic";
+                lookName ??= profileLookName;
+            }
             ObfsPrefixStyle? profileObfs = profile.ObfsPrefix switch
             {
                 ObfsPrefix.Tls => ObfsPrefixStyle.TlsRecord,
@@ -432,6 +470,23 @@ internal static class CommandLine
             : null;
         CarrierSelectionMode effectiveCarrier = carrier ?? profile?.Carrier ?? CarrierSelectionMode.Auto;
 
+        if (look is null && (lookName is not null || lookSite is not null))
+            throw new CommandLineException("--look-name and --look-site require --look quic");
+        if (lookName is not null && !ClientProfile.IsValidLookName(lookName))
+            throw new CommandLineException("--look-name: expected a DNS host name of ASCII letters, digits, hyphens and dots (not an IP address), got a value that is not one");
+        if (look is not null)
+        {
+            if (obfsEnabled)
+                throw new CommandLineException("--look quic cannot be combined with --obfs, --obfs-prefix or a profile obfsPrefix; QUIC look replaces outer obfuscation");
+            if (command == "socks5" && lookName is null)
+                throw new CommandLineException("socks5 --look quic requires --look-name NAME (the site name the relay fronts)");
+            if (command == "relay" && lookSite is null)
+                throw new CommandLineException("relay --look quic requires --look-site HOST:PORT (the real HTTP/3 site non-look senders are carried to)");
+            if (effectiveCarrier == CarrierSelectionMode.FakeTcp)
+                throw new CommandLineException("--look quic is only available on the UDP carrier; use --carrier udp or auto (auto stays on UDP when look is enabled)");
+            effectiveCarrier = CarrierSelectionMode.Udp;
+        }
+
         string? profileWarning = profile == null
             ? null
             : $"profile '{profile.Name}' sets fecGeneration={profile.FecGeneration}, fecRepairs={profile.FecRepairs}, harq={(profile.Harq ? "true" : "false")}, reorder={(profile.Reorder ? "true" : "false")}; FEC, HARQ and reorder do not apply in socks5 stream mode and are ignored";
@@ -449,7 +504,10 @@ internal static class CommandLine
             isTunnel && !basic && !fecSpecified,
             control,
             profileWarning,
-            effectiveCarrier);
+            effectiveCarrier,
+            look,
+            lookName,
+            lookSite);
     }
 
     private static CarrierSelectionMode ParseCarrier(string text, string option) => text.ToLowerInvariant() switch

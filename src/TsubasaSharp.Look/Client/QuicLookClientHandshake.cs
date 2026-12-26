@@ -174,6 +174,17 @@ public sealed class QuicLookClientHandshake : IDisposable
         return QuicCoverFlight.Build(context, _random);
     }
 
+    /// <summary>
+    /// Transfers ownership of the established session to the caller. The handshake object no longer
+    /// disposes it, so it can be handed to a transport that owns its session for its lifetime.
+    /// </summary>
+    public Session DetachSession()
+    {
+        Session session = Session ?? throw new InvalidOperationException("The look handshake has not completed.");
+        Session = null;
+        return session;
+    }
+
     /// <summary>Releases the session when the caller abandons a completed handshake.</summary>
     public void Dispose()
     {

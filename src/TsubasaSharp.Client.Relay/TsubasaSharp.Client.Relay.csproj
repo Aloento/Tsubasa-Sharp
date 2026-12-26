@@ -13,5 +13,6 @@
     <ProjectReference Include="../TsubasaSharp.Obfs/TsubasaSharp.Obfs.csproj" />
     <ProjectReference Include="../TsubasaSharp.Carrier/TsubasaSharp.Carrier.csproj" />
     <ProjectReference Include="../TsubasaSharp.FakeTcp/TsubasaSharp.FakeTcp.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Look/TsubasaSharp.Look.csproj" />
   </ItemGroup>
 </Project>

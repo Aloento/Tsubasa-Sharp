@@ -82,6 +82,14 @@ public sealed record ClientProfile
     [JsonConverter(typeof(CarrierSelectionModeJsonConverter))]
     public CarrierSelectionMode Carrier { get; init; } = CarrierSelectionMode.Auto;
 
+    /// <summary>
+    /// When present, the client uses the QUIC look handshake over UDP and names the site the relay
+    /// fronts (the SNI of the synthetic ClientHello). Omitted or null keeps the v2 handshake.
+    /// A profile with a look name may not also set an obfuscation prefix or the fake-TCP carrier.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LookName { get; init; }
+
     // Candidate profile tuned for lossy links. It is not automatically selected
     // and is neither a global optimum nor a lossless preset.
     public static ClientProfile DefaultLossy { get; } = new()
@@ -156,6 +164,33 @@ public sealed record ClientProfile
         {
             throw new ClientProfileValidationException(nameof(Carrier), "Carrier must be a defined value (Auto, Udp, or FakeTcp).");
         }
+
+        if (LookName is not null)
+        {
+            if (!IsValidLookName(LookName))
+                throw new ClientProfileValidationException(nameof(LookName), "LookName must be a DNS host name of ASCII letters, digits, hyphens and dots, with labels of 1..63 characters, at most 253 characters overall, and must not be an IP address.");
+            if (ObfsPrefix != ObfsPrefix.Off)
+                throw new ClientProfileValidationException(nameof(LookName), "LookName cannot be combined with an ObfsPrefix other than Off; QUIC look replaces outer obfuscation.");
+            if (Carrier == CarrierSelectionMode.FakeTcp)
+                throw new ClientProfileValidationException(nameof(Carrier), "Carrier FakeTcp cannot be used with LookName; QUIC look runs over UDP only.");
+        }
+    }
+
+    /// <summary>True when <paramref name="name"/> is a DNS host name usable as the QUIC look name.</summary>
+    public static bool IsValidLookName(string? name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 253) return false;
+        if (System.Net.IPAddress.TryParse(name, out _)) return false;
+        string body = name.EndsWith('.') ? name[..^1] : name;
+        if (body.Length == 0) return false;
+        foreach (string label in body.Split('.'))
+        {
+            if (label.Length is 0 or > 63) return false;
+            if (label[0] == '-' || label[^1] == '-') return false;
+            foreach (char c in label)
+                if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-')) return false;
+        }
+        return true;
     }
 
     private static bool IsValidEnvironmentVariable(string? value)
