@@ -152,6 +152,35 @@ public sealed class DashboardViewModel : ObservableObject, IDisposable
     public string BytesDownText => DisplayFormat.Bytes(_snapshot.BytesDown);
     public string ConnectedSinceText => DisplayFormat.Timestamp(_snapshot.ConnectedSince);
 
+    /// <summary>True when a mobile Layer 3 TUN adapter publishes local interface and counter facts.</summary>
+    public bool HasTunnelStatus => _snapshot.TunnelStatus is not null;
+
+    /// <summary>Local Layer 3 TUN interface and counter facts, or null for proxy-based sessions.</summary>
+    public ClientTunnelStatus? TunnelStatus => _snapshot.TunnelStatus;
+
+    public string TunnelIpv4Text => _snapshot.TunnelStatus is { } tunnel
+        ? tunnel.Ipv4Address + "/" + tunnel.Ipv4PrefixLength.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        : string.Empty;
+
+    public string TunnelIpv6Text
+    {
+        get
+        {
+            if (_snapshot.TunnelStatus is not { } tunnel)
+                return string.Empty;
+            if (tunnel.Ipv6Active && tunnel.Ipv6Address is { Length: > 0 } address)
+                return address + "/" + tunnel.Ipv6PrefixLength.ToString(System.Globalization.CultureInfo.InvariantCulture) + " · " + _loc[LocKeys.DashboardTunnelIpv6Enabled];
+            return _loc[LocKeys.DashboardTunnelIpv6Disabled];
+        }
+    }
+
+    public string TunnelMtuText => _snapshot.TunnelStatus is { } tunnel ? DisplayFormat.Count(tunnel.Mtu) : string.Empty;
+    public string TunnelPacketsToTunnelText => _snapshot.TunnelStatus is { } tunnel ? DisplayFormat.Count(tunnel.PacketsToTunnel) : string.Empty;
+    public string TunnelPacketsFromTunnelText => _snapshot.TunnelStatus is { } tunnel ? DisplayFormat.Count(tunnel.PacketsFromTunnel) : string.Empty;
+    public string TunnelBytesToTunnelText => _snapshot.TunnelStatus is { } tunnel ? DisplayFormat.Bytes(tunnel.BytesToTunnel) : string.Empty;
+    public string TunnelBytesFromTunnelText => _snapshot.TunnelStatus is { } tunnel ? DisplayFormat.Bytes(tunnel.BytesFromTunnel) : string.Empty;
+    public string TunnelLocalDropsText => _snapshot.TunnelStatus is { } tunnel ? DisplayFormat.Count(tunnel.LocalDrops) : string.Empty;
+
     public bool HasSessionError => Lifecycle == ClientLifecycleState.Error && !string.IsNullOrWhiteSpace(_snapshot.ErrorMessage);
     public string SessionErrorText => _snapshot.ErrorMessage ?? string.Empty;
     /// <summary>TUN is selected but the process is not elevated; the dashboard offers to restart elevated.</summary>

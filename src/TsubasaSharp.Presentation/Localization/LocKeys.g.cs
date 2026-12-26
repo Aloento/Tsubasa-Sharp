@@ -131,6 +131,28 @@ public static class LocKeys
     public const string DashboardMetricDown = "Dashboard.Metric.Down";
     /// <summary><c>Dashboard.Metric.Since</c></summary>
     public const string DashboardMetricSince = "Dashboard.Metric.Since";
+    /// <summary><c>Dashboard.Tunnel.Title</c></summary>
+    public const string DashboardTunnelTitle = "Dashboard.Tunnel.Title";
+    /// <summary><c>Dashboard.Tunnel.Ipv4</c></summary>
+    public const string DashboardTunnelIpv4 = "Dashboard.Tunnel.Ipv4";
+    /// <summary><c>Dashboard.Tunnel.Ipv6</c></summary>
+    public const string DashboardTunnelIpv6 = "Dashboard.Tunnel.Ipv6";
+    /// <summary><c>Dashboard.Tunnel.Mtu</c></summary>
+    public const string DashboardTunnelMtu = "Dashboard.Tunnel.Mtu";
+    /// <summary><c>Dashboard.Tunnel.PacketsToTunnel</c></summary>
+    public const string DashboardTunnelPacketsToTunnel = "Dashboard.Tunnel.PacketsToTunnel";
+    /// <summary><c>Dashboard.Tunnel.PacketsFromTunnel</c></summary>
+    public const string DashboardTunnelPacketsFromTunnel = "Dashboard.Tunnel.PacketsFromTunnel";
+    /// <summary><c>Dashboard.Tunnel.BytesToTunnel</c></summary>
+    public const string DashboardTunnelBytesToTunnel = "Dashboard.Tunnel.BytesToTunnel";
+    /// <summary><c>Dashboard.Tunnel.BytesFromTunnel</c></summary>
+    public const string DashboardTunnelBytesFromTunnel = "Dashboard.Tunnel.BytesFromTunnel";
+    /// <summary><c>Dashboard.Tunnel.LocalDrops</c></summary>
+    public const string DashboardTunnelLocalDrops = "Dashboard.Tunnel.LocalDrops";
+    /// <summary><c>Dashboard.Tunnel.Ipv6Enabled</c></summary>
+    public const string DashboardTunnelIpv6Enabled = "Dashboard.Tunnel.Ipv6Enabled";
+    /// <summary><c>Dashboard.Tunnel.Ipv6Disabled</c></summary>
+    public const string DashboardTunnelIpv6Disabled = "Dashboard.Tunnel.Ipv6Disabled";
     /// <summary><c>Dashboard.SessionErrorTitle</c></summary>
     public const string DashboardSessionErrorTitle = "Dashboard.SessionErrorTitle";
     /// <summary><c>Dashboard.ActionErrorTitle</c></summary>

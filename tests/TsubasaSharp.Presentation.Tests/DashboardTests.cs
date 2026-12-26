@@ -59,6 +59,64 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void TunnelStatus_ReportsLocalLayer3FactsAndCounters()
+    {
+        var loc = TestData.Loc();
+        var session = new FakeSession();
+        var tunnel = new ClientTunnelStatus(
+            "10.9.0.2", 24, "fd09::2", 64, Ipv6Enabled: true, Mtu: 1380,
+            PacketsToTunnel: 7, PacketsFromTunnel: 8,
+            BytesToTunnel: 700, BytesFromTunnel: 900,
+            LocalDrops: 3, Active: true);
+        session.SetSnapshot(FakeSession.MakeSnapshot(revision: 5, state: ClientConnectionState.Connected) with { TunnelStatus = tunnel }, raise: false);
+
+        var vm = new DashboardViewModel(session, loc, new FakeActiveProfile());
+
+        Assert.True(vm.HasTunnelStatus);
+        Assert.Same(tunnel, vm.TunnelStatus);
+        Assert.Equal("10.9.0.2/24", vm.TunnelIpv4Text);
+        Assert.Equal("fd09::2/64 · " + loc[LocKeys.DashboardTunnelIpv6Enabled], vm.TunnelIpv6Text);
+        Assert.Equal("1,380", vm.TunnelMtuText);
+        Assert.Equal("7", vm.TunnelPacketsToTunnelText);
+        Assert.Equal("8", vm.TunnelPacketsFromTunnelText);
+        Assert.Equal("700 B", vm.TunnelBytesToTunnelText);
+        Assert.Equal("900 B", vm.TunnelBytesFromTunnelText);
+        Assert.Equal("3", vm.TunnelLocalDropsText);
+        Assert.True(vm.TunnelStatus!.Active);
+    }
+
+    [Fact]
+    public void TunnelStatus_DisabledIpv6UsesLocalBlockingTextAndClearsWhenStatusBecomesNull()
+    {
+        var loc = TestData.Loc();
+        var session = new FakeSession();
+        var profiles = new FakeActiveProfile();
+        var disabled = new ClientTunnelStatus(
+            "10.9.0.2", 24, null, 0, Ipv6Enabled: false, Mtu: 1400,
+            PacketsToTunnel: 0, PacketsFromTunnel: 0,
+            BytesToTunnel: 0, BytesFromTunnel: 0,
+            LocalDrops: 0, Active: true);
+        session.SetSnapshot(FakeSession.MakeSnapshot(revision: 1, state: ClientConnectionState.Connected) with { TunnelStatus = disabled }, raise: false);
+        var vm = new DashboardViewModel(session, loc, profiles);
+
+        Assert.True(vm.HasTunnelStatus);
+        Assert.False(vm.TunnelStatus!.Ipv6Active);
+        Assert.True(vm.TunnelStatus.Ipv6BlockedLocally);
+        Assert.Equal(loc[LocKeys.DashboardTunnelIpv6Disabled], vm.TunnelIpv6Text);
+        Assert.Equal("1,400", vm.TunnelMtuText);
+
+        session.SetSnapshot(FakeSession.MakeSnapshot(revision: 2, state: ClientConnectionState.Disconnected));
+
+        Assert.False(vm.HasTunnelStatus);
+        Assert.Null(vm.TunnelStatus);
+        Assert.Equal(string.Empty, vm.TunnelIpv4Text);
+        Assert.Equal(string.Empty, vm.TunnelIpv6Text);
+        Assert.Equal(string.Empty, vm.TunnelPacketsToTunnelText);
+        Assert.Equal(string.Empty, vm.TunnelBytesFromTunnelText);
+        Assert.Equal(string.Empty, vm.TunnelLocalDropsText);
+    }
+
+    [Fact]
     public void ActiveProfileSelection_UpdatesSummaryAndStartAvailability()
     {
         (DashboardViewModel vm, _, FakeActiveProfile profiles, LocalizationService loc) = Create();
