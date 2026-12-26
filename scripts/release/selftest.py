@@ -1870,6 +1870,8 @@ def release_installer_layout_and_payload_static_checks():
         assert ps_text.count("$request.AllowAutoRedirect = $false") >= 2, ps_name
         assert 'Assert-ReleaseUrl $next.AbsoluteUri "$Label redirect"' in ps_text, ps_name
         assert "$request.GetResponse()" in ps_text, ps_name
+    chinese_ps = packaging / "install-server" / "install-server-zh-CN.ps1"
+    assert chinese_ps.read_bytes().startswith(b"\xef\xbb\xbf"), f"{chinese_ps.name}: Windows PowerShell 5.1 requires the UTF-8 BOM"
     mac_server = (packaging / "bootstrap" / "install-server.zsh").read_text(encoding="utf-8")
     assert mac_server.count("mv -f -h --") == 3, mac_server.count("mv -f -h --")
     assert "mv -f --" not in mac_server

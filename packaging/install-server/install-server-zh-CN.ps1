@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 # Tsubasa-Sharp Windows 服务器一键安装脚本（简体中文）。
 <#
 .SYNOPSIS
