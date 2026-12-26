@@ -5,9 +5,9 @@ namespace TsubasaSharp.FakeTcp;
 
 /// <summary>
 /// Windows x64 raw IPv4/TCP transport backed by the WinDivert 2.2.2 network layer.
-/// A receive-only handle diverts packets for the local port and suppresses kernel-generated
-/// outbound RSTs; a higher-priority send-only handle injects packets that continue through
-/// the lower-priority receive/drop path. Captured packets are consumed rather than re-injected.
+/// A receive-only handle intercepts inbound and loopback packets for the local port; a
+/// higher-priority send-only handle injects outbound packets to local and remote peers.
+/// Captured packets are consumed rather than re-injected.
 /// </summary>
 internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
 {

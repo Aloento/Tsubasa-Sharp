@@ -41,7 +41,7 @@ public sealed class WinDivertDllTests
     }
 
     [Fact]
-    public void FilterEvaluation_DeliversInboundAndLoopbackTraffic_AndDropsOnlyKernelRsts()
+    public void FilterEvaluation_DeliversInboundAndLoopbackTraffic_AndLeavesOutboundResetsAlone()
     {
         if (!CanLoadWinDivert) return;
         string filter = WinDivertFilter.Build(LocalPort);
@@ -49,13 +49,14 @@ public sealed class WinDivertDllTests
         Assert.True(Evaluate(filter, RemoteSource, RemoteDestination, 50000, LocalPort, TcpFlags.Ack | TcpFlags.Psh, 0));
         Assert.False(Evaluate(filter, RemoteSource, RemoteDestination, 50000, LocalPort + 1, TcpFlags.Ack | TcpFlags.Psh, 0));
         Assert.True(Evaluate(filter, RemoteSource, RemoteDestination, 50000, LocalPort, TcpFlags.Rst | TcpFlags.Ack, 0));
-        Assert.True(Evaluate(filter, RemoteDestination, RemoteSource, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit));
+        Assert.False(Evaluate(filter, RemoteDestination, RemoteSource, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit));
         Assert.False(Evaluate(filter, RemoteDestination, RemoteSource, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit | WinDivertAddress.ImpostorBit));
         Assert.False(Evaluate(filter, RemoteDestination, RemoteSource, LocalPort, 50000, TcpFlags.Ack, WinDivertAddress.OutboundBit));
         Assert.False(Evaluate(filter, RemoteDestination, RemoteSource, 4434, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit));
         Assert.True(Evaluate(filter, RemoteDestination, RemoteDestination, 50000, LocalPort, TcpFlags.Ack, WinDivertAddress.OutboundBit | WinDivertAddress.LoopbackBit));
+        Assert.False(Evaluate(filter, RemoteDestination, RemoteDestination, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit | WinDivertAddress.LoopbackBit));
         Assert.False(Evaluate(filter, RemoteDestination, RemoteDestination, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit | WinDivertAddress.LoopbackBit | WinDivertAddress.ImpostorBit));
-        Assert.True(Evaluate(filter, RemoteDestination, RemoteDestination, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit | WinDivertAddress.LoopbackBit));
+        Assert.True(Evaluate(filter, Loopback, Loopback, 50000, LocalPort, TcpFlags.Rst, WinDivertAddress.OutboundBit | WinDivertAddress.LoopbackBit));
     }
 
     [Fact]
@@ -68,7 +69,7 @@ public sealed class WinDivertDllTests
         Assert.False(Evaluate(filter, Loopback, Ipv4Address.Parse("127.0.0.2"), 50000, LocalPort, TcpFlags.Ack, WinDivertAddress.OutboundBit | WinDivertAddress.LoopbackBit));
         Assert.True(Evaluate(filter, RemoteSource, Loopback, 50000, LocalPort, TcpFlags.Ack, 0));
         Assert.False(Evaluate(filter, RemoteSource, Ipv4Address.Parse("127.0.0.2"), 50000, LocalPort, TcpFlags.Ack, 0));
-        Assert.True(Evaluate(filter, RemoteDestination, RemoteSource, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit));
+        Assert.False(Evaluate(filter, RemoteDestination, RemoteSource, LocalPort, 50000, TcpFlags.Rst, WinDivertAddress.OutboundBit));
     }
 
     private static bool CanLoadWinDivert =>

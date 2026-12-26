@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using TsubasaSharp.FakeTcp;
@@ -131,19 +133,13 @@ public sealed class WindowsTransportTests
     }
 
     [Fact]
-    public void Filter_ScopesReceiveAndSuppressesOnlyKernelRsts()
+    public void Filter_ScopesReceiveToLocalPortAndLeavesOutboundInjectionAlone()
     {
         string wildcard = WinDivertFilter.Build(4433);
-        Assert.Equal(
-            "ip and tcp and ((tcp.DstPort == 4433 and (inbound or loopback)) or " +
-            "(outbound and not impostor and tcp.SrcPort == 4433 and tcp.Rst))",
-            wildcard);
+        Assert.Equal("ip and tcp and (inbound or loopback) and tcp.DstPort == 4433", wildcard);
 
         string local = WinDivertFilter.Build(4433, Ipv4Address.Parse("127.0.0.1"));
-        Assert.Equal(
-            "ip and tcp and ((tcp.DstPort == 4433 and (inbound or loopback) and ip.DstAddr == 127.0.0.1) or " +
-            "(outbound and not impostor and tcp.SrcPort == 4433 and tcp.Rst))",
-            local);
+        Assert.Equal("ip and tcp and (inbound or loopback) and tcp.DstPort == 4433 and ip.DstAddr == 127.0.0.1", local);
         Assert.Throws<ArgumentOutOfRangeException>(() => WinDivertFilter.Build(0));
     }
 
@@ -328,6 +324,44 @@ public sealed class WindowsTransportTests
         IOException error = Assert.IsType<IOException>(socket.CleanupError);
         Assert.Contains("WinDivertClose", error.Message);
         Assert.Equal(2, api.Closes.Count);
+    }
+
+    [Fact]
+    public async Task Socket_RealWinDivert_DeliversLoopbackResetFromAnotherRawEndpoint()
+    {
+        if (!OperatingSystem.IsWindows() || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            return;
+        if (!FakeTcpCapabilities.Probe().Supported)
+            return;
+
+        static int ReserveLoopbackPort()
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return port;
+        }
+
+        int senderPort = ReserveLoopbackPort();
+        int receiverPort = ReserveLoopbackPort();
+        while (receiverPort == senderPort)
+            receiverPort = ReserveLoopbackPort();
+        Ipv4Address loopback = Ipv4Address.Parse("127.0.0.1");
+        var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using WindowsRawTcpSocket receiver = WindowsRawTcpSocket.Open((ushort)receiverPort, loopback);
+        receiver.Start((_, _, raw) => received.TrySetResult(raw.ToArray()), () => { });
+        using WindowsRawTcpSocket sender = WindowsRawTcpSocket.Open((ushort)senderPort, loopback);
+        byte[] reset = TestHelpers.BuildPacket(TcpFlags.Rst | TcpFlags.Ack, 13, 0, srcPort: (ushort)senderPort,
+            dstPort: (ushort)receiverPort, source: loopback, destination: loopback);
+        sender.Send(reset, loopback);
+
+        byte[] delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(Ipv4Tcp.TryParse(delivered, out ParsedTcpPacket parsed, out FakeTcpParseError error), error.ToString());
+        Assert.Equal((TcpFlags.Rst | TcpFlags.Ack), parsed.Flags);
+        Assert.Equal((ushort)senderPort, parsed.SourcePort);
+        Assert.Equal((ushort)receiverPort, parsed.DestinationPort);
     }
 
     [Fact]
