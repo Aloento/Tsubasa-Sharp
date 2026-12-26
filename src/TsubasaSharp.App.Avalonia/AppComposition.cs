@@ -177,7 +177,8 @@ public sealed class AppComposition : IDisposable
             updateService);
 #if ANDROID
         // Share the exact in-memory store owned by the shell and password prompt with the VPN engine host.
-        IDisposable passwordProviderRegistration = TsubasaVpnAndroidHost.RegisterPasswordProvider(passwords);
+        IDisposable passwordProviderRegistration = TsubasaVpnAndroidHost.RegisterPasswordProvider(
+            (profileId, profile) => passwords.ResolveFor(profileId, profile));
         return new AppComposition(shell, preferences, session, proxyService, passwordProviderRegistration);
 #else
         return new AppComposition(shell, preferences, session, proxyService);

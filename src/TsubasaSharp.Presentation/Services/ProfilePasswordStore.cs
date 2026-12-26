@@ -115,7 +115,18 @@ public sealed class ProfilePasswordStore
     public string? ResolveFor(ClientProfile profile)
     {
         ArgumentNullException.ThrowIfNull(profile);
-        string? stored = Get(FindProfileId(profile));
+        return ResolveFor(FindProfileId(profile), profile);
+    }
+
+    /// <summary>
+    /// Resolves the password using the authoritative catalog id first, without falling back to a name
+    /// match when the id has no in-memory value. This keeps duplicate profile names safe for callers
+    /// (such as the Android VPN engine) that re-read the active profile as a fresh instance.
+    /// </summary>
+    public string? ResolveFor(string? profileId, ClientProfile profile)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        string? stored = Get(profileId);
         return stored ?? ReadEnvironmentPassword(profile);
     }
 

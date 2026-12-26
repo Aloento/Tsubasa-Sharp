@@ -61,7 +61,7 @@ public sealed class TsubasaVpnAndroidEngineFactory : ITsubasaVpnEngineFactory
             throw new TsubasaVpnConfigurationException("The active client profile is invalid (" + ex.Field + ").");
         }
 
-        string? password = TsubasaVpnAndroidHost.ResolvePassword(profile);
+        string? password = TsubasaVpnAndroidHost.ResolvePassword(active.Id, profile);
         if (string.IsNullOrEmpty(password))
             throw new TsubasaVpnConfigurationException("No password is available for the active client profile.");
 

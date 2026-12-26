@@ -141,7 +141,7 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
         if (IsTerminalState(TsubasaVpnController.Status))
             waiter.TrySetResult(true);
         if (!waiter.Task.IsCompleted && !TryDispatch(() => RequestStopForRestartOnUiThread(waiter)))
-            TrySetRestartFailure(waiter, "The Android UI dispatcher is unavailable for the restart stop request.");
+            ResolveRestartStopWithoutRequest(waiter, "The Android UI dispatcher is unavailable for the restart stop request.");
 
         try
         {
@@ -187,6 +187,25 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
         return waiter.TrySetException(new InvalidOperationException(message));
     }
 
+    /// <summary>
+    /// Called when this restart did not get a stop request accepted. A terminal state completes the wait;
+    /// an already-running stop/start transition (Preparing/Stopping) will publish a terminal status and
+    /// complete the waiter through ApplyStatus, so a concurrently issued Stop must not fail the restart.
+    /// Only when the tunnel is still Running and no stop can be requested is the restart failed.
+    /// </summary>
+    private void ResolveRestartStopWithoutRequest(TaskCompletionSource<bool> waiter, string failureMessage)
+    {
+        var status = TsubasaVpnController.Status;
+        if (IsTerminalState(status))
+        {
+            waiter.TrySetResult(true);
+            return;
+        }
+        if (status.State is TsubasaVpnState.Preparing or TsubasaVpnState.Stopping)
+            return;
+        TrySetRestartFailure(waiter, failureMessage);
+    }
+
     private void RequestStopForRestartOnUiThread(TaskCompletionSource<bool> waiter)
     {
         lock (_gate)
@@ -198,7 +217,7 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
         Context? context = _applicationContextProvider();
         if (context is null)
         {
-            TrySetRestartFailure(waiter, "Android VPN stop request has no application context.");
+            ResolveRestartStopWithoutRequest(waiter, "Android VPN stop request has no application context.");
             return;
         }
 
@@ -207,14 +226,13 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
             bool requested = TsubasaVpnController.Stop(context);
             if (requested)
                 return;
-            if (IsTerminalState(TsubasaVpnController.Status))
-                waiter.TrySetResult(true);
-            else
-                TrySetRestartFailure(waiter, "Android rejected the VPN stop request for restart.");
+            // Stop() returns false both for a rejected stop and for the Running -> Stopping race where another
+            // caller already requested the stop. Re-check the state: wait for that transition instead of faulting.
+            ResolveRestartStopWithoutRequest(waiter, "Android rejected the VPN stop request for restart.");
         }
         catch (Exception)
         {
-            TrySetRestartFailure(waiter, "Android VPN stop request failed for restart.");
+            ResolveRestartStopWithoutRequest(waiter, "Android VPN stop request failed for restart.");
         }
     }
 

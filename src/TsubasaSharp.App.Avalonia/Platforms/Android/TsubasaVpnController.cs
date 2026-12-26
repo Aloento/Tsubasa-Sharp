@@ -24,7 +24,15 @@ public static class TsubasaVpnController
     private static readonly object Gate = new();
     private static readonly object StartGate = new();
     private static TsubasaVpnStatus _status = new(TsubasaVpnState.Stopped, TsubasaVpnIssue.None, null);
-    private static int _notificationPermissionPending;
+    private static PendingPrompt _pendingPrompt;
+    private static WeakReference<Activity>? _pendingActivity;
+
+    private enum PendingPrompt
+    {
+        None,
+        NotificationPermission,
+        VpnConsent,
+    }
 
     /// <summary>The last lifecycle status in this process. The service is the only writer.</summary>
     public static TsubasaVpnStatus Status
@@ -53,26 +61,29 @@ public static class TsubasaVpnController
         var status = Status;
         if (status.State is TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping)
             return false;
-        if (status.State == TsubasaVpnState.PermissionRequired && status.Issue == TsubasaVpnIssue.ConsentPending)
+        if (HasPendingPrompt())
             return false;
 
         if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
             activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) != Permission.Granted)
         {
             // Notifications are optional: after the prompt (granted or not) the VPN consent flow continues.
-            if (Interlocked.CompareExchange(ref _notificationPermissionPending, 1, 0) != 0)
+            // Publish a permission-pending status immediately so a UI that only observes StatusChanged does not
+            // stay in Stopped while Android is showing the prompt. The pending request is owned by this Activity:
+            // if it is destroyed before delivering a result, OnDestroy releases the request and resets the state.
+            var pendingStatus = new TsubasaVpnStatus(
+                TsubasaVpnState.PermissionRequired,
+                TsubasaVpnIssue.ConsentPending,
+                "Waiting for Android notification permission.");
+            if (!TryBeginPendingPrompt(activity, PendingPrompt.NotificationPermission, pendingStatus))
                 return false;
             try
             {
-                // The notification prompt is optional and followed by the VPN consent prompt. Publish a
-                // permission-pending status immediately so a UI that only observes StatusChanged does not stay
-                // in Stopped while Android is showing either system prompt.
-                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.PermissionRequired, TsubasaVpnIssue.ConsentPending, "Waiting for Android notification permission."));
                 activity.RequestPermissions(new[] { global::Android.Manifest.Permission.PostNotifications }, NotificationPermissionRequestCode);
             }
             catch (Java.Lang.Exception)
             {
-                Interlocked.Exchange(ref _notificationPermissionPending, 0);
+                ClearPendingPrompt(activity, PendingPrompt.NotificationPermission);
                 SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, "Android could not request the notification permission."));
             }
             return false;
@@ -107,6 +118,10 @@ public static class TsubasaVpnController
         if (requestCode != ConsentRequestCode)
             return false;
         TsubasaVpnAndroidHost.EnsureInitialized();
+        // Only the Activity that owns the currently pending prompt may resolve it. A late result from a
+        // destroyed Activity (or a different Activity) must neither overwrite nor clear a newer request.
+        if (!TryTakePendingPrompt(activity, PendingPrompt.VpnConsent))
+            return true;
         if (Status.State is TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping)
         {
             // A stale dialog result must not overwrite a newer service-owned state.
@@ -126,10 +141,91 @@ public static class TsubasaVpnController
         if (requestCode != NotificationPermissionRequestCode)
             return false;
         TsubasaVpnAndroidHost.EnsureInitialized();
-        Interlocked.Exchange(ref _notificationPermissionPending, 0);
+        // Ignore a late notification-permission result that does not belong to this Activity's pending request.
+        if (!TryTakePendingPrompt(activity, PendingPrompt.NotificationPermission))
+            return true;
         // A denied notification permission does not disable the VPN: foreground services still run without it.
         PrepareOrStart(activity);
         return true;
+    }
+
+    /// <summary>
+    /// Forward from Activity.OnDestroy. Releases a notification/VPN consent request owned by the destroyed
+    /// Activity and, if its prompt was still pending, returns to Stopped so a new Activity can request consent.
+    /// Service-owned states (Preparing/Running/Stopping and service failures) are never overwritten here, and
+    /// callbacks delivered later by the old Activity are ignored.
+    /// </summary>
+    public static void HandleActivityDestroyed(Activity activity)
+    {
+        ArgumentNullException.ThrowIfNull(activity);
+        TsubasaVpnStatus? reset = null;
+        lock (Gate)
+        {
+            if (!IsPendingOwnerLocked(activity))
+                return;
+            _pendingPrompt = PendingPrompt.None;
+            _pendingActivity = null;
+            if (_status.State == TsubasaVpnState.PermissionRequired && _status.Issue == TsubasaVpnIssue.ConsentPending)
+            {
+                reset = new TsubasaVpnStatus(TsubasaVpnState.Stopped, TsubasaVpnIssue.None, null);
+                _status = reset;
+            }
+        }
+        if (reset is not null)
+            RaiseStatusChanged(reset);
+    }
+
+    private static bool HasPendingPrompt()
+    {
+        lock (Gate)
+            return _pendingPrompt != PendingPrompt.None;
+    }
+
+    private static bool IsPendingOwnerLocked(Activity activity) =>
+        _pendingPrompt != PendingPrompt.None &&
+        _pendingActivity is not null &&
+        _pendingActivity.TryGetTarget(out var owner) &&
+        ReferenceEquals(owner, activity);
+
+    /// <summary>
+    /// Atomically publishes a PermissionRequired/ConsentPending status and records its owning Activity. Returns
+    /// false when another prompt is already pending (or a racing owner claimed it first).
+    /// </summary>
+    private static bool TryBeginPendingPrompt(Activity activity, PendingPrompt prompt, TsubasaVpnStatus pendingStatus)
+    {
+        TsubasaVpnStatus? changed = null;
+        lock (Gate)
+        {
+            if (_pendingPrompt != PendingPrompt.None)
+                return false;
+            _pendingPrompt = prompt;
+            _pendingActivity = new WeakReference<Activity>(activity);
+            if (_status != pendingStatus)
+            {
+                _status = pendingStatus;
+                changed = pendingStatus;
+            }
+        }
+        if (changed is not null)
+            RaiseStatusChanged(changed);
+        return true;
+    }
+
+    private static bool TryTakePendingPrompt(Activity activity, PendingPrompt prompt)
+    {
+        lock (Gate)
+        {
+            if (!IsPendingOwnerLocked(activity) || _pendingPrompt != prompt)
+                return false;
+            _pendingPrompt = PendingPrompt.None;
+            _pendingActivity = null;
+            return true;
+        }
+    }
+
+    private static void ClearPendingPrompt(Activity activity, PendingPrompt prompt)
+    {
+        TryTakePendingPrompt(activity, prompt);
     }
 
     private static bool PrepareOrStart(Activity activity)
@@ -147,7 +243,9 @@ public static class TsubasaVpnController
 
         if (consent is not null)
         {
-            SetStatus(new TsubasaVpnStatus(TsubasaVpnState.PermissionRequired, TsubasaVpnIssue.ConsentPending, null));
+            var pendingStatus = new TsubasaVpnStatus(TsubasaVpnState.PermissionRequired, TsubasaVpnIssue.ConsentPending, null);
+            if (!TryBeginPendingPrompt(activity, PendingPrompt.VpnConsent, pendingStatus))
+                return false;
             try
             {
                 activity.StartActivityForResult(consent, ConsentRequestCode);
@@ -155,7 +253,14 @@ public static class TsubasaVpnController
             }
             catch (ActivityNotFoundException)
             {
+                ClearPendingPrompt(activity, PendingPrompt.VpnConsent);
                 SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, "No Android activity can display the VPN consent prompt."));
+                return false;
+            }
+            catch (Java.Lang.Exception)
+            {
+                ClearPendingPrompt(activity, PendingPrompt.VpnConsent);
+                SetStatus(new TsubasaVpnStatus(TsubasaVpnState.Blocked, TsubasaVpnIssue.UnexpectedError, "Android could not show the VPN consent prompt."));
                 return false;
             }
         }
@@ -193,8 +298,19 @@ public static class TsubasaVpnController
             if (_status == status)
                 return;
             _status = status;
+            // A service-owned transition supersedes any consent/permission prompt that was still pending.
+            // The only status that keeps an owning prompt is PermissionRequired/ConsentPending itself.
+            if (status.State != TsubasaVpnState.PermissionRequired || status.Issue != TsubasaVpnIssue.ConsentPending)
+            {
+                _pendingPrompt = PendingPrompt.None;
+                _pendingActivity = null;
+            }
         }
+        RaiseStatusChanged(status);
+    }
 
+    private static void RaiseStatusChanged(TsubasaVpnStatus status)
+    {
         var handlers = StatusChanged;
         if (handlers is null)
             return;
