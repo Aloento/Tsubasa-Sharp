@@ -160,9 +160,12 @@ if [ "$desktop_entry" -eq 1 ] && { [ -e "$DESKTOP_FILE" ] || [ -L "$DESKTOP_FILE
 if [ -e "$dest" ]; then
   mv -- "$dest" "$backup/old"
 fi
+# Mark the swap as in progress before the rename: an interrupt between a successful
+# rename and a later flag assignment would otherwise skip rollback of a fresh install.
+# The old tree, if any, is already safely under $backup/old at this point.
+installed=1
 mv -- "$staging" "$dest"
 staging=""
-installed=1
 touched_uninstall=1
 cp -p "$SCRIPT_DIR/uninstall.sh" "$client_root/uninstall.sh"
 chmod 0755 "$client_root/uninstall.sh"
