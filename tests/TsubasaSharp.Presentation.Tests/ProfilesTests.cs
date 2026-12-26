@@ -816,6 +816,62 @@ public sealed class ProfilesTests
     }
 
     [Fact]
+    public async Task Probe_ResultFollowsReloadedRowForSameProfile()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probe = new NodeLatencyProbe(async (_, _, ct) =>
+        {
+            started.TrySetResult();
+            await finish.Task.WaitAsync(ct);
+        });
+        using var f = new Fixture(probe, TimeSpan.FromSeconds(5));
+        await SeedAsync(f, ("work", TestData.Profile(name: "Work")));
+        await f.Vm.LoadAsync();
+        ProfileItemViewModel original = f.Vm.SelectedProfile!;
+
+        Task probing = f.Vm.ProbeSelectedAsync();
+        await started.Task;
+        await f.Vm.LoadAsync();
+        ProfileItemViewModel fresh = f.Vm.SelectedProfile!;
+        Assert.NotSame(original, fresh);
+        Assert.Equal(f.Loc[LocKeys.NodesLatencyNotTested], fresh.LatencyText);
+
+        finish.SetResult();
+        await probing;
+
+        Assert.Matches("^[0-9]+(\\.[0-9]+)? ms$", fresh.LatencyText);
+        Assert.False(f.Vm.IsProbing);
+    }
+
+    [Fact]
+    public async Task Probe_ResultIsNotAppliedAfterProfileContentsChange()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probe = new NodeLatencyProbe(async (_, _, ct) =>
+        {
+            started.TrySetResult();
+            await finish.Task.WaitAsync(ct);
+        });
+        using var f = new Fixture(probe, TimeSpan.FromSeconds(5));
+        await SeedAsync(f, ("work", TestData.Profile(name: "Work")));
+        await f.Vm.LoadAsync();
+
+        Task probing = f.Vm.ProbeSelectedAsync();
+        await started.Task;
+        await f.Catalog.SaveAsync("work", TestData.Profile(name: "Work", host: "changed.example"));
+        await f.Vm.LoadAsync();
+        finish.SetResult();
+        await probing;
+
+        ProfileItemViewModel current = f.Vm.SelectedProfile!;
+        Assert.Equal("changed.example", current.Profile.ServerHost);
+        Assert.Equal(f.Loc[LocKeys.NodesLatencyNotTested], current.LatencyText);
+        Assert.False(f.Vm.IsProbing);
+    }
+
+    [Fact]
     public async Task Probe_WithoutProbeApi_IsDisabled()
     {
         using var f = new Fixture();

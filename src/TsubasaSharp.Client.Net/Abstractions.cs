@@ -114,4 +114,11 @@ public interface IDatagramTransport : IAsyncDisposable
     ValueTask SendAsync(int localPort, DatagramEndpoint remote, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default);
     /// <summary>Returns the next reply, or null when the transport is closed/complete.</summary>
     ValueTask<UpstreamDatagram?> ReceiveAsync(CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Releases any binding owned by the NAT for <paramref name="localPort"/>. Called when the NAT
+    /// retires a session (idle expiry, capacity eviction, route change or failed first send).
+    /// Implementations must be idempotent, must not wait for receive pumps, and must not call back
+    /// into the NAT; unknown ports are a no-op.
+    /// </summary>
+    void Release(int localPort) { }
 }

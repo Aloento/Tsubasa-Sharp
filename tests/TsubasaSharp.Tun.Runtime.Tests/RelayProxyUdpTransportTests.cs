@@ -139,6 +139,40 @@ public sealed class RelayProxyUdpTransportTests
     }
 
     [Fact]
+    public async Task RelayProxyUdpTransport_ReleaseClosesFlowAndRestoresCapacity()
+    {
+        await using LoopbackUdpEchoServer echo = new();
+        await using var relay = new UdpTestRelay();
+        RelayStreamClient client = await RelayStreamClient.ConnectAsync(relay.EndPoint, Psk);
+        var transport = new RelayProxyUdpTransport(client, new RelayProxyUdpTransportOptions { MaxFlows = 2, OpenTimeout = TimeSpan.FromSeconds(5) });
+        DatagramEndpoint remote = Loopback(echo.Port);
+
+        await transport.SendAsync(44001, remote, Encoding.UTF8.GetBytes("one"));
+        Assert.Equal("one", Encoding.UTF8.GetString((await ReceiveTestAsync(transport)).Payload.Span));
+        await transport.SendAsync(44002, remote, Encoding.UTF8.GetBytes("two"));
+        Assert.Equal("two", Encoding.UTF8.GetString((await ReceiveTestAsync(transport)).Payload.Span));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await transport.SendAsync(44003, remote, Encoding.UTF8.GetBytes("three")));
+
+        transport.Release(44001);
+        await TestWait.UntilAsync(() => transport.GetSnapshot().ActiveFlows == 1 && relay.UdpSnapshot.ActiveFlows == 1, "Release to close the first relay flow");
+        transport.Release(44001); // idempotent
+        transport.Release(49999); // unknown port is a no-op
+        Assert.Equal(1, transport.GetSnapshot().FlowsClosed);
+
+        // The capacity freed by Release must be usable by a new local port without waiting for flow-leak expiry.
+        await transport.SendAsync(44003, remote, Encoding.UTF8.GetBytes("three"));
+        UpstreamDatagram third = await ReceiveTestAsync(transport);
+        Assert.Equal(44003, third.LocalPort);
+        Assert.Equal("three", Encoding.UTF8.GetString(third.Payload.Span));
+        RelayProxyUdpTransportSnapshot state = transport.GetSnapshot();
+        Assert.Equal(2, state.ActiveFlows);
+        Assert.Equal(3, state.FlowsOpened);
+        Assert.Equal(1, state.FlowsClosed);
+        await transport.DisposeAsync();
+        await TestWait.UntilAsync(() => relay.UdpSnapshot.ActiveFlows == 0, "relay UDP flows to close after disposal");
+    }
+
+    [Fact]
     public async Task RelayProxyUdpTransport_RejectsOversizeInvalidPortsConflictingRemote_AndEnforcesFlowLimit()
     {
         await using LoopbackUdpEchoServer echo = new();

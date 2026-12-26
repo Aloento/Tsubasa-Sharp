@@ -211,6 +211,22 @@ public sealed class DirectUdpDatagramTransport : IDatagramTransport, IAsyncDispo
         }
     }
 
+    /// <summary>
+    /// Closes and removes the session bound to <paramref name="localPort"/>, if any. Synchronous,
+    /// idempotent and non-blocking: the receive pump observes cancellation and exits on its own.
+    /// </summary>
+    public void Release(int localPort)
+    {
+        Session? session;
+        lock (_gate)
+        {
+            if (!_sessions.Remove(localPort, out session))
+                return;
+        }
+
+        session.Close();
+    }
+
     /// <summary>Closes every session socket, completes the reply channel and awaits receive pumps (bounded wait). Idempotent.</summary>
     public ValueTask DisposeAsync()
     {

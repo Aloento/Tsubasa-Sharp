@@ -57,6 +57,7 @@ _WINDOWS_EXPECTED_POSIX_SKIPS = frozenset({
     "server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_rollout",
     "linux_desktop_installer_roundtrip_manifest_and_quoting",
     "macos_installer_validates_stages_and_rolls_back",
+    "macos_uninstaller_preflights_before_removing_anything",
 })
 
 
@@ -2058,6 +2059,15 @@ def macos_installer_validates_stages_and_rolls_back():
             'if [ "$TSB_MV_FAIL" = "app-backup" ]; then',
             '  case "$2" in */.tsubasa-app-backup.*/TsubasaSharp.app) echo "mv failed" >&2; exit 1 ;; esac',
             'fi',
+            'if [ "$TSB_MV_FAIL" = "cli-backup-after" ]; then',
+            '  case "$2" in */.tsubasa-cli-backup.*/old) /bin/mv "$@"; exit 1 ;; esac',
+            'fi',
+            'if [ "$TSB_MV_FAIL" = "app-backup-after" ]; then',
+            '  case "$2" in */.tsubasa-app-backup.*/TsubasaSharp.app) /bin/mv "$@"; exit 1 ;; esac',
+            'fi',
+            'if [ "$TSB_MV_FAIL" = "cli-restore" ]; then',
+            '  case "$1" in */.tsubasa-cli-backup.*/old) echo "mv restore failed" >&2; exit 1 ;; esac',
+            'fi',
             'exec /bin/mv "$@"',
         ]) + "\n")
 
@@ -2149,6 +2159,136 @@ def macos_installer_validates_stages_and_rolls_back():
         assert_failure_preserves_old("cli-backup-mv", lambda case: make_bundle(case), TSB_MV_FAIL="cli-backup")
         assert_failure_preserves_old("app-backup-mktemp", lambda case: make_bundle(case), TSB_MKTEMP_FAIL="app-backup")
         assert_failure_preserves_old("app-backup-mv", lambda case: make_bundle(case), TSB_MV_FAIL="app-backup")
+        # These stubs perform the backup move and then fail, so the EXIT trap runs
+        # with the backup present but before the touched flag is set.
+        assert_failure_preserves_old("cli-backup-mv-after", lambda case: make_bundle(case), TSB_MV_FAIL="cli-backup-after")
+        assert_failure_preserves_old("app-backup-mv-after", lambda case: make_bundle(case), TSB_MV_FAIL="app-backup-after")
+
+        # If restoring the CLI backup itself fails, the backup root must survive
+        # with the old CLI so the user can recover it manually.
+        restore_root = root / "cli-restore-fails"
+        restore_bundle = make_bundle(restore_root)
+        restore_prefix, restore_app_dir, restore_share, restore_link = seed(restore_root)
+        restore_failed = run_install(
+            restore_bundle, restore_prefix, restore_app_dir,
+            TSB_LN_FAIL_MARKER=str(root / "ln-failed-restore"),
+            TSB_MV_FAIL="cli-restore",
+        )
+        assert restore_failed.returncode != 0, f"{restore_failed.stdout}\n{restore_failed.stderr}"
+        preserved_backups = list((restore_prefix / "share").glob(".tsubasa-cli-backup.*"))
+        assert len(preserved_backups) == 1, preserved_backups
+        assert "old-cli" in (preserved_backups[0] / "old" / "tsubasa-sharp").read_text(encoding="utf-8")
+
+
+@test
+def macos_uninstaller_preflights_before_removing_anything():
+    packaging = package_desktop.PACKAGING_DIR
+    script_source = (packaging / "macos" / "uninstall.zsh").read_text(encoding="utf-8")
+    link_removal = script_source.index('rm -f "$cli_link"')
+    assert script_source.index("no Tsubasa-Sharp install marker") < link_removal
+    assert script_source.index("not a Tsubasa-Sharp app bundle") < link_removal
+    assert script_source.index('rm -rf "$share_dir"') > link_removal
+    assert script_source.index('rm -rf "$app_dest"') > link_removal
+
+    runner = shutil.which("zsh")
+    if not runner and sys.platform == "linux":
+        runner = shutil.which("bash")
+    if not runner:
+        raise _SkipTest("requires zsh or a Linux bash fallback")
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        tools = root / "tools"
+        tools.mkdir()
+
+        def write_stub(name, body):
+            path = tools / name
+            path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+            path.chmod(0o755)
+
+        write_stub("PlistBuddy", "\n".join([
+            'for last in "$@"; do :; done',
+            'id_file="$(dirname "$last")/bundle-id"',
+            'if [ -f "$id_file" ]; then cat "$id_file"; else exit 1; fi',
+        ]) + "\n")
+        write_stub("uname", "\n".join([
+            'case "$1" in',
+            '  -s) echo Darwin ;;',
+            '  -m) echo arm64 ;;',
+            '  *) echo Darwin ;;',
+            'esac',
+        ]) + "\n")
+        script = root / "uninstall.zsh"
+        script.write_text(script_source.replace("/usr/libexec/PlistBuddy", str(tools / "PlistBuddy")), encoding="utf-8")
+        script.chmod(0o755)
+
+        def seed(case_root, *, marker=True, app_id="io.github.aloento.tsubasharp", app_executable=True):
+            prefix = case_root / "prefix dir"
+            app_dir = case_root / "app dir"
+            share = prefix / "share" / "tsubasa-sharp"
+            share.mkdir(parents=True)
+            cli = share / "tsubasa-sharp"
+            cli.write_text("#!/bin/sh\necho old-cli\n", encoding="utf-8")
+            cli.chmod(0o755)
+            if marker:
+                (share / ".tsubasa-install-marker").write_text("tsubasa-sharp-install v1 (cli)\n", encoding="utf-8")
+            (prefix / "bin").mkdir(parents=True)
+            link = prefix / "bin" / "tsubasa-sharp"
+            os.symlink(str(cli), str(link))
+            app_dest = app_dir / "TsubasaSharp.app"
+            contents = app_dest / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            (contents / "Info.plist").write_text("<plist/>\n", encoding="utf-8")
+            (contents / "bundle-id").write_text(app_id + "\n", encoding="utf-8")
+            if app_executable:
+                executable = contents / "MacOS" / "TsubasaSharp.App.Avalonia"
+                executable.write_text("#!/bin/sh\necho old-app\n", encoding="utf-8")
+                executable.chmod(0o755)
+            (contents / "app-marker").write_text("old-app", encoding="utf-8")
+            return prefix, app_dir, share, link, app_dest
+
+        def run_uninstall(prefix, app_dir, *extra_args):
+            env = os.environ.copy()
+            env["PATH"] = str(tools) + os.pathsep + env.get("PATH", "")
+            return _run_command([
+                runner, str(script), "--prefix", str(prefix), "--app-dir", str(app_dir), *extra_args,
+            ], env=env)
+
+        def assert_untouched(share, link, app_dest, *, marker=True):
+            assert (share / "tsubasa-sharp").is_file()
+            assert "old-cli" in (share / "tsubasa-sharp").read_text(encoding="utf-8")
+            assert (share / ".tsubasa-install-marker").is_file() == marker
+            assert os.path.islink(link)
+            assert os.readlink(link) == str(share / "tsubasa-sharp")
+            assert (app_dest / "Contents" / "app-marker").read_text(encoding="utf-8") == "old-app"
+
+        # Missing marker: refuse before unlinking the CLI launcher.
+        missing_root = root / "missing-marker"
+        prefix, app_dir, share, link, app_dest = seed(missing_root, marker=False)
+        missing = run_uninstall(prefix, app_dir)
+        assert missing.returncode != 0, f"{missing.stdout}\n{missing.stderr}"
+        assert "no Tsubasa-Sharp install marker" in missing.stderr, missing.stderr
+        assert_untouched(share, link, app_dest, marker=False)
+
+        # Wrong bundle id or missing executable: refuse before removing any CLI file.
+        for label, seed_kwargs in (
+            ("wrong-app-id", {"app_id": "com.example.other"}),
+            ("missing-app-executable", {"app_executable": False}),
+        ):
+            invalid_root = root / label
+            prefix, app_dir, share, link, app_dest = seed(invalid_root, **seed_kwargs)
+            invalid = run_uninstall(prefix, app_dir)
+            assert invalid.returncode != 0, f"{label}: {invalid.stdout}\n{invalid.stderr}"
+            assert "not a Tsubasa-Sharp app bundle" in invalid.stderr, invalid.stderr
+            assert_untouched(share, link, app_dest)
+
+        # A valid install still uninstalls both owned payloads and the symlink.
+        valid_root = root / "valid"
+        prefix, app_dir, share, link, app_dest = seed(valid_root)
+        valid = run_uninstall(prefix, app_dir)
+        assert valid.returncode == 0, f"{valid.stdout}\n{valid.stderr}"
+        assert not share.exists()
+        assert not os.path.lexists(link)
+        assert not app_dest.exists()
 
 
 def main(argv=None) -> int:

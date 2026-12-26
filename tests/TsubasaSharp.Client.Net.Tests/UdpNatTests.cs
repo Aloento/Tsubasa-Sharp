@@ -264,12 +264,15 @@ public class UdpNatTests
         Assert.Equal(0, failed.ActiveSessions);
         Assert.Equal(0, failed.OutboundDatagrams);
         Assert.Empty(h.Nat.GetSessions());
+        int[] releasedAfterFailure = h.Proxy.ReleasedPorts;
+        Assert.Single(releasedAfterFailure);
 
         h.Proxy.SendException = null;
         Assert.Equal(UdpNatSendStatus.Sent, await h.Nat.SendAsync(flow, FlowAction.Proxy, "second"u8.ToArray()));
         Assert.Equal(1, h.Nat.GetSnapshot().ActiveSessions);
         Assert.Equal(1, h.Nat.GetSnapshot().OutboundDatagrams);
         Assert.Equal(1, h.Proxy.SentCount);
+        Assert.Equal(releasedAfterFailure, h.Proxy.ReleasedPorts);
     }
 
     [Fact]
@@ -337,6 +340,49 @@ public class UdpNatTests
         Assert.Equal(1, snap.ActiveSessions);
         Assert.Equal(1, snap.InboundDatagrams);
         Assert.Equal("live-b".Length, snap.InboundBytes);
+    }
+
+    [Fact]
+    public async Task ExpiryEvictionAndRouteChangeReleaseTheRetiredTransportBinding()
+    {
+        await using var h = new Harness(maxSessions: 2, idleTimeout: TimeSpan.FromSeconds(10));
+        h.Start();
+        FlowKey a = UdpFlow(Packets.ClientA, 5701, Packets.Server, Packets.EchoPort);
+        FlowKey b = UdpFlow(Packets.ClientB, 5701, Packets.Server, Packets.EchoPort);
+        FlowKey c = UdpFlow(Packets.ClientA, 5702, Packets.Server, Packets.EchoPort);
+
+        Assert.Equal(UdpNatSendStatus.Sent, await h.Nat.SendAsync(a, FlowAction.Direct, "a"u8.ToArray()));
+        Assert.Equal(UdpNatSendStatus.Sent, await h.Nat.SendAsync(b, FlowAction.Proxy, "b"u8.ToArray()));
+        int directPort = Assert.Single(h.Direct.Sent).LocalPort;
+        int proxyPort = Assert.Single(h.Proxy.Sent).LocalPort;
+        Assert.Empty(h.Direct.ReleasedPorts);
+        Assert.Empty(h.Proxy.ReleasedPorts);
+
+        // Idle expiry releases each retired session on the transport that owned it.
+        h.Clock.AdvanceMs(10_001);
+        Assert.Equal(2, h.Nat.SweepExpired());
+        Assert.Equal(new[] { directPort }, h.Direct.ReleasedPorts);
+        Assert.Equal(new[] { proxyPort }, h.Proxy.ReleasedPorts);
+
+        // A new flow succeeds at the cap after expiry released the bindings.
+        Assert.Equal(UdpNatSendStatus.Sent, await h.Nat.SendAsync(c, FlowAction.Proxy, "c"u8.ToArray()));
+        SentDatagram cSent = h.Proxy.Sent[^1];
+        Assert.Equal(1, h.Nat.GetSnapshot().ActiveSessions);
+
+        // Capacity eviction releases the victim's binding synchronously.
+        Assert.Equal(UdpNatSendStatus.Sent, await h.Nat.SendAsync(a, FlowAction.Direct, "a2"u8.ToArray()));
+        Assert.Equal(2, h.Nat.GetSnapshot().ActiveSessions);
+        h.Clock.AdvanceMs(1);
+        Assert.Equal(UdpNatSendStatus.Sent, await h.Nat.SendAsync(b, FlowAction.Proxy, "b2"u8.ToArray()));
+        Assert.Equal(1, h.Nat.GetSnapshot().SessionsEvictedCapacity);
+        Assert.Contains(cSent.LocalPort, h.Proxy.ReleasedPorts);
+
+        // Route change retires the old direct binding on the direct transport.
+        int aDirectPort = h.Direct.Sent[^1].LocalPort;
+        Assert.Equal(UdpNatSendStatus.Sent, await h.Nat.SendAsync(a, FlowAction.Proxy, "a3"u8.ToArray()));
+        Assert.Contains(aDirectPort, h.Direct.ReleasedPorts);
+        Assert.Equal(2, h.Nat.GetSnapshot().ActiveSessions);
+        await h.StopAsync();
     }
 
     [Fact]

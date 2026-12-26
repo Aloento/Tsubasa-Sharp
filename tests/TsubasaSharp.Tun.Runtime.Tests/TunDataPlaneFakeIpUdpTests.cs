@@ -97,6 +97,14 @@ public sealed class TunDataPlaneFakeIpUdpTests
         Assert.Equal(1, allocator.ReferenceCount(HostName));
         Assert.Equal(1, transport.GetSnapshot().SendFailures);
 
+        // Explicit release closes the relay flow and drops the fake-IP lease immediately.
+        transport.Release(51001);
+        await TestWait.UntilAsync(() => transport.GetSnapshot().ActiveFlows == 0, "explicit release to close the relay UDP flow");
+        Assert.Equal(0, allocator.ReferenceCount(HostName));
+        Assert.Equal(1, transport.GetSnapshot().FlowsClosed);
+        transport.Release(51001);
+        Assert.Equal(0, allocator.ReferenceCount(HostName));
+
         await transport.DisposeAsync();
         Assert.Equal(0, allocator.ReferenceCount(HostName));
         Assert.Equal(0, transport.GetSnapshot().ActiveFlows);

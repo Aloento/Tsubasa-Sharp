@@ -77,6 +77,7 @@ public sealed class FakeDatagramTransport : IDatagramTransport
     private readonly Channel<UpstreamDatagram?> _inbox = Channel.CreateUnbounded<UpstreamDatagram?>();
     private readonly object _gate = new();
     private readonly List<SentDatagram> _sent = new();
+    private readonly List<int> _releasedPorts = new();
     private int _disposed;
 
     public Exception? SendException { get; set; }
@@ -100,6 +101,16 @@ public sealed class FakeDatagramTransport : IDatagramTransport
     public int SentCount
     {
         get { lock (_gate) return _sent.Count; }
+    }
+
+    public int[] ReleasedPorts
+    {
+        get { lock (_gate) return _releasedPorts.ToArray(); }
+    }
+
+    public void Release(int localPort)
+    {
+        lock (_gate) _releasedPorts.Add(localPort);
     }
 
     public ValueTask<UpstreamDatagram?> ReceiveAsync(CancellationToken cancellationToken = default)

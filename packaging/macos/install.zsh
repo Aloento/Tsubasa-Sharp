@@ -141,13 +141,20 @@ committed=0
 
 rollback() {
   local exit_status=$?
+  local cli_restore_failed=0
+  local app_restore_failed=0
   set +e
   trap - EXIT
   if [ "$committed" -ne 1 ]; then
-    if [ "$app_touched" -eq 1 ]; then
+    # A backup may exist even when the touched flag was not set yet (for example
+    # when an interruption landed just after the backup move). Restore from that
+    # evidence; an empty backup path after a failed move leaves the live tree alone.
+    if [ "$app_touched" -eq 1 ] || { [ -n "$backup_app" ] && [ -e "$backup_app" ]; }; then
       rm -rf "$app_dest"
       if [ -n "$backup_app" ] && [ -e "$backup_app" ]; then
-        mv "$backup_app" "$app_dest"
+        if ! mv "$backup_app" "$app_dest"; then
+          app_restore_failed=1
+        fi
       fi
     fi
     if [ "$link_touched" -eq 1 ]; then
@@ -156,17 +163,25 @@ rollback() {
         ln -s "$old_cli_target" "$cli_link"
       fi
     fi
-    if [ "$cli_touched" -eq 1 ]; then
+    if [ "$cli_touched" -eq 1 ] || { [ -n "$backup_cli" ] && [ -e "$backup_cli" ]; }; then
       rm -rf "$share_dir"
       if [ -n "$backup_cli" ] && [ -e "$backup_cli" ]; then
-        mv "$backup_cli" "$share_dir"
+        if ! mv "$backup_cli" "$share_dir"; then
+          cli_restore_failed=1
+        fi
       fi
     fi
   fi
   [ -n "$stage_cli" ] && rm -rf "$stage_cli"
   [ -n "$stage_app_root" ] && rm -rf "$stage_app_root"
-  [ -n "$backup_cli_root" ] && rm -rf "$backup_cli_root"
-  [ -n "$backup_app_root" ] && rm -rf "$backup_app_root"
+  # Keep any backup root that still holds data after a failed restore so the old
+  # install remains recoverable. Clean backups only after rollback or commit.
+  if [ "$committed" -eq 1 ] || [ "$cli_restore_failed" -eq 0 ]; then
+    [ -n "$backup_cli_root" ] && rm -rf "$backup_cli_root"
+  fi
+  if [ "$committed" -eq 1 ] || [ "$app_restore_failed" -eq 0 ]; then
+    [ -n "$backup_app_root" ] && rm -rf "$backup_app_root"
+  fi
   exit "$exit_status"
 }
 trap rollback EXIT

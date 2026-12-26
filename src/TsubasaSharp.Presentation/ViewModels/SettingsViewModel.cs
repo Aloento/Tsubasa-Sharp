@@ -698,7 +698,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             if (!result.Succeeded)
             {
                 _elevationError = string.IsNullOrEmpty(result.ErrorMessage)
-                    ? _loc[LocKeys.SettingsCaptureElevationButton]
+                    ? _loc[LocKeys.SettingsCaptureElevationErrorTitle]
                     : result.ErrorMessage;
                 RaisePropertyChanged(nameof(HasElevationError));
                 RaisePropertyChanged(nameof(ElevationErrorText));
