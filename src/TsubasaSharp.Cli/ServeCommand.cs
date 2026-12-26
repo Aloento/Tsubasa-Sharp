@@ -39,18 +39,16 @@ internal static class ServeCommand
     {
         ServerConfigFile config = ServerConfigFile.Load(options.ConfigPath);
 
-        // Mode 'relay' is the plain v2 stream relay: it does not carry FEC, HARQ or reorder.
-        // setup writes these default values; a hand-edited config that asks for more is rejected
-        // instead of being silently ignored or reported as active.
-        if (config.Profile.FecGeneration != 16 || config.Profile.FecRepairs != 0 ||
-            config.Profile.Harq || config.Profile.Reorder)
+        L3VpnGatewayOptions? gatewayOptions = config.Vpn?.ToGatewayOptions();
+        // Ordinary proxy streams have their own reliable-stream recovery. Protection settings
+        // in the shared profile apply to the Layer 3 datagram rail when the gateway is enabled.
+        if (gatewayOptions is null && (config.Profile.FecGeneration != 16 || config.Profile.FecRepairs != 0 ||
+            config.Profile.Harq || config.Profile.Reorder))
         {
             throw new CliOperationException("E_SERVE_PROFILE_UNSUPPORTED",
-                "server config mode 'relay' uses plain v2 stream sessions and does not apply FEC, HARQ or reorder. " +
-                "Use fecGeneration=16, fecRepairs=0, harq=false and reorder=false, or use the direct 'server' command for the UDP tunnel.");
+                "server config without a vpn gateway uses plain v2 stream sessions and does not apply FEC, HARQ or reorder. " +
+                "Enable the vpn gateway or use fecGeneration=16, fecRepairs=0, harq=false and reorder=false.");
         }
-
-        L3VpnGatewayOptions? gatewayOptions = config.Vpn?.ToGatewayOptions();
         await using L3VpnUserspaceForwarder? l3Forwarder = gatewayOptions is null || config.Vpn is null
             ? null
             : new L3VpnUserspaceForwarder(new L3VpnUserspaceForwarderOptions
@@ -67,12 +65,14 @@ internal static class ServeCommand
             : new L3VpnGateway(gatewayOptions, l3Forwarder);
         // The public gateway uses the shared relay rail: control messages stay on the reserved
         // TSMS/1 stream and every whole raw-IP packet is carried as a protected datagram.
+        // Zero fixed repairs select continuous adaptive FEC/HARQ; explicit repairs are fixed.
         var l3RailOptions = l3Gateway is null ? null : new TunnelDatagramRailOptions
         {
             FecGeneration = config.Profile.FecGeneration,
             FecRepairs = config.Profile.FecRepairs,
             Harq = config.Profile.Harq,
             Reorder = config.Profile.Reorder ? ReorderConfig.Default : null,
+            ContinuousAdaptive = config.Profile.FecRepairs == 0 && !config.Profile.Harq,
         };
         l3RailOptions?.Validate();
         RelayL3DatagramSessionHandler? l3DatagramHandler = l3Gateway is null

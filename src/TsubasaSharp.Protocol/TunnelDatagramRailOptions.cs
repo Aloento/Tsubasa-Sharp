@@ -20,10 +20,19 @@ public sealed record TunnelDatagramRailOptions
     public bool Harq { get; init; }
 
     /// <summary>
-    /// Measure delivery with the shared <see cref="AdaptivePathMonitor"/> and switch FEC+HARQ on
-    /// only after loss is observed. Starts with the same zero-protection baseline as FEC off.
+    /// Measure delivery with the legacy delivery-probe latch and switch fixed FEC+HARQ on after
+    /// loss is observed. This mode starts at zero protection and cannot be combined with
+    /// <see cref="ContinuousAdaptive"/>.
     /// </summary>
     public bool Adaptive { get; init; }
+
+    /// <summary>
+    /// Enable continuous adaptive FEC and HARQ from the first datagram. Both directions publish
+    /// FieldFEC declarations sized from measured finalized-generation loss; clean paths rest,
+    /// busy paths can widen, and no probe or fixed redundancy is needed. Use this instead of
+    /// <see cref="Adaptive"/> and fixed <see cref="FecRepairs"/> for lossy links.
+    /// </summary>
+    public bool ContinuousAdaptive { get; init; }
 
     /// <summary>Receive reordering window. Null disables reordering. Range depth 1..1048576.</summary>
     public ReorderConfig? Reorder { get; init; }
@@ -55,6 +64,8 @@ public sealed record TunnelDatagramRailOptions
             throw new ArgumentOutOfRangeException(nameof(FecGeneration), FecGeneration, "FecGeneration must be in 1..256.");
         if (Harq && FecRepairs == 0)
             throw new ArgumentOutOfRangeException(nameof(Harq), "HARQ requires FecRepairs above zero.");
+        if (ContinuousAdaptive && (Adaptive || FecRepairs != 0 || Harq))
+            throw new ArgumentException("ContinuousAdaptive cannot be combined with Adaptive, FecRepairs or explicit Harq; it enables adaptive FEC and HARQ itself.");
         if (InboundQueueCapacity is < 1 or > 1_000_000)
             throw new ArgumentOutOfRangeException(nameof(InboundQueueCapacity), "InboundQueueCapacity must be in 1..1000000.");
         if (OutboundQueueCapacity is < 1 or > 1_000_000)

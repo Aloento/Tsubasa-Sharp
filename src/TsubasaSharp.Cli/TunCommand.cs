@@ -445,12 +445,15 @@ internal static class TunCommand
             ObfsCodec? capturedObfs = obfs;
             // TUN always offers the negotiated Layer 3 datagram rail. The profile's protection
             // settings apply to every whole raw-IP packet on both UDP and fake-TCP carriers.
+            // A zero fixed repair count selects continuous FieldFEC adaptation; explicit fixed
+            // repairs select fixed FEC/HARQ so the configured redundancy is honored literally.
             var l3RailOptions = new TunnelDatagramRailOptions
             {
                 FecGeneration = profile.FecGeneration,
                 FecRepairs = profile.FecRepairs,
                 Harq = profile.Harq,
                 Reorder = profile.Reorder ? ReorderConfig.Default : null,
+                ContinuousAdaptive = profile.FecRepairs == 0 && !profile.Harq,
             };
             l3RailOptions.Validate();
             var relayOptions = new RelayStreamClientOptions

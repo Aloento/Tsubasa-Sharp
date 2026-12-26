@@ -92,12 +92,15 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(role);
         options.Validate();
 
-        bool receiverHarq = options.Harq || options.Adaptive;
+        bool receiverHarq = options.Harq || options.Adaptive || options.ContinuousAdaptive;
         int signalingRepairs = options.FecRepairs > 0 ? options.FecRepairs : AdaptivePathMonitor.DefaultRepairs;
-        byte[] nackFields = receiverHarq
+        // Continuous adaptation carries declarations on every outer frame; the fixed NACK
+        // signaling field is only for explicit fixed FEC and the probe-latch mode.
+        byte[] nackFields = !options.ContinuousAdaptive && receiverHarq
             ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true)
             : Array.Empty<byte>();
         var receiver = new TunnelDatagramReceiver(receiverHarq, null, nackFields, options.Reorder);
+        TimeSpan flushInterval = options.FlushInterval ?? TimeSpan.FromMilliseconds(options.ContinuousAdaptive ? 25 : 20);
         var sender = new TunnelDatagramSender(
             session,
             sendWire,
@@ -107,8 +110,19 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
             sendWireFast: null,
             adaptive: options.Adaptive)
         {
-            FlushInterval = options.FlushInterval ?? TimeSpan.FromMilliseconds(20),
+            FlushInterval = flushInterval,
         };
+        if (options.ContinuousAdaptive)
+        {
+            if (!sender.EnableContinuousAdaptiveFec(new FecAdaptiveOptions
+                {
+                    MaxGeneration = options.FecGeneration,
+                    FlushInterval = flushInterval,
+                    Harq = true,
+                }))
+                throw new InvalidOperationException("continuous adaptive FEC requires a sender without fixed FEC or probe-latch adaptation");
+            sender.AttachAdaptivePeer(receiver);
+        }
         AdaptivePathMonitor? adaptive = sender.AdaptiveEnabled
             ? new AdaptivePathMonitor(
                 sender,

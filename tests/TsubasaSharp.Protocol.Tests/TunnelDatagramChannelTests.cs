@@ -175,7 +175,12 @@ public sealed class TunnelDatagramChannelTests
         Assert.Equal(16, options.FecGeneration);
         Assert.False(options.Harq);
         Assert.False(options.Adaptive);
+        Assert.False(options.ContinuousAdaptive);
         Assert.Null(options.Reorder);
+        Assert.Throws<ArgumentException>(() => (options with { ContinuousAdaptive = true, Adaptive = true }).Validate());
+        Assert.Throws<ArgumentException>(() => (options with { ContinuousAdaptive = true, FecRepairs = 1 }).Validate());
+        Assert.Throws<ArgumentOutOfRangeException>(() => (options with { ContinuousAdaptive = true, Harq = true }).Validate());
+        (options with { ContinuousAdaptive = true }).Validate();
         Assert.Equal(256, options.InboundQueueCapacity);
         Assert.Equal(256, options.OutboundQueueCapacity);
         Assert.Throws<ArgumentOutOfRangeException>(() => (options with { FecRepairs = -1 }).Validate());
@@ -355,6 +360,38 @@ public sealed class TunnelDatagramChannelTests
         Assert.True(harness.ClientChannel.Sender.HarqEnabled);
         Assert.True(harness.ServerChannel.Receiver.HarqEnabled);
         Assert.True(harness.ServerChannel.Receiver.RecoveredSymbols >= 2);
+    }
+
+    [Fact]
+    public async Task ContinuousAdaptive_StartsFieldFecAndHarqImmediately_AndCarriesBothDirections()
+    {
+        var options = new TunnelDatagramRailOptions { ContinuousAdaptive = true };
+        await using var harness = new RailHarness(options, options);
+        Assert.True(harness.ClientChannel.Sender.ContinuousAdaptiveFecEnabled);
+        Assert.True(harness.ServerChannel.Sender.ContinuousAdaptiveFecEnabled);
+        Assert.Null(harness.ClientChannel.AdaptiveMonitor);
+        Assert.True(harness.ClientChannel.Receiver.HarqEnabled);
+        Assert.True(harness.ServerChannel.Receiver.HarqEnabled);
+        Assert.NotNull(harness.ClientChannel.Sender.AdaptiveFecController);
+        Assert.NotNull(harness.ServerChannel.Sender.AdaptiveFecController);
+
+        byte[] first = Payload(71, 180);
+        byte[] reply = Payload(72, 220);
+        Assert.True(await harness.ClientChannel.TrySendAsync(first));
+        byte[]? arrived = await harness.ServerChannel.ReceiveAsync(new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token);
+        Assert.Equal(first, arrived);
+        Assert.True(await harness.ServerChannel.TrySendAsync(reply));
+        byte[]? returned = await harness.ClientChannel.ReceiveAsync(new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token);
+        Assert.Equal(reply, returned);
+
+        await UntilAsync(() => harness.ClientChannel.Sender.AdaptiveFecController!.HasAdapted &&
+            harness.ServerChannel.Sender.AdaptiveFecController!.HasAdapted, "both directions to publish their first adaptive ask");
+        Assert.True(harness.ClientChannel.Sender.FecEnabled);
+        Assert.True(harness.ClientChannel.Sender.HarqEnabled);
+        Assert.True(harness.ServerChannel.Sender.FecEnabled);
+        Assert.True(harness.ServerChannel.Sender.HarqEnabled);
+        Assert.True(harness.Seen(clientToServer: true, TunnelFrameType.FecData) >= 1);
+        Assert.True(harness.Seen(clientToServer: false, TunnelFrameType.FecData) >= 1);
     }
 
     [Fact]

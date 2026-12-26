@@ -425,24 +425,23 @@ public sealed partial class CliServerProductTests
     [InlineData("\"fecRepairs\":0", "\"fecRepairs\":1")]
     [InlineData("\"reorder\":false", "\"reorder\":true")]
     [InlineData("\"fecGeneration\":16", "\"fecGeneration\":8")]
-    public async Task Serve_NonRelayTunnelSettings_AreRejectedNotSilentlyIgnored(string oldValue, string newValue)
+    public async Task Serve_GatewayProtectionSettings_AreAppliedToTheDatagramRail(string oldValue, string newValue)
     {
         using var dir = new TempDir();
         int port = GetFreeUdpPort();
         (string configPath, ShareProfile profile) = await SetupServerAsync(dir.Path, port);
         string text = File.ReadAllText(configPath);
+        Assert.Contains("\"vpn\"", text, StringComparison.Ordinal);
         Assert.Contains(oldValue, text, StringComparison.Ordinal);
         await File.WriteAllTextAsync(configPath, text.Replace(oldValue, newValue, StringComparison.Ordinal));
-        string badState = Path.Combine(dir.Path, "unsupported-state.json");
+        string statePath = Path.Combine(dir.Path, "tuned-state.json");
 
-        CliResult result = await RunCliAsync(new[] { "serve", "--config", configPath, "--state-file", badState });
+        await using var serve = new RunningCli(new[] { "serve", "--config", configPath, "--state-file", statePath });
+        JsonElement state = await WaitForStateFileAsync(statePath, "running", serve);
 
-        Assert.Equal(1, result.ExitCode);
-        Assert.Equal(string.Empty, result.Stdout);
-        Assert.Contains("E_SERVE_PROFILE_UNSUPPORTED", result.Stderr, StringComparison.Ordinal);
-        Assert.Contains("does not apply FEC, HARQ or reorder", result.Stderr, StringComparison.Ordinal);
-        Assert.DoesNotContain(profile.Password, result.Stderr, StringComparison.Ordinal);
-        Assert.False(File.Exists(badState));
+        Assert.Equal(serve.Id, state.GetProperty("pid").GetInt32());
+        Assert.Equal($"127.0.0.1:{port}", state.GetProperty("listen").GetString());
+        Assert.False(serve.HasExited);
     }
 
     [Fact]
