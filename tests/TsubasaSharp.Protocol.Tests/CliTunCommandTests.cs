@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Dns;
@@ -35,6 +37,7 @@ public sealed partial class CliServerProductTests
         Assert.Contains("--linux-dns-backend resolvectl|resolvconf", help.Stdout);
         Assert.Contains("--system-dns", help.Stdout);
         Assert.Contains("--run-seconds", help.Stdout);
+        Assert.Contains("--stop-on-stdin-eof", help.Stdout);
         Assert.Contains("MATCH,DIRECT is accepted only", help.Stdout);
         Assert.Contains("Non-MATCH DIRECT is refused", help.Stdout);
         Assert.Contains("resolvconf is Linux-only", help.Stdout);
@@ -308,6 +311,12 @@ public sealed partial class CliServerProductTests
         Assert.Equal(new[] { "10.111.222.2" }, parsed.SystemDnsServers!.Select(static a => a.ToString()).ToArray());
         Assert.Equal(120, parsed.RunSeconds);
 
+        TunCliOptions defaultStdin = TunCommand.Parse(new[] { "--profile", "profile.json" });
+        Assert.False(defaultStdin.StopOnStdinEof);
+        TunCliOptions optInStdin = TunCommand.Parse(new[] { "--profile", "profile.json", "--stop-on-stdin-eof" });
+        Assert.True(optInStdin.StopOnStdinEof);
+        Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--stop-on-stdin-eof=1" }));
+
         foreach (string invalid in new[] { "bogus", "0", "99", "1", "" })
             Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--linux-dns-backend", invalid }));
         foreach (string invalid in new[] { "0", "-1", "86401", "abc", "1.5", "" })
@@ -397,6 +406,105 @@ public sealed partial class CliServerProductTests
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "lwip"]));
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "managed", "--gvisor-helper", "helper"]));
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--ipv6", "true"]));
+    }
+
+    [Fact]
+    public async Task Tun_StdinWatcher_StopsOnlyOnEofOrItsOwnCancellation()
+    {
+        using var eofSession = new CancellationTokenSource();
+        await TunCommand.WatchStandardInputEofAsync(new StringReader("ignored stdin data\n"), eofSession, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(eofSession.IsCancellationRequested);
+
+        using var liveSession = new CancellationTokenSource();
+        using var readCancellation = new CancellationTokenSource();
+        Task watch = TunCommand.WatchStandardInputEofAsync(new SilentTextReader(), liveSession, readCancellation.Token);
+        await readCancellation.CancelAsync();
+        await watch.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.False(liveSession.IsCancellationRequested);
+    }
+
+    private sealed class SilentTextReader : TextReader
+    {
+        public override async ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
+    }
+
+    [Fact]
+    public async Task Tun_RunAsync_FailedPreparation_CancelsPendingStdinRead()
+    {
+        var reader = new PendingTextReader();
+        string missing = Path.Combine(Path.GetTempPath(), "tsubasa-tun-missing-" + Guid.NewGuid().ToString("N") + ".json");
+        await Assert.ThrowsAnyAsync<Exception>(() => TunCommand.RunAsync(
+            new[] { "--profile", missing, "--stop-on-stdin-eof" },
+            TextWriter.Null, TextWriter.Null, CancellationToken.None, standardInput: reader)).WaitAsync(TimeSpan.FromSeconds(5));
+        await reader.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await reader.ReadCancelled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    private sealed class PendingTextReader : TextReader
+    {
+        public TaskCompletionSource ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReadCancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            ReadStarted.TrySetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                ReadCancelled.TrySetResult();
+                throw;
+            }
+            return 0;
+        }
+    }
+
+    [Fact]
+    public async Task Tun_Subprocess_OpenStdinWithStopFlag_DoesNotBlockPreparationFailure()
+    {
+        string executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "TsubasaSharp.Cli.exe" : "TsubasaSharp.Cli");
+        Assert.True(File.Exists(executable), $"CLI host not found next to the test assembly: {executable}");
+        string missing = Path.Combine(Path.GetTempPath(), "tsubasa-tun-missing-" + Guid.NewGuid().ToString("N") + ".json");
+        var info = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+        info.ArgumentList.Add("tun");
+        info.ArgumentList.Add("--profile");
+        info.ArgumentList.Add(missing);
+        info.ArgumentList.Add("--stop-on-stdin-eof");
+        using Process process = Process.Start(info) ?? throw new InvalidOperationException("failed to spawn the CLI process");
+        try
+        {
+            // Deliberately keep the stdin pipe open: Console.In.ReadAsync blocks synchronously on
+            // redirected console input in the BCL. A configuration failure must still exit promptly.
+            Task exit = process.WaitForExitAsync();
+            try { await exit.WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (TimeoutException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+                throw new Xunit.Sdk.XunitException("TUN process blocked on standard input before reporting a configuration failure.");
+            }
+            string stderr = await process.StandardError.ReadToEndAsync();
+            Assert.NotEqual(0, process.ExitCode);
+            Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+            }
+        }
     }
 
     private sealed class CliTunFakePlatform : ITunnelPlatform

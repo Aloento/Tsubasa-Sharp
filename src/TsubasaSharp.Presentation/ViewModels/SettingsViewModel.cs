@@ -651,26 +651,29 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
                 return false;
             }
             // Reflect the normalized values that were actually persisted (trimmed fields and
-            // comma-separated bootstrap addresses) without marking the form dirty.
-            _useManagedNetstack = normalized.UseManagedNetstack;
-            _enableIpv6 = normalized.EnableIpv6;
-            _rulesPath = normalized.RulesPath;
-            _dnsServers = normalized.DnsServers;
-            _dnsProtocol = normalized.DnsProtocol;
-            _dohUrl = normalized.DohUrl;
-            _dotHost = normalized.DotHost;
-            _dnsBootstrap = normalized.DnsBootstrap;
-            _dnsServerName = normalized.DnsServerName;
-            _createWintunAdapter = normalized.CreateWintunAdapter;
-            _ruleManifestPath = normalized.RuleManifestPath;
-            _dotPortText = normalized.DotPort is int normalizedPort ? normalizedPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
-            _relayIp = normalized.RelayIp;
-            _mtuText = normalized.Mtu.ToString(CultureInfo.InvariantCulture);
-            _interfaceName = normalized.InterfaceName;
-            _systemDnsServers = normalized.SystemDnsServers;
-            _useResolvconfBackend = normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf;
-            _journalPath = normalized.JournalPath;
-            _wintunDllPath = normalized.WintunDllPath;
+            // comma-separated bootstrap addresses and platform-specific interface names) without
+            // marking the form dirty. Read the persisted copy: the service may have applied a
+            // platform mapping such as the legacy macOS tsubasa0 -> utun migration.
+            CapturePreferences persisted = _captureControl.Preferences;
+            _useManagedNetstack = persisted.UseManagedNetstack;
+            _enableIpv6 = persisted.EnableIpv6;
+            _rulesPath = persisted.RulesPath;
+            _dnsServers = persisted.DnsServers;
+            _dnsProtocol = persisted.DnsProtocol;
+            _dohUrl = persisted.DohUrl;
+            _dotHost = persisted.DotHost;
+            _dnsBootstrap = persisted.DnsBootstrap;
+            _dnsServerName = persisted.DnsServerName;
+            _createWintunAdapter = persisted.CreateWintunAdapter;
+            _ruleManifestPath = persisted.RuleManifestPath;
+            _dotPortText = persisted.DotPort is int normalizedPort ? normalizedPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
+            _relayIp = persisted.RelayIp;
+            _mtuText = persisted.Mtu.ToString(CultureInfo.InvariantCulture);
+            _interfaceName = persisted.InterfaceName;
+            _systemDnsServers = persisted.SystemDnsServers;
+            _useResolvconfBackend = persisted.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf;
+            _journalPath = persisted.JournalPath;
+            _wintunDllPath = persisted.WintunDllPath;
             _selectedDnsProtocolOption = DnsProtocolOptions.First(o => o.Protocol == _dnsProtocol);
             _captureSaved = true;
             return true;

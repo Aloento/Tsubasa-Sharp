@@ -66,6 +66,20 @@ public sealed class CapturePlatformTests
     }
 
     [Fact]
+    public void MacOsInterfaceNames_MigrateLegacyDefault_AndFollowCanonicalUtunRules()
+    {
+        Assert.Equal("utun", new CapturePreferences { InterfaceName = "tsubasa0" }.NormalizeForPlatform(OSPlatform.OSX).InterfaceName);
+        Assert.Equal("tsubasa0", new CapturePreferences { InterfaceName = "tsubasa0" }.NormalizeForPlatform(OSPlatform.Linux).InterfaceName);
+        foreach (string valid in new[] { "utun", "auto", "utun0", "utun12", "utun65534" })
+            Assert.Equal(valid, new CapturePreferences { InterfaceName = valid }.NormalizeForPlatform(OSPlatform.OSX).InterfaceName);
+        foreach (string invalid in new[] { "eth0", "tun0", "utun01", "utun65535", "utun1x", "utun-1" })
+        {
+            var bad = new CapturePreferences { InterfaceName = invalid };
+            Assert.Throws<ArgumentException>(() => bad.NormalizeForPlatform(OSPlatform.OSX));
+        }
+    }
+
+    [Fact]
     public void Default_MatchesCurrentPlatformCapability()
     {
         Assert.Equal(
@@ -156,5 +170,32 @@ public sealed class CapturePlatformServiceTests
         Assert.True((await service.SetCaptureModeAsync(ClientCaptureMode.Tun)).Succeeded);
         Assert.Equal(ClientCaptureMode.Tun, service.Preferences.Mode);
         Assert.Equal([true, false], proxy.Calls);
+    }
+
+    [Fact]
+    public async Task MacOs_UpdateMapsLegacyInterface_ReturnsFailureForInvalid_AndUiShowsPersistedName()
+    {
+        var stored = new CapturePreferences { Mode = ClientCaptureMode.Tun, InterfaceName = "utun" };
+        var (service, store, _) = Create(OSPlatform.OSX, stored);
+        await using var running = service;
+        using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
+
+        settings.InterfaceName = "tsubasa0";
+        Assert.True(await settings.SaveCaptureOptionsAsync());
+        Assert.Equal("utun", settings.InterfaceName);
+        Assert.Equal("utun", store.Current.InterfaceName);
+
+        int saves = store.Saves;
+        settings.InterfaceName = "tun0";
+        Assert.False(await settings.SaveCaptureOptionsAsync());
+        Assert.Equal(saves, store.Saves);
+        Assert.True(settings.HasCaptureError);
+        Assert.Equal("tun0", settings.InterfaceName);
+        Assert.Equal("utun", service.Preferences.InterfaceName);
+
+        ClientCaptureControlResult direct = await service.UpdateCapturePreferencesAsync(stored with { InterfaceName = "tun0" });
+        Assert.False(direct.Succeeded);
+        Assert.Contains("utun", direct.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(saves, store.Saves);
     }
 }

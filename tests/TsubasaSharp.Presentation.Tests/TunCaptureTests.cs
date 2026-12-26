@@ -1097,6 +1097,7 @@ internal sealed class ScriptedEngineProcess : IClientEngineProcess
     public int StopCalls;
     public TimeSpan LastGrace;
     public Func<ScriptedEngineProcess, TimeSpan, Task>? OnStop;
+    public Func<ValueTask>? OnDisposeAsync;
 
     public void Emit(string line) => _output.Writer.TryWrite(line);
     public void EmitError(string line) => _error.Writer.TryWrite(line);
@@ -1149,7 +1150,7 @@ internal sealed class ScriptedEngineProcess : IClientEngineProcess
         return Task.CompletedTask;
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => OnDisposeAsync?.Invoke() ?? ValueTask.CompletedTask;
 }
 
 internal sealed class RecordingEngineHost : IClientEngineHost
@@ -1241,17 +1242,17 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         var cli = new ClientCliExecutable { FileName = "/bin/tsubasa-sharp", LeadingArguments = Array.Empty<string>(), ResolvedPath = "/bin/tsubasa-sharp" };
         var prefs = new CapturePreferences { EnableIpv6 = true, RulesPath = " /etc/rules.json ", DnsServers = "1.1.1.1; 9.9.9.9" };
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", prefs, OSPlatform.Windows);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--create-adapter", "--ipv6", "--rules", "/etc/rules.json", "--dns", "1.1.1.1,9.9.9.9" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--create-adapter", "--ipv6", "--rules", "/etc/rules.json", "--dns", "1.1.1.1,9.9.9.9" }, args);
 
         IReadOnlyList<string> windowsMinimal = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = true }, OSPlatform.Windows);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--create-adapter" }, windowsMinimal);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--create-adapter" }, windowsMinimal);
         Assert.DoesNotContain("--ipv6", windowsMinimal);
 
         IReadOnlyList<string> existingAdapter = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = false }, OSPlatform.Windows);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" }, existingAdapter);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" }, existingAdapter);
 
         IReadOnlyList<string> linux = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = true }, OSPlatform.Linux);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" }, linux);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" }, linux);
 
         IReadOnlyList<string> defaultArgs = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", CapturePreferences.Default);
         Assert.Equal(OperatingSystem.IsWindows(), defaultArgs.Contains("--create-adapter"));
@@ -1302,7 +1303,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     public void BuildArguments_TcpDns_ForwardsPlainDnsAndProtocol()
     {
         string[] args = TunArguments(new CapturePreferences { DnsTransport = TunDnsTransport.Tcp, DnsServers = " 1.1.1.1 ; 9.9.9.9 " });
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns", "1.1.1.1,9.9.9.9", "--dns-protocol", "tcp" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns", "1.1.1.1,9.9.9.9", "--dns-protocol", "tcp" }, args);
     }
 
     [Fact]
@@ -1320,7 +1321,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         });
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor",
             "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query",
             "--dns-bootstrap", "1.1.1.1,1.0.0.1", "--dns-server-name", "tls.dns.example",
         }, args);
@@ -1344,7 +1345,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         });
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor",
             "--dns-protocol", "dot", "--dot-host", "8.8.8.8", "--dot-port", "8853",
             "--dns-bootstrap", "8.8.8.8,8.8.4.4", "--dns-server-name", "dns.google",
         }, withPort);
@@ -1352,7 +1353,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.DoesNotContain("--dns", withPort);
 
         string[] defaultPort = TunArguments(new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = "dns.google" });
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "dns.google" }, defaultPort);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "dns.google" }, defaultPort);
     }
 
     [Fact]
@@ -1370,14 +1371,14 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         };
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor",
             "--rule-manifest", "/etc/tsubasa/manifest.json", "--relay-ip", "198.51.100.7",
             "--mtu", "1380", "--interface", "tsubasa7", "--system-dns", "10.111.222.2",
             "--linux-dns-backend", "resolvconf", "--journal", "/var/lib/tsubasa/journal.json",
         }, TunArguments(prefs));
 
         Assert.Equal(
-            new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" },
+            new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" },
             TunArguments(new CapturePreferences { Mtu = 1400, InterfaceName = "tsubasa0", LinuxDnsBackend = TunLinuxDnsBackend.Resolvectl }));
     }
 
@@ -1393,7 +1394,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         });
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "managed", "--ipv6",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "managed", "--ipv6",
             "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query",
         }, args);
     }
@@ -1409,17 +1410,24 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public void BuildArguments_MacOS_DefaultsToUtun_AndForwardsExplicitTsubasa0()
+    public void BuildArguments_MacOS_MigratesLegacyDefault_AndRejectsNonUtunNames()
     {
         ClientCliExecutable cli = TestCli;
         string[] macDefault = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { InterfaceName = "utun" }, OSPlatform.OSX).ToArray();
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" }, macDefault);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" }, macDefault);
 
         string[] platformDefault = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", CapturePreferences.DefaultForPlatform(OSPlatform.OSX), OSPlatform.OSX).ToArray();
         Assert.DoesNotContain("--interface", platformDefault);
 
-        string[] explicitTsubasa = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { InterfaceName = "tsubasa0" }, OSPlatform.OSX).ToArray();
-        Assert.Equal("tsubasa0", explicitTsubasa[explicitTsubasa.ToList().IndexOf("--interface") + 1]);
+        string[] legacyDefault = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { InterfaceName = "tsubasa0" }, OSPlatform.OSX).ToArray();
+        Assert.DoesNotContain("--interface", legacyDefault);
+        string[] explicitUnit = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { InterfaceName = "utun7" }, OSPlatform.OSX).ToArray();
+        Assert.Equal("utun7", explicitUnit[explicitUnit.ToList().IndexOf("--interface") + 1]);
+        foreach (string invalid in new[] { "eth0", "tun0", "utun01", "utun65535", "utun1x", "utun-1" })
+        {
+            Assert.Throws<ArgumentException>(() => DesktopTunSessionService.BuildArguments(
+                cli, "/tmp/profile.json", new CapturePreferences { InterfaceName = invalid }, OSPlatform.OSX));
+        }
 
         string[] linuxDefault = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", CapturePreferences.DefaultForPlatform(OSPlatform.Linux), OSPlatform.Linux).ToArray();
         Assert.DoesNotContain("--interface", linuxDefault);
@@ -1601,6 +1609,70 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.Contains("DeviceOpenFailed", failed.ErrorMessage);
         Assert.Contains("Could not find 'wintun.dll'", failed.ErrorMessage);
         Assert.Equal(ClientCaptureState.Failed, failed.CaptureState);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Stop_DuringUnexpectedExitCleanup_DoesNotReplaceTerminalErrorWithStopping()
+    {
+        var (service, host) = Create();
+        var releaseCleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await service.StartAsync(Profile);
+        await EmitReadyAsync(host);
+        await WaitUntilAsync(() => service.Snapshot.IsProtected, "ready state");
+        ScriptedEngineProcess process = host.Process!;
+        process.OnDisposeAsync = () => new ValueTask(releaseCleanup.Task);
+        process.Exit(7);
+        await WaitUntilAsync(() => service.Snapshot.State == ClientConnectionState.Error, "unexpected exit mapping");
+
+        // The exit monitor has published Error but is still cleaning up, so StopAsync can still
+        // observe this run. Its optimistic Stopping state must not erase the terminal outcome.
+        Task<ClientSessionSnapshot> stopping = service.StopAsync();
+        await WaitUntilAsync(() => process.StopCalls >= 1, "stop request while exit cleanup is held");
+        Assert.Equal(ClientConnectionState.Error, service.Snapshot.State);
+        releaseCleanup.TrySetResult();
+        ClientSessionSnapshot result = await stopping.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(ClientConnectionState.Error, result.State);
+        Assert.Equal(ClientLifecycleState.Error, result.Lifecycle);
+        Assert.Equal(ClientCaptureState.Failed, result.CaptureState);
+        Assert.Contains("exited unexpectedly", result.ErrorMessage);
+        Assert.DoesNotContain(service.Logs, entry => entry.Message.Contains("Stopping TUN engine", StringComparison.Ordinal));
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Stop_WithNonzeroHelperExit_ReportsUnconfirmedRestoration_WithoutClaimingStopped()
+    {
+        var (service, host) = Create();
+        await service.StartAsync(Profile);
+        await EmitReadyAsync(host);
+        await WaitUntilAsync(() => service.Snapshot.IsProtected, "ready state");
+        ScriptedEngineProcess process = host.Process!;
+        process.OnStop = (helper, _) =>
+        {
+            helper.EmitError("tun: restore failed (test-secret-password)");
+            helper.Exit(5);
+            return Task.CompletedTask;
+        };
+
+        ClientSessionSnapshot stopped = await service.StopAsync();
+
+        Assert.Equal(ClientConnectionState.Error, stopped.State);
+        Assert.Equal(ClientLifecycleState.Error, stopped.Lifecycle);
+        Assert.Equal(ClientCaptureState.Failed, stopped.CaptureState);
+        Assert.Equal(ClientCaptureMode.Tun, stopped.CaptureMode);
+        Assert.False(stopped.IsProtected);
+        Assert.Contains("exit code 5", stopped.ErrorMessage);
+        Assert.Contains("may not have been restored", stopped.ErrorMessage);
+        Assert.Contains("restore failed", stopped.ErrorMessage);
+        Assert.DoesNotContain("test-secret-password", stopped.ErrorMessage);
+        Assert.DoesNotContain(service.Logs, entry => entry.Message.Contains("OS routes and DNS are restored", StringComparison.Ordinal));
+
+        // A later Stop must not erase the unconfirmed restoration once the exit monitor has reaped the helper.
+        ClientSessionSnapshot repeated = await service.StopAsync();
+        Assert.Equal(ClientConnectionState.Error, repeated.State);
+        Assert.Contains("may not have been restored", repeated.ErrorMessage);
         await service.DisposeAsync();
     }
 

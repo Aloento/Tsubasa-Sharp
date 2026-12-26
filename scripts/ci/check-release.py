@@ -510,6 +510,10 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     needed = set(needs) if isinstance(needs, list) else set()
     report.check({"meta", "cli", "desktop", "android", "ios"} <= needed, "assemble waits for meta, cli, desktop, android and ios jobs", "needs=%r" % (needs,))
     report.check("gh release view" in assemble_runs and "release create" in assemble_runs and "gh release upload" in assemble_runs and "--clobber" in assemble_runs, "assemble job creates or reuses the GitHub Release and uploads assets with --clobber")
+    non_feed_upload = assemble_runs.find('gh release upload "$tag" "${non_feed_assets[@]}" --clobber')
+    feed_upload = assemble_runs.find('gh release upload "$tag" ./update-feed.json --clobber')
+    report.check(non_feed_upload >= 0 and feed_upload > non_feed_upload, "assemble job uploads other assets before the signed update feed", "non-feed=%r feed=%r" % (non_feed_upload, feed_upload))
+    report.check('(cd "$out" && gh release upload "$tag" ./* --clobber)' not in assemble_runs, "assemble job never uploads the feed in the concurrent all-files batch")
     report.check("--notes-file" in assemble_runs and "RELEASE-NOTES.md" in assemble_runs, "GitHub Release uses the generated release notes")
     report.check("needs.ios.outputs.apple_signed" in assemble_full and "--require-ios-apple-signing" in assemble_runs, "assemble job requires Apple Developer-signed iOS evidence when the iOS job produced it")
     report.check("needs.meta.outputs.channel" in assemble_full and "--prerelease" in assemble_runs

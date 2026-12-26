@@ -76,6 +76,8 @@ public static class UpdateFeedVerifier
         string versionText = RequireString(properties, "version", "version", "update feed");
         if (!UpdateSemanticVersion.TryParse(versionText, out UpdateSemanticVersion version))
             throw InvalidField("version", "must be a strict SemVer version of at most 64 characters");
+        if (version.BuildMetadata.Length != 0)
+            throw InvalidField("version", "must not include build metadata");
 
         string commit = RequireString(properties, "commit", "commit", "update feed");
         if (!UpdateFeedValidation.IsValidCommit(commit))
@@ -90,6 +92,8 @@ public static class UpdateFeedVerifier
             string minVersionText = RequireString(properties, "minVersion", "minVersion", "update feed");
             if (!UpdateSemanticVersion.TryParse(minVersionText, out UpdateSemanticVersion parsedMinVersion))
                 throw InvalidField("minVersion", "must be a strict SemVer version of at most 64 characters");
+            if (parsedMinVersion.BuildMetadata.Length != 0)
+                throw InvalidField("minVersion", "must not include build metadata");
             if (parsedMinVersion > version)
                 throw InvalidField("minVersion", "must not be greater than version");
             minVersion = parsedMinVersion;
@@ -153,7 +157,7 @@ public static class UpdateFeedVerifier
 
         string file = RequireString(properties, "file", path + ".file", path);
         if (!UpdateFeedValidation.IsValidRelativePath(file))
-            throw InvalidField(path + ".file", "must be a canonical relative forward-slash path with no traversal or reserved device names");
+            throw InvalidField(path + ".file", "must be a canonical relative forward-slash path with no traversal, query, fragment, percent encoding, or reserved device names");
         if (!seenFiles.Add(file))
             throw InvalidField(path + ".file", "duplicates another asset's file");
 

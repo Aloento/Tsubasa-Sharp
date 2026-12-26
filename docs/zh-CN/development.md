@@ -55,10 +55,10 @@ python scripts/ci/check-privacy.py
 python scripts/ci/check-package.py
 python scripts/ci/check-release.py
 python scripts/ci/test-affected.py
-python scripts/release/selftest.py
+python scripts/release/selftest.py --require-complete
 ```
 
-这些脚本在 Linux 与 Windows 都可运行（需要可用的 Python 3；工作流 YAML 校验需要 PyYAML）。
+这些脚本在 Linux 与 Windows 都可运行（需要可用的 Python 3；工作流 YAML 校验需要 PyYAML）。`selftest.py` 创建临时密钥与归档，覆盖归档往返、Android 与 iOS 签名前置条件及布局、汇总包、校验和、schema 与安装器回滚；`--require-complete` 会把意外的跳过视为失败，不可用平台的测试会明确报告为跳过。
 
 ## 上游互操作实测
 
@@ -122,9 +122,9 @@ scripts/native/build-gvisor-helper.sh linux-x64 osx-arm64
 
 发布工作流共上传 **48** 个发布资产。根目录新增的四个一键入口是 `install.ps1`（Windows 桌面，按当前用户安装）、`install.sh`（Linux 桌面）、`install.zsh`（macOS 桌面）与 `install-server.zsh`（macOS arm64 服务端 CLI，当前用户安装，打印前台 `serve` 命令，不安装 launchd 守护进程且不需要 `sudo`）；它们解析最新非预发布版或 `TSUBASA_VERSION` 指定的版本，校验 `SHA256SUMS` 后运行归档中经过校验的安装器。原有四个本地化服务端包装器 `install-server-en.ps1`、`install-server-zh-CN.ps1`、`install-server-en.sh`、`install-server-zh-CN.sh` 继续发布；Windows 的 `-zh-CN` PS1 含 BOM，应作为下载后的文件运行，裸 `irm | iex` 使用英文入口。本地 CI 的 shell 与 PowerShell 语法检查不覆盖 zsh（本机未提供 zsh），Linux 与 macOS 的实际安装路径也未在对应操作系统上执行；新增入口有发布工具自测与包装器脚本校验，不等于已实机执行完整安装。
 
-发布工作流可对同一版本重跑：若目标标签的 Release 已存在，它会更新发布说明与资产，但除非本次运行要求设置，已有发布的草稿与预发布状态保持不变。只有输入 `draft` 为真时才加 `--draft=true`，非稳定版本才加 `--prerelease=true`；不会加 `--draft=false` 或 `--prerelease=false`，因此重跑不会仅因 `draft` 输入为空就发布已有草稿或把预发布改成正式版本。新建发布仍在请求时使用草稿，非稳定版本标为预发布。目标提交以标签指向的提交为准；当 `gh` 报告的分支名不是提交对象时，会通过标签提交的校验与回退确定目标。清理过期暂存文件时，已失效的文件句柄会被忽略，不会因此中断之后的暂存。发布资产只发布到 GitHub Release，不把汇总包上传为 Actions 产物；作业间传递产物保留三天。
+发布工作流可对同一版本重跑：若目标标签的 Release 已存在，它会更新发布说明与资产，但除非本次运行要求设置，已有发布的草稿与预发布状态保持不变。只有输入 `draft` 为真时才加 `--draft=true`，非稳定版本才加 `--prerelease=true`；不会加 `--draft=false` 或 `--prerelease=false`，因此重跑不会仅因 `draft` 输入为空就发布已有草稿或把预发布改成正式版本。新建发布仍在请求时使用草稿，非稳定版本标为预发布。目标提交以标签指向的提交为准；当 `gh` 报告的分支名不是提交对象时，会通过标签提交的校验与回退确定目标。清理过期暂存文件时，已失效的文件句柄会被忽略，不会因此中断之后的暂存。发布资产只发布到 GitHub Release，不把汇总包上传为 Actions 产物；作业间传递产物保留三天。汇总时先上传所有非更新源资产，再用单独的后续调用上传 `update-feed.json`，避免签名更新源早于其引用的资产出现；更早重跑留下的已被取代远程资产不会清理。
 
-更新源格式为 `tsubasa.update-feed` 版本 1，由 ECDSA P-256 签名；`update download` 只暂存完成签名与哈希校验的资产，不安装也不执行。仓库不分发生产签名私钥，CLI 内置信任的只有演示密钥 `tsubasa-demo-2026`；发布真实更新源时须由使用方通过公钥文件与密钥 ID 配置自己的信任锚。
+更新源格式为 `tsubasa.update-feed` 版本 1，由 ECDSA P-256 签名。默认汇总使用临时演示密钥，只有同时配置 `RELEASE_SIGNING_KEY_PEM` 与 `RELEASE_SIGNING_KEY_ID` 才使用提供的工作流密钥；只设置其中一个会使构建失败，不会为密钥自行编造 ID。`update download` 与桌面“下载并暂存”只暂存完成签名与哈希校验的资产，不安装也不执行；每次尝试使用唯一资产文件名，以原子替换 `state.json` 为提交点，提交前失败保留原有条目，提交后删除旧资产是尽力而为，同一暂存条目的并发下载没有串行化。资产相对路径始终相对配置的逻辑更新源目录解析，不取更新源重定向后的目标；`assets[].file` 不接受查询串、片段或百分号转义，`version` 与 `minVersion` 不接受 SemVer 构建元数据。仓库不分发生产签名私钥，CLI 默认只信任演示密钥 `tsubasa-demo-2026`，可用成对的 `--public-key FILE` 与 `--key-id ID`（或对应环境变量）配置自己的信任锚；桌面设置页不接受自定义信任密钥。
 
 移动端注意事项：Android 应用通过 `VpnService` 运行数据面，iOS 通过 Network Extension 数据包隧道扩展运行同一套进程内数据面。两者都不启动 gVisor 辅助程序；iOS 的隧道需要 Apple 签发的能力、App Groups 与匹配的 provisioning profile，当前的 ad-hoc 发布 IPA 只用于演示安装，项目不宣称已在实体设备上验证移动数据面。
 

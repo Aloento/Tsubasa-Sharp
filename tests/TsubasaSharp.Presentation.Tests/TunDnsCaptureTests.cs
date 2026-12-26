@@ -407,7 +407,7 @@ public sealed class CaptureDnsArgumentsTests
         };
 
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(Cli(), "/tmp/profile.json", preferences);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns", "1.1.1.1,9.9.9.9" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns", "1.1.1.1,9.9.9.9" }, args);
         Assert.DoesNotContain("--dns-protocol", args);
         Assert.DoesNotContain("--doh-url", args);
         Assert.DoesNotContain("--dot-host", args);
@@ -430,7 +430,7 @@ public sealed class CaptureDnsArgumentsTests
         };
 
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(Cli(), "/tmp/profile.json", preferences);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" }, args);
     }
 
     [Fact]
@@ -452,7 +452,7 @@ public sealed class CaptureDnsArgumentsTests
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(Cli(), "/tmp/profile.json", preferences);
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--ipv6", "--rules", "/etc/rules.json",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--ipv6", "--rules", "/etc/rules.json",
             "--dns-protocol", "doh", "--doh-url", "https://cloudflare-dns.com/dns-query",
             "--dns-bootstrap", "1.1.1.1,1.0.0.1", "--dns-server-name", "cloudflare-dns.com",
         }, args);
@@ -469,7 +469,7 @@ public sealed class CaptureDnsArgumentsTests
     {
         var preferences = new CapturePreferences { DnsProtocol = CaptureDnsProtocol.Doh, DohUrl = "https://dns.example/dns-query", CreateWintunAdapter = false };
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(Cli(), "/tmp/profile.json", preferences);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query" }, args);
     }
 
     [Fact]
@@ -490,7 +490,7 @@ public sealed class CaptureDnsArgumentsTests
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(Cli(), "/tmp/profile.json", preferences);
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--rules", "/etc/rules.json",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--rules", "/etc/rules.json",
             "--dns-protocol", "dot", "--dot-host", "one.one.one.one",
             "--dns-bootstrap", "1.1.1.1,1.0.0.1", "--dns-server-name", "cloudflare-dns.com",
         }, args);
@@ -506,7 +506,7 @@ public sealed class CaptureDnsArgumentsTests
     {
         var preferences = new CapturePreferences { DnsProtocol = CaptureDnsProtocol.Dot, DotHost = "1.1.1.1", CreateWintunAdapter = false };
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(Cli(), "/tmp/profile.json", preferences);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "1.1.1.1" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "1.1.1.1" }, args);
     }
 
     [Fact]
@@ -688,7 +688,7 @@ public sealed class CaptureDnsSettingsTests : IDisposable
         Assert.Equal("one.one.one.one", savedDot.DotHost);
         Assert.Equal("http://dormant.invalid", savedDot.DohUrl);
         IReadOnlyList<string> dotArgs = DesktopTunSessionService.BuildArguments(Cli(), "/tmp/profile.json", savedDot);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "one.one.one.one" }, dotArgs);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "one.one.one.one" }, dotArgs);
         Assert.DoesNotContain("--doh-url", dotArgs);
         Assert.DoesNotContain("--dns", dotArgs);
     }

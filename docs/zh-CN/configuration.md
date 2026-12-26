@@ -121,13 +121,13 @@
 | `rulesPath`、`ruleManifestPath` | 规则文件与本地规则包清单路径，留空使用内置规则 |
 | `relayIp` | 可选的中继 IPv4 覆盖；留空则解析服务器地址 |
 | `mtu` | 默认 1400 |
-| `interfaceName` | Windows/Linux 默认 `tsubasa0`，macOS 默认 `utun`；1..15 个 ASCII 字母、数字、`_`、`.` 或 `-`，以字母或数字开头 |
+| `interfaceName` | Windows/Linux 默认 `tsubasa0`，macOS 默认 `utun`；1..15 个 ASCII 字母、数字、`_`、`.` 或 `-`，以字母或数字开头。macOS 读取旧版 `tsubasa0` 时迁移为 `utun`；其他允许值为 `auto` 或规范显式 `utunN`（`utun0`..`utun65534`，无前导零）；非法 macOS 名称在保存或启动前被拒绝 |
 | `systemDnsServers` | 1..4 个 IPv4 覆盖系统 DNS，留空使用默认隧道内接收地址 |
 | `linuxDnsBackend` | `resolvectl`（默认）或 `resolvconf`，仅 Linux 使用 |
 | `journalPath` | 可选的自定义恢复日志路径 |
 | `wintunDllPath` | 可选的 `wintun.dll` 路径，仅 Windows 使用 |
 
-应用启动 TUN 子进程时把这些字段转换为 `tun` 的参数：`--netstack`、`--ipv6`、`--rules`、`--rule-manifest`、`--dns`/`--dns-protocol`/`--doh-url`/`--dot-host`/`--dot-port`、`--dns-bootstrap`、`--dns-server-name`、`--relay-ip`、`--mtu`、`--interface`、`--system-dns`、`--linux-dns-backend`、`--journal`、`--wintun-dll`（Windows）、`--create-adapter`（Windows 且开启该选项）以及 `--control`。设置页不提供原始 IP 三层 VPN、`--pq` 开关、辅助程序路径、限时运行或明文密码字段，这些只通过 CLI 或环境提供。平台归一化会清除不适用于当前系统的字段：非 Windows 清除 Wintun 相关值，非 Linux 清除 Linux DNS 后端。
+应用启动 TUN 子进程时把这些字段转换为 `tun` 的参数：`--netstack`、`--ipv6`、`--rules`、`--rule-manifest`、`--dns`/`--dns-protocol`/`--doh-url`/`--dot-host`/`--dot-port`、`--dns-bootstrap`、`--dns-server-name`、`--relay-ip`、`--mtu`、`--interface`、`--system-dns`、`--linux-dns-backend`、`--journal`、`--wintun-dll`（Windows）、`--create-adapter`（Windows 且开启该选项）以及 `--control` 与 `--stop-on-stdin-eof`。停止时关闭辅助程序 stdin 请求清理；仅退出码 0 显示已停止并恢复，非零、未知退出或超时会显示恢复未确认的错误。设置页不提供原始 IP 三层 VPN、`--pq` 开关、辅助程序路径、限时运行或明文密码字段，这些只通过 CLI 或环境提供。平台归一化会清除不适用于当前系统的字段：非 Windows 清除 Wintun 相关值，非 Linux 清除 Linux DNS 后端。
 
 ## TUN 规则、DNS 与恢复日志
 
@@ -135,7 +135,7 @@
 - **直连保护**：`MATCH,DIRECT` 只在操作系统能保护捕获上游套接字时允许（Linux `SO_BINDTODEVICE`，Windows `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 加绑定）；否则在启动前拒绝。直连时 DNS 默认真实 IP 直连解析。
 - **规则清单**：`--rule-manifest PATH` 指定本地规则包清单（哈希校验，不联网下载），与 `--rules` 配合使用。规则不可读或校验失败分别报 `E_TUN_RULES_UNREADABLE` 与 `E_TUN_RULE_DATA_INVALID`，并且校验发生在创建设备或修改系统状态之前。
 - **DNS**：默认上游 `1.1.1.1`、`9.9.9.9`，UDP 53；可切换 TCP 53、DoH（HTTPS URL）或 DoT（默认端口 853）。DoH/DoT 强制校验证书与主机名，没有明文回退。`--dns-bootstrap` 固定 IPv4 拨号地址，`--dns-server-name` 设置 TLS/HTTP 服务器名称；拨号地址自动加入系统绕过路由。未设置 bootstrap 时主机名在改路由前解析一次。`--relay-ip` 必须是 IPv4，用作中继覆盖与绕过地址。代理 DNS 用 fake-IP 由中继解析；直连策略用真实 IP。系统 DNS 默认指向隧道内接收地址（隧道地址 + 1），`--system-dns` 可用隧道子网内的地址覆盖但不能是隧道地址、上游解析器或中继绕过地址。Linux 默认用 `resolvectl` 设置按链路 DNS，或用 `resolvconf` 后端原子改写 `/etc/resolv.conf` 并记录原符号链接或文件。
-- **恢复日志**：进入 TUN 前记录接口与适配器创建状态、路由、DNS 设置以及平台相关状态；正常退出、失败或收到取消信号时恢复；新一次启动发现遗留日志时会先完成恢复。日志位置由 `--journal PATH` 覆盖。恢复失败会保留日志并报 `E_TUN_STOP_FAILED` 或 `E_TUN_RESTORE_PENDING`，供下次启动或手动处理后恢复。
+- **恢复日志**：进入 TUN 前记录接口与适配器创建状态、路由、DNS 设置以及平台相关状态；正常退出、失败或收到取消信号时恢复；新一次启动发现遗留日志时会先完成恢复。日志位置由 `--journal PATH` 覆盖。`--stop-on-stdin-eof` 使标准输入 EOF 成为正常停止请求；未带该标志时关闭或重定向的 stdin 被忽略。恢复失败会保留日志并报 `E_TUN_STOP_FAILED` 或 `E_TUN_RESTORE_PENDING`，供下次启动或手动处理后恢复。
 
 ## 系统代理恢复账本
 

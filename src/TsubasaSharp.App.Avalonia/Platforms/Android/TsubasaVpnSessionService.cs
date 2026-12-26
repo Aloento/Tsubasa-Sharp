@@ -23,6 +23,7 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
     private TsubasaVpnState _lastState;
     private TsubasaVpnIssue _lastIssue;
     private List<TaskCompletionSource<bool>>? _terminalWaiters;
+    private List<TaskCompletionSource<bool>>? _restartReadyWaiters;
     private long _revision;
     private bool _disposed;
 
@@ -113,46 +114,51 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
         ct.ThrowIfCancellationRequested();
         profile.Validate();
 
-        var status = TsubasaVpnController.Status;
-        if (status.State is TsubasaVpnState.Preparing or TsubasaVpnState.Stopping)
+        while (true)
         {
-            // A start or stop is already in flight. Wait for its terminal status instead of returning the
-            // in-flight snapshot without scheduling the requested restart.
-            var transitionWaiter = AddTerminalWaiter();
+            var status = TsubasaVpnController.Status;
+            if (status.State == TsubasaVpnState.Preparing)
+            {
+                // Preparing normally becomes Running. Waiting only for a terminal state would never
+                // finish after a successful start, so wait until the tunnel is ready to stop (Running)
+                // or the attempt has already failed, then re-evaluate and take the normal stop path.
+                await WaitForRestartReadyAsync(ct).ConfigureAwait(false);
+                ThrowIfDisposed();
+                ct.ThrowIfCancellationRequested();
+                continue;
+            }
+
+            if (status.State == TsubasaVpnState.Stopping)
+            {
+                await WaitForTerminalAsync(ct).ConfigureAwait(false);
+                ThrowIfDisposed();
+                ct.ThrowIfCancellationRequested();
+                continue;
+            }
+
+            if (status.State != TsubasaVpnState.Running)
+                return await StartAsync(profile, ct).ConfigureAwait(false);
+
+            var waiter = AddTerminalWaiter();
+            // Cover a stop/fault that landed between the Running check above and adding the waiter.
             if (IsTerminalState(TsubasaVpnController.Status))
-                transitionWaiter.TrySetResult(true);
+                waiter.TrySetResult(true);
+            if (!waiter.Task.IsCompleted && !TryDispatch(() => RequestStopForRestartOnUiThread(waiter)))
+                ResolveRestartStopWithoutRequest(waiter, "The Android UI dispatcher is unavailable for the restart stop request.");
+
             try
             {
-                await transitionWaiter.Task.WaitAsync(ct).ConfigureAwait(false);
+                await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
             }
             finally
             {
-                RemoveTerminalWaiter(transitionWaiter);
+                RemoveTerminalWaiter(waiter);
             }
+
             ThrowIfDisposed();
             ct.ThrowIfCancellationRequested();
-            return await StartAsync(profile, ct).ConfigureAwait(false);
+            // Re-evaluate: another caller may have started the next transition while this stop completed.
         }
-        if (status.State != TsubasaVpnState.Running)
-            return await StartAsync(profile, ct).ConfigureAwait(false);
-
-        var waiter = AddTerminalWaiter();
-        // Cover a stop/fault that landed between the Running check above and adding the waiter.
-        if (IsTerminalState(TsubasaVpnController.Status))
-            waiter.TrySetResult(true);
-        if (!waiter.Task.IsCompleted && !TryDispatch(() => RequestStopForRestartOnUiThread(waiter)))
-            ResolveRestartStopWithoutRequest(waiter, "The Android UI dispatcher is unavailable for the restart stop request.");
-
-        try
-        {
-            await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
-        }
-        finally
-        {
-            RemoveTerminalWaiter(waiter);
-        }
-
-        return await StartAsync(profile, ct).ConfigureAwait(false);
     }
 
     private TaskCompletionSource<bool> AddTerminalWaiter()
@@ -173,8 +179,59 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
             _terminalWaiters?.Remove(waiter);
     }
 
+    private TaskCompletionSource<bool> AddRestartReadyWaiter()
+    {
+        var waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _restartReadyWaiters ??= new List<TaskCompletionSource<bool>>();
+            _restartReadyWaiters.Add(waiter);
+        }
+        return waiter;
+    }
+
+    private void RemoveRestartReadyWaiter(TaskCompletionSource<bool> waiter)
+    {
+        lock (_gate)
+            _restartReadyWaiters?.Remove(waiter);
+    }
+
+    private async Task WaitForRestartReadyAsync(CancellationToken ct)
+    {
+        var waiter = AddRestartReadyWaiter();
+        if (IsRestartReady(TsubasaVpnController.Status))
+            waiter.TrySetResult(true);
+        try
+        {
+            await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            RemoveRestartReadyWaiter(waiter);
+        }
+    }
+
+    private async Task WaitForTerminalAsync(CancellationToken ct)
+    {
+        var waiter = AddTerminalWaiter();
+        if (IsTerminalState(TsubasaVpnController.Status))
+            waiter.TrySetResult(true);
+        try
+        {
+            await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            RemoveTerminalWaiter(waiter);
+        }
+    }
+
     private static bool IsTerminalState(TsubasaVpnStatus status) =>
         status.State is not (TsubasaVpnState.Preparing or TsubasaVpnState.Running or TsubasaVpnState.Stopping);
+
+    private static bool IsRestartReady(TsubasaVpnStatus status) =>
+        status.State is not (TsubasaVpnState.Preparing or TsubasaVpnState.Stopping);
 
     private bool TrySetRestartFailure(TaskCompletionSource<bool> waiter, string message)
     {
@@ -255,6 +312,7 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
     public ValueTask DisposeAsync()
     {
         List<TaskCompletionSource<bool>>? waiters;
+        List<TaskCompletionSource<bool>>? readyWaiters;
         lock (_gate)
         {
             if (_disposed)
@@ -264,11 +322,18 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
             Changed = null;
             waiters = _terminalWaiters;
             _terminalWaiters = null;
+            readyWaiters = _restartReadyWaiters;
+            _restartReadyWaiters = null;
         }
 
         if (waiters is not null)
         {
             foreach (var waiter in waiters)
+                waiter.TrySetException(new ObjectDisposedException(nameof(TsubasaVpnSessionService)));
+        }
+        if (readyWaiters is not null)
+        {
+            foreach (var waiter in readyWaiters)
                 waiter.TrySetException(new ObjectDisposedException(nameof(TsubasaVpnSessionService)));
         }
         return ValueTask.CompletedTask;
@@ -376,6 +441,7 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
     private void ApplyStatus(TsubasaVpnStatus status, bool notify)
     {
         List<TaskCompletionSource<bool>>? waiters = null;
+        List<TaskCompletionSource<bool>>? readyWaiters = null;
         lock (_gate)
         {
             if (_disposed)
@@ -409,6 +475,11 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
                 waiters = _terminalWaiters;
                 _terminalWaiters = null;
             }
+            if (IsRestartReady(status))
+            {
+                readyWaiters = _restartReadyWaiters;
+                _restartReadyWaiters = null;
+            }
         }
 
         if (notify)
@@ -416,6 +487,11 @@ internal sealed class TsubasaVpnSessionService : IClientSessionService, IAsyncDi
         if (waiters is not null)
         {
             foreach (var waiter in waiters)
+                waiter.TrySetResult(true);
+        }
+        if (readyWaiters is not null)
+        {
+            foreach (var waiter in readyWaiters)
                 waiter.TrySetResult(true);
         }
     }

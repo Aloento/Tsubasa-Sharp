@@ -461,6 +461,11 @@ def update_feed_roundtrip_and_asset_checks():
         assert_raises(release_schema.SchemaError, update_feed.build_update_feed, version=VERSION, commit=COMMIT, channel="stable", published_at=PUBLISHED, generated_at=GENERATED, assets=bad_android)
         bad_slot = [assets[0], dict(assets[0], file="copy.tar.gz")]
         assert_raises(release_schema.SchemaError, update_feed.build_update_feed, version=VERSION, commit=COMMIT, channel="stable", published_at=PUBLISHED, generated_at=GENERATED, assets=bad_slot)
+        for bad_file in ("%2e%2e/escape.tar.gz", "linux.tar.gz?download=1", "linux.tar.gz#fragment"):
+            bad_path = [dict(assets[0], file=bad_file)]
+            assert_raises(release_schema.SchemaError, update_feed.build_update_feed, version=VERSION, commit=COMMIT, channel="stable", published_at=PUBLISHED, generated_at=GENERATED, assets=bad_path)
+        assert_raises(release_schema.SchemaError, update_feed.build_update_feed, version=VERSION + "+build.5", commit=COMMIT, channel="stable", published_at=PUBLISHED, generated_at=GENERATED, assets=assets)
+        assert_raises(release_schema.SchemaError, update_feed.build_update_feed, version=VERSION, min_version=VERSION + "+build.5", commit=COMMIT, channel="stable", published_at=PUBLISHED, generated_at=GENERATED, assets=assets)
         assert_raises(release_schema.SchemaError, update_feed.build_update_feed, version=VERSION, commit=COMMIT, channel="stable", published_at=PUBLISHED, generated_at=GENERATED, assets=[])
         assert_raises(release_schema.SchemaError, update_feed.build_update_feed, version=VERSION, commit="not-hex", channel="stable", published_at=PUBLISHED, generated_at=GENERATED, assets=assets)
 
@@ -1473,6 +1478,11 @@ def build_release_provided_key_and_env_validation():
         with env_overrides(RELEASE_SIGNING_KEY_PEM=None, RELEASE_SIGNING_KEY_ID="misleading"):
             exc = assert_raises(build_release.ReleaseError, build_release.build_release, version=VERSION, commit=COMMIT, channel="stable", release_input=inputs, output_dir=bad_out, published_at=PUBLISHED, generated_at=GENERATED)
             assert "RELEASE_SIGNING_KEY_PEM" in str(exc)
+        assert not bad_out.exists()
+        # A provided key without an explicit id must fail rather than invent one.
+        with env_overrides(RELEASE_SIGNING_KEY_PEM=provided.to_pem(), RELEASE_SIGNING_KEY_ID=None):
+            exc = assert_raises(build_release.ReleaseError, build_release.build_release, version=VERSION, commit=COMMIT, channel="stable", release_input=inputs, output_dir=bad_out, published_at=PUBLISHED, generated_at=GENERATED)
+            assert "RELEASE_SIGNING_KEY_ID" in str(exc)
         assert not bad_out.exists()
         # An invalid provided key must fail rather than silently fall back.
         with env_overrides(RELEASE_SIGNING_KEY_PEM="not a key", RELEASE_SIGNING_KEY_ID="bad-key"):

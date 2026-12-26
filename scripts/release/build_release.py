@@ -324,7 +324,11 @@ def _select_signing_key() -> tuple[PrivateKey, str, str]:
             key = load_private_key(normalize_pem_from_env(raw_key))
         except P256Error as exc:
             raise ReleaseError(f"{DEFAULT_KEY_ENV} does not contain a usable P-256 private key: {exc}") from exc
-        key_id = key_id_env or "release-ci"
+        if not key_id_env:
+            raise ReleaseError(
+                f"{DEFAULT_KEY_ID_ENV} is required when {DEFAULT_KEY_ENV} is configured; refusing to assign an undocumented default key id"
+            )
+        key_id = key_id_env
         mode = MODE_PROVIDED
     else:
         if key_id_env:

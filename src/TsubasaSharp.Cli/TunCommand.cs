@@ -46,7 +46,8 @@ internal sealed record TunCliOptions(
     bool L3Vpn = false,
     IPAddress? L3Address = null,
     IPAddress? L3Ipv6Address = null,
-    PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic);
+    PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic,
+    bool StopOnStdinEof = false);
 
 internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs, int serverPort = 0) : IDisposable
 {
@@ -86,6 +87,7 @@ internal static class TunCommand
         writer.WriteLine("      [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]");
         writer.WriteLine("      [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]");
         writer.WriteLine("      [--pq off|auto|require]");
+        writer.WriteLine("      [--stop-on-stdin-eof]");
         writer.WriteLine("--control writes newline-delimited JSON events on stdout instead of human status lines:");
         writer.WriteLine("ready (command=tun, interface, netstack, ipv6, server), periodic stats (timestampMs,");
         writer.WriteLine("activeConnections, totalConnections, bytesUp, bytesDown) and stopped. Logs and errors stay on stderr.");
@@ -162,7 +164,9 @@ internal static class TunCommand
         writer.WriteLine("and networksetup for interface, route and DNS ownership. Cancel with");
         writer.WriteLine("--run-seconds N (1..86400) links a timeout into the session cancellation and stops cleanly, restoring");
         writer.WriteLine("routes, DNS and the journal; it is meant for automated validation. Without it tun runs until");
-        writer.WriteLine("Ctrl+C; Stop restores routes, DNS and the proxy journal state.");
+        writer.WriteLine("Ctrl+C; Stop restores routes, DNS and the proxy journal state. --stop-on-stdin-eof opts into");
+        writer.WriteLine("treating standard-input end-of-file as the same graceful stop request; without the flag, scripts");
+        writer.WriteLine("running with redirected or closed stdin continue normally until cancellation or --run-seconds.");
         writer.WriteLine("Errors: E_TUN_RULES_UNREADABLE, E_TUN_RULE_DATA_INVALID, E_TUN_RULES_INVALID, E_TUN_RULES_UNSUPPORTED, E_TUN_RELAY_ADDRESS,");
         writer.WriteLine("E_TUN_OPTIONS_INVALID, E_TUN_RUN_FAILED, E_TUN_STOP_FAILED, E_TUN_RESTORE_PENDING.");
         writer.WriteLine("Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error.");
@@ -174,13 +178,20 @@ internal static class TunCommand
         TextWriter stderr,
         CancellationToken cancellationToken,
         Func<string, string?>? environment = null,
-        Func<string, IPAddress[]>? resolveHost = null)
+        Func<string, IPAddress[]>? resolveHost = null,
+        TextReader? standardInput = null)
     {
         environment ??= static name => Environment.GetEnvironmentVariable(name);
         TunCliOptions parsed = Parse(args);
-        using TunPreparedHost prepared = await PrepareAsync(parsed, cancellationToken, resolveHost, environment).ConfigureAwait(false);
-        using CancellationTokenSource? runCancellation = CreateRunCancellation(cancellationToken, parsed.RunSeconds);
-        CancellationToken runToken = runCancellation?.Token ?? cancellationToken;
+        // The watcher owns its read cancellation. Awaiting its disposal on every exit (including
+        // preparation failures) prevents in-process callers from leaking a pending stdin read.
+        await using StdinStopWatcher? stdinWatcher = parsed.StopOnStdinEof
+            ? new StdinStopWatcher(standardInput ?? Console.In, cancellationToken, useBlockingConsoleReader: standardInput is null)
+            : null;
+        CancellationToken operationToken = stdinWatcher?.Token ?? cancellationToken;
+        using TunPreparedHost prepared = await PrepareAsync(parsed, operationToken, resolveHost, environment).ConfigureAwait(false);
+        using CancellationTokenSource? runCancellation = CreateRunCancellation(operationToken, parsed.RunSeconds);
+        CancellationToken runToken = runCancellation?.Token ?? operationToken;
         await using var host = new TunnelHostClass(prepared.Options);
         int exitCode = 0;
         string activeInterface = prepared.Options.InterfaceName;
@@ -265,6 +276,88 @@ internal static class TunCommand
             stdout.WriteLine($"tun: stopped interface={activeInterface}");
         }
         return exitCode;
+    }
+
+    /// <summary>
+    /// Opt-in child-process stop signal for hosts that close standard input. EOF requests the same
+    /// graceful cancellation as Ctrl+C so the tunnel host can restore OS state and exit cleanly.
+    /// </summary>
+    internal static async Task WatchStandardInputEofAsync(
+        TextReader input, CancellationTokenSource sessionCancellation, CancellationToken readCancellation)
+    {
+        try
+        {
+            char[] buffer = new char[256];
+            while (await input.ReadAsync(buffer.AsMemory(), readCancellation).ConfigureAwait(false) > 0)
+            {
+            }
+        }
+        catch (OperationCanceledException) when (readCancellation.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+        try { await sessionCancellation.CancelAsync().ConfigureAwait(false); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private sealed class StdinStopWatcher : IAsyncDisposable
+    {
+        private readonly CancellationTokenSource _readCancellation = new();
+        private readonly CancellationTokenSource _sessionCancellation;
+        private readonly Task _watch;
+        private readonly bool _useBlockingConsoleReader;
+        private int _cancelRequested;
+
+        public StdinStopWatcher(TextReader input, CancellationToken outer, bool useBlockingConsoleReader)
+        {
+            _sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(outer);
+            _useBlockingConsoleReader = useBlockingConsoleReader;
+            _watch = useBlockingConsoleReader
+                // Console.In.ReadAsync is the base synchronous TextReader read on redirected pipes: it
+                // blocks its caller and ignores the token before returning a Task. Start the blocking
+                // read on the thread pool so preparation and teardown are never held behind stdin.
+                ? Task.Run(() => WatchBlockingConsoleInput(input))
+                : WatchStandardInputEofAsync(input, _sessionCancellation, _readCancellation.Token);
+        }
+
+        public CancellationToken Token => _sessionCancellation.Token;
+
+        private void WatchBlockingConsoleInput(TextReader input)
+        {
+            try
+            {
+                char[] buffer = new char[256];
+                while (Volatile.Read(ref _cancelRequested) == 0)
+                {
+                    if (input.Read(buffer, 0, buffer.Length) <= 0) break;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+            if (Volatile.Read(ref _cancelRequested) != 0) return;
+            try { _sessionCancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Interlocked.Exchange(ref _cancelRequested, 1);
+            await _readCancellation.CancelAsync().ConfigureAwait(false);
+            if (!_useBlockingConsoleReader)
+            {
+                try { await _watch.ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+            }
+            // A blocking console read can only finish when the OS delivers EOF or data. It runs on a
+            // pool background task and is abandoned on other exit paths; the CLI process can exit, and
+            // it never cancels the session after this watcher is disposed.
+            _sessionCancellation.Dispose();
+            _readCancellation.Dispose();
+        }
     }
 
     private static async Task PumpControlStatsAsync(TunnelHostClass host, TunControlStream control, CancellationToken cancellationToken)
@@ -842,6 +935,7 @@ internal static class TunCommand
         string? gvisorHelperPath = null;
         bool enableIpv6 = false;
         bool control = false;
+        bool stopOnStdinEof = false;
         bool l3Vpn = false;
         IPAddress? l3Address = null;
         IPAddress? l3Ipv6Address = null;
@@ -943,6 +1037,10 @@ internal static class TunCommand
                 case "--control":
                     if (inline is not null) throw new CommandLineException("--control takes no value");
                     control = true;
+                    break;
+                case "--stop-on-stdin-eof":
+                    if (inline is not null) throw new CommandLineException("--stop-on-stdin-eof takes no value");
+                    stopOnStdinEof = true;
                     break;
                 case "--l3-vpn":
                     if (inline is not null) throw new CommandLineException("--l3-vpn takes no value");
@@ -1096,7 +1194,7 @@ internal static class TunCommand
             DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
             DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified,
             RuleManifestPath: ruleManifestPath, Netstack: netstack, GvisorHelperPath: gvisorHelperPath, EnableIpv6: enableIpv6, Control: control,
-            L3Vpn: l3Vpn, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address, PostQuantum: postQuantum);
+            L3Vpn: l3Vpn, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address, PostQuantum: postQuantum, StopOnStdinEof: stopOnStdinEof);
     }
 
     private static IPAddress ParseL3Address(string text, string optionName, AddressFamily family)

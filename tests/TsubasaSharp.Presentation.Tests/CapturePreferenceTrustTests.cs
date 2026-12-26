@@ -188,4 +188,59 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         Assert.Equal(0, tun.StartCalls);
         Assert.Equal(1, proxy.StartCalls);
     }
+
+    [Theory]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"useManagedNetstack\":\"true\"}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"enableIpv6\":1}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"createWintunAdapter\":null}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"rulesPath\":123}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"ruleManifestPath\":false}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsServers\":[\"1.1.1.1\"]}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsProtocol\":3}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dotPort\":\"853\"}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dotPort\":853.5}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"relayIp\":203001234}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"mtu\":\"1400\"}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"mtu\":1400.5}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"interfaceName\":true}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"systemDnsServers\":5}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"linuxDnsBackend\":false}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"journalPath\":[]}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"wintunDllPath\":{}}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsProtocol\":\"doh\",\"dohUrl\":false}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsProtocol\":\"dot\",\"dotHost\":[]}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dohUrl\":5}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dotHost\":5}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsBootstrap\":true}")]
+    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsServerName\":9}")]
+    public async Task WrongTypedKnownField_IsInvalidAndFailsClosedWithoutLaunching(string stored)
+    {
+        FileCapturePreferencesStore store = Store;
+        File.WriteAllText(store.FilePath, stored);
+
+        CapturePreferencesLoadResult result = store.LoadWithStatus();
+
+        Assert.Equal(CapturePreferencesLoadStatus.Invalid, result.Status);
+        Assert.Equal(CapturePreferences.Default, result.Preferences);
+        Assert.Null(CapturePreferencesJson.TryDeserialize(stored));
+
+        var tun = new FakeSession();
+        var proxy = new FakeSession();
+        await using CaptureModeSessionService service = CreateService(store, tun, proxy);
+        Assert.True(service.HasInvalidStoredPreferences);
+        ClientSessionSnapshot snapshot = await service.StartAsync(ClientProfile.Basic);
+        Assert.Equal(ClientConnectionState.Error, snapshot.State);
+        Assert.Equal(CaptureModeSessionService.InvalidStoredPreferencesMessage, snapshot.ErrorMessage);
+        Assert.Equal(0, tun.StartCalls);
+        Assert.Equal(0, proxy.StartCalls);
+    }
+
+    [Fact]
+    public void MissingLegacyFields_StillUseDefaults_AndExplicitNullDotPortIsAccepted()
+    {
+        const string stored = "{\"version\":1,\"mode\":\"tun\",\"dotPort\":null}";
+        Assert.NotNull(CapturePreferencesJson.TryDeserialize(stored));
+        CapturePreferences roundTrip = CapturePreferencesJson.TryDeserialize(CapturePreferencesJson.Serialize(CapturePreferences.Default))!;
+        Assert.Equal(CapturePreferences.Default, roundTrip);
+    }
 }
