@@ -194,6 +194,29 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public void DiscardPhaseZeroKeys_MakesPhaseZeroPacketsUnavailable_AndKeepsPhaseOneWorking()
+    {
+        using var sender = Session.CreateFromKeys(Sid, true, 2, 0, 0, C2S, S2C);
+        var latePhase0 = sender.Send("phase0"u8);
+        using var receiver = Session.CreateFromKeys(Sid, false, 2, 0, 0, C2S, S2C);
+
+        Assert.Throws<InvalidOperationException>(() => receiver.DiscardPhaseZeroKeys());
+        receiver.InstallPhaseOneKeys(TestData.Fill(0xA1, 32), TestData.Fill(0xB2, 32));
+        receiver.DiscardPhaseZeroKeys();
+        receiver.DiscardPhaseZeroKeys(); // idempotent
+
+        Assert.Equal(SessionOpenStatus.PhaseUnavailable, receiver.Open(latePhase0).Status);
+
+        using var upgradedSender = Session.CreateFromKeys(Sid, true, 2, 0, 0, TestData.Fill(0xA1, 32), TestData.Fill(0xB2, 32));
+        upgradedSender.InstallPhaseOneKeys(TestData.Fill(0xA1, 32), TestData.Fill(0xB2, 32));
+        var phase1 = upgradedSender.Send("phase1"u8);
+        var opened = receiver.Open(phase1);
+        Assert.Equal(SessionOpenStatus.Ok, opened.Status);
+        Assert.Equal("phase1"u8.ToArray(), opened.Plaintext);
+        Assert.Equal(1, opened.Header.Phase);
+    }
+
+    [Fact]
     public void ReplayWindow_IsIndependentPerPath_AndExact8128Boundary()
     {
         using var client = Session.CreateFromKeys(Sid, true, 2, 0, 0, C2S, S2C);

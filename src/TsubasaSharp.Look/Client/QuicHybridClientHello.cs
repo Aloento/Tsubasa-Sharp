@@ -98,6 +98,68 @@ public static class QuicHybridClientHello
         return share;
     }
 
+    /// <summary>
+    /// Builds the QUIC look ClientHello from pre-computed shares and an ECH envelope.
+    /// <paramref name="hybridShare"/> is the ML-KEM-768 encapsulation key followed by the
+    /// X25519 public key; <paramref name="x25519Share"/> must repeat that same X25519 key.
+    /// <paramref name="echExtensionBody"/> is the outer ECH envelope (extension 0xfe0d body).
+    /// </summary>
+    public static byte[] BuildLook(
+        string serverName,
+        ReadOnlySpan<byte> clientRandom,
+        ReadOnlySpan<byte> hybridShare,
+        ReadOnlySpan<byte> x25519Share,
+        ReadOnlySpan<byte> echExtensionBody)
+    {
+        if (!LookSiteRules.TryNormalizeHost(serverName, out string host, out string? error))
+            throw new ArgumentException("Invalid SNI server name: " + (error ?? "invalid host"), nameof(serverName));
+        if (clientRandom.Length != 32)
+            throw new ArgumentException("ClientHello random must be 32 bytes.", nameof(clientRandom));
+        if (hybridShare.Length != HybridClientShareLength)
+            throw new ArgumentException($"Hybrid key share must be {HybridClientShareLength} bytes.", nameof(hybridShare));
+        if (x25519Share.Length != X25519PublicKeyLength)
+            throw new ArgumentException("X25519 key share must be 32 bytes.", nameof(x25519Share));
+        if (!x25519Share.SequenceEqual(hybridShare[MlKem768EncapsulationKeyLength..]))
+            throw new ArgumentException("The standalone X25519 share must equal the X25519 key at the end of the hybrid share.", nameof(x25519Share));
+        if (!LookEch.TryExtractPayload(echExtensionBody, out _))
+            throw new ArgumentException("The ECH extension body is not a valid outer envelope.", nameof(echExtensionBody));
+
+        var hello = new ByteBuffer(2048);
+        hello.WriteByte(0x01);
+        hello.WriteUInt24(0);
+        int bodyStart = hello.Length;
+        hello.WriteUInt16(0x0303);
+        hello.WriteBytes(clientRandom);
+        hello.WriteByte(0);
+        hello.WriteUInt16(6);
+        hello.WriteUInt16(SuiteAes128GcmSha256);
+        hello.WriteUInt16(SuiteAes256GcmSha384);
+        hello.WriteUInt16(SuiteChaCha20Poly1305Sha256);
+        hello.WriteByte(1);
+        hello.WriteByte(0);
+
+        var extensions = new ByteBuffer(1600);
+        WriteServerName(extensions, host);
+        WriteSupportedGroups(extensions);
+        WriteSignatureAlgorithms(extensions);
+        WriteSupportedVersions(extensions);
+        WritePskModes(extensions);
+        WriteKeyShare(extensions, hybridShare, x25519Share);
+        WriteAlpn(extensions);
+        WriteQuicTransportParameters(extensions);
+        WriteExtension(extensions, 0xfe0d, echExtensionBody);
+
+        hello.WriteUInt16((ushort)extensions.Length);
+        hello.WriteBytes(extensions.WrittenSpan);
+
+        byte[] result = hello.ToArray();
+        int bodyLength = result.Length - bodyStart;
+        result[1] = (byte)(bodyLength >> 16);
+        result[2] = (byte)(bodyLength >> 8);
+        result[3] = (byte)bodyLength;
+        return result;
+    }
+
     private static void WriteExtension(ByteBuffer extensions, ushort type, ReadOnlySpan<byte> body)
     {
         extensions.WriteUInt16(type);
@@ -154,6 +216,11 @@ public static class QuicHybridClientHello
         using (X25519DiffieHellman key = X25519DiffieHellman.GenerateKey())
             x25519Public = key.ExportPublicKey();
 
+        WriteKeyShare(extensions, hybridShare, x25519Public);
+    }
+
+    private static void WriteKeyShare(ByteBuffer extensions, ReadOnlySpan<byte> hybridShare, ReadOnlySpan<byte> x25519Public)
+    {
         var body = new ByteBuffer(4 + 4 + hybridShare.Length + 4 + x25519Public.Length);
         int listLength = (2 + 2 + hybridShare.Length) + (2 + 2 + x25519Public.Length);
         body.WriteUInt16((ushort)listLength);

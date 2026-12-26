@@ -333,8 +333,8 @@ internal static class Program
                 if (options.Command == "server")
                     return await ServerRuntime.RunAsync(options.Listen, options.Target!, psk, cts.Token, options.FecRepairs, options.FecGeneration, options.Harq, obfs, options.Reorder, options.AdaptiveFec, options.PostQuantum);
                 if (options.Command == "socks5")
-                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs: obfs, control: options.Control, carrier: options.Carrier, systemProxy: options.SystemProxy, systemProxyDataDirectory: options.SystemProxyDataDirectory, useUpstreamStreams: options.UpstreamStreams, postQuantum: options.PostQuantum);
-                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier, options.PostQuantum);
+                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs: obfs, control: options.Control, carrier: options.Carrier, systemProxy: options.SystemProxy, systemProxyDataDirectory: options.SystemProxyDataDirectory, useUpstreamStreams: options.UpstreamStreams, postQuantum: options.PostQuantum, lookName: options.LookName);
+                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier, options.PostQuantum, options.LookSite, options.LookShape);
             }
             catch (CliOperationException ex)
             {

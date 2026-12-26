@@ -68,4 +68,13 @@ public sealed class RelayStreamClientOptions
     /// upstream stream channels presented as <see cref="System.IO.Stream"/>.
     /// </summary>
     public bool UseUpstreamStreams { get; init; }
+
+    /// <summary>
+    /// Server name for the QUIC look handshake (the SNI placed in the synthetic ClientHello and the
+    /// ECH payload bound to the handshake). When set, the client establishes its relay session with
+    /// the look handshake instead of the v2 handshake, shapes every data packet as a QUIC
+    /// 1-RTT short-header packet, and uses only the UDP carrier (explicit fake-TCP is rejected and
+    /// auto never leaves UDP). Cannot be combined with the <c>obfs</c> argument of ConnectAsync.
+    /// </summary>
+    public string? LookName { get; init; }
 }

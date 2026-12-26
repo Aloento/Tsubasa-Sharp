@@ -21,6 +21,7 @@
     <ProjectReference Include="..\TsubasaSharp.Dns\TsubasaSharp.Dns.csproj" />
     <ProjectReference Include="..\TsubasaSharp.Update\TsubasaSharp.Update.csproj" />
     <ProjectReference Include="..\TsubasaSharp.SystemProxy\TsubasaSharp.SystemProxy.csproj" />
+    <ProjectReference Include="..\TsubasaSharp.Look\TsubasaSharp.Look.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.Protocol.Tests" />
