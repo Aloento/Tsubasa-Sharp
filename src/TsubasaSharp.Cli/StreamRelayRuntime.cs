@@ -34,6 +34,7 @@ internal static class StreamRelayRuntime
     private const ulong RelayCapabilities = ProtocolV2.CapTsm | ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
     private const int StreamHeaderSize = 7;
     private const int MaxStreamPacket = 1000;
+    internal const int DefaultMaxPeers = 64;
     // Reserved .invalid name: the relay rejects this target without dialing anything. A rejection
     // (or acceptance by a nonstandard peer) still proves that the authenticated peer answered.
     private const string HealthProbeHost = "health.tsubasa.invalid";
@@ -315,8 +316,10 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null, TimeSpan? postQuantumExchangeTimeout = null, Action<uint>? onSessionClosed = null)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null, TimeSpan? postQuantumExchangeTimeout = null, Action<uint>? onSessionClosed = null, int maxPeers = DefaultMaxPeers, PeerTaskTracker? taskTracker = null)
     {
+        if (maxPeers < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxPeers));
         if (lookSite is not null)
         {
             if (obfs is not null)
@@ -339,7 +342,7 @@ internal static class StreamRelayRuntime
                     peers.Remove(peer.SessionId);
             }
         }
-        var tasks = new List<Task>();
+        var peerTasks = taskTracker ?? new PeerTaskTracker();
         var loops = new List<Task>();
         var sendGate = new object();
         Socket? wire = null;
@@ -430,11 +433,16 @@ internal static class StreamRelayRuntime
                             {
                                 RelayPeer? peer = null;
                                 bool duplicate = false;
+                                bool atCapacity = false;
                                 lock (peers)
                                 {
                                     if (peers.ContainsKey(answer.SessionId))
                                     {
                                         duplicate = true;
+                                    }
+                                    else if (peers.Count >= maxPeers)
+                                    {
+                                        atCapacity = true;
                                     }
                                     else
                                     {
@@ -451,14 +459,17 @@ internal static class StreamRelayRuntime
                                         }
                                     }
                                 }
-                                if (duplicate)
+                                if (duplicate || atCapacity)
                                 {
                                     session.Dispose();
-                                    CliLog.Error("relay", $"duplicate session id {answer.SessionId:x8} from {remote} ignored");
+                                    if (duplicate)
+                                        CliLog.Error("relay", $"duplicate session id {answer.SessionId:x8} from {remote} ignored");
+                                    else
+                                        CliLog.Info("relay", $"peer limit {maxPeers} reached; refused look session {answer.SessionId:x8} from {remote}");
                                     return;
                                 }
                                 peer!.Start(link.Token);
-                                lock (tasks) tasks.Add(peer.Completion);
+                                peerTasks.Add(peer.Completion);
                                 CliLog.Info("relay", $"look session {answer.SessionId:x8} established peer={remote} caps=0x{session.NegotiatedCapabilities:x}");
                             }
                             foreach (byte[] reply in answer.Datagrams) sendRaw(reply, remote);
@@ -518,11 +529,16 @@ internal static class StreamRelayRuntime
                         uint sid = session.SessionId;
                         RelayPeer? peer = null;
                         bool duplicate = false;
+                        bool atCapacity = false;
                         lock (peers)
                         {
                             if (peers.ContainsKey(sid))
                             {
                                 duplicate = true;
+                            }
+                            else if (peers.Count >= maxPeers)
+                            {
+                                atCapacity = true;
                             }
                             else
                             {
@@ -539,14 +555,17 @@ internal static class StreamRelayRuntime
                                 }
                             }
                         }
-                        if (duplicate)
+                        if (duplicate || atCapacity)
                         {
                             session.Dispose();
-                            CliLog.Error("relay", $"duplicate session id {sid:x8} from {remote} ignored");
+                            if (duplicate)
+                                CliLog.Error("relay", $"duplicate session id {sid:x8} from {remote} ignored");
+                            else
+                                CliLog.Info("relay", $"peer limit {maxPeers} reached; refused session {sid:x8} from {remote}");
                             return;
                         }
                         peer!.Start(link.Token);
-                        lock (tasks) tasks.Add(peer.Completion);
+                        peerTasks.Add(peer.Completion);
                         CliLog.Info("relay", $"session {sid:x8} established peer={remote} caps=0x{session.NegotiatedCapabilities:x}");
                     }
                     else if (accepted.IsRefusal)
@@ -637,8 +656,7 @@ internal static class StreamRelayRuntime
             link.Cancel();
             Task[] activeLoops;
             lock (loops) activeLoops = loops.ToArray();
-            Task[] pending;
-            lock (tasks) pending = tasks.ToArray();
+            Task[] pending = peerTasks.Snapshot();
             try { await Task.WhenAll(activeLoops).ConfigureAwait(false); }
             catch (OperationCanceledException) when (link.IsCancellationRequested) { }
             catch (Exception) { }

@@ -9,14 +9,18 @@ namespace TsubasaSharp.Cli;
 
 internal static class ServerRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, TimeSpan? postQuantumExchangeTimeout = null, Action<ServerPeer>? onSessionClosed = null)
+    internal const int DefaultMaxSessions = 64;
+
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint upstream, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, TimeSpan? postQuantumExchangeTimeout = null, Action<ServerPeer>? onSessionClosed = null, int maxSessions = DefaultMaxSessions, PeerTaskTracker? taskTracker = null)
     {
+        if (maxSessions < 1)
+            throw new ArgumentOutOfRangeException(nameof(maxSessions));
         using var wire = UdpSupport.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var responder = new HandshakeResponder(psk, ProtocolConstants.Version, ProtocolConstants.Version, ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var sessions = new Dictionary<uint, ServerPeer>();
         var sessionsGate = new object();
-        var tasks = new List<Task>();
+        var peerTasks = taskTracker ?? new PeerTaskTracker();
         var sendGate = new object();
         var buffer = new byte[65535];
         string fec = fecRepairs > 0 ? $"gen={fecGeneration},repairs={fecRepairs}" : "off";
@@ -88,11 +92,19 @@ internal static class ServerRuntime
                     {
                         uint sid = session.SessionId;
                         bool duplicate;
-                        lock (sessionsGate) duplicate = sessions.ContainsKey(sid);
-                        if (duplicate)
+                        bool atCapacity;
+                        lock (sessionsGate)
+                        {
+                            duplicate = sessions.ContainsKey(sid);
+                            atCapacity = !duplicate && sessions.Count >= maxSessions;
+                        }
+                        if (duplicate || atCapacity)
                         {
                             session.Dispose();
-                            CliLog.Error("server", $"duplicate session id {sid:x8} from {remote} ignored");
+                            if (duplicate)
+                                CliLog.Error("server", $"duplicate session id {sid:x8} from {remote} ignored");
+                            else
+                                CliLog.Info("server", $"session limit {maxSessions} reached; refused session {sid:x8} from {remote}");
                             continue;
                         }
                         ServerPeer peer;
@@ -122,17 +134,17 @@ internal static class ServerRuntime
                         bool added;
                         lock (sessionsGate)
                         {
-                            added = !sessions.ContainsKey(sid);
+                            added = sessions.Count < maxSessions && !sessions.ContainsKey(sid);
                             if (added) sessions.Add(sid, peer);
                         }
                         if (!added)
                         {
                             peer.Dispose();
-                            CliLog.Error("server", $"duplicate session id {sid:x8} from {remote} ignored");
+                            CliLog.Info("server", $"session {sid:x8} from {remote} was not admitted (duplicate or session limit {maxSessions})");
                             continue;
                         }
                         peer.Start(link.Token);
-                        tasks.Add(peer.Completion);
+                        peerTasks.Add(peer.Completion);
                         CliLog.Info("server", $"session {sid:x8} established peer={remote}");
                     }
                     else if (accepted.IsRefusal)
@@ -162,7 +174,7 @@ internal static class ServerRuntime
         finally
         {
             link.Cancel();
-            try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { /* peer tasks log their own errors */ }
+            try { await Task.WhenAll(peerTasks.Snapshot()).ConfigureAwait(false); } catch { /* peer tasks log their own errors */ }
             ServerPeer[] closing;
             lock (sessionsGate)
             {
@@ -235,5 +247,34 @@ internal static class ServerRuntime
         {
             CliLog.Error("server", $"send data to {destination} failed: {ex.Message}");
         }
+    }
+}
+
+/// <summary>
+/// Tracks running peer tasks without retaining every completed peer for the lifetime of the server.
+/// Completed entries are pruned whenever a new peer is added and on shutdown snapshots.
+/// </summary>
+internal sealed class PeerTaskTracker
+{
+    private readonly List<Task> _tasks = new();
+
+    public int Count
+    {
+        get { lock (_tasks) return _tasks.Count; }
+    }
+
+    public void Add(Task task)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        lock (_tasks)
+        {
+            _tasks.RemoveAll(static t => t.IsCompleted);
+            _tasks.Add(task);
+        }
+    }
+
+    public Task[] Snapshot()
+    {
+        lock (_tasks) return _tasks.ToArray();
     }
 }
