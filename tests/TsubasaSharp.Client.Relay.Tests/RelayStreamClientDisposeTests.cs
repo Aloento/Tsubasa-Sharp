@@ -33,6 +33,7 @@ public sealed class RelayStreamClientDisposeTests
             new IPEndPoint(IPAddress.Loopback, 4443),
             new RelayUdpOptions(),
             TimeProvider.System);
+        Assert.Equal(0, client.DroppedUdpCloseNotifications);
         using var openCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         Task<MuxStream> pendingOpen = client.OpenTcpAsync("stall.relay.invalid", 80, openCts.Token).AsTask();
         Assert.True(wire.WaitForFirstSend(TimeSpan.FromSeconds(5)), "opening a stream should send its OPEN frame");

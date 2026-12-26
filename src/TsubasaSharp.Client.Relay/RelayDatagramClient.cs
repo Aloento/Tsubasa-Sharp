@@ -153,6 +153,11 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
     private void QueueClose(uint flowId)
     {
         if (!_pendingCloseFrames.Writer.TryWrite(flowId)) return;
+        EnsureClosePump();
+    }
+
+    private void EnsureClosePump()
+    {
         if (Volatile.Read(ref _closePump) is not null) return;
         lock (_closePumpGate)
         {
@@ -234,6 +239,10 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
                     QueueClose(flow.FlowId);
                 }
                 _pendingCloseFrames.Writer.TryComplete();
+                // A concurrent CloseFlow can have written its id and been preempted before
+                // starting the pump. Completing the writer must not let disposal observe a
+                // missing pump and close the carrier while that queued CLOSE is still pending.
+                EnsureClosePump();
                 _disposeTask = Task.CompletedTask;
             }
             return new ValueTask(_disposeTask);
