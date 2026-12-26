@@ -152,6 +152,20 @@ public sealed class Session : IDisposable
     }
 
     /// <summary>
+    /// Seals one packet and returns the exact (phase, path, number) header that
+    /// was written. Callers that schedule across paths use the header to match
+    /// peer reports to the moment the packet left this end.
+    /// </summary>
+    public byte[] Send(ReadOnlySpan<byte> plaintext, byte path, out DataPacketHeader header)
+    {
+        byte[] wire = new byte[ProtocolConstants.DataOverhead + plaintext.Length];
+        int written = SealInto(plaintext, wire, path);
+        if (written != wire.Length) wire = wire.AsSpan(0, written).ToArray();
+        header = DataCounter.Unpack(BinaryPrimitives.ReadUInt64BigEndian(wire.AsSpan(4, 8)));
+        return wire;
+    }
+
+    /// <summary>
     /// Seals one packet directly into a caller-owned wire buffer. The header, ciphertext
     /// and tag are written contiguously; no managed allocation is made. Returns the wire length.
     /// </summary>

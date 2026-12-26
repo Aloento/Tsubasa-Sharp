@@ -91,7 +91,8 @@ internal static class ServerRuntime
                                 harq,
                                 reorder,
                                 obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null,
-                                adaptive);
+                                adaptive,
+                                (ushort)((IPEndPoint)wire.LocalEndPoint!).Port);
                         }
                         catch (Exception ex)
                         {
@@ -112,7 +113,12 @@ internal static class ServerRuntime
                 else if (datagram.Length >= 4)
                 {
                     uint sid = BinaryPrimitives.ReadUInt32BigEndian(datagram);
-                    if (sessions.TryGetValue(sid, out var peer)) peer.HandleWireDatagram(datagram);
+                    if (sessions.TryGetValue(sid, out var peer))
+                    {
+                        peer.HandleWireDatagram(datagram, remote);
+                        try { await HandlePlacementsAsync(peer, sessions).ConfigureAwait(false); }
+                        finally { peer.FlushDeferredUpstream(); }
+                    }
                 }
             }
         }
@@ -125,6 +131,30 @@ internal static class ServerRuntime
             CliLog.Info("server", "stopped");
         }
         return 0;
+    }
+
+    private static async Task HandlePlacementsAsync(ServerPeer peer, Dictionary<uint, ServerPeer> sessions)
+    {
+        IReadOnlyList<byte[]> placements = peer.Multipath.TakePendingPlacements();
+        foreach (byte[] placement in placements)
+        {
+            if (!SessionMobility.TryReadOldSessionId(placement, out uint oldSessionId, out _)) continue;
+            if (oldSessionId == peer.Session.SessionId) continue;
+            if (!sessions.TryGetValue(oldSessionId, out ServerPeer? oldPeer)) continue;
+            if (!SessionMobility.TryVerifyPlacement(oldPeer.Session, placement, peer.Session.SessionId, out PlacementFailure failure))
+            {
+                CliLog.Info("server", $"session {peer.Session.SessionId:x8}: placement of {oldSessionId:x8} rejected ({failure})");
+                continue;
+            }
+
+            sessions.Remove(oldSessionId);
+            await oldPeer.StopAsync().ConfigureAwait(false);
+            Socket? adopted = oldPeer.DetachUpstream();
+            oldPeer.Dispose();
+            if (adopted is null) continue;
+            peer.AdoptUpstream(adopted);
+            CliLog.Info("server", $"session {peer.Session.SessionId:x8} took the place of {oldSessionId:x8}");
+        }
     }
 
     private static void SendWire(Socket wire, object gate, byte[] data, IPEndPoint destination, string what, ObfsCodec? obfs = null)
