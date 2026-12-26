@@ -226,15 +226,14 @@ internal sealed unsafe class LinuxRawTcpSocket : IRawTcpSocket, IRawTcpSocket6, 
             if (!receiver.Join(TimeSpan.FromSeconds(5)))
             {
                 // Last resort; the loop's SO_RCVTIMEO is 200 ms so this is not expected.
-                lock (_gate)
-                {
-                    if (_fd >= 0)
-                    {
-                        _ = Libc.Close(_fd);
-                        _fd = -1;
-                    }
-                }
+                CloseDescriptor();
             }
+        }
+        else
+        {
+            // A socket that was opened for capability probing (or abandoned before Start)
+            // has no receiver to own the descriptor, so release it here.
+            CloseDescriptor();
         }
 
         CleanupRule();
