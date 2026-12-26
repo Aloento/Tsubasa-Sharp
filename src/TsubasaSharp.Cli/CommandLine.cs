@@ -183,6 +183,7 @@ internal static class CommandLine
         writer.WriteLine("handshake and shapes data packets as QUIC 1-RTT short headers on UDP. Datagrams that are not a look");
         writer.WriteLine("handshake of this relay are carried to the look site (one UDP flow per sender, bounded by the site's");
         writer.WriteLine("reply budget until the sender is validated). --look quic cannot be combined with --obfs or fake-TCP.");
+        writer.WriteLine("Look always negotiates CapPq (hybrid), so --pq off is refused with --look; auto and require work.");
         writer.WriteLine("With --look-shape PATH the first valid sample of a schemaVersion 1 calibration JSON sets the server first-flight");
         writer.WriteLine("datagram sizes, packet classes and padding; the default is two 1250-byte datagrams (Initial with ACK + ServerHello,");
         writer.WriteLine("then Handshake). The sample's per-datagram afterMs values are validated but are not applied as send delays.");
@@ -212,6 +213,7 @@ internal static class CommandLine
         writer.WriteLine("With --look quic and --look-name NAME the session is established with the QUIC look handshake and data");
         writer.WriteLine("is sent as QUIC 1-RTT short-header shaped packets over UDP only (auto stays on UDP). Look replaces");
         writer.WriteLine("obfuscation and cannot be combined with --obfs. A profile with lookName enables look implicitly.");
+        writer.WriteLine("Look always negotiates CapPq (hybrid), so --pq off is refused with --look; auto and require work.");
         writer.WriteLine("");
         writer.WriteLine("Options:");
         writer.WriteLine("  --profile PATH         Strictly load an existing version-1 client profile (Client.Core ProfileStore).");
@@ -559,6 +561,8 @@ internal static class CommandLine
         {
             if (obfsEnabled)
                 throw new CommandLineException("--look quic cannot be combined with --obfs, --obfs-prefix or a profile obfsPrefix; QUIC look replaces outer obfuscation");
+            if (postQuantum == PostQuantumPolicy.Disabled)
+                throw new CommandLineException("--pq off cannot be combined with --look quic: the QUIC look handshake is inherently hybrid post-quantum; use --pq auto or require");
             if (command == "socks5" && lookName is null)
                 throw new CommandLineException("socks5 --look quic requires --look-name NAME (the site name the relay fronts)");
             if (command == "relay" && lookSite is null)

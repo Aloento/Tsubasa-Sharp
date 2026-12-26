@@ -29,6 +29,10 @@ internal sealed class ServerPeer
     private readonly MultipathSession _multipath;
     private readonly PostQuantumResponderDriver? _postQuantum;
     private readonly TaskCompletionSource? _exchangeReady;
+    private readonly Action<ServerPeer>? _onExchangeFailed;
+    private readonly TimeSpan _postQuantumExchangeTimeout;
+    private int _exchangeFailed;
+    private int _disposed;
 
     public ServerPeer(
         Session session,
@@ -41,7 +45,9 @@ internal sealed class ServerPeer
         ReorderConfig? reorder = null,
         TunnelEndpointWireSender? sendWireFast = null,
         bool adaptive = false,
-        ushort? listenPort = null)
+        ushort? listenPort = null,
+        Action<ServerPeer>? onExchangeFailed = null,
+        TimeSpan? postQuantumExchangeTimeout = null)
     {
         _session = session;
         _clientEndpoint = clientEndpoint;
@@ -79,6 +85,10 @@ internal sealed class ServerPeer
             _postQuantum = new PostQuantumResponderDriver(session);
             _exchangeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
+        _onExchangeFailed = onExchangeFailed;
+        _postQuantumExchangeTimeout = postQuantumExchangeTimeout ?? PostQuantumInitiatorDriver.DefaultTimeout;
+        if (_postQuantumExchangeTimeout <= TimeSpan.Zero && _postQuantumExchangeTimeout != Timeout.InfiniteTimeSpan)
+            throw new ArgumentOutOfRangeException(nameof(postQuantumExchangeTimeout), "post-quantum exchange timeout must be positive or infinite");
     }
 
     public Task Completion { get; private set; } = Task.CompletedTask;
@@ -87,11 +97,12 @@ internal sealed class ServerPeer
 
     public Session Session => _session;
     public MultipathSession Multipath => _multipath;
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <summary>Stops the upstream loop and FEC/control timers without closing the upstream socket, so a replacement session can adopt it.</summary>
     public async Task StopAsync()
     {
-        _stopCts.Cancel();
+        try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
         try
         {
             await Completion.ConfigureAwait(false);
@@ -148,8 +159,10 @@ internal sealed class ServerPeer
 
     public void HandleWireDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote)
     {
+        if (IsDisposed) return;
         if (_postQuantum is not null && !_postQuantum.IsComplete)
         {
+            if (Volatile.Read(ref _exchangeFailed) != 0 || _postQuantum.IsFailed) return;
             PostQuantumInboundResult exchange;
             try
             {
@@ -159,12 +172,12 @@ internal sealed class ServerPeer
             {
                 return;
             }
-            if (exchange.IsRejected)
+            if (exchange.IsRejected || _postQuantum.IsFailed)
             {
-                CliLog.Error("server", $"session {_session.SessionId:x8}: post-quantum exchange failed: {exchange.Error}");
-                _exchangeReady?.TrySetException(new InvalidOperationException("post-quantum exchange failed: " + exchange.Error));
+                FailExchange(exchange.Error ?? _postQuantum.Failure ?? "post-quantum exchange rejected");
                 return;
             }
+            if (Volatile.Read(ref _exchangeFailed) != 0) return;
             foreach (byte[] reply in exchange.Replies) _sendWire(reply, remote);
             if (_postQuantum.IsComplete)
             {
@@ -261,18 +274,31 @@ internal sealed class ServerPeer
         {
             // No application data, probe or FEC repair may be sealed under the handshake
             // keys of a post-quantum session; the upstream loop waits for phase-1 keys.
+            using var exchangeCts = CancellationTokenSource.CreateLinkedTokenSource(pair.Token);
+            Task exchangeWatchdog = _postQuantumExchangeTimeout == Timeout.InfiniteTimeSpan
+                ? Task.CompletedTask
+                : WatchExchangeAsync(exchangeCts.Token);
             try
             {
                 await _exchangeReady.Task.WaitAsync(pair.Token).ConfigureAwait(false);
+                exchangeCts.Cancel();
             }
             catch (OperationCanceledException) when (pair.IsCancellationRequested)
             {
+                exchangeCts.Cancel();
                 return;
             }
             catch (Exception ex)
             {
-                CliLog.Error("server", $"session {_session.SessionId:x8}: {ex.Message}");
+                exchangeCts.Cancel();
+                if (Volatile.Read(ref _exchangeFailed) == 0)
+                    CliLog.Error("server", $"session {_session.SessionId:x8}: {ex.Message}");
                 return;
+            }
+            finally
+            {
+                exchangeCts.Cancel();
+                try { await exchangeWatchdog.ConfigureAwait(false); } catch (Exception) { }
             }
         }
         Task flusher = _sender.FlushLoopAsync(pair.Token);
@@ -431,8 +457,9 @@ internal sealed class ServerPeer
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _session.Dispose();
-        _stopCts.Cancel();
+        try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
         Socket? upstream;
         lock (_upstreamGate)
         {
@@ -441,5 +468,28 @@ internal sealed class ServerPeer
         }
         upstream?.Dispose();
         _stopCts.Dispose();
+    }
+
+    private void FailExchange(string reason)
+    {
+        if (Interlocked.Exchange(ref _exchangeFailed, 1) != 0) return;
+        CliLog.Error("server", $"session {_session.SessionId:x8}: post-quantum exchange failed: {reason}; closing session");
+        _exchangeReady?.TrySetException(new InvalidOperationException("post-quantum exchange failed: " + reason));
+        try { _stopCts.Cancel(); } catch (ObjectDisposedException) { }
+        _onExchangeFailed?.Invoke(this);
+    }
+
+    private async Task WatchExchangeAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(_postQuantumExchangeTimeout, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (_postQuantum is { IsComplete: false })
+            FailExchange($"timed out after {_postQuantumExchangeTimeout.TotalSeconds:0.###} s waiting for the peer");
     }
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using TsubasaSharp.Cli;
+using TsubasaSharp.Protocol;
 
 namespace TsubasaSharp.Protocol.Tests;
 
@@ -20,7 +21,13 @@ public sealed class CliMultipathIntegrationTests
         await RunLoopbackAsync(paths: 1, carry: null, payloadLength: 300);
     }
 
-    private static async Task RunLoopbackAsync(int paths, int? carry, int payloadLength)
+    [Fact]
+    public async Task MultipathClient_LearnsRemoteEndpointOnEveryReceivingPath()
+    {
+        await RunLoopbackAsync(paths: 2, carry: 2, payloadLength: 1500, assertLearnedEndpoints: true);
+    }
+
+    private static async Task RunLoopbackAsync(int paths, int? carry, int payloadLength, bool assertLearnedEndpoints = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var serverEndpoint = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
@@ -32,7 +39,9 @@ public sealed class CliMultipathIntegrationTests
         using var runCts = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         Task echo = EchoLoopAsync(upstream, runCts.Token);
         Task<int> server = ServerRuntime.RunAsync(serverEndpoint, upstreamEndpoint, Psk, runCts.Token);
-        Task<int> client = ClientRuntime.RunAsync(clientEndpoint, serverEndpoint, Psk, runCts.Token, paths: paths, carry: carry);
+        var multipathCreated = new TaskCompletionSource<MultipathSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<int> client = ClientRuntime.RunAsync(clientEndpoint, serverEndpoint, Psk, runCts.Token, paths: paths, carry: carry,
+            onMultipathCreated: session => multipathCreated.TrySetResult(session));
 
         try
         {
@@ -58,6 +67,24 @@ public sealed class CliMultipathIntegrationTests
                 }
             }
             Assert.True(matched, $"echo did not return for paths={paths} carry={carry?.ToString() ?? "legacy"}");
+            if (assertLearnedEndpoints)
+            {
+                MultipathSession multipath = await multipathCreated.Task.WaitAsync(timeout.Token);
+                DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+                while (DateTime.UtcNow < deadline
+                       && multipath.Snapshots().Count(static status => status.RemoteEndpoint is not null) < paths)
+                {
+                    await Task.Delay(20, timeout.Token);
+                }
+                PathStatus[] learned = multipath.Snapshots().Where(static status => status.PacketsReceived > 0).ToArray();
+                Assert.True(learned.Length >= paths, $"expected {paths} receiving paths to learn {serverEndpoint}, got {learned.Length}");
+                Assert.All(learned, status =>
+                {
+                    Assert.Equal(serverEndpoint, status.RemoteEndpoint);
+                    Assert.Equal(0, status.AddressGeneration);
+                });
+                Assert.Contains(learned, static status => status.Id == 0);
+            }
         }
         finally
         {

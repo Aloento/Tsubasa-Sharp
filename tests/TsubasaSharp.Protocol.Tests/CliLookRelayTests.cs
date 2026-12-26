@@ -47,6 +47,8 @@ public sealed class CliLookRelayTests
     [InlineData(new[] { "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", "PW", "--look", "quic" }, "requires --look-name")]
     [InlineData(new[] { "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", "PW", "--look", "quic", "--look-name", "www.example.test", "--obfs" }, "cannot be combined")]
     [InlineData(new[] { "relay", "--listen", "127.0.0.1:42000", "--password", "PW", "--look", "quic", "--look-site", "127.0.0.1:443", "--obfs" }, "cannot be combined")]
+    [InlineData(new[] { "relay", "--listen", "127.0.0.1:42000", "--password", "PW", "--look", "quic", "--look-site", "127.0.0.1:443", "--pq", "off" }, "inherently hybrid post-quantum")]
+    [InlineData(new[] { "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", "PW", "--look", "quic", "--look-name", "www.example.test", "--pq", "off" }, "inherently hybrid post-quantum")]
     [InlineData(new[] { "relay", "--listen", "127.0.0.1:42000", "--password", "PW", "--look", "quic", "--look-site", "127.0.0.1:443", "--carrier", "fake-tcp" }, "UDP carrier")]
     [InlineData(new[] { "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", "PW", "--look-name", "www.example.test" }, "require --look quic")]
     [InlineData(new[] { "client", "--listen", "127.0.0.1:42000", "--server", "127.0.0.1:42001", "--password", "PW", "--look", "quic" }, "only supported by relay and socks5")]
@@ -58,6 +60,49 @@ public sealed class CliLookRelayTests
     {
         CommandLineException ex = Assert.Throws<CommandLineException>(() => CommandLine.Parse(args, _ => null));
         Assert.Contains(expected, ex.Message);
+    }
+
+    [Theory]
+    [InlineData("auto", PostQuantumPolicy.Opportunistic)]
+    [InlineData("require", PostQuantumPolicy.Required)]
+    public void Parse_LookQuic_AcceptsAutoAndRequiredPostQuantumPolicy(string mode, PostQuantumPolicy expected)
+    {
+        RunOptions relay = CommandLine.Parse(new[]
+        {
+            "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword,
+            "--look", "quic", "--look-site", "127.0.0.1:4443", "--pq", mode,
+        }, _ => null);
+        Assert.Equal(expected, relay.PostQuantum);
+        RunOptions socks5 = CommandLine.Parse(new[]
+        {
+            "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", SamplePassword,
+            "--look", "quic", "--look-name", "www.example.test", "--pq" + "=" + mode,
+        }, _ => null);
+        Assert.Equal(expected, socks5.PostQuantum);
+    }
+
+    [Fact]
+    public async Task LookQuic_PostQuantumOff_IsRejectedByRuntimeEntryPointsBeforeBinding()
+    {
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SamplePassword);
+        using var site = new UdpEchoSite();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var relayListen = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
+        ArgumentException relayError = await Assert.ThrowsAsync<ArgumentException>(() => StreamRelayRuntime.RunRelayAsync(
+            relayListen, psk, cts.Token, transport: CarrierSelectionMode.Udp,
+            postQuantum: PostQuantumPolicy.Disabled, lookSite: site.EndPoint));
+        Assert.Contains("inherently hybrid post-quantum", relayError.Message);
+        Assert.Contains("--pq off", relayError.Message);
+        Assert.False(cts.IsCancellationRequested);
+
+        var socksListen = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
+        var server = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
+        ArgumentException socksError = await Assert.ThrowsAsync<ArgumentException>(() => StreamRelayRuntime.RunSocks5Async(
+            socksListen, server, psk, cts.Token,
+            postQuantum: PostQuantumPolicy.Disabled, lookName: "www.example.test"));
+        Assert.Contains("inherently hybrid post-quantum", socksError.Message);
+        Assert.Contains("--pq off", socksError.Message);
+        Assert.False(cts.IsCancellationRequested);
     }
 
     [Fact]
@@ -179,6 +224,47 @@ public sealed class CliLookRelayTests
             relayCts.Cancel();
             int code = await relayTask.WaitAsync(TimeSpan.FromSeconds(20), ct);
             Assert.Equal(0, code);
+        }
+    }
+
+    [Fact]
+    public async Task Relay_LookQuic_RequiredPostQuantumPolicy_IsSatisfiedByHybridLook()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = timeout.Token;
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SamplePassword);
+        var relayEndPoint = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
+        using var site = new UdpEchoSite();
+        await using var echo = new TcpEchoServer();
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            relayEndPoint, psk, relayCts.Token, transport: CarrierSelectionMode.Udp,
+            postQuantum: PostQuantumPolicy.Required, lookSite: site.EndPoint));
+        try
+        {
+            await Task.Delay(150, ct);
+            await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
+                relayEndPoint, psk, obfs: null,
+                new RelayStreamClientOptions
+                {
+                    Carrier = CarrierSelectionMode.Udp,
+                    LookName = "www.example.test",
+                    PostQuantum = PostQuantumPolicy.Required,
+                    HandshakeTimeout = TimeSpan.FromSeconds(10),
+                }, ct);
+            Assert.True((client.NegotiatedCapabilities & ProtocolV2.CapPq) != 0);
+            Assert.True(client.IsAlive);
+            await using MuxStream stream = await client.OpenTcpAsync("127.0.0.1", echo.Port, ct);
+            byte[] payload = "required hybrid look"u8.ToArray();
+            await stream.WriteAsync(payload, ct);
+            byte[] echoed = new byte[payload.Length];
+            await stream.ReadExactlyAsync(echoed, ct);
+            Assert.Equal(payload, echoed);
+        }
+        finally
+        {
+            relayCts.Cancel();
+            Assert.Equal(0, await relayTask.WaitAsync(TimeSpan.FromSeconds(20), ct));
         }
     }
 

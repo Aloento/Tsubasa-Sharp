@@ -45,6 +45,8 @@ internal static class StreamRelayRuntime
     {
         if (lookName is not null && obfs is not null)
             throw new ArgumentException("QUIC look replaces OBFS and cannot be combined with an obfs codec.", nameof(obfs));
+        if (lookName is not null && postQuantum == PostQuantumPolicy.Disabled)
+            throw new ArgumentException("QUIC look is inherently hybrid post-quantum and cannot be combined with --pq off; use --pq auto or require.", nameof(postQuantum));
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         RelayStreamClient? client = null;
         MixedProxyServer? listener = null;
@@ -313,12 +315,14 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null, TimeSpan? postQuantumExchangeTimeout = null, Action<uint>? onSessionClosed = null)
     {
         if (lookSite is not null)
         {
             if (obfs is not null)
                 throw new ArgumentException("QUIC look replaces OBFS and cannot be combined with an obfs codec.", nameof(obfs));
+            if (postQuantum == PostQuantumPolicy.Disabled)
+                throw new ArgumentException("QUIC look is inherently hybrid post-quantum and cannot be combined with --pq off; use --pq auto or require.", nameof(postQuantum));
             if (transport == CarrierSelectionMode.FakeTcp)
                 throw new NotSupportedException("QUIC look is only available on the UDP carrier; fake-TCP is not supported.");
         }
@@ -327,6 +331,14 @@ internal static class StreamRelayRuntime
         var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, relayCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
+        void RemovePeer(RelayPeer peer)
+        {
+            lock (peers)
+            {
+                if (peers.TryGetValue(peer.SessionId, out RelayPeer? current) && ReferenceEquals(current, peer))
+                    peers.Remove(peer.SessionId);
+            }
+        }
         var tasks = new List<Task>();
         var loops = new List<Task>();
         var sendGate = new object();
@@ -428,7 +440,7 @@ internal static class StreamRelayRuntime
                                     {
                                         try
                                         {
-                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway);
+                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout);
                                             peers.Add(answer.SessionId, peer);
                                         }
                                         catch (Exception ex)
@@ -516,7 +528,7 @@ internal static class StreamRelayRuntime
                             {
                                 try
                                 {
-                                    peer = new RelayPeer(session, remote, send, vpnGateway);
+                                    peer = new RelayPeer(session, remote, send, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout);
                                     peers.Add(sid, peer);
                                 }
                                 catch (Exception ex)
@@ -756,14 +768,24 @@ internal static class StreamRelayRuntime
         private readonly L3VpnGateway? _vpnGateway;
         private readonly HashSet<Task> _serves = new();
         private readonly PostQuantumResponderDriver? _postQuantum;
+        private readonly Action<RelayPeer> _onClosed;
+        private readonly Action<uint>? _onSessionClosed;
+        private readonly CancellationTokenSource _abort = new();
+        private readonly TimeSpan _postQuantumExchangeTimeout;
+        private int _exchangeFailed;
         private Task _tickTask = Task.CompletedTask;
 
-        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway)
+        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway, Action<RelayPeer> onClosed, Action<uint>? onSessionClosed = null, TimeSpan? postQuantumExchangeTimeout = null)
         {
             _session = session;
             _clientEndpoint = clientEndpoint;
             _sendWire = sendWire;
             _vpnGateway = vpnGateway;
+            _onClosed = onClosed;
+            _onSessionClosed = onSessionClosed;
+            _postQuantumExchangeTimeout = postQuantumExchangeTimeout ?? PostQuantumInitiatorDriver.DefaultTimeout;
+            if (_postQuantumExchangeTimeout <= TimeSpan.Zero && _postQuantumExchangeTimeout != Timeout.InfiniteTimeSpan)
+                throw new ArgumentOutOfRangeException(nameof(postQuantumExchangeTimeout), "post-quantum exchange timeout must be positive or infinite");
             bool useUpstream = (session.NegotiatedCapabilities & ProtocolV2.CapStream) != 0;
             bool useTsm = (session.NegotiatedCapabilities & ProtocolV2.CapTsm) != 0;
             Action<ReadOnlyMemory<byte>> sendPacket = packet =>
@@ -798,13 +820,23 @@ internal static class StreamRelayRuntime
         }
 
         public Task Completion { get; private set; } = Task.CompletedTask;
+        public uint SessionId => _session.SessionId;
 
         public void Start(CancellationToken ct) => Completion = RunAsync(ct);
+        public void Abort()
+        {
+            try { _abort.Cancel(); } catch (ObjectDisposedException) { }
+        }
 
         public void HandleWireDatagram(ReadOnlySpan<byte> datagram)
         {
             if (_postQuantum is not null && !_postQuantum.IsComplete)
             {
+                if (Volatile.Read(ref _exchangeFailed) != 0 || _postQuantum.IsFailed)
+                {
+                    Abort();
+                    return;
+                }
                 PostQuantumInboundResult exchange;
                 try
                 {
@@ -814,11 +846,12 @@ internal static class StreamRelayRuntime
                 {
                     return;
                 }
-                if (exchange.IsRejected)
+                if (exchange.IsRejected || _postQuantum.IsFailed)
                 {
-                    CliLog.Error("relay", $"session {_session.SessionId:x8}: post-quantum exchange failed: {exchange.Error}");
+                    FailExchange(exchange.Error ?? _postQuantum.Failure ?? "post-quantum exchange rejected");
                     return;
                 }
+                if (Volatile.Read(ref _exchangeFailed) != 0) return;
                 foreach (byte[] reply in exchange.Replies) _sendWire(reply, _clientEndpoint);
                 if (_postQuantum.IsComplete)
                     CliLog.Info("relay", $"session {_session.SessionId:x8}: post-quantum exchange complete; phase-1 keys installed");
@@ -857,7 +890,13 @@ internal static class StreamRelayRuntime
 
         private async Task RunAsync(CancellationToken ct)
         {
-            using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct, _abort.Token);
+            using CancellationTokenSource? exchangeCts = _postQuantum is not null && !_postQuantum.IsComplete
+                ? CancellationTokenSource.CreateLinkedTokenSource(pair.Token)
+                : null;
+            Task exchangeWatchdog = exchangeCts is null || _postQuantumExchangeTimeout == Timeout.InfiniteTimeSpan
+                ? Task.CompletedTask
+                : WatchPostQuantumExchangeAsync(exchangeCts.Token);
             try
             {
                 if (_upstream is not null)
@@ -900,6 +939,7 @@ internal static class StreamRelayRuntime
             finally
             {
                 pair.Cancel();
+                exchangeCts?.Cancel();
                 try { _upstream?.Close(); } catch (Exception) { }
                 try { await _tickTask.ConfigureAwait(false); } catch (Exception) { }
                 if (_udp is not null)
@@ -916,9 +956,29 @@ internal static class StreamRelayRuntime
                 lock (_serves) pending = _serves.ToArray();
                 try { await Task.WhenAll(pending).ConfigureAwait(false); }
                 catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: stream cleanup: {ex.Message}"); }
+                try { await exchangeWatchdog.ConfigureAwait(false); } catch (Exception) { }
                 _session.Dispose();
+                _onClosed(this);
+                _onSessionClosed?.Invoke(_session.SessionId);
+                try { _abort.Dispose(); } catch (Exception) { }
                 CliLog.Info("relay", $"session {_session.SessionId:x8} closed");
             }
+        }
+
+        private async Task WatchPostQuantumExchangeAsync(CancellationToken ct)
+        {
+            try { await Task.Delay(_postQuantumExchangeTimeout, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            if (_postQuantum is { IsComplete: false })
+                FailExchange($"timed out after {_postQuantumExchangeTimeout.TotalSeconds:0.###} s waiting for the peer");
+        }
+
+        private void FailExchange(string reason)
+        {
+            if (Interlocked.Exchange(ref _exchangeFailed, 1) != 0) return;
+            CliLog.Error("relay", $"session {_session.SessionId:x8}: post-quantum exchange failed: {reason}; closing session");
+            _onClosed(this);
+            Abort();
         }
 
         private async Task TickLoopAsync(CancellationToken ct)

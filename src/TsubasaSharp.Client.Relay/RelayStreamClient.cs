@@ -157,6 +157,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
         if (options.LookName is not null)
         {
             ValidateLookName(options.LookName);
+            if (options.PostQuantum == PostQuantumPolicy.Disabled)
+                throw new ArgumentException("QUIC look is inherently hybrid post-quantum and cannot be used with PostQuantumPolicy.Disabled; use Opportunistic or Required.", nameof(options));
             if (obfs is not null)
                 throw new ArgumentException("QUIC look replaces outer obfuscation; obfs must be null when LookName is set.", nameof(obfs));
             if (options.Carrier == CarrierSelectionMode.FakeTcp)

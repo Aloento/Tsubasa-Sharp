@@ -7,6 +7,7 @@ using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.Dns;
 using TsubasaSharp.Obfs;
+using TsubasaSharp.Protocol;
 using TsubasaSharp.Routing;
 using TsubasaSharp.Rules;
 using TsubasaSharp.Tun;
@@ -44,7 +45,8 @@ internal sealed record TunCliOptions(
     bool Control = false,
     bool L3Vpn = false,
     IPAddress? L3Address = null,
-    IPAddress? L3Ipv6Address = null);
+    IPAddress? L3Ipv6Address = null,
+    PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic);
 
 internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs, int serverPort = 0) : IDisposable
 {
@@ -83,6 +85,7 @@ internal static class TunCommand
         writer.WriteLine("      [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]");
         writer.WriteLine("      [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]");
         writer.WriteLine("      [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]");
+        writer.WriteLine("      [--pq off|auto|require]");
         writer.WriteLine("--control writes newline-delimited JSON events on stdout instead of human status lines:");
         writer.WriteLine("ready (command=tun, interface, netstack, ipv6, server), periodic stats (timestampMs,");
         writer.WriteLine("activeConnections, totalConnections, bytesUp, bytesDown) and stopped. Logs and errors stay on stderr.");
@@ -121,6 +124,10 @@ internal static class TunCommand
         writer.WriteLine("TCP and UDP are forwarded. PROXY UDP uses the authenticated, capability-negotiated relay");
         writer.WriteLine("datagram extension and fails that flow closed if the relay does not negotiate or rejects it;");
         writer.WriteLine("proxy flows never fall back to direct. DIRECT TCP and UDP both require an active socket protector.");
+        writer.WriteLine("--l3-vpn requires the TSMS/1 stream layer: a profile with upstreamStreams=true is refused before");
+        writer.WriteLine("any TUN device or relay connection is created. --pq off|auto|require selects the post-quantum");
+        writer.WriteLine("policy (default auto). A profile with lookName uses the inherently hybrid post-quantum QUIC");
+        writer.WriteLine("look handshake, so --pq off is refused while auto and require are satisfied by look.");
         writer.WriteLine("--dns defaults to 1.1.1.1,9.9.9.9 for the upstream resolver and stays in the OS bypass. It is plain UDP");
         writer.WriteLine("by default; --dns-protocol tcp uses TCP port 53. Encrypted DNS: --dns-protocol doh --doh-url URL or");
         writer.WriteLine("--dns-protocol dot --dot-host HOST [--dot-port PORT] (default 853); --doh-url or --dot-host also implies");
@@ -303,6 +310,8 @@ internal static class TunCommand
             throw new CommandLineException("--linux-dns-backend: unknown value. Expected resolvectl or resolvconf.");
         if (!Enum.IsDefined(parsed.Netstack))
             throw new CommandLineException("--netstack: unknown value. Expected gvisor or managed.");
+        if (!Enum.IsDefined(parsed.PostQuantum))
+            throw new CommandLineException("--pq: unknown value. Expected off, auto or require.");
         if (parsed.Netstack == TunNetstack.Managed && !string.IsNullOrEmpty(parsed.GvisorHelperPath))
             throw new CommandLineException("--gvisor-helper is only valid with --netstack gvisor");
         if (parsed.LinuxDnsBackend == LinuxDnsBackend.ResolvConf && !OperatingSystem.IsLinux())
@@ -327,6 +336,10 @@ internal static class TunCommand
         {
             throw new CommandLineException($"--profile: {ex.Message}");
         }
+        if (parsed.L3Vpn && profile.UpstreamStreams)
+            throw new CommandLineException($"--l3-vpn requires the TSMS/1 stream layer, but profile '{profile.Name}' sets upstreamStreams=true. No tunnel was started.");
+        if (parsed.PostQuantum == PostQuantumPolicy.Disabled && profile.LookName is not null)
+            throw new CommandLineException($"--pq off cannot be used with profile '{profile.Name}' because its lookName uses the inherently hybrid post-quantum QUIC look handshake; use --pq auto or require. No tunnel was started.");
 
         string? resolvedCredential = parsed.PasswordOverride;
         if (resolvedCredential is null)
@@ -471,7 +484,7 @@ internal static class TunCommand
             obfs = obfsStyle is { } style ? new ObfsCodec(psk, style) : null;
             var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
             ObfsCodec? capturedObfs = obfs;
-            var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier, UseUpstreamStreams = profile.UpstreamStreams, LookName = profile.LookName };
+            var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier, UseUpstreamStreams = profile.UpstreamStreams, LookName = profile.LookName, PostQuantum = parsed.PostQuantum };
             IReadOnlyList<IPAddress>? systemDnsServers = parsed.SystemDnsServers;
             if (!parsed.L3Vpn && systemDnsServers is null)
             {
@@ -786,6 +799,7 @@ internal static class TunCommand
         bool l3Vpn = false;
         IPAddress? l3Address = null;
         IPAddress? l3Ipv6Address = null;
+        PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic;
         for (int i = 0; i < args.Length; i++)
         {
             string raw = args[i];
@@ -893,6 +907,16 @@ internal static class TunCommand
                     break;
                 case "--l3-ipv6-address":
                     l3Ipv6Address = ParseL3Address(TakeValue(), "--l3-ipv6-address", AddressFamily.InterNetworkV6);
+                    break;
+                case "--pq":
+                    string postQuantumText = TakeValue();
+                    postQuantum = postQuantumText.ToLowerInvariant() switch
+                    {
+                        "off" => PostQuantumPolicy.Disabled,
+                        "auto" => PostQuantumPolicy.Opportunistic,
+                        "require" => PostQuantumPolicy.Required,
+                        _ => throw new CommandLineException($"--pq: expected off, auto or require, got '{postQuantumText}'"),
+                    };
                     break;
                 default:
                     throw new CommandLineException($"unknown option '{name}'");
@@ -1026,7 +1050,7 @@ internal static class TunCommand
             DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
             DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified,
             RuleManifestPath: ruleManifestPath, Netstack: netstack, GvisorHelperPath: gvisorHelperPath, EnableIpv6: enableIpv6, Control: control,
-            L3Vpn: l3Vpn, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address);
+            L3Vpn: l3Vpn, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address, PostQuantum: postQuantum);
     }
 
     private static IPAddress ParseL3Address(string text, string optionName, AddressFamily family)

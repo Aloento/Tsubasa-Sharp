@@ -57,7 +57,9 @@ public sealed class RelayStreamClientOptions
     /// Post-quantum capability policy for the relay handshake. <see cref="PostQuantumPolicy.Opportunistic"/> (the default)
     /// advertises CapPq and runs the ML-KEM-768 exchange with relays that negotiate it. <see cref="PostQuantumPolicy.Disabled"/>
     /// withholds CapPq. <see cref="PostQuantumPolicy.Required"/> additionally fails the connection when the relay does not
-    /// negotiate CapPq, before any application frame can be sent.
+    /// negotiate CapPq, before any application frame can be sent. QUIC look (<see cref="LookName"/>) is inherently
+    /// hybrid post-quantum: it always negotiates CapPq and installs phase-1 keys, so it rejects Disabled and satisfies
+    /// Required without a second exchange.
     /// </summary>
     public PostQuantumPolicy PostQuantum { get; init; } = PostQuantumPolicy.Opportunistic;
 
