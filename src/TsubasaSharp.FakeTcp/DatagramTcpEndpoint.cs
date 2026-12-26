@@ -503,7 +503,7 @@ public sealed class DatagramTcpEndpoint
 
     private bool ShouldDeferPush(ReadOnlySpan<byte> datagram, bool lastInRun)
     {
-        if (lastInRun || !_usesCap312 || datagram.Length < 5 || datagram[0] != TlsLookRecordShaper.ApplicationDataRecordType || datagram[1] != 3)
+        if (lastInRun || !_usesCap312 || datagram.Length < 5 || datagram[0] != TlsLookRecordShaper.ApplicationDataRecordType || datagram[1] != 3 || datagram[2] != 3)
             return false;
         int recordLength = (datagram[3] << 8) | datagram[4];
         return recordLength > 0 && recordLength + 5 == datagram.Length;

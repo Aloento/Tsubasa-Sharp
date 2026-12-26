@@ -83,9 +83,9 @@ public sealed class TlsLookRecordCoalescer
         while (offset < _count)
         {
             int left = _count - offset;
-            if (left > 5 && _buffer[offset] == TlsLookRecordShaper.ApplicationDataRecordType && _buffer[offset + 1] == 3)
+            if (left > 5 && _buffer[offset] == TlsLookRecordShaper.ApplicationDataRecordType && _buffer[offset + 1] == 3 && _buffer[offset + 2] == 3)
             {
-                int recordLength = BinaryPrimitives.ReadUInt16BigEndian(_buffer.AsSpan(offset + 3, 2));
+                int recordLength = 5 + BinaryPrimitives.ReadUInt16BigEndian(_buffer.AsSpan(offset + 3, 2));
                 if (recordLength > 0 && recordLength < left)
                 {
                     _records.Enqueue(_buffer.AsSpan(offset, recordLength).ToArray());
