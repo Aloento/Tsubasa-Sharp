@@ -89,6 +89,10 @@ public readonly record struct PathAckObservation
     public int LostPackets { get; init; }
     public long LostBytes { get; init; }
     public bool AppLimited { get; init; }
+    /// <summary>Optional per-packet outcomes of this report; lengths are on-wire bytes.</summary>
+    public IReadOnlyList<PathPacketOutcome>? PacketOutcomes { get; init; }
+    /// <summary>Packets sent at or before this time could have belonged to the preceding report.</summary>
+    public long ToldAtMilliseconds { get; init; }
 }
 
 /// <summary>What the estimator decided after taking one <see cref="PathAckObservation"/>.</summary>
@@ -103,6 +107,8 @@ public readonly record struct PathAckResult
     public long CongestionWindowBytes { get; init; }
     public double PacingGain { get; init; }
     public long RestartBurstBytes { get; init; }
+    /// <summary>A newly detected vanished length in bytes, or zero.</summary>
+    public int VanishedLengthBytes { get; init; }
 }
 
 /// <summary>
@@ -129,6 +135,7 @@ public sealed class PathCongestionEstimator
     private readonly Queue<ulong> _sentOrder = new();
     private readonly List<RttBucket> _rttBuckets = new();
     private readonly List<BandwidthEntry> _bandwidth = new();
+    private readonly PathLengthVanishDetector _lengthVanish = new();
 
     private long _cwnd;
     private bool _hasRtt;
@@ -190,6 +197,9 @@ public sealed class PathCongestionEstimator
     public long RestartCount => _restartCount;
     public int BandwidthSampleCount => _bandwidthSampleCount;
     public int CycleIndex => _cycleIndex;
+    /// <summary>Most recent report's vanished-length finding, or zero.</summary>
+    public int LatestVanishedLengthBytes => _lengthVanish.LastVanishedLengthBytes;
+    public int VanishedLengthEventCount => _lengthVanish.EventCount;
 
     /// <summary>Minimum RTT observed in the rolling min window.</summary>
     public double MinRoundTripMilliseconds
@@ -377,6 +387,10 @@ public sealed class PathCongestionEstimator
             _smoothedLossRate = _smoothedLossRate * 0.875 + sampleLoss * 0.125;
         }
 
+        int vanishedLength = observation.PacketOutcomes is null
+            ? 0
+            : _lengthVanish.Observe(observation.PacketOutcomes, observation.ToldAtMilliseconds);
+
         double deliveryRate = 0;
         if (ackedBytes > 0)
         {
@@ -537,6 +551,7 @@ public sealed class PathCongestionEstimator
             CongestionWindowBytes = _cwnd,
             PacingGain = PacingGain,
             RestartBurstBytes = 0,
+            VanishedLengthBytes = vanishedLength,
         };
     }
 

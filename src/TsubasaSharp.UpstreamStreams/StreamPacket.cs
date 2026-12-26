@@ -102,6 +102,7 @@ public sealed class StreamPacket
         ReadOnlySpan<byte> framesBody,
         byte memberIndex,
         ushort memberOffset,
+        bool brief,
         out byte[] encoded)
     {
         encoded = Array.Empty<byte>();
@@ -113,7 +114,8 @@ public sealed class StreamPacket
             if (frames.Count == 0 || frames[^1] is not StreamDataFrame data) return false;
             WireWriter writer = new();
             for (int i = 0; i < frames.Count - 1; i++) frames[i].EncodeTo(writer);
-            byte type = (byte)((byte)StreamFrameType.Last | (data.Fin ? 0x01 : 0x00));
+            byte type = (byte)((byte)StreamFrameType.Last | (data.Fin ? 0x01 : 0x00)
+                | (brief ? (byte)StreamFrameType.FlagBrief : 0));
             writer.WriteByte(type);
             writer.WriteUvarint(data.StreamId);
             writer.WriteUvarint(data.Offset);

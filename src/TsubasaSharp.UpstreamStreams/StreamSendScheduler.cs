@@ -7,6 +7,8 @@ public enum StreamSendClass
     Urgent = 1,
     Repair = 2,
     Bulk = 3,
+    /// <summary>Forward-erasure repair for a short-lived brief/datagram stripe.</summary>
+    BriefRepair = 4,
 }
 
 /// <summary>Queued work visible to a send scheduler for one packet-selection decision.</summary>
@@ -15,7 +17,11 @@ public readonly record struct StreamSendDemand(
     bool RepairReady,
     bool BulkReady,
     int RequiredWireBytes,
-    int RequiredWindowBytes);
+    int RequiredWindowBytes)
+{
+    /// <summary>True when a brief-stripe repair can bypass a window filled by download traffic.</summary>
+    public bool BriefRepairReady { get; init; }
+}
 
 /// <summary>A point-in-time view of one path. The connection currently supplies one path; a scheduler can rank several.</summary>
 public readonly record struct StreamPathView(
@@ -121,6 +127,8 @@ public sealed class PriorityLatencyScheduler : IStreamSendScheduler
         bool windowRoom = path.CongestionWindowBytes > 0 && path.InFlightBytes + windowRequired <= path.CongestionWindowBytes;
         bool urgent = demand.UrgentReady && canBorrowUrgent
             && path.UrgentInFlightPackets < _options.MaxUrgentInFlightPackets;
+        bool briefRepair = demand.BriefRepairReady && canBorrowUrgent
+            && path.UrgentInFlightPackets < _options.MaxUrgentInFlightPackets;
         bool repair = demand.RepairReady && windowRoom && enoughTokens;
         bool bulk = demand.BulkReady && windowRoom && enoughTokens;
 
@@ -130,6 +138,8 @@ public sealed class PriorityLatencyScheduler : IStreamSendScheduler
             return new(StreamSendClass.Bulk, path.PathId, false, 0);
         if (urgent)
             return new(StreamSendClass.Urgent, path.PathId, true, allowance);
+        if (briefRepair)
+            return new(StreamSendClass.BriefRepair, path.PathId, true, allowance);
         if (repair)
             return new(StreamSendClass.Repair, path.PathId, false, 0);
         if (bulk)
@@ -141,7 +151,7 @@ public sealed class PriorityLatencyScheduler : IStreamSendScheduler
     {
         lock (_gate)
         {
-            if (trafficClass == StreamSendClass.Urgent || trafficClass == StreamSendClass.Repair)
+            if (trafficClass is StreamSendClass.Urgent or StreamSendClass.Repair or StreamSendClass.BriefRepair)
                 _priorityStreak[path.PathId] = _priorityStreak.GetValueOrDefault(path.PathId) + 1;
             else if (trafficClass == StreamSendClass.Bulk)
                 _priorityStreak[path.PathId] = 0;
