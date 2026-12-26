@@ -143,88 +143,9 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Resolved release version=$version channel=$channel commit=$COMMIT"
 
-  gvisor:
-    name: gVisor helper binaries
-    needs: meta
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Setup Go (native/gvisor-helper/go.mod)
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: native/gvisor-helper/go.mod
-          cache-dependency-path: native/gvisor-helper/go.sum
-
-      - name: Vet and build helper binaries for every helper RID
-        shell: bash
-        run: |
-          set -euo pipefail
-          (cd native/gvisor-helper && go vet ./...)
-          bash scripts/native/build-gvisor-helper.sh
-          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64; do
-            helper="native/$rid/gvisor-helper"
-            case "$rid" in win-*) helper="$helper.exe" ;; esac
-            test -s "$helper" || { echo "missing helper binary: $helper" >&2; exit 1; }
-          done
-          native/linux-x64/gvisor-helper -h >/dev/null
-
-      # Handoff only: cli and desktop jobs install their RID's helper before publish.
-      - name: Upload win-x64 helper
-        uses: actions/upload-artifact@v4
-        with:
-          name: gvisor-helper-win-x64
-          path: native/win-x64/gvisor-helper.exe
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload win-arm64 helper
-        uses: actions/upload-artifact@v4
-        with:
-          name: gvisor-helper-win-arm64
-          path: native/win-arm64/gvisor-helper.exe
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload linux-x64 helper
-        uses: actions/upload-artifact@v4
-        with:
-          name: gvisor-helper-linux-x64
-          path: native/linux-x64/gvisor-helper
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload linux-arm64 helper
-        uses: actions/upload-artifact@v4
-        with:
-          name: gvisor-helper-linux-arm64
-          path: native/linux-arm64/gvisor-helper
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload osx-arm64 helper
-        uses: actions/upload-artifact@v4
-        with:
-          name: gvisor-helper-osx-arm64
-          path: native/osx-arm64/gvisor-helper
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Upload osx-x64 helper
-        uses: actions/upload-artifact@v4
-        with:
-          name: gvisor-helper-osx-x64
-          path: native/osx-x64/gvisor-helper
-          if-no-files-found: error
-          retention-days: 3
-
   cli:
     name: Server CLI (${{ matrix.rid }})
-    needs: [meta, gvisor]
+    needs: [meta]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -281,17 +202,6 @@ jobs:
           fi
           dotnet --info
 
-      - name: Install matching gVisor helper
-        uses: actions/download-artifact@v4
-        with:
-          name: gvisor-helper-${{ matrix.rid }}
-          path: native/${{ matrix.rid }}
-
-      - name: Restore gVisor helper executable permission
-        if: runner.os != 'Windows'
-        shell: bash
-        run: chmod +x "native/${{ matrix.rid }}/gvisor-helper"
-
       - name: Install Linux NativeAOT prerequisites
         if: runner.os == 'Linux'
         shell: bash
@@ -317,12 +227,6 @@ jobs:
             -p:PublishAot=true -p:SelfContained=true \
             -p:Version="$VERSION" -p:SourceRevisionId="$COMMIT" \
             -o "$out" --nologo
-          helper="gvisor-helper"
-          case "$RID" in win-*) helper="gvisor-helper.exe" ;; esac
-          if [ ! -s "$out/$helper" ]; then
-            echo "Published CLI is missing $helper; TUN cannot ship without the gVisor helper" >&2
-            exit 1
-          fi
           case "$RID" in
             win-*)
               for member in wintun.dll wintun/LICENSE.txt wintun/PROVENANCE.txt; do
@@ -361,7 +265,7 @@ jobs:
 
   desktop:
     name: Desktop client (${{ matrix.rid }})
-    needs: [meta, gvisor, cli]
+    needs: [meta, cli]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -417,17 +321,6 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Packages.props', '**/*.csproj', 'global.json') }}
           restore-keys: nuget-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Install matching gVisor helper
-        uses: actions/download-artifact@v4
-        with:
-          name: gvisor-helper-${{ matrix.rid }}
-          path: native/${{ matrix.rid }}
-
-      - name: Restore gVisor helper executable permission
-        if: runner.os != 'Windows'
-        shell: bash
-        run: chmod +x "native/${{ matrix.rid }}/gvisor-helper"
 
       - name: Download matching server archive
         uses: actions/download-artifact@v4

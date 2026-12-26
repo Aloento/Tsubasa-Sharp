@@ -310,10 +310,10 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check(isinstance(wf.get("concurrency"), (dict, str)), "release workflow defines a concurrency group")
 
     jobs = wf.get("jobs") if isinstance(wf.get("jobs"), dict) else {}
-    wanted = ("meta", "gvisor", "cli", "desktop", "android", "ios", "assemble")
-    report.check(all(name in jobs for name in wanted), "release defines meta/gvisor/cli/desktop/android/ios/assemble jobs", "found: " + ", ".join(sorted(jobs)))
+    wanted = ("meta", "cli", "desktop", "android", "ios", "assemble")
+    report.check(all(name in jobs for name in wanted), "release defines meta/cli/desktop/android/ios/assemble jobs", "found: " + ", ".join(sorted(jobs)))
+    report.check("gvisor" not in json.dumps(wf).lower(), "release workflow has no gVisor helper job, steps or artifacts")
     meta = job(jobs, "meta")
-    gvisor = job(jobs, "gvisor")
     cli = job(jobs, "cli")
     desktop = job(jobs, "desktop")
     android = job(jobs, "android")
@@ -337,25 +337,11 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     check_matrix(report, "cli", cli)
     check_matrix(report, "desktop", desktop)
 
-    helper_rids = ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64", "osx-x64")
-    gvisor_runs = run_text(gvisor)
-    gvisor_full = job_text(gvisor)
-    report.check("meta" in needs_list(gvisor), "gVisor helper job waits for release metadata")
-    report.check("native/gvisor-helper/go.mod" in gvisor_full and "actions/setup-go@" in gvisor_full, "gVisor helper job sets up Go from the helper module")
-    report.check("go vet ./..." in gvisor_runs, "gVisor helper job vets the Go module")
-    report.check("scripts/native/build-gvisor-helper.sh" in gvisor_runs and all(rid in gvisor_runs for rid in helper_rids), "gVisor helper job builds every shipped RID from source", "got %r" % (gvisor_runs,))
-    report.check("gvisor-helper -h" in gvisor_runs or "gvisor-helper\" -h" in gvisor_runs or "-h >/dev/null" in gvisor_runs, "gVisor helper job smoke-tests a built helper")
-    gvisor_uploads = upload_names(gvisor)
-    report.check(gvisor_uploads == ["gvisor-helper-" + rid for rid in helper_rids], "gVisor helper job uploads one helper artifact per shipped RID", "got %r" % (gvisor_uploads,))
-    report.check(not any(name.startswith("release-") for name in gvisor_uploads), "gVisor helper artifacts are not consumed by assemble release-input")
-    gvisor_paths = " ".join(str((step.get("with") or {}).get("path", "")) for step in upload_steps(gvisor))
-    report.check(all(("native/" + rid + "/gvisor-helper") in gvisor_paths for rid in helper_rids), "gVisor helper artifacts upload the native/<rid> binaries")
-
     cli_runs = run_text(cli)
     cli_needs = needs_list(cli)
-    report.check({"meta", "gvisor"} <= set(cli_needs), "CLI job waits for metadata and the gVisor helper", "needs=%r" % (cli_needs,))
-    report.check("gvisor-helper-${{ matrix.rid }}" in download_names(cli), "CLI job downloads the gVisor helper for its RID", "got %r" % (download_names(cli),))
-    report.check(0 <= step_index(cli, "gvisor-helper-${{ matrix.rid }}") < step_index(cli, "dotnet publish"), "CLI job installs the gVisor helper before publishing")
+    report.check(set(cli_needs) == {"meta"}, "CLI job waits only for release metadata", "needs=%r" % (cli_needs,))
+    report.check("gvisor" not in json.dumps(cli).lower(), "CLI job has no gVisor helper download, permission fix or validation")
+    report.check(0 <= step_index(cli, "dotnet publish"), "CLI job publishes the server binary")
     report.check("src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" in cli_runs, "CLI job publishes the real TsubasaSharp.Cli project")
     report.check("PublishAot=true" in cli_runs and "SelfContained=true" in cli_runs, "CLI job publishes a self-contained NativeAOT binary for every RID")
     report.check("scripts/release/package_cli.py" in cli_runs and "--smoke" in cli_runs, "CLI archives are packaged and smoke-checked by package_cli.py")
@@ -366,9 +352,9 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
 
     desktop_runs = run_text(desktop)
     desktop_needs = needs_list(desktop)
-    report.check({"meta", "gvisor", "cli"} <= set(desktop_needs), "desktop job waits for metadata, the gVisor helper and the server archive", "needs=%r" % (desktop_needs,))
-    report.check("gvisor-helper-${{ matrix.rid }}" in download_names(desktop), "desktop job downloads the gVisor helper for its RID", "got %r" % (download_names(desktop),))
-    report.check(0 <= step_index(desktop, "gvisor-helper-${{ matrix.rid }}") < step_index(desktop, "dotnet publish"), "desktop job installs the gVisor helper before publishing")
+    report.check(set(desktop_needs) == {"meta", "cli"}, "desktop job waits only for metadata and the server archive", "needs=%r" % (desktop_needs,))
+    report.check("gvisor" not in json.dumps(desktop).lower(), "desktop job has no gVisor helper download, permission fix or validation")
+    report.check(0 <= step_index(desktop, "dotnet publish"), "desktop job publishes the client")
     report.check("src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj" in desktop_runs, "desktop job publishes the real Avalonia app project")
     report.check("dotnet publish" in desktop_runs and "--self-contained true" in desktop_runs, "desktop job publishes a self-contained Avalonia app")
     report.check("PublishReadyToRun=true" in desktop_runs, "desktop job enables ReadyToRun")
@@ -535,23 +521,11 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
         )
         report.check(cache_ok, label + " job caches NuGet packages keyed by project files")
 
-    for label, value in (("cli", cli), ("desktop", desktop)):
-        helper_download = step_index(value, "Install matching gVisor helper")
-        helper_chmod = step_index(value, "Restore gVisor helper executable permission")
-        publish_step = step_index(value, "dotnet publish")
-        report.check(
-            0 <= helper_download < helper_chmod < publish_step,
-            label + " job restores the helper executable bit after artifact download and before publish",
-            "download=%d chmod=%d publish=%d" % (helper_download, helper_chmod, publish_step),
-        )
-
     expected_artifacts = {
         "release-cli-" + rid for rid in RIDS
     } | {
         "release-desktop-" + rid for rid in RIDS
-    } | {"release-android", "release-ios", "release-ios-applesigned"} | {
-        "gvisor-helper-" + rid for rid in helper_rids
-    }
+    } | {"release-android", "release-ios", "release-ios-applesigned"}
     all_upload_steps = []
     for job_name, job_value in jobs.items():
         if isinstance(job_value, dict):
@@ -616,9 +590,10 @@ def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
     report.check(ci.get("permissions") == {"contents": "read"}, "CI workflow is read-only", "got permissions=%r" % (ci.get("permissions"),))
     report.check(isinstance(ci.get("concurrency"), (dict, str)), "CI workflow defines a concurrency group")
     jobs = ci.get("jobs") if isinstance(ci.get("jobs"), dict) else {}
-    expected_jobs = ("changes", "checks", "build-test", "desktop-sanity", "android-sanity", "ios-sanity", "gvisor", "docs", "ci")
+    expected_jobs = ("changes", "checks", "build-test", "desktop-sanity", "android-sanity", "ios-sanity", "docs", "ci")
     for name in expected_jobs:
         report.check(name in jobs, "CI defines job " + name)
+    report.check("gvisor" not in json.dumps(ci).lower(), "CI workflow has no Go/gVisor helper job, gate or artifact wiring")
     steps: List[Dict[str, Any]] = []
     for value in jobs.values():
         if isinstance(value, dict):
@@ -641,9 +616,10 @@ def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
     changes = job(jobs, "changes")
     changes_runs = run_text(changes)
     outputs = changes.get("outputs") if isinstance(changes.get("outputs"), dict) else {}
-    for component in ("core", "desktop", "android", "ios", "gvisor", "docs", "checks"):
+    for component in ("core", "desktop", "android", "ios", "docs", "checks"):
         report.check("steps.affected.outputs." + component in str(outputs.get(component, "")),
                      "CI changes job exports affected component " + component, "outputs=%r" % (outputs,))
+    report.check("gvisor" not in outputs, "CI changes job does not export a removed gVisor component")
     report.check("fetch-depth\": 0" in job_text(changes), "CI change detection checks out full git history")
     report.check("scripts/ci/affected.py" in changes_runs and "--github-output" in changes_runs and "--github-summary" in changes_runs,
                  "CI change detection runs affected.py and publishes outputs and a summary")
@@ -694,23 +670,13 @@ def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
     report.check("scripts/ci/check-mobile-metadata.py ios" in run_text(ios), "CI iOS sanity validates the iOS project metadata")
     report.check("scripts/ci/validate_ios_tunnel.py" in run_text(ios), "CI iOS sanity validates the packet tunnel extension, entitlements and source contracts")
 
-    gvisor = job(jobs, "gvisor")
-    assert_gate("gvisor", "gvisor")
-    gvisor_runs = run_text(gvisor)
-    gvisor_full = job_text(gvisor)
-    report.check("actions/setup-go@" in gvisor_full and "native/gvisor-helper/go.mod" in gvisor_full, "CI gVisor helper job sets up Go from the helper module")
-    report.check("go vet ./..." in gvisor_runs and "scripts/native/build-gvisor-helper.sh" in gvisor_runs, "CI gVisor helper job vets and builds the Go helper")
-    report.check(all(rid in gvisor_runs for rid in ("win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-arm64", "osx-x64")),
-                 "CI gVisor helper job checks every shipped helper RID")
-    report.check("-h >/dev/null" in gvisor_runs, "CI gVisor helper job smoke-tests the Linux x64 helper")
-
     docs = job(jobs, "docs")
     assert_gate("docs", "docs")
     report.check("scripts/ci/check-docs.py" in run_text(docs), "CI docs job checks documentation links")
 
     aggregate = job(jobs, "ci")
     aggregate_needs = set(needs_list(aggregate))
-    required_needs = {"changes", "checks", "build-test", "desktop-sanity", "android-sanity", "ios-sanity", "gvisor", "docs"}
+    required_needs = {"changes", "checks", "build-test", "desktop-sanity", "android-sanity", "ios-sanity", "docs"}
     report.check(required_needs <= aggregate_needs, "CI aggregate job waits for every component job", "needs=%r" % (sorted(aggregate_needs),))
     report.check(str(aggregate.get("if", "")).strip() == "always()", "CI aggregate job always reports a result")
     aggregate_full = job_text(aggregate)
@@ -765,7 +731,7 @@ def check_ci_change_detection(report: Report, root: Path) -> None:
     except Exception as exc:
         report.check(False, "affected.py imports and loads the project graph", "%s: %s" % (type(exc).__name__, exc))
         return
-    all_components = {"core", "desktop", "android", "ios", "gvisor", "docs", "checks"}
+    all_components = {"core", "desktop", "android", "ios", "docs", "checks"}
     report.check(set(module.COMPONENTS) == all_components, "affected.py exports every CI component", "got %r" % (module.COMPONENTS,))
     scenarios = (
         ("server-only change does not build clients", ("src/TsubasaSharp.Cli/Program.cs",), {"core", "checks"}),
@@ -774,17 +740,15 @@ def check_ci_change_detection(report: Report, root: Path) -> None:
         ("desktop-only app file triggers only desktop", ("src/TsubasaSharp.App.Avalonia/Program.cs",), {"desktop", "checks"}),
         ("shared client core triggers every dependent", ("src/TsubasaSharp.Client.Core/ClientOptions.cs",), {"core", "desktop", "android", "ios", "checks"}),
         ("shared app file triggers all app heads without core build", ("src/TsubasaSharp.App.Avalonia/MainWindow.axaml",), {"desktop", "android", "ios", "checks"}),
-        ("data-plane dependency triggers every tunnel head and core", ("src/TsubasaSharp.Dns/DnsClient.cs", "src/TsubasaSharp.Tun.Runtime/TunRuntime.cs"), {"core", "desktop", "android", "ios", "checks"}),
+        ("data-plane dependency triggers CLI, mobile and core", ("src/TsubasaSharp.Dns/DnsClient.cs", "src/TsubasaSharp.Tun.Runtime/TunRuntime.cs"), {"core", "android", "ios", "checks"}),
         ("linked iOS tunnel source triggers its desktop test project", ("src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs",), {"core", "ios", "checks"}),
         ("linked Android rule source triggers its desktop test project", ("src/TsubasaSharp.App.Avalonia/Platforms/Android/TsubasaVpnOptions.cs",), {"core", "android", "checks"}),
         ("desktop-only dependency does not trigger mobile", ("src/TsubasaSharp.SystemProxy/WindowsProxy.cs",), {"core", "desktop", "checks"}),
         ("docs-only change builds no code", ("docs/en/development.md", "README.md"), {"docs", "checks"}),
         ("packaging change is documentation-only", ("packaging/linux/install.sh",), {"docs", "checks"}),
         ("workflow tooling change only runs checks", (".github/workflows/ci.yml",), {"checks"}),
-        ("native Crypto input triggers core and every tunnel head", ("native/linux-x64/libtsubasa_awslc.so",), {"core", "desktop", "android", "ios", "checks"}),
-        ("rule data triggers core, every tunnel head, docs and checks", ("data/rule-data/manifest.json",), {"core", "desktop", "android", "ios", "docs", "checks"}),
-        ("gVisor helper source and binaries trigger helper/core/desktop", ("native/gvisor-helper/main.go", "native/win-x64/gvisor-helper.exe"), {"core", "desktop", "gvisor", "checks"}),
-        ("gVisor build script triggers only helper checks", ("scripts/native/build-gvisor-helper.sh",), {"gvisor", "checks"}),
+        ("native Crypto input triggers CLI, mobile and core", ("native/linux-x64/libtsubasa_awslc.so",), {"core", "android", "ios", "checks"}),
+        ("rule data triggers CLI, mobile, docs and checks", ("data/rule-data/manifest.json",), {"core", "android", "ios", "docs", "checks"}),
         ("Wintun payload triggers CLI and desktop builds only", ("native/win-x64/wintun/wintun.dll", "native/win-arm64/wintun/LICENSE.txt"), {"core", "desktop", "checks"}),
         ("WinDivert payload triggers only Windows CLI and desktop builds", ("native/win-x64/WinDivert.dll", "native/win-x64/WinDivert64.sys", "native/win-x64/LICENSE.WinDivert", "native/win-x64/NOTICE.WinDivert"), {"core", "desktop", "checks"}),
         ("unknown path falls back to full coverage", ("benchmarks/oracle/go.mod",), all_components),
@@ -796,6 +760,7 @@ def check_ci_change_detection(report: Report, root: Path) -> None:
                      "expected %r, got %r" % (sorted(expected), sorted(actual)))
     full = module.full_result(mode="full")
     report.check(all(full["components"].values()), "affected components: full mode enables every component")
+    report.check("gvisor" not in full["components"], "affected components: full mode does not reintroduce a gVisor component")
 
 
 def check_workflow_bash_syntax(report: Report, root: Path) -> None:

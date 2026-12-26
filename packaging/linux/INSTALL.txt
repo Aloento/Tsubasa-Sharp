@@ -1,14 +1,13 @@
 Tsubasa-Sharp - Linux server package
 =====================================
 
-This archive contains the NativeAOT server/client CLI, the pinned gVisor helper, a hardened systemd unit, an installer and an uninstaller. The service uses a rollout layout: the unit has one stable ExecStart launcher (/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp) and the rollout commands atomically repoint `current` at versioned payload directories. install.sh seeds the first payload; you create configuration and run `rollout bootstrap` manually.
+This archive contains the NativeAOT server/client CLI, a hardened systemd unit, an installer and an uninstaller. The service uses a rollout layout: the unit has one stable ExecStart launcher (/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp) and the rollout commands atomically repoint `current` at versioned payload directories. install.sh seeds the first payload; you create configuration and run `rollout bootstrap` manually.
 
 This package and its scripts have not been verified live on Linux/systemd. The static checks cover layout, paths, syntax, unit hardening and documentation. Test installation, boot, upgrade, rollback and uninstall on a disposable systemd host before production.
 
 Contents
 --------
   tsubasa-sharp            CLI executable (linux-x64 or linux-arm64)
-  gvisor-helper            default TCP helper for local TUN clients
   VERSION                  strict SemVer 2.0.0 version of this release
   BUILD-INFO.txt           build/runtime metadata
   tsubasa-sharp.service    hardened systemd unit
@@ -48,8 +47,8 @@ SHA256SUMS covers the payload files listed above. A checksum only proves bytes m
 Version selection: --version VERSION first, then TSUBASA_VERSION, then VERSION from the environment, then this archive's VERSION file. Release archives write VERSION. It must be strict SemVer 2.0.0 with optional prerelease suffix (for example 1.2.3 or 1.2.3-rc.1; no leading v or build metadata); rollout bootstrap rejects looser forms.
 
 The installer:
-  - verifies tsubasa-sharp and the payload against SHA256SUMS (including the helper); missing or mismatched sums refuse installation unless --skip-verify is used for a local development build;
-  - installs the payload atomically under /usr/local/lib/tsubasa-sharp/releases/<VERSION>/, including tsubasa-sharp, gvisor-helper (mode 0755), VERSION and other archive payload files;
+  - verifies tsubasa-sharp and the payload against SHA256SUMS; missing or mismatched sums refuse installation unless --skip-verify is used for a local development build;
+  - installs the payload atomically under /usr/local/lib/tsubasa-sharp/releases/<VERSION>/, including tsubasa-sharp (mode 0755), VERSION and other archive payload files;
   - atomically creates /usr/local/lib/tsubasa-sharp/current -> releases/<VERSION> (relative symlink), the seed link before the first rollout bootstrap;
   - atomically creates /usr/local/bin/tsubasa-sharp -> ../lib/tsubasa-sharp/current/tsubasa-sharp so CLI invocations follow the active release;
   - installs a copy of the uninstaller at /usr/local/lib/tsubasa-sharp/uninstall.sh;
@@ -157,7 +156,7 @@ From the unpacked archive, or using the installed copy:
     sudo ./uninstall.sh
     sudo /usr/local/lib/tsubasa-sharp/uninstall.sh
 
-The uninstaller stops and disables the unit when systemctl is available, removes the unit and reloads systemd, removes the /usr/local/bin/tsubasa-sharp symlink only if it has the installer-created form, removes the `current` symlink only if it points at a package seed or rollout release directory (the target payload is not deleted), removes the installer-owned seed payload (including tsubasa-sharp and gvisor-helper) and VERSION files under /usr/local/lib/tsubasa-sharp/releases/<VERSION>/ (a version directory is removed only when empty), removes the installed uninstaller copy, and removes the install directory only when empty. Unknown files and other items in that directory are left in place with a warning.
+The uninstaller stops and disables the unit when systemctl is available, removes the unit and reloads systemd, removes the /usr/local/bin/tsubasa-sharp symlink only if it has the installer-created form, removes the `current` symlink only if it points at a package seed or rollout release directory (the target payload is not deleted), removes the installer-owned seed payload tsubasa-sharp and VERSION files under /usr/local/lib/tsubasa-sharp/releases/<VERSION>/ (a version directory is removed only when empty), removes the installed uninstaller copy, and removes the install directory only when empty. Unknown files and other items in that directory are left in place with a warning.
 
 It keeps /etc/tsubasa-sharp by default (the server password lives there) and prints how to remove it. It never prints configuration contents and does not touch custom config paths chosen with `setup server --config`.
 

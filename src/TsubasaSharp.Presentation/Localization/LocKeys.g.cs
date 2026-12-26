@@ -765,10 +765,6 @@ public static class LocKeys
     public const string SettingsCaptureNoneHint = "Settings.Capture.NoneHint";
     /// <summary><c>Settings.Capture.OptionsTitle</c></summary>
     public const string SettingsCaptureOptionsTitle = "Settings.Capture.OptionsTitle";
-    /// <summary><c>Settings.Capture.ManagedNetstack</c></summary>
-    public const string SettingsCaptureManagedNetstack = "Settings.Capture.ManagedNetstack";
-    /// <summary><c>Settings.Capture.ManagedNetstackHint</c></summary>
-    public const string SettingsCaptureManagedNetstackHint = "Settings.Capture.ManagedNetstackHint";
     /// <summary><c>Settings.Capture.Ipv6</c></summary>
     public const string SettingsCaptureIpv6 = "Settings.Capture.Ipv6";
     /// <summary><c>Settings.Capture.Ipv6Hint</c></summary>

@@ -169,7 +169,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         if (_captureControl is not null)
         {
             CapturePreferences capture = _captureControl.Preferences;
-            _useManagedNetstack = capture.UseManagedNetstack;
             _enableIpv6 = capture.EnableIpv6;
             _rulesPath = capture.RulesPath;
             _dnsServers = capture.DnsServers;
@@ -305,7 +304,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _captureError;
     private string? _elevationError;
     private bool _captureSaved;
-    private bool _useManagedNetstack;
     private bool _enableIpv6;
     private string _rulesPath = string.Empty;
     private string _dnsServers = string.Empty;
@@ -348,19 +346,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool IsCaptureAdvancedOpen => _isCaptureAdvancedOpen;
     public string CaptureAdvancedToggleLabel => _loc[_isCaptureAdvancedOpen ? LocKeys.SettingsCaptureAdvancedHide : LocKeys.SettingsCaptureAdvancedShow];
     public string CaptureAdvancedHint => _loc[LocKeys.SettingsCaptureAdvancedHint];
-
-    public bool UseManagedNetstack
-    {
-        get => _useManagedNetstack;
-        set
-        {
-            if (_useManagedNetstack == value) return;
-            _useManagedNetstack = value;
-            _captureSaved = false;
-            RaisePropertyChanged();
-            RaisePropertyChanged(nameof(CaptureSaved));
-        }
-    }
 
     public bool EnableIpv6
     {
@@ -609,7 +594,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             CapturePreferences next = _captureControl.Preferences with
             {
-                UseManagedNetstack = _useManagedNetstack,
                 EnableIpv6 = _enableIpv6,
                 RulesPath = _rulesPath.Trim(),
                 DnsServers = _dnsServers.Trim(),
@@ -655,7 +639,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             // marking the form dirty. Read the persisted copy: the service may have applied a
             // platform mapping such as the legacy macOS tsubasa0 -> utun migration.
             CapturePreferences persisted = _captureControl.Preferences;
-            _useManagedNetstack = persisted.UseManagedNetstack;
             _enableIpv6 = persisted.EnableIpv6;
             _rulesPath = persisted.RulesPath;
             _dnsServers = persisted.DnsServers;

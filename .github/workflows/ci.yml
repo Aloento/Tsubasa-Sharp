@@ -36,7 +36,6 @@ jobs:
       desktop: ${{ steps.affected.outputs.desktop }}
       android: ${{ steps.affected.outputs.android }}
       ios: ${{ steps.affected.outputs.ios }}
-      gvisor: ${{ steps.affected.outputs.gvisor }}
       docs: ${{ steps.affected.outputs.docs }}
       checks: ${{ steps.affected.outputs.checks }}
       mode: ${{ steps.affected.outputs.mode }}
@@ -274,40 +273,6 @@ jobs:
       - name: Validate iOS packet tunnel extension and entitlements
         run: python3 scripts/ci/validate_ios_tunnel.py
 
-  gvisor:
-    name: gVisor helper build
-    needs: changes
-    if: needs.changes.outputs.gvisor == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Setup Go (native/gvisor-helper/go.mod)
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: native/gvisor-helper/go.mod
-          cache-dependency-path: native/gvisor-helper/go.sum
-
-      - name: Vet gVisor helper module
-        working-directory: native/gvisor-helper
-        run: go vet ./...
-
-      - name: Build helper for all six RIDs and smoke-test Linux x64
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash scripts/native/build-gvisor-helper.sh
-          for rid in win-x64 win-arm64 linux-x64 linux-arm64 osx-arm64 osx-x64; do
-            helper="native/$rid/gvisor-helper"
-            case "$rid" in win-*) helper="$helper.exe" ;; esac
-            test -s "$helper" || { echo "missing helper binary: $helper" >&2; exit 1; }
-          done
-          native/linux-x64/gvisor-helper -h >/dev/null
-
   docs:
     name: Documentation links
     needs: changes
@@ -325,7 +290,7 @@ jobs:
 
   ci:
     name: CI result
-    needs: [changes, checks, build-test, desktop-sanity, android-sanity, ios-sanity, gvisor, docs]
+    needs: [changes, checks, build-test, desktop-sanity, android-sanity, ios-sanity, docs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

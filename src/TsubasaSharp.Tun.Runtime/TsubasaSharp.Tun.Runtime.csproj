@@ -21,28 +21,4 @@
     <InternalsVisibleTo Include="TsubasaSharp.Tun.Runtime.Tests" />
     <InternalsVisibleTo Include="TsubasaSharp.TunnelHost" />
   </ItemGroup>
-  <!--
-    gVisor helper shipping.
-    native/<rid>/ is the single source of truth for the helper binary. A build for a RID copies
-    that RID's gvisor-helper[.exe] next to TsubasaSharp.Tun.Runtime.dll, so it lands beside both
-    the CLI and the desktop application. RIDs without a checked-in helper still build; tunnel
-    start then fails with GvisorHelperUnavailable (explicit managed netstack selects VpnHood).
-  -->
-  <PropertyGroup>
-    <TsubasaGvisorRid Condition="'$(TsubasaGvisorRid)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</TsubasaGvisorRid>
-    <TsubasaGvisorRid Condition="'$(TsubasaGvisorRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</TsubasaGvisorRid>
-    <TsubasaGvisorFileName Condition="$(TsubasaGvisorRid.StartsWith('win'))">gvisor-helper.exe</TsubasaGvisorFileName>
-    <TsubasaGvisorFileName Condition="'$(TsubasaGvisorFileName)' == ''">gvisor-helper</TsubasaGvisorFileName>
-    <TsubasaGvisorPath>$(MSBuildProjectDirectory)/../../native/$(TsubasaGvisorRid)/$(TsubasaGvisorFileName)</TsubasaGvisorPath>
-  </PropertyGroup>
-  <!-- The gVisor helper is a desktop TUN payload. Mobile extensions use the shared data plane
-       without launching this process, so they must not copy the host RID's helper into the app. -->
-  <ItemGroup Condition="'$(TsubasaMobile)' != 'true' and Exists('$(TsubasaGvisorPath)')">
-    <Content Include="$(TsubasaGvisorPath)">
-      <Link>$(TsubasaGvisorFileName)</Link>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      <Visible>false</Visible>
-    </Content>
-  </ItemGroup>
 </Project>

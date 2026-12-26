@@ -37,8 +37,7 @@ public readonly record struct L3VpnTunnelSnapshot
 
 /// <summary>
 /// Runs one composed TUN data plane: a platform device feeding the packet pipeline, UDP NAT and DNS
-/// interception, a TCP terminator (gVisor netstack helper when configured, otherwise the
-/// in-process managed terminator) and the policy-driven direct/proxy stream handler.
+/// interception, the in-process managed TCP terminator and the policy-driven direct/proxy stream handler.
 /// <para>
 /// Routing: every TCP flow is classified by the configured <see cref="IFlowRouter"/>. DIRECT only
 /// happens on an explicit DIRECT decision and only for a non-protected destination, through the
@@ -61,7 +60,6 @@ public sealed class TunDataPlane : IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly VpnHoodTcpTerminator? _terminator;
-    private readonly GvisorNetstackOptions? _gvisor;
     private readonly L3VpnTunnelOptions? _l3Vpn;
     private readonly Func<CancellationToken, ValueTask<RelayStreamClient>>? _l3RelayFactory;
     private readonly ITunDevice _device;
@@ -98,13 +96,6 @@ public sealed class TunDataPlane : IAsyncDisposable
             options.L3Vpn!.Validate();
             if (options.RelayClientFactory is null)
                 throw new ArgumentException("L3Vpn requires RelayClientFactory.", nameof(options));
-            if (options.GvisorNetstack is not null)
-                throw new ArgumentException("L3Vpn cannot be combined with GvisorNetstack.", nameof(options));
-        }
-        if (options.GvisorNetstack is not null)
-        {
-            options.GvisorNetstack.Validate();
-            _ = GvisorHelperLocator.ResolveRequired(options.GvisorNetstack.HelperPath);
         }
 
         ITunDevice? device = null;
@@ -189,7 +180,7 @@ public sealed class TunDataPlane : IAsyncDisposable
             device = options.Device ?? TunDeviceFactory.Create(options.DeviceOptions ?? new TunDeviceOptions());
 
             var handler = new TunTcpFlowHandler(router, fakeIpLookup, directTcp, proxyTcp);
-            if (options.GvisorNetstack is null && !l3Mode)
+            if (!l3Mode)
                 terminator = new VpnHoodTcpTerminator(handler, options.TcpTerminatorOptions);
             pipeline = new TunPipeline(
                 device,
@@ -209,7 +200,6 @@ public sealed class TunDataPlane : IAsyncDisposable
             TcpHandler = handler;
             Pipeline = pipeline;
             _terminator = terminator;
-            _gvisor = options.GvisorNetstack;
             _l3Vpn = options.L3Vpn;
             _l3RelayFactory = l3Mode ? options.RelayClientFactory : null;
             _device = device;
@@ -381,8 +371,6 @@ public sealed class TunDataPlane : IAsyncDisposable
             {
                 if (_l3Vpn is not null)
                     await RunL3VpnAsync(_l3Vpn, cancellationToken).ConfigureAwait(false);
-                else if (_gvisor is not null)
-                    await RunGvisorAsync(_gvisor, cancellationToken).ConfigureAwait(false);
                 else
                     await Pipeline.RunAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -518,117 +506,6 @@ public sealed class TunDataPlane : IAsyncDisposable
     private sealed class RejectAllFlowRouter : IFlowRouter
     {
         public FlowDecision Decide(FlowKey flow, string? domain) => FlowDecision.Reject("l3-vpn-bypasses-flow-router");
-    }
-
-    /// <summary>
-    /// gVisor netstack path. This loop keeps ownership of the device: TCP packets go to the helper
-    /// (which terminates them and hands flows back through <see cref="GvisorTcpBridge"/>), while
-    /// every other packet goes through the normal pipeline (UDP NAT, DNS interception, ICMP drop).
-    /// The helper's outbound packets are written back through the pipeline's serialized writer.
-    /// </summary>
-    private async Task RunGvisorAsync(GvisorNetstackOptions gvisorOptions, CancellationToken cancellationToken)
-    {
-        gvisorOptions.Validate();
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        CancellationToken token = linked.Token;
-        await using var bridge = new GvisorTcpBridge(TcpHandler);
-        GvisorNetstackProcess? helper = null;
-        Task? natTask = null;
-        Task? helperOutput = null;
-        Task? deviceRead = null;
-        try
-        {
-            helper = GvisorNetstackProcess.Start(gvisorOptions, bridge.EndPoint, bridge.Token);
-            natTask = Pipeline.RunNatAsync(token).AsTask();
-            helperOutput = PumpHelperPacketsAsync(helper, token);
-            deviceRead = ReadDevicePacketsAsync(helper, token);
-
-            Task first = await Task.WhenAny(deviceRead, helperOutput).ConfigureAwait(false);
-            if (first == helperOutput && !token.IsCancellationRequested)
-            {
-                await helperOutput.ConfigureAwait(false);
-                throw helper.CreateFailure("The gVisor helper stopped unexpectedly");
-            }
-
-            linked.Cancel();
-            await deviceRead.ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
-        finally
-        {
-            try { linked.Cancel(); } catch (ObjectDisposedException) { }
-            if (helper is not null)
-            {
-                try { await helper.DisposeAsync().ConfigureAwait(false); } catch (Exception) { Interlocked.Increment(ref _cleanupFailures); }
-            }
-            try { await bridge.DisposeAsync().ConfigureAwait(false); } catch (Exception) { Interlocked.Increment(ref _cleanupFailures); }
-            if (helperOutput is not null)
-            {
-                try { await helperOutput.ConfigureAwait(false); }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch (Exception) { Interlocked.Increment(ref _cleanupFailures); }
-            }
-            if (deviceRead is not null)
-            {
-                try { await deviceRead.ConfigureAwait(false); }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch (Exception) { Interlocked.Increment(ref _cleanupFailures); }
-            }
-            if (natTask is not null)
-            {
-                try { await natTask.ConfigureAwait(false); }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch (Exception) { Interlocked.Increment(ref _cleanupFailures); }
-            }
-        }
-    }
-
-    private async Task ReadDevicePacketsAsync(GvisorNetstackProcess helper, CancellationToken cancellationToken)
-    {
-        byte[] buffer = new byte[Math.Max(65535, Pipeline.Options.MaxPacketLength)];
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            int count;
-            try
-            {
-                count = await _device.ReadPacketAsync(buffer, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception)
-            {
-                Pipeline.RecordDeviceReadFailure();
-                return;
-            }
-
-            if (count == 0) return;
-            if (count < 0 || count > buffer.Length)
-            {
-                Pipeline.RecordMalformedInput();
-                continue;
-            }
-
-            ReadOnlyMemory<byte> packet = buffer.AsMemory(0, count);
-            if (Pipeline.TryAcceptExternalTcp(packet))
-                await helper.SendPacketAsync(packet, cancellationToken).ConfigureAwait(false);
-            else
-                await Pipeline.ProcessPacketAsync(packet, cancellationToken).ConfigureAwait(false);
-        }
-    }
-
-    private async Task PumpHelperPacketsAsync(GvisorNetstackProcess helper, CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            byte[]? packet = await helper.ReadPacketAsync(cancellationToken).ConfigureAwait(false);
-            if (packet is null) return;
-            if (packet.Length == 0) continue;
-            await Pipeline.WritePacketAsync(packet, cancellationToken).ConfigureAwait(false);
-        }
     }
 
     private Task ShutdownAsync()

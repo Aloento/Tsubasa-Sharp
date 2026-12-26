@@ -26,7 +26,7 @@ tsubasa-sharp --version [--json]
 tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]
 ```
 
-执行离线预检，检查平台能力、辅助程序、Wintun、fake-TCP（含细节）等。`--check` 是仅报告的自动化模式，不提示也不修复；`--profile PATH` 校验配置文件；`--listen HOST:PORT` 与 `--transport udp|tcp` 检查该地址在检查时刻能否绑定。无法在离线进程检查的项目列在 `notRun`（`runtime-only` 或 `unavailable`），不计为通过。
+执行离线预检，检查平台能力、Wintun、fake-TCP（含细节）等。`--check` 是仅报告的自动化模式，不提示也不修复；`--profile PATH` 校验配置文件；`--listen HOST:PORT` 与 `--transport udp|tcp` 检查该地址在检查时刻能否绑定。无法在离线进程检查的项目列在 `notRun`（`runtime-only` 或 `unavailable`），不计为通过。
 
 `--recovery` 增加只读恢复检查（`checks[].id = "recovery"`），只检查 TUN 恢复日志与系统代理恢复账本文件，不检查操作系统的实时路由、DNS 或代理状态，也不确认当前捕获归属；它不创建目录、锁，不恢复或删除任何文件。`--data-dir PATH` 隐含启用该检查，并为记录文件选择数据目录；它覆盖 `TSUBASA_ELEVATION_DATA_DIR`。两个文件都不存在时通过；存在有效待恢复记录时失败 `E_DOCTOR_RECOVERY_PENDING`（活动捕获期间可能是正常状态，停止后重跑）；文件损坏、不可读或数据目录不可用时分别报 `E_DOCTOR_RECOVERY_CORRUPT`、`E_DOCTOR_RECOVERY_UNREADABLE`、`E_DOCTOR_RECOVERY_DATA_DIRECTORY`。JSON 的 `data` 只给出 `dataDirectory`、`tunnelJournal`、`systemProxyLedger` 各自的 `absent`、`present`、`corrupt` 或 `unreadable`，从不输出文件内容。不加 `--recovery` 时行为与输出不变。退出码：0 所有已执行检查通过，1 有已执行检查失败，2 用法错误。
 
@@ -164,21 +164,21 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
     [--system-dns IP[,IP]] [--run-seconds N] [--dns-protocol udp|tcp|doh|dot]
     [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]
     [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]
-    [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]
+    [--ipv6]
     [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]
     [--stop-on-stdin-eof] [--pq off|auto|require]
 ```
 
 以前台进程创建系统隧道。`--profile PATH` 是配置档案文件路径，提供服务器、载体、混淆、密码环境变量、`upstreamStreams` 与 `lookName`；配置档案缺失或无效、规则错误或选项不合法时会在创建设备或修改系统状态前失败。
 
-`--stop-on-stdin-eof` 选择在标准输入到达 EOF 时请求正常取消。桌面辅助程序会传入该开关，关闭它传给子进程的 stdin 即触发清理。未带该开关时，关闭或重定向的 stdin 会被忽略，自动化会继续运行直到收到取消信号或 `--run-seconds` 到期。
+`--stop-on-stdin-eof` 选择在标准输入到达 EOF 时请求正常取消。桌面 TUN 子进程会传入该开关，关闭它传给子进程的 stdin 即触发清理。未带该开关时，关闭或重定向的 stdin 会被忽略，自动化会继续运行直到收到取消信号或 `--run-seconds` 到期。
 
-### 本地 TCP 栈与 IPv6
+`--netstack` 与 `--gvisor-helper` 以及环境变量 `TSUBASA_GVISOR_HELPER` 已被移除。传入任一选项都会产生用法错误，说明 TUN 数据面始终是内置的进程内托管 netstack，且未启动隧道；`gvisor` 与 `managed` 不再作为 `--netstack` 的值被接受。
 
-- `--netstack gvisor`（默认）使用 Go 编写的 gVisor netstack 辅助程序终止 TCP；`--netstack managed` 使用进程内的托管 TCP 栈。两者都处理 IPv4 TCP，并在 `--ipv6` 下处理 IPv6 TCP。`--gvisor-helper PATH` 仅在 gVisor 模式下有效。
-- gVisor 辅助程序的查找顺序：显式 `--gvisor-helper` → `TSUBASA_GVISOR_HELPER` → 可执行文件旁 → 可执行文件所在目录向下与向上最多 8 层的 `native/<RID>/` 与 `native/gvisor-helper/bin/<RID>/` → `PATH`。缺失是硬错误，不会回退到托管栈。当前平台 RID 为六者之一：`win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。辅助程序只终止 TCP，UDP、DNS、TUN 设备、路由、策略与恢复由宿主完成。
-- `--ipv6` 开启 IPv6 数据包处理（gVisor 或托管栈处理 TCP、UDP NAT 与 DNS）并返回 IPv6 DNS 应答；它依赖平台提供的系统 IPv6 路由。默认关闭。Android 与 iOS 的 VPN 宿主默认开启 IPv6。关闭 fake-IP 而使用真实地址解析时，CLI 同时为直连与代理两个 DNS 层解析真实的 A/AAAA；该模式拒绝非 `MATCH` 的 `PROXY` 域名规则，非 `MATCH` 的 `REJECT` 只在 DNS 应答阶段生效，不拦截之后直接发往原始 IP 的连接。
-- UDP 与 DNS 不经过 gVisor；DNS 由宿主的解析器处理，代理策略的 UDP 经认证的中继数据报扩展转发。
+
+- TUN 始终使用内置的进程内托管 netstack 终止本地 TCP，处理 IPv4 TCP，并在 `--ipv6` 下处理 IPv6 TCP；它不依赖外部辅助程序，也没有 netstack 选项。UDP、DNS、TUN 设备、路由、策略与恢复均由宿主进程内的数据面处理。
+- `--ipv6` 开启 IPv6 数据包处理（托管栈处理 TCP、UDP NAT 与 DNS）并返回 IPv6 DNS 应答；它依赖平台提供的系统 IPv6 路由。默认关闭。Android 与 iOS 的 VPN 宿主默认开启 IPv6。关闭 fake-IP 而使用真实地址解析时，CLI 同时为直连与代理两个 DNS 层解析真实的 A/AAAA；该模式拒绝非 `MATCH` 的 `PROXY` 域名规则，非 `MATCH` 的 `REJECT` 只在 DNS 应答阶段生效，不拦截之后直接发往原始 IP 的连接。
+- UDP 与 DNS 也由进程内托管数据面处理；DNS 由宿主的解析器处理，代理策略的 UDP 经认证的中继数据报扩展转发。
 
 ### 规则
 
@@ -203,13 +203,13 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
 
 ### 原始 IP 三层 VPN（`--l3-vpn`）
 
-`--l3-vpn` 把 TUN 切换为承载完整 IPv4/IPv6 原始 IP 包的**三层 VPN**：TCP、UDP 与发往网关拥有地址的 ICMP echo 包经认证的中继流转发，转发范围由服务端 `vpn` 网关的允许列表决定。它只支持托管 netstack（`--netstack managed` 必须显式指定），关闭 fake-IP、规则引擎与进程内 DNS 拦截；系统 DNS 保持在配置的绕过路径，除非使用 `--system-dns`。`--l3-address IP` 默认 `10.111.222.1`；同时使用 `--ipv6` 时可加 `--l3-ipv6-address IP` 指定 IPv6 身份。代理的 UDP 依赖经认证并协商成功的中继数据报扩展，对端不支持或拒绝时失败（不回退直连）；`DIRECT` 的 TCP/UDP 需要有效的套接字保护；代理流永不回退直连。它要求 TSMS/1，因此会拒绝 `upstreamStreams=true` 的配置档案；外观（`lookName`）自带混合后量子保护，`--pq off` 会被拒绝，`auto`/`require` 满足要求。服务端没有对应的 `vpn` 网关配置时无法使用。
+`--l3-vpn` 把 TUN 切换为承载完整 IPv4/IPv6 原始 IP 包的**三层 VPN**：TCP、UDP 与发往网关拥有地址的 ICMP echo 包经认证的中继流转发，转发范围由服务端 `vpn` 网关的允许列表决定。它与普通 TUN 使用同一套内置的进程内托管 netstack，关闭 fake-IP、规则引擎与进程内 DNS 拦截，且只接受 `udp` DNS 传输；系统 DNS 保持在配置的绕过路径，除非使用 `--system-dns`。`--l3-address IP` 默认 `10.111.222.1`；同时使用 `--ipv6` 时可加 `--l3-ipv6-address IP` 指定 IPv6 身份。代理的 UDP 依赖经认证并协商成功的中继数据报扩展，对端不支持或拒绝时失败（不回退直连）；`DIRECT` 的 TCP/UDP 需要有效的套接字保护；代理流永不回退直连。它要求 TSMS/1，因此会拒绝 `upstreamStreams=true` 的配置档案；外观（`lookName`）自带混合后量子保护，`--pq off` 会被拒绝，`auto`/`require` 满足要求。服务端没有对应的 `vpn` 网关配置时无法使用。
 
 ### 控制事件与错误
 
-`--control` 在标准输出写 NDJSON：`ready`（`command=tun`、`interface`、`netstack`、`ipv6`、`server`）、周期性 `stats`（`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`）与 `stopped`；日志与错误在标准错误。错误码包括 `E_TUN_RULES_UNREADABLE`、`E_TUN_RULE_DATA_INVALID`、`E_TUN_RULES_INVALID`、`E_TUN_RULES_UNSUPPORTED`、`E_TUN_RELAY_ADDRESS`、`E_TUN_OPTIONS_INVALID`、`E_TUN_RUN_FAILED`、`E_TUN_STOP_FAILED`、`E_TUN_RESTORE_PENDING`。退出码 0 表示干净停止，1 表示运行错误，2 表示用法错误。
+`--control` 在标准输出写 NDJSON：`ready`（`command=tun`、`interface`、`ipv6`、`server`）、周期性 `stats`（`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`）与 `stopped`；日志与错误在标准错误。错误码包括 `E_TUN_RULES_UNREADABLE`、`E_TUN_RULE_DATA_INVALID`、`E_TUN_RULES_INVALID`、`E_TUN_RULES_UNSUPPORTED`、`E_TUN_RELAY_ADDRESS`、`E_TUN_OPTIONS_INVALID`、`E_TUN_RUN_FAILED`、`E_TUN_STOP_FAILED`、`E_TUN_RESTORE_PENDING`。退出码 0 表示干净停止，1 表示运行错误，2 表示用法错误。
 
-桌面端停止时若辅助程序以非零退出码或未知退出码结束，或者超时，界面会显示“错误”并明确说明恢复未获确认，不再宣称路由和 DNS 已恢复；保留的恢复日志必须按运维流程处理，不能直接假设系统已清理。
+桌面端停止时若 TUN 子进程以非零退出码或未知退出码结束，或者超时，界面会显示“错误”并明确说明恢复未获确认，不再宣称路由和 DNS 已恢复；保留的恢复日志必须按运维流程处理，不能直接假设系统已清理。
 
 ## `upgrade` / `rollback` / `rollout`
 

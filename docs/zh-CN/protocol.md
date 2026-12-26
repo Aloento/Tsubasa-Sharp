@@ -8,7 +8,7 @@ Tsubasa-Sharp 在受支持的平台上通过 UDP 或 fake-TCP 载体承载版本
 
 ## 分层数据路径
 
-1. **本地入口。** `socks5` 接受本地混合 SOCKS5/HTTP 连接。普通 `tun` 捕获 TCP、按策略选择的 UDP 与 DNS，TCP 由 gVisor 辅助进程或托管栈终结；`tun --l3-vpn` 是独立的原始 IP 路径。移动应用使用进程内托管栈与平台原生的数据包流接口。
+1. **本地入口。** `socks5` 接受本地混合 SOCKS5/HTTP 连接。普通 `tun` 捕获 TCP、按策略选择的 UDP 与 DNS，TCP 由内置的进程内托管 netstack 终结；`tun --l3-vpn` 是独立的原始 IP 路径。移动应用使用进程内托管栈与平台原生的数据包流接口。
 2. **中继会话。** 客户端先完成经过认证的 v2 会话，再打开流层：默认 TSMS/1，配置档案选择时使用上游风格 CapStream。TCP 目标与经中继的 UDP 流都经该流层承载；中继解析域名并连接或转发到允许的目标。
 3. **内层帧。** 加密的 DATA 与 FRAG 帧承载负载和分片元数据；KEEPALIVE 与探测帧维护活性并提供本地丢包反馈。直接数据报会话更简单地使用同一套内层帧。
 4. **可选丢包恢复。** 直接 UDP 会话可以使用外层 FECDATA/FECREPAIR、NACK 驱动的 HARQ 与可选重排缓冲。中继流会话不应用外层 FEC/HARQ/重排；CapStream 有自己的流级 REPAIR 与 pacing。
@@ -54,7 +54,7 @@ Fake-TCP 用用户态序列号/ACK 状态机构造形似 TCP 的 IPv4 数据报�
 
 `--carrier auto|udp|fake-tcp` 可用于 `relay` 与 `socks5`；配置档案为 `socks5` 与 TUN 保存 `auto|udp|fake-tcp`（默认 `auto`）。服务端安装程序保存同样的选项（包括 `auto`）。客户端中继自动选择先尝试 UDP 2 秒，再在探测可用时尝试 fake-TCP 至多 5 秒，总耗时受剩余的 30 秒握手期限约束，之后回到 UDP 用完余下时间；fake-TCP 不可用时保持 UDP。`serve` 的自动选择先绑定 UDP；仅当监听地址是 IPv4 且探测成功时，才在同一端口增加 fake-TCP，否则记录原因并继续提供 UDP。显式要求 fake-TCP 但平台或监听地址不支持时会失败，不会改成 UDP；可选 fake-TCP 探测失败不会停止 UDP 中继。
 
-载体在连接建立后固定，不提供在线迁移。自动选择依赖握手探测，并不衡量网络审查。Fake-TCP 不保证绕过：基于特征的中间盒可能识别它，也没有普通 TCP/TLS 或 HTTP upgrade 备用回退。Android/iOS 使用 UDP；不支持时会明确拒绝 fake-TCP，移动端没有桌面辅助程序。
+载体在连接建立后固定，不提供在线迁移。自动选择依赖握手探测，并不衡量网络审查。Fake-TCP 不保证绕过：基于特征的中间盒可能识别它，也没有普通 TCP/TLS 或 HTTP upgrade 备用回退。Android/iOS 使用 UDP；不支持时会明确拒绝 fake-TCP，移动端同样在进程内使用托管栈。
 
 ### 混淆与 Look
 
@@ -94,19 +94,19 @@ SOCKS5 在本地无认证监听端口接受 RFC 1928 无认证 CONNECT。受限 
 
 服务端必须配置 `vpn` 网关对象，声明 `forwarder: userspace`、允许的客户端网段、目标网段、本机地址、MTU、数据包/会话上限与网关 ICMP echo。网关检查客户端身份、地址归属与唯一性、目标允许列表、TTL 递减、返回路径归属，并仅对网关本机地址应答 ICMP echo；不会在允许规则之外主动拨号或监听。它执行数据包上限，拒绝不允许的地址与重复的客户端地址。默认隧道 MTU 1400、IPv4 客户端默认地址 `10.111.222.1`；IPv6 需要同时提供 `--ipv6` 与 `--l3-ipv6-address ADDRESS`。
 
-客户端三层 VPN 强制使用托管 netstack，从不启动 gVisor 辅助程序；关闭 fake-IP、规则与进程内 DNS 拦截，系统解析器除非设置 `--system-dns` 否则保持在绕过路径，且只接受 `udp` DNS 传输。转发器承载 TCP、UDP 以及发往网关本机地址的 ICMP echo，丢弃分片与不支持协议。它不是普通代理 TUN，不是上游 VPN/网关线格式，也不在桌面 GUI 中提供。该网关在本仓库中没有经过实机管理/运行时端到端验证；单元与本地集成测试不能替代部署验证。
+客户端三层 VPN 使用与普通 TUN 相同的内置进程内托管 netstack；关闭 fake-IP、规则与进程内 DNS 拦截，系统解析器除非设置 `--system-dns` 否则保持在绕过路径，且只接受 `udp` DNS 传输。转发器承载 TCP、UDP 以及发往网关本机地址的 ICMP echo，丢弃分片与不支持协议。它不是普通代理 TUN，不是上游 VPN/网关线格式，也不在桌面 GUI 中提供。该网关在本仓库中没有经过实机管理/运行时端到端验证；单元与本地集成测试不能替代部署验证。
 
 ## 普通 TUN 数据面
 
 普通 TUN 是 Windows、Linux、macOS 的本地捕获引擎，组合 TUN 设备、TCP 终结器、DNS 策略解析器、fake-IP（IPv4 模式）、中继流客户端、认证的 UDP 数据报扩展、操作系统路由/DNS 所有权和恢复日志。它不是上游 VPN 或透明网关。设置与操作见[客户端](client.md)和 [TUN 捕获](client.md)。
 
-- **TCP 终结器。** `--netstack gvisor` 是默认值。固定的 gVisor 源码构建成 Go 辅助程序，经标准输入/输出交换带长度前缀的原始 IP 包，并通过每次会话令牌认证的回环桥接请求每个流的目标。辅助程序不打开 TUN 设备；设备输入输出、路由、DNS 与策略仍由 .NET 主机掌握。找不到辅助程序时以 `E_TUN_GVISOR_HELPER` 失败，绝不会隐式回退到托管栈。`--netstack managed` 显式选择进程内 .NET 栈。辅助程序支持普通 TUN 的 IPv4/IPv6 原始 TCP，并为 win-x64、win-arm64、linux-x64、linux-arm64、osx-x64 与 osx-arm64 构建。
-- **地址。** 普通 TUN 默认启用 IPv4 与隧道子网。`--ipv6` 在 Windows/Linux 增加 IPv6，默认地址 `fd00:111:222::1/126`，同时添加 IPv6 路由与 DNS，并关闭 fake-IP、改为返回真实 A/AAAA 应答。直连与代理两个 DNS 层都服务真实的 IPv4/IPv6 答案。此模式下非 `MATCH` 且动作为 `PROXY` 的域名规则会被拒绝，因为真实 IP 流无法映射回域名；非 `MATCH` 的 `REJECT` 只在 DNS 应答阶段执行，不约束之后直接使用真实 IP 的流。三层 VPN 改用托管栈。`--relay-ip` 仍是 IPv4 覆盖地址，在修改路由前解析一次。
+- **TCP 终结器。** 普通 TUN 在内置的进程内托管 netstack 中终结 TCP，支持原始 IPv4/IPv6 TCP。`--netstack` 与 `--gvisor-helper` 已被移除；没有辅助程序二进制或进程、查找路径、环境变量覆盖或运行时选择。宿主仍负责设备输入输出、路由、DNS 与策略。
+- **地址。** 普通 TUN 默认启用 IPv4 与隧道子网。`--ipv6` 在 Windows/Linux 增加 IPv6，默认地址 `fd00:111:222::1/126`，同时添加 IPv6 路由与 DNS，并关闭 fake-IP、改为返回真实 A/AAAA 应答。直连与代理两个 DNS 层都服务真实的 IPv4/IPv6 答案。此模式下非 `MATCH` 且动作为 `PROXY` 的域名规则会被拒绝，因为真实 IP 流无法映射回域名；非 `MATCH` 的 `REJECT` 只在 DNS 应答阶段执行，不约束之后直接使用真实 IP 的流。三层 VPN 使用同一套托管 netstack。`--relay-ip` 仍是 IPv4 覆盖地址，在修改路由前解析一次。
 - **TCP 路由。** TCP 流进入选定的流层（默认 TSMS/1；配置档案请求时使用 CapStream）。只有[配置](configuration.md)中受限的套接字保护路径才能直连。
 - **ICMP。** 普通 TUN 丢弃 ICMP，不代发；三层 VPN 只允许发往网关本机地址的 ICMP echo。
 - **DNS。** 明文 UDP/TCP 或经证书校验的 DoH/DoT 通过配置的解析器路径传输。Fake-IP 在本地应答 IPv4 A 查询，把非 A 查询转发给配置的代理 DNS 传输；没有此类传输时返回空 NODATA。fake-IP 启用时，代理应答中的真实 A/AAAA 与 SVCB/HTTPS 地址提示会被剥离。IPv6 模式关闭该映射，为直连与代理两层配置真实 A/AAAA 解析，并适用上面的 DNS-only `REJECT` 规则限制。见 [TUN DNS 与日志](configuration.md)。
 - **规则。** 只接受手动中继组、域名规则、选定的仅域名规则集与末尾 `MATCH` 策略。IP/端口/进程/正则规则被拒绝；`MATCH,DIRECT` 需要平台套接字保护器。见 [TUN 规则](configuration.md)。
-- **验证边界。** Windows 与 Linux 主机测试用注入的进程运行器和模拟集成覆盖路由/DNS 状态机；完整的提权路由修改路径尚未在此做实机验证。macOS CLI 主机支持、Android `VpnService` 与 iOS Network Extension 使用各自的平台代码，也尚未在本仓库中做设备验证。iOS 运行时激活还需要付费团队签名。Android 与 iOS 托管引擎的默认双栈配置都承载 IPv6；移动端不使用桌面 gVisor 辅助程序。
+- **验证边界。** Windows 与 Linux 主机测试用注入的进程运行器和模拟集成覆盖路由/DNS 状态机；完整的提权路由修改路径尚未在此做实机验证。macOS CLI 主机支持、Android `VpnService` 与 iOS Network Extension 使用各自的平台代码，也尚未在本仓库中做设备验证。iOS 运行时激活还需要付费团队签名。Android 与 iOS 托管引擎的默认双栈配置都承载 IPv6，同样使用进程内托管栈。
 
 ## 上游兼容性
 
@@ -123,7 +123,7 @@ Tsubasa-Sharp 是独立实现。互操作 harness 固定上游 `tsubasa`（`gith
 | 中继 UDP 扩展 | 私有能力 `0x100`，在认证会话上承载目标绑定的流 | 不是上游能力，也不是上游 DATAGRAM/TUN 代理语义。 |
 | 多路径、路径与携带 | 直接 UDP 路径与携带、路径报告/死路径避让、认证漫游与就地放置；CLI `--paths`/`--carry` | 仅本地行为；不进行上游多路径/路径协商；跳数编解码器没有生产调用方；不覆盖中继/移动端。 |
 | Look | 带混合 ML-KEM 的类 QUIC UDP 握手、整形器、形状文件、中继站点转发 | 已实现并有本地测试；只与上游捕获的外观对比过合成的 Chrome 风格 ClientHello，未用上游二进制实测 Look/QUIC，也未构建或运行 yamabiko harness。没有 TLS/TCP 回退或自动形状探测。 |
-| TUN、移动端与网关 | 本地 TCP 栈经 TSMS/1 或可选 CapStream，UDP 中继扩展，托管移动栈；三层 TSLV/1 原始 IP 网关 | 不是上游 VPN/网关或移动协议兼容实现。三层不是上游线格式兼容协议，且仅为桌面 CLI 功能。 |
+| TUN、移动端与网关 | 内置进程内托管 netstack（普通 TUN、三层 VPN 与移动端），本地 TCP 栈经 TSMS/1 或可选 CapStream，UDP 中继扩展；三层 TSLV/1 原始 IP 网关 | 不是上游 VPN/网关或移动协议兼容实现。三层不是上游线格式兼容协议，且仅为桌面 CLI 功能。 |
 | 载体选择 | UDP + fake-TCP（Linux x64/arm64 与 Windows x64）；`auto`/`udp`/`fake-tcp` 用于中继、SOCKS5、普通 TUN；直接命令仅 UDP | 载体选项是本产品自有设计；不提供迁移、普通 TCP/TLS 回退。 |
 | CLI 名称、配置与 schema | `tsubasa-sharp` 命令与文档中的 JSON/分享格式 | 与上游命令行参数或配置格式不兼容。 |
 

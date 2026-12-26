@@ -19,7 +19,7 @@ public enum CaptureDnsProtocol
 
 /// <summary>
 /// Persisted capture preferences. <see cref="Mode"/> defaults to TUN on Windows, Linux and macOS.
-/// The remaining fields configure the TUN session: netstack choice, IPv6, rules and interface options,
+/// The remaining fields configure the TUN session: IPv6, rules and interface options,
 /// upstream DNS (plain UDP/TCP or encrypted DoH/DoT), the Windows adapter and OS resolver integration.
 /// No credential, token or password is ever stored here.
 /// </summary>
@@ -43,9 +43,6 @@ public sealed record CapturePreferences
 
     /// <summary>DNS transport used by TUN, including plain TCP. Shares storage with <see cref="DnsProtocol"/>.</summary>
     public TunDnsTransport DnsTransport { get => _dnsTransport; init => _dnsTransport = value; }
-
-    /// <summary>Explicit fallback to the in-process managed TCP terminator; false selects the gVisor netstack helper.</summary>
-    public bool UseManagedNetstack { get; init; }
 
     /// <summary>Advertise and route IPv6 on the TUN interface; IPv4 is always configured.</summary>
     public bool EnableIpv6 { get; init; }
@@ -476,7 +473,6 @@ public static class CapturePreferencesJson
             writer.WriteStartObject();
             writer.WriteNumber("version", 1);
             writer.WriteString("mode", ToToken(normalized.Mode));
-            writer.WriteBoolean("useManagedNetstack", normalized.UseManagedNetstack);
             writer.WriteBoolean("enableIpv6", normalized.EnableIpv6);
             writer.WriteBoolean("createWintunAdapter", normalized.CreateWintunAdapter);
             writer.WriteString("rulesPath", normalized.RulesPath);
@@ -532,7 +528,8 @@ public static class CapturePreferencesJson
                     _ => throw new FormatException("Unknown capture mode."),
                 };
             }
-            bool managed = ReadBoolean(root, "useManagedNetstack", false);
+            // Earlier builds persisted a netstack selector (useManagedNetstack and/or netstack).
+            // Those fields are intentionally ignored: the in-process managed data plane is the only TUN path.
             bool ipv6 = ReadBoolean(root, "enableIpv6", false);
             // Version 1 files from before adapter creation omit this flag. New sessions on Windows
             // create their own adapter; other platforms never use it.
@@ -571,7 +568,6 @@ public static class CapturePreferencesJson
             {
                 Mode = mode,
                 CreateWintunAdapter = createAdapter,
-                UseManagedNetstack = managed,
                 EnableIpv6 = ipv6,
                 RulesPath = rules,
                 DnsServers = CapturePreferences.NormalizeDns(dns),

@@ -66,6 +66,24 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         Assert.Equal(result.Preferences, store.Load());
     }
 
+    [Theory]
+    [InlineData("{\"version\":1,\"mode\":\"tun\",\"createWintunAdapter\":false,\"useManagedNetstack\":false,\"netstack\":\"gvisor\",\"enableIpv6\":true}", true)]
+    [InlineData("{\"version\":1,\"mode\":\"tun\",\"useManagedNetstack\":\"true\",\"netstack\":\"managed\"}", false)]
+    public void LegacyNetstackFields_AreIgnoredAndDoNotBrickPersistedCapturePreferences(string stored, bool enableIpv6)
+    {
+        FileCapturePreferencesStore store = Store;
+        File.WriteAllText(store.FilePath, stored);
+
+        CapturePreferencesLoadResult result = store.LoadWithStatus();
+
+        Assert.Equal(CapturePreferencesLoadStatus.Valid, result.Status);
+        Assert.Equal(ClientCaptureMode.Tun, result.Preferences.Mode);
+        Assert.Equal(enableIpv6, result.Preferences.EnableIpv6);
+        string serialized = CapturePreferencesJson.Serialize(result.Preferences);
+        Assert.DoesNotContain("useManagedNetstack", serialized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("netstack", serialized, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void DirectoryAtPreferencePath_IsInvalidNotMissing()
     {
@@ -190,7 +208,6 @@ public sealed class CapturePreferenceTrustTests : IDisposable
     }
 
     [Theory]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"useManagedNetstack\":\"true\"}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"enableIpv6\":1}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"createWintunAdapter\":null}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"rulesPath\":123}")]

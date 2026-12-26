@@ -39,7 +39,6 @@ public sealed class CapturePlatformTests
         var stored = new CapturePreferences
         {
             Mode = ClientCaptureMode.Tun,
-            UseManagedNetstack = true,
             EnableIpv6 = true,
             RulesPath = "  /opt/rules.json  ",
             DnsServers = " 1.1.1.1; 9.9.9.9 ",
@@ -49,7 +48,6 @@ public sealed class CapturePlatformTests
         CapturePreferences linux = stored.NormalizeForPlatform(OSPlatform.Linux);
 
         Assert.Equal(ClientCaptureMode.Tun, mac.Mode);
-        Assert.True(mac.UseManagedNetstack);
         Assert.True(mac.EnableIpv6);
         Assert.Equal("/opt/rules.json", mac.RulesPath);
         Assert.Equal("1.1.1.1,9.9.9.9", mac.DnsServers);
@@ -124,14 +122,13 @@ public sealed class CapturePlatformServiceTests
     [Fact]
     public async Task MacOs_KeepsStoredTun_AndStillAllowsSupportedModes()
     {
-        var stored = new CapturePreferences { Mode = ClientCaptureMode.Tun, UseManagedNetstack = true, RulesPath = "  /tmp/rules.txt  " };
+        var stored = new CapturePreferences { Mode = ClientCaptureMode.Tun, RulesPath = "  /tmp/rules.txt  " };
         var (service, store, proxy) = Create(OSPlatform.OSX, stored);
         await using var running = service;
 
         Assert.True(service.IsTunSupported);
         Assert.True(service.IsSystemProxySupported);
         Assert.Equal(ClientCaptureMode.Tun, service.Preferences.Mode);
-        Assert.True(service.Preferences.UseManagedNetstack);
         Assert.Equal("/tmp/rules.txt", service.Preferences.RulesPath);
         Assert.Equal(ClientCaptureMode.Tun, service.Snapshot.CaptureMode);
         Assert.Equal(0, store.Saves);

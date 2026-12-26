@@ -29,7 +29,7 @@ The default checkout path is `C:/Codes/upstream-research/tsubasa`; pass `--upstr
 export DOTNET_ROOT="$HOME/.dotnet"
 export PATH="$HOME/.dotnet:$PATH"
 # Only needed where Go is not already on PATH:
-export PATH="$TEMP/tsubasa-gvisor-go/go/bin:$PATH"
+export PATH="$TEMP/tsubasa-go/go/bin:$PATH"
 python scripts/interop/upstream/run.py
 ```
 

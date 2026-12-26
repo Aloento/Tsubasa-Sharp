@@ -15,7 +15,6 @@ SELF=${0##*/}
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
 BINARY_NAME=tsubasa-sharp
-HELPER_NAME=gvisor-helper
 SERVICE_NAME=tsubasa-sharp.service
 LIB_ROOT_REL=/usr/local/lib/tsubasa-sharp
 RELEASES_REL=$LIB_ROOT_REL/releases
@@ -45,7 +44,6 @@ Usage: sudo ./install.sh [--version VERSION] [--root DIR] [--skip-verify]
 
 Installs the Tsubasa-Sharp Linux server package staged next to this script:
   /usr/local/lib/tsubasa-sharp/releases/<VERSION>/tsubasa-sharp  (0755)
-  /usr/local/lib/tsubasa-sharp/releases/<VERSION>/gvisor-helper (0755)
   /usr/local/lib/tsubasa-sharp/releases/<VERSION>/VERSION       (0644)
   /usr/local/lib/tsubasa-sharp/current -> releases/<VERSION>     (symlink seed)
   /usr/local/bin/tsubasa-sharp -> ../lib/tsubasa-sharp/current/tsubasa-sharp
@@ -74,15 +72,13 @@ Options:
                      systemctl call; nothing outside DIR is modified. The test
                      host must support symbolic links (current and the command
                      link are real symlinks).
-  --skip-verify      Skip SHA-256 verification of tsubasa-sharp, gvisor-helper
-                     and, when the archive VERSION file is used, that file. For local
+  --skip-verify      Skip SHA-256 verification of tsubasa-sharp and, when the
+                     archive VERSION file is used, that file. For local
                      development builds only; never use for a release archive.
   -h, --help         Show this help.
 
-The package requires a SHA256SUMS file containing entries for tsubasa-sharp and
-gvisor-helper; when the archive VERSION file is used, it must also have a
-VERSION entry. gvisor-helper is installed beside the CLI (and therefore also
-reached through the current launcher) for the default gVisor TUN netstack.
+The package requires a SHA256SUMS file containing an entry for tsubasa-sharp;
+when the archive VERSION file is used, it must also have a VERSION entry.
 EOF
 }
 
@@ -166,7 +162,6 @@ is_strict_semver() {
 }
 
 SRC_BIN="$SCRIPT_DIR/$BINARY_NAME"
-SRC_HELPER="$SCRIPT_DIR/$HELPER_NAME"
 SRC_UNIT="$SCRIPT_DIR/$SERVICE_NAME"
 SRC_UNINSTALL="$SCRIPT_DIR/uninstall.sh"
 SRC_SUMS="$SCRIPT_DIR/SHA256SUMS"
@@ -236,9 +231,6 @@ say "Target architecture: $TARGET_RID (host $HOST_ARCH)"
 [[ -f "$SRC_BIN" ]] || die "staged binary not found next to install.sh: $SRC_BIN"
 [[ -s "$SRC_BIN" ]] || die "staged binary is empty: $SRC_BIN"
 [[ -x "$SRC_BIN" ]] || die "staged binary is not executable: $SRC_BIN"
-[[ -f "$SRC_HELPER" ]] || die "gVisor helper not found next to install.sh: $SRC_HELPER"
-[[ -s "$SRC_HELPER" ]] || die "gVisor helper is empty: $SRC_HELPER"
-[[ -x "$SRC_HELPER" ]] || die "gVisor helper is not executable: $SRC_HELPER"
 [[ -f "$SRC_UNIT" ]] || die "systemd unit not found next to install.sh: $SRC_UNIT"
 [[ -f "$SRC_UNINSTALL" ]] || die "uninstall.sh not found next to install.sh: $SRC_UNINSTALL"
 
@@ -307,7 +299,6 @@ if ((SKIP_VERIFY)); then
   warn "--skip-verify: SHA-256 verification skipped; local development builds only, never for a release"
 else
   verify_file "$BINARY_NAME" "$SRC_BIN"
-  verify_file "$HELPER_NAME" "$SRC_HELPER"
   if ((ARCHIVE_VERSION_FILE)); then
     verify_file "VERSION" "$SRC_VERSION"
   fi
@@ -337,7 +328,7 @@ if [[ -L "$UNINSTALL_PATH" || ( -e "$UNINSTALL_PATH" && ! -f "$UNINSTALL_PATH" )
 
 TMP_SUFFIX=".installer-tmp.$$"
 cleanup() {
-  rm -f -- "$PAYLOAD_DIR/${BINARY_NAME}${TMP_SUFFIX}" "$PAYLOAD_DIR/${HELPER_NAME}${TMP_SUFFIX}" "$PAYLOAD_DIR/VERSION${TMP_SUFFIX}" \
+  rm -f -- "$PAYLOAD_DIR/${BINARY_NAME}${TMP_SUFFIX}" "$PAYLOAD_DIR/VERSION${TMP_SUFFIX}" \
     "$CURRENT_LINK${TMP_SUFFIX}" "$LINK_PATH${TMP_SUFFIX}" "$UNIT_PATH${TMP_SUFFIX}" \
     "$UNINSTALL_PATH${TMP_SUFFIX}" 2>/dev/null || true
 }
@@ -385,8 +376,6 @@ link_atomic() {
 
 install_atomic 0755 "$SRC_BIN" "$PAYLOAD_DIR/$BINARY_NAME"
 say "Installed release payload binary: $PAYLOAD_DIR_REL/$BINARY_NAME (0755)"
-install_atomic 0755 "$SRC_HELPER" "$PAYLOAD_DIR/$HELPER_NAME"
-say "Installed release payload gVisor helper: $PAYLOAD_DIR_REL/$HELPER_NAME (0755)"
 
 VERSION_TMP="$PAYLOAD_DIR/VERSION${TMP_SUFFIX}"
 rm -f -- "$VERSION_TMP"

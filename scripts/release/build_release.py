@@ -219,13 +219,13 @@ def _validate_cli_archive(rid: str, path: Path, version: str) -> None:
     names = _archive_members(path)
     required = {"VERSION", "SHA256SUMS"}
     if rid.startswith("win-"):
-        required |= {"tsubasa-sharp.exe", "gvisor-helper.exe", "wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
+        required |= {"tsubasa-sharp.exe", "wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
         if rid == WINDIVERT_RID:
             required |= set(WINDIVERT_RUNTIME_FILES)
     elif rid.startswith("linux-"):
-        required |= {"tsubasa-sharp", "gvisor-helper", "install.sh", "uninstall.sh", "tsubasa-sharp.service"}
+        required |= {"tsubasa-sharp", "install.sh", "uninstall.sh", "tsubasa-sharp.service"}
     else:
-        required |= {"tsubasa-sharp", "gvisor-helper", "BUILD-INFO.txt"}
+        required |= {"tsubasa-sharp", "BUILD-INFO.txt"}
     missing = required - names
     if missing:
         raise ReleaseError(f"server archive {path.name} is missing: " + ", ".join(sorted(missing)))
@@ -242,7 +242,7 @@ def _validate_client_archive(rid: str, path: Path, version: str) -> None:
     required = {"VERSION", "SHA256SUMS", "BUILD-INFO.txt", "README.txt"}
     if rid.startswith("win-"):
         required |= {
-            "app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe",
+            "app/TsubasaSharp.App.Avalonia.exe", "cli/tsubasa-sharp.exe",
             "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt",
             "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt",
             "install.ps1", "uninstall.ps1",
@@ -254,11 +254,10 @@ def _validate_client_archive(rid: str, path: Path, version: str) -> None:
         required |= {
             "TsubasaSharp.app/Contents/Info.plist",
             "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia",
-            "TsubasaSharp.app/Contents/MacOS/gvisor-helper",
-            "cli/tsubasa-sharp", "cli/gvisor-helper", "install.zsh", "uninstall.zsh",
+            "cli/tsubasa-sharp", "install.zsh", "uninstall.zsh",
         }
     else:
-        required |= {"TsubasaSharp.App.Avalonia", "gvisor-helper", "cli/tsubasa-sharp", "cli/gvisor-helper", "install.sh", "uninstall.sh"}
+        required |= {"TsubasaSharp.App.Avalonia", "cli/tsubasa-sharp", "install.sh", "uninstall.sh"}
     missing = required - names
     if missing:
         raise ReleaseError(f"client archive {path.name} is missing: " + ", ".join(sorted(missing)))
@@ -588,8 +587,8 @@ def _notes_markdown(
         "- **Upstream stream transport:** the relay negotiates both its native TSMS/1 streams and upstream-compatible CapStream streams; client profiles can opt in with `upstreamStreams`.",
         "- **Multipath and roaming:** direct UDP clients can open 1-16 paths (`--paths`), set a carry limit (`--carry`), and use path reports, keepalives and endpoint updates. The protocol and server include in-place session replacement messages; the command-line client does not automatically trigger replacement yet.",
         "- **QUIC look:** `relay --look quic --look-site HOST:PORT [--look-shape PATH]` and `socks5 --look quic --look-name NAME` use the UDP-only hybrid post-quantum QUIC look handshake and shaped data, with no plain-v2 fallback. Look requires `--pq auto` or `--pq require`.",
-        "- **Layer 3 VPN:** `tun --l3-vpn` with a server config `vpn` gateway exchanges raw IPv4/IPv6 packets over authenticated TSMS/1 streams under gateway allowlists, using the managed netstack without the gVisor helper.",
-        "- **Windows and macOS capture:** Wintun 0.14.1 (win-x64 and win-arm64) is bundled and the desktop GUI creates an adapter by default. Windows x64 fake-TCP uses bundled WinDivert and requires elevation; Linux fake-TCP uses raw sockets and netfilter capabilities. macOS now has a utun TUN host and joins Windows/Linux as a default TUN platform. gVisor remains the optional default TCP helper with an explicit managed fallback; elevation uses UAC, pkexec or osascript.",
+        "- **Layer 3 VPN:** `tun --l3-vpn` with a server config `vpn` gateway exchanges raw IPv4/IPv6 packets over authenticated TSMS/1 streams under gateway allowlists, using the built-in in-process managed netstack.",
+        "- **Windows and macOS capture:** Wintun 0.14.1 (win-x64 and win-arm64) is bundled and the desktop GUI creates an adapter by default. Windows x64 fake-TCP uses bundled WinDivert and requires elevation; Linux fake-TCP uses raw sockets and netfilter capabilities. macOS now has a utun TUN host and joins Windows/Linux as a default TUN platform. TUN uses the built-in in-process managed netstack exclusively; elevation uses UAC, pkexec or osascript.",
         "- **Desktop options:** GUI profiles provide a carrier picker and export/share, and TUN settings expose IPv6, DNS (UDP/TCP/DoH/DoT), rules, Wintun adapter creation/DLL, interface, MTU and other previously CLI-only options. The Android and iOS VPN engines enable IPv6 with dual-stack routes and DNS.",
         "- **Compatibility and validation limits:** upstream interoperability is verified for base v2 UDP sessions, including ML-KEM, and remains partial for other upstream features. Privileged TUN, Windows fake-TCP and mobile VPN paths have automated or static coverage but have not been live-validated on physical hardware in this release.",
         "",

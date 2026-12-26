@@ -42,19 +42,18 @@ If a session ends badly, `tun` may report `E_TUN_RESTORE_PENDING` or an incomple
 2. Rerun the elevated `tun` command with the **same journal and interface** (`--journal PATH --interface NAME`) using the appropriate profile (or let the desktop GUI start the same capture and perform recovery). Recovery needs the platform tools that made the original changes: `iproute2`/`resolvectl` or `resolvconf` on Linux, Wintun/Windows networking on Windows, `ifconfig`/`route`/`networksetup` on macOS.
 3. After restore succeeds, verify routes and DNS with OS tools before removing anything. Only then delete a leftover journal if the tool does not remove it. If recovery cannot run, preserve the journal and use console access to restore networking or reboot into a safe environment; do not edit its JSON.
 
-On a normal stop, confirm virtual routes are gone before assuming traffic bypasses the tunnel. There is no kill switch; if cleanup fails, packets may follow broken routes or leak through other interfaces depending on OS policy. A missing helper is not a recovery failure: restore the packaged `gvisor-helper` beside the executable, set `TSUBASA_GVISOR_HELPER`/`--gvisor-helper PATH`, or explicitly select `--netstack managed`. The app does not silently fall back.
+On a normal stop, confirm virtual routes are gone before assuming traffic bypasses the tunnel. There is no kill switch; if cleanup fails, packets may follow broken routes or leak through other interfaces depending on OS policy. TUN always uses the built-in in-process managed netstack; no external helper binary or path is involved.
 
 Common TUN errors:
 
 | Code | Meaning and next check |
 | --- | --- |
-| `E_TUN_GVISOR_HELPER` | Default TCP helper not found/unstartable. Keep packaged helper next to the app or use managed explicitly. |
 | `E_TUN_RULES_UNREADABLE`, `E_TUN_RULES_INVALID`, `E_TUN_RULES_UNSUPPORTED` | Rules file missing/unreadable, malformed, or uses unsupported forms such as DIRECT/IP/port/process/regex. In `--ipv6` mode, non-MATCH domain rules with action `PROXY` are also refused. Reduce the rule file to the documented subset. |
 | `E_TUN_RULE_DATA_INVALID` | Rule manifest/data failed validation or hash checks. Restore bundled data rather than editing counts/hashes. |
 | `E_TUN_RELAY_ADDRESS`, `E_TUN_OPTIONS_INVALID` | Relay address could not be resolved/used or option combination invalid (for example IPv6 requirements or invalid DNS endpoint/MTU). |
 | `E_TUN_RESTORE_PENDING`, `E_TUN_STOP_FAILED` | Previous network state is still pending restoration or stop failed. Follow the recovery steps above. |
 
-Windows TUN needs Wintun, elevation, and working adapter creation; the package includes `wintun.dll` and adapter creation defaults on in the GUI. To use a specific DLL or existing adapter inspect the Settings Wintun fields or CLI `--wintun-dll` and `--create-adapter`. Linux needs `iproute2`, root or `CAP_NET_ADMIN`, a working DNS backend and (for direct bypass rules) `CAP_NET_RAW`. macOS uses `utun` and elevation or networking entitlement. If privileged TUN appears to start but traffic fails, inspect host route/DNS state, helper startup errors, and the selected carrier; route mutation itself has unit/mock coverage rather than live validation here.
+Windows TUN needs Wintun, elevation, and working adapter creation; the package includes `wintun.dll` and adapter creation defaults on in the GUI. To use a specific DLL or existing adapter inspect the Settings Wintun fields or CLI `--wintun-dll` and `--create-adapter`. Linux needs `iproute2`, root or `CAP_NET_ADMIN`, a working DNS backend and (for direct bypass rules) `CAP_NET_RAW`. macOS uses `utun` and elevation or networking entitlement. If privileged TUN appears to start but traffic fails, inspect host route/DNS state, TUN host startup errors, and the selected carrier; route mutation itself has unit/mock coverage rather than live validation here.
 
 ## System proxy control
 
@@ -103,7 +102,6 @@ To rotate a relay password, stop the service, generate a new owner-only `server.
 | `E_TRANSPORT_UNSUPPORTED` | fake-TCP requested on Windows arm64, macOS, mobile unsupported path, or bad IPv6 endpoint; choose UDP where appropriate. |
 | Fake-TCP bind/probe failure | Linux raw socket capabilities and iptables/nftables RST suppression; Windows x64 Administrator and WinDivert files beside executable. Auto mode should still retain UDP. |
 | Look fails | Must be UDP, no obfs/fake-TCP, valid reachable `lookSite`, valid shape file; no TCP/TLS fallback. Check non-Look traffic forwarding separately. |
-| TUN helper failure | Missing `gvisor-helper` or invalid helper path; verify architecture/RID, executable permission and adjacent files. Managed is opt-in. |
 | TUN IPv6 fails | Host must support IPv6 setup; default address/prefix/DNS must be valid; layer 3 requires its own IPv6 client flag; fake-IP must be off. In normal `--ipv6` TUN, remove non-MATCH domain rules whose action is `PROXY`; non-MATCH `REJECT` affects only DNS answers. |
 | Mobile tunnel unavailable | Android needs VPN consent and is not hardware-validated here. iOS release IPA lacks usable extension signing on a stock device; re-sign both targets with paid-team profiles. |
 | Upstream stream/relay mismatch | Upstream interoperability is only established for base v2 UDP datagrams with matching settings. Local TSMS/1, Look, Layer 3, relay extension and multipath are not upstream protocols. |

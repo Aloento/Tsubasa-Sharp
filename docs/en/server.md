@@ -6,7 +6,7 @@ The server role is a relay. It authenticates clients with a shared password, ope
 
 ## Installation
 
-Release server builds are NativeAOT, self-contained executables for Windows x64/arm64, Linux x64/arm64 and macOS arm64. Each archive also carries `gvisor-helper`, `VERSION`, `BUILD-INFO.txt`, and `SHA256SUMS`; Windows archives carry official Wintun for both Windows RIDs and WinDivert runtime files for x64. The Linux archive carries the service unit and the Windows archive carries service installer scripts. Verify archive checksums and `SIGNING.txt` from the release bundle before installing.
+Release server builds are NativeAOT, self-contained executables for Windows x64/arm64, Linux x64/arm64 and macOS arm64. Each archive also carries `VERSION`, `BUILD-INFO.txt`, and `SHA256SUMS`; Windows archives carry official Wintun for both Windows RIDs and WinDivert runtime files for x64. The Linux archive carries the service unit and the Windows archive carries service installer scripts. Verify archive checksums and `SIGNING.txt` from the release bundle before installing.
 
 The one-click server entry scripts on the latest release resolve the latest stable version, download the archive and `SHA256SUMS`, verify the checksum and run the bundled installer:
 
@@ -35,7 +35,7 @@ Use the one-click command above, `install-server-en.ps1`/`install-server-zh-CN.p
 
 `-NoService` stages the files for the current user under `%LOCALAPPDATA%\Programs\Tsubasa-Sharp\server` without registering a service. `-NoTask` is a compatibility alias for `-NoService`; it does not restore the old per-user task model. `--windows-service` is the SCM entry point, not an option for an ordinary console run. Run `serve` from an elevated terminal when starting the installed configuration manually.
 
-The Windows server package contains the relay CLI, not the desktop app. The generic Windows bundle also includes separate desktop and CLI directories with their matching helper and driver files.
+The Windows server package contains the relay CLI, not the desktop app. The generic Windows bundle also includes separate desktop and CLI directories with their matching driver files.
 
 ### Linux systemd
 
@@ -47,11 +47,11 @@ tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/ts
 
 The service runs under root because its configuration is owner-only. Its capability set is limited to `CAP_NET_BIND_SERVICE`, `CAP_NET_RAW` and `CAP_NET_ADMIN`, with address families IPv4, IPv6 and `AF_NETLINK`. These support privileged ports, the fake-TCP raw socket, and its scoped RST-suppression rule through iptables or nft. The unit uses `Restart=on-failure`, `RestartSec=5`, `TimeoutStopSec=15`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `MemoryDenyWriteExecute=yes` (valid for the packaged NativeAOT binary) and `/run/tsubasa-sharp` as the only writable product path. Logs go to the journal. The unit never updates itself; rollout CLI commands repoint `current`.
 
-The manual archive installer `packaging/linux/install.sh` only seeds a payload, links, the unit and uninstaller. It requires and checksum-verifies `gvisor-helper` from `SHA256SUMS`, installs it with mode `0755` beside `tsubasa-sharp` under the versioned release directory, and leaves it for local TUN use; `--skip-verify` skips helper verification too for a local development build. The uninstaller removes the installer-owned helper with the rest of the seed payload. The installer does not enable or start the unit. Follow the archive's `INSTALL.txt` to create configuration, run `rollout bootstrap`, then enable the unit for boot. The standalone `packaging/linux/INSTALL.txt` documents a manual server layout; the one-click script performs the full service setup.
+The manual archive installer `packaging/linux/install.sh` only seeds a payload, links, the unit and uninstaller. It requires and checksum-verifies `tsubasa-sharp` from `SHA256SUMS`, installs it with mode `0755` under the versioned release directory, and removes the installer-owned binary and `VERSION` file with the rest of the seed payload. `--skip-verify` skips SHA-256 verification for a local development build. The installer does not enable or start the unit. Follow the archive's `INSTALL.txt` to create configuration, run `rollout bootstrap`, then enable the unit for boot. The standalone `packaging/linux/INSTALL.txt` documents a manual server layout; the one-click script performs the full service setup.
 
 ### macOS
 
-The `install-server.zsh` bootstrap installs the arm64 CLI and a starter configuration under your user directories, prints a foreground `serve` command and needs no `sudo`. It does not install a launchd daemon. Unpack the arm64 CLI archive if you prefer a manual install, then run `serve` under a supervisor of your choice. The binary is a single NativeAOT CLI; keep its sibling `gvisor-helper` if you also run a local TUN client from this archive.
+The `install-server.zsh` bootstrap installs the arm64 CLI and a starter configuration under your user directories, prints a foreground `serve` command and needs no `sudo`. It does not install a launchd daemon. Unpack the arm64 CLI archive if you prefer a manual install, then run `serve` under a supervisor of your choice. The binary is a single NativeAOT CLI and includes the in-process managed netstack for local TUN clients.
 
 ## Create a configuration
 

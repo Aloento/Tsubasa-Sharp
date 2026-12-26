@@ -538,8 +538,6 @@ def package_cli_builds_platform_archives():
             publish = root / f"publish-{rid}"
             publish.mkdir()
             (publish / source_name).write_bytes(magic)
-            helper = "gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper"
-            (publish / helper).write_bytes(magic)
             (publish / "extra.txt").write_text("extra", encoding="utf-8")
             windivert_files = ()
             if rid == package_cli.WINDIVERT_RID:
@@ -565,7 +563,7 @@ def package_cli_builds_platform_archives():
             assert (extracted / executable).read_bytes() == magic
             if sys.platform != "win32" and extension == ".tar.gz":
                 with tarfile.open(archive) as bundle:
-                    for entry in (executable, helper):
+                    for entry in (executable,):
                         assert bundle.getmember(entry).mode & 0o111, entry
             assert (extracted / "VERSION").read_text(encoding="utf-8").strip() == VERSION
             info = (extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
@@ -574,7 +572,7 @@ def package_cli_builds_platform_archives():
                 assert (extracted / name).read_bytes() == (publish / name).read_bytes(), name
             for name in set(package_cli.WINDIVERT_RUNTIME_FILES) - set(windivert_files):
                 assert not (extracted / name).exists(), (rid, name)
-            expected = {"extra.txt", helper, executable, "VERSION", "BUILD-INFO.txt"} | set(extra) | set(windivert_files) | wintun_members
+            expected = {"extra.txt", executable, "VERSION", "BUILD-INFO.txt"} | set(extra) | set(windivert_files) | wintun_members
             assert set(archive_utils.verify_sha256sums(extracted)) == expected
             if extra:
                 assert (extracted / "install-server.ps1").read_text(encoding="utf-8") == "# installer"
@@ -598,14 +596,12 @@ def package_cli_builds_platform_archives():
         missing_wintun = root / "missing-wintun"
         missing_wintun.mkdir()
         (missing_wintun / "tsubasa-sharp.exe").write_bytes(b"MZ" + b"\x00" * 32)
-        (missing_wintun / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         _write_windivert_fixture(missing_wintun)
         exc = assert_raises(package_cli.PackagingError, package_cli.package_cli, rid="win-x64", version=VERSION, publish_dir=missing_wintun, output_dir=root / "missing-wintun-out", commit=COMMIT)
         assert "wintun.dll" in str(exc)
         wrong_wintun = root / "wrong-wintun"
         wrong_wintun.mkdir()
         (wrong_wintun / "tsubasa-sharp.exe").write_bytes(b"MZ" + b"\x00" * 32)
-        (wrong_wintun / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         _write_windivert_fixture(wrong_wintun)
         _copy_wintun_payload(wrong_wintun, "win-arm64")
         exc = assert_raises(package_cli.PackagingError, package_cli.package_cli, rid="win-x64", version=VERSION, publish_dir=wrong_wintun, output_dir=root / "wrong-wintun-out", commit=COMMIT)
@@ -630,14 +626,12 @@ def package_desktop_builds_archives_and_plist():
         win_cli_publish = root / "win-cli-publish"
         win_cli_publish.mkdir()
         (win_cli_publish / "TsubasaSharp.Cli.exe").write_bytes(b"MZ" + b"\x00" * 32)
-        (win_cli_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         _write_windivert_fixture(win_cli_publish)
         _copy_wintun_payload(win_cli_publish, "win-x64")
         win_cli = package_cli.package_cli(rid="win-x64", version=VERSION, publish_dir=win_cli_publish, output_dir=root / "win-cli-out", commit=COMMIT)
         win_publish = root / "win-publish"
         win_publish.mkdir()
         (win_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
-        (win_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         _write_windivert_fixture(win_publish)
         _copy_wintun_payload(win_publish, "win-x64")
         (win_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
@@ -653,8 +647,8 @@ def package_desktop_builds_archives_and_plist():
         archive_utils.extract_archive(win_archive, win_extracted)
         assert (win_extracted / "app" / "TsubasaSharp.App.Avalonia.exe").is_file()
         assert (win_extracted / "cli" / "tsubasa-sharp.exe").is_file()
-        assert (win_extracted / "app" / "gvisor-helper.exe").is_file()
-        assert (win_extracted / "cli" / "gvisor-helper.exe").is_file()
+        assert not (win_extracted / "app" / "gvisor-helper.exe").exists()
+        assert not (win_extracted / "cli" / "gvisor-helper.exe").exists()
         for name in package_cli.WINDIVERT_RUNTIME_FILES:
             assert (win_extracted / "app" / name).read_bytes() == (win_publish / name).read_bytes(), name
             assert (win_extracted / "cli" / name).read_bytes() == (win_cli_publish / name).read_bytes(), name
@@ -691,7 +685,6 @@ def package_desktop_builds_archives_and_plist():
         linux_publish = root / "linux-publish"
         linux_publish.mkdir()
         (linux_publish / "TsubasaSharp.App.Avalonia").write_bytes(b"\x7fELF" + b"\x00" * 32)
-        (linux_publish / "gvisor-helper").write_bytes(b"\x7fELF" + b"\x00" * 32)
         (linux_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
             json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
             encoding="utf-8",
@@ -699,9 +692,8 @@ def package_desktop_builds_archives_and_plist():
         linux_cli_publish = root / "linux-cli-publish"
         linux_cli_publish.mkdir()
         (linux_cli_publish / "TsubasaSharp.Cli").write_bytes(b"\x7fELF" + b"\x00" * 32)
-        (linux_cli_publish / "gvisor-helper").write_bytes(b"\x7fELF" + b"\x00" * 32)
         linux_cli = package_cli.package_cli(rid="linux-arm64", version=VERSION, publish_dir=linux_cli_publish, output_dir=root / "linux-cli-out", commit=COMMIT)
-        # A Linux desktop bundle without its matching CLI archive cannot run the engine/TUN helper.
+        # A Linux desktop bundle without its matching CLI archive cannot run the engine/TUN process.
         assert_raises(
             package_desktop.PackagingError, package_desktop.package_desktop,
             rid="linux-arm64", version=VERSION, publish_dir=linux_publish, output_dir=root / "linux-out", commit=COMMIT, build_number="42",
@@ -715,11 +707,11 @@ def package_desktop_builds_archives_and_plist():
         archive_utils.extract_archive(linux_archive, linux_extracted)
         assert (linux_extracted / "TsubasaSharp.App.Avalonia").is_file()
         assert (linux_extracted / "cli" / "tsubasa-sharp").is_file()
-        assert (linux_extracted / "gvisor-helper").is_file()
-        assert (linux_extracted / "cli" / "gvisor-helper").is_file()
+        assert not (linux_extracted / "gvisor-helper").exists()
+        assert not (linux_extracted / "cli" / "gvisor-helper").exists()
         if sys.platform != "win32":
             with tarfile.open(linux_archive) as bundle:
-                for entry in ("TsubasaSharp.App.Avalonia", "gvisor-helper", "cli/tsubasa-sharp", "cli/gvisor-helper"):
+                for entry in ("TsubasaSharp.App.Avalonia", "cli/tsubasa-sharp"):
                     assert bundle.getmember(entry).mode & 0o111, entry
         for required in ("install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt"):
             assert (linux_extracted / required).is_file(), required
@@ -1216,7 +1208,6 @@ def _make_fake_release_input(root: Path) -> Path:
             publish = staging / f"cli-publish-{rid}"
             publish.mkdir()
             (publish / name).write_bytes(magic)
-            (publish / ("gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper")).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
             if rid == package_cli.WINDIVERT_RID:
                 _write_windivert_fixture(publish)
@@ -1246,7 +1237,6 @@ def _make_fake_release_input(root: Path) -> Path:
             publish = staging / f"desktop-publish-{rid}"
             publish.mkdir()
             (publish / name).write_bytes(magic)
-            (publish / ("gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper")).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
             if rid == package_cli.WINDIVERT_RID:
                 _write_windivert_fixture(publish)
@@ -1266,7 +1256,6 @@ def _make_fake_release_input(root: Path) -> Path:
         (app / "Info.plist").write_bytes(package_desktop.make_info_plist(VERSION, "42"))
         (app / "PkgInfo").write_text("APPL????", encoding="utf-8")
         (app / "MacOS" / "TsubasaSharp.App.Avalonia").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
-        (app / "MacOS" / "gvisor-helper").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
         archive_utils.extract_archive(cli_archives["osx-arm64"], mac_stage / "cli")
         for script_name in ("install.zsh", "uninstall.zsh", "README.txt"):
             shutil.copyfile(package_desktop.PACKAGING_DIR / "macos" / script_name, mac_stage / script_name)
@@ -1385,14 +1374,14 @@ def build_release_ephemeral_bundle_and_installers():
         assert verified_rollout["runtimeIdentifier"] == "linux-x64"
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-x64")) as client:
             win_names = set(client.namelist())
-            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt", "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt"} <= win_names
+            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe", "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt", "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt"} <= win_names
             for name in package_cli.WINDIVERT_RUNTIME_FILES:
                 assert {"app/" + name, "cli/" + name} <= win_names, name
             assert client.read("VERSION").decode("utf-8").strip() == VERSION
             assert "runtime=CoreCLR self-contained" in client.read("BUILD-INFO.txt").decode("utf-8")
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-arm64")) as client:
             arm_client_names = set(client.namelist())
-            assert {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt", "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt"} <= arm_client_names
+            assert {"app/TsubasaSharp.App.Avalonia.exe", "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt", "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt"} <= arm_client_names
             assert not {name for name in arm_client_names if name.rsplit("/", 1)[-1] in package_cli.WINDIVERT_RUNTIME_FILES}
         with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-x64")) as server:
             server_names = set(server.namelist())
@@ -1404,10 +1393,10 @@ def build_release_ephemeral_bundle_and_installers():
             assert not set(package_cli.WINDIVERT_RUNTIME_FILES) & arm_server_names
         with tarfile.open(out / build_release.desktop_archive_name(VERSION, "osx-arm64")) as client_mac:
             mac_names = set(client_mac.getnames())
-            assert {"install.zsh", "uninstall.zsh", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp", "TsubasaSharp.app/Contents/Info.plist", "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia", "TsubasaSharp.app/Contents/MacOS/gvisor-helper"} <= mac_names
+            assert {"install.zsh", "uninstall.zsh", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp", "TsubasaSharp.app/Contents/Info.plist", "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia"} <= mac_names
         with tarfile.open(out / build_release.desktop_archive_name(VERSION, "linux-arm64")) as client_linux:
             linux_names = set(client_linux.getnames())
-            assert {"install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt", "TsubasaSharp.App.Avalonia", "gvisor-helper", "cli/tsubasa-sharp"} <= linux_names
+            assert {"install.sh", "uninstall.sh", "README.txt", "VERSION", "BUILD-INFO.txt", "TsubasaSharp.App.Avalonia", "cli/tsubasa-sharp"} <= linux_names
         with zipfile.ZipFile(out / build_release.ios_ipa_name(VERSION)) as ipa:
             ipa_names = ipa.namelist()
             assert "Payload/TsubasaSharp.App.app/Info.plist" in ipa_names
@@ -1803,11 +1792,11 @@ def release_installer_layout_and_payload_static_checks():
     assert "the app only auto-detects the CLI at the default prefix" in mac
 
     linux_install = (packaging / "linux" / "install.sh").read_text(encoding="utf-8")
-    assert "HELPER_NAME=gvisor-helper" in linux_install
-    assert 'verify_file "$HELPER_NAME" "$SRC_HELPER"' in linux_install
-    assert 'install_atomic 0755 "$SRC_HELPER" "$PAYLOAD_DIR/$HELPER_NAME"' in linux_install
+    assert "HELPER_NAME" not in linux_install
+    assert "gvisor-helper" not in linux_install
     linux_uninstall = (packaging / "linux" / "uninstall.sh").read_text(encoding="utf-8")
-    assert 'for owned_name in "$BINARY_NAME" "$HELPER_NAME" VERSION; do' in linux_uninstall
+    assert "HELPER_NAME" not in linux_uninstall
+    assert "gvisor-helper" not in linux_uninstall
     windows_uninstall = (packaging / "windows" / "uninstall.ps1").read_text(encoding="utf-8")
     assert "Remove-Item -LiteralPath $target -Recurse -Force" not in windows_uninstall
     assert "other files were left untouched" in windows_uninstall
@@ -1969,7 +1958,7 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
                 entries[key] = value
         assert "Icon" not in entries, entries
 
-        # Linux server tarball: the gVisor helper next to the CLI is verified and installed,
+        # Linux server tarball: the CLI is verified and installed,
         # remains reachable through current, and is removed again by the installed uninstaller.
         server_bundle = root / "server bundle"
         server_bundle.mkdir()
@@ -1977,9 +1966,6 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
         server_binary = server_bundle / "tsubasa-sharp"
         server_binary.write_text("#!/bin/sh\necho server-cli\n", encoding="utf-8")
         server_binary.chmod(0o755)
-        helper = server_bundle / "gvisor-helper"
-        helper.write_text("#!/bin/sh\necho gvisor-helper\n", encoding="utf-8")
-        helper.chmod(0o755)
         for name in ("install.sh", "uninstall.sh", "tsubasa-sharp.service"):
             shutil.copyfile(packaging / "linux" / name, server_bundle / name)
         (server_bundle / "install.sh").chmod(0o755)
@@ -1996,22 +1982,10 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
         server_lib = server_root / "usr" / "local" / "lib" / "tsubasa-sharp"
         server_payload = server_lib / "releases" / VERSION
         assert (server_payload / "tsubasa-sharp").is_file()
-        installed_helper = server_payload / "gvisor-helper"
-        assert installed_helper.read_bytes() == helper.read_bytes()
-        assert (installed_helper.stat().st_mode & 0o111) != 0
-        assert (server_lib / "current" / "gvisor-helper").resolve() == installed_helper.resolve()
-        assert "SHA-256 verified: gvisor-helper" in server_install.stdout
+        assert not (server_payload / "gvisor-helper").exists()
+        assert (server_lib / "current" / "tsubasa-sharp").resolve() == (server_payload / "tsubasa-sharp").resolve()
+        assert "SHA-256 verified: tsubasa-sharp" in server_install.stdout
 
-        missing_helper_bundle = root / "server bundle missing helper"
-        shutil.copytree(server_bundle, missing_helper_bundle)
-        (missing_helper_bundle / "gvisor-helper").unlink()
-        archive_utils.write_sha256sums(missing_helper_bundle)
-        missing_root = root / "server root missing helper"
-        missing_install = _run_command([
-            bash, str(missing_helper_bundle / "install.sh"), "--root", str(missing_root),
-        ], env=server_env)
-        assert missing_install.returncode != 0 and "gvisor-helper" in missing_install.stderr, (missing_install.stdout, missing_install.stderr)
-        assert not (missing_root / "usr" / "local" / "lib" / "tsubasa-sharp" / "releases" / VERSION / "tsubasa-sharp").exists()
 
         server_uninstall = _run_command([
             bash, str(server_lib / "uninstall.sh"), "--root", str(server_root),

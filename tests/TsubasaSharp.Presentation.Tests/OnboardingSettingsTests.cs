@@ -48,13 +48,11 @@ public sealed class OnboardingSettingsTests : IDisposable
         Assert.False(File.Exists(store.FilePath));
 
         settings.RulesPath = "/etc/tsubasa/rules.json";
-        settings.UseManagedNetstack = true;
         settings.ToggleCaptureAdvanced();
 
         Assert.True(settings.IsCaptureAdvancedOpen);
         Assert.Equal(loc[LocKeys.SettingsCaptureAdvancedHide], settings.CaptureAdvancedToggleLabel);
         Assert.Equal("/etc/tsubasa/rules.json", settings.RulesPath);
-        Assert.True(settings.UseManagedNetstack);
         Assert.False(settings.CaptureSaved);
         Assert.False(File.Exists(store.FilePath));
 
@@ -62,7 +60,6 @@ public sealed class OnboardingSettingsTests : IDisposable
         Assert.False(settings.IsCaptureAdvancedOpen);
         Assert.Equal(loc[LocKeys.SettingsCaptureAdvancedShow], settings.CaptureAdvancedToggleLabel);
         Assert.Equal("/etc/tsubasa/rules.json", settings.RulesPath);
-        Assert.True(settings.UseManagedNetstack);
         Assert.False(File.Exists(store.FilePath));
     }
 

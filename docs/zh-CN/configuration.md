@@ -104,12 +104,12 @@
 
 ## 桌面捕获首选项
 
-桌面应用的设置页把捕获首选项保存在应用数据目录的 `capture.json`（版本 1）。文件包含 `version: 1` 与以下驼峰命名字段，不含密码或环境变量值。文件**不存在**时使用当前平台的默认捕获设置；现有文件为空、过大、不可读、格式错误、是目录或含非法值时会被报告为无效：设置页显示警告，启动或重启被阻止，不会静默退回明文 UDP、系统代理或其他默认捕获。保存有效选项或选择捕获模式会重写有效文件并清除警告。写入使用临时文件加原子替换。设置页默认收起接口、MTU、DNS、规则与适配器选项，通过“显示高级 TUN 选项”展开；已保存的捕获首选项无效时会自动展开。捕获模式单选项按平台可用性显示，高级选项不改变原始配置文件的校验规则。捕获模式的切换是串行的：启动过程中切换模式、在启动因无效首选项而被阻止期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的辅助程序；重试会等上一个辅助程序退出并清理。
+桌面应用的设置页把捕获首选项保存在应用数据目录的 `capture.json`（版本 1）。文件包含 `version: 1` 与以下驼峰命名字段，不含密码或环境变量值。文件**不存在**时使用当前平台的默认捕获设置；现有文件为空、过大、不可读、格式错误、是目录或含非法值时会被报告为无效：设置页显示警告，启动或重启被阻止，不会静默退回明文 UDP、系统代理或其他默认捕获。保存有效选项或选择捕获模式会重写有效文件并清除警告。写入使用临时文件加原子替换。设置页默认收起接口、MTU、DNS、规则与适配器选项，通过“显示高级 TUN 选项”展开；已保存的捕获首选项无效时会自动展开。捕获模式单选项按平台可用性显示，高级选项不改变原始配置文件的校验规则。捕获模式的切换是串行的：启动过程中切换模式、在启动因无效首选项而被阻止期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的 TUN 子进程；重试会等上一个 TUN 子进程退出并清理。
 
 | 字段 | 默认值与含义 |
 | --- | --- |
 | `mode` | `tun`（Windows、Linux、macOS 均默认 TUN）、`systemProxy` 或 `none` |
-| `useManagedNetstack` | `false`：默认使用 gVisor 辅助程序；`true` 时使用内置托管栈 |
+| `useManagedNetstack`、`netstack` | 已移除的旧字段；读取时接受并忽略，归一化时丢弃。TUN 始终使用进程内托管 netstack |
 | `enableIpv6` | `false`：TUN 是否处理 IPv6 |
 | `createWintunAdapter` | 仅 Windows，默认 `true`：创建自己的 Wintun 适配器并在退出时移除；关闭后附着已有适配器。其他平台保存时清除 |
 | `dnsProtocol` | `udp`（默认）、`tcp`、`doh`、`dot` |
@@ -127,7 +127,7 @@
 | `journalPath` | 可选的自定义恢复日志路径 |
 | `wintunDllPath` | 可选的 `wintun.dll` 路径，仅 Windows 使用 |
 
-应用启动 TUN 子进程时把这些字段转换为 `tun` 的参数：`--netstack`、`--ipv6`、`--rules`、`--rule-manifest`、`--dns`/`--dns-protocol`/`--doh-url`/`--dot-host`/`--dot-port`、`--dns-bootstrap`、`--dns-server-name`、`--relay-ip`、`--mtu`、`--interface`、`--system-dns`、`--linux-dns-backend`、`--journal`、`--wintun-dll`（Windows）、`--create-adapter`（Windows 且开启该选项）以及 `--control` 与 `--stop-on-stdin-eof`。停止时关闭辅助程序 stdin 请求清理；仅退出码 0 显示已停止并恢复，非零、未知退出或超时会显示恢复未确认的错误。设置页不提供原始 IP 三层 VPN、`--pq` 开关、辅助程序路径、限时运行或明文密码字段，这些只通过 CLI 或环境提供。平台归一化会清除不适用于当前系统的字段：非 Windows 清除 Wintun 相关值，非 Linux 清除 Linux DNS 后端。
+应用启动 TUN 子进程时把这些字段转换为 `tun` 的参数：`--ipv6`、`--rules`、`--rule-manifest`、`--dns`/`--dns-protocol`/`--doh-url`/`--dot-host`/`--dot-port`、`--dns-bootstrap`、`--dns-server-name`、`--relay-ip`、`--mtu`、`--interface`、`--system-dns`、`--linux-dns-backend`、`--journal`、`--wintun-dll`（Windows）、`--create-adapter`（Windows 且开启该选项）以及 `--control` 与 `--stop-on-stdin-eof`。TUN 始终使用内置的进程内托管 netstack，不定位或启动外部辅助程序。停止时关闭 TUN 子进程 stdin 请求清理；仅退出码 0 显示已停止并恢复，非零、未知退出或超时会显示恢复未确认的错误。设置页不提供原始 IP 三层 VPN、`--pq` 开关、限时运行或明文密码字段，这些只通过 CLI 或环境提供。平台归一化会清除不适用于当前系统的字段：非 Windows 清除 Wintun 相关值，非 Linux 清除 Linux DNS 后端。
 
 ## TUN 规则、DNS 与恢复日志
 
@@ -147,7 +147,6 @@
 | --- | --- |
 | `TSUBASA_PASSWORD` | 直接命令（`client`、`server`、`relay`、`socks5`、`tun`）未传 `--password` 时读取的密码；也是分享 URI 与配置档案默认引用的环境变量名 |
 | 配置档案指定的变量 | 每个配置档案通过 `passwordEnvironmentVariable` 指定；必须匹配 `[A-Z][A-Z0-9_]{0,127}`。桌面应用、`socks5 --profile`、`tun --profile` 与移动端从该变量（或 iOS 的共享钥匙串）取得密码 |
-| `TSUBASA_GVISOR_HELPER` | gVisor netstack 辅助程序的路径；在可执行文件同目录与祖先 `native` 目录查找之后、`PATH` 之前生效。显式 `--gvisor-helper` 优先于它 |
 | `TSUBASA_ELEVATION_DATA_DIR` | 桌面应用启动提升权限的 TUN 子进程时的数据目录交接；日常无需手动设置。共享校验只接受规范化的本地路径，拒绝相对路径、UNC 与设备路径、网络路径、ADS 冒号、保留设备名、结尾点或空格、根目录、现有文件，以及已存在组件中的符号链接、联接或重解析点。`doctor --data-dir` 覆盖这个变量，同样受校验 |
 | `TSUBASA_CLI_PATH` | macOS 桌面应用查找 CLI 可执行文件的覆盖路径。默认安装的桌面应用会自动找到 `~/.local/bin/tsubasa-sharp`；用非默认 `--prefix` 安装 CLI 时，启动应用前把该变量设为安装后的 CLI 路径 |
 | `TSUBASA_UPDATE_FEED` | `update check`/`update download` 的更新源 URL（绝对 HTTPS）；CLI 没有内置更新源 |

@@ -48,9 +48,9 @@ class AffectedComponentsTests(unittest.TestCase):
     def test_client_core_change_triggers_every_dependent(self) -> None:
         self.assertComponents(("src/TsubasaSharp.Client.Core/ClientOptions.cs",), {"core", "desktop", "android", "ios", "checks"})
 
-    def test_data_plane_dependency_triggers_every_tunnel_head_and_core_tests(self) -> None:
+    def test_data_plane_dependency_triggers_cli_mobile_and_core_tests(self) -> None:
         for path in ("src/TsubasaSharp.Dns/DnsClient.cs", "src/TsubasaSharp.Tun.Runtime/TunRuntime.cs"):
-            self.assertComponents((path,), {"core", "desktop", "android", "ios", "checks"})
+            self.assertComponents((path,), {"core", "android", "ios", "checks"})
 
     def test_linked_app_sources_trigger_their_core_test_projects(self) -> None:
         self.assertComponents(("src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs",), {"core", "ios", "checks"})
@@ -73,21 +73,15 @@ class AffectedComponentsTests(unittest.TestCase):
         self.assertComponents(("packaging/linux/install.sh",), {"docs", "checks"})
 
     def test_native_crypto_and_rule_data_follow_the_graph(self) -> None:
-        self.assertComponents(("native/linux-x64/libtsubasa_awslc.so",), {"core", "desktop", "android", "ios", "checks"})
-        self.assertComponents(("data/rule-data/manifest.json",), {"core", "desktop", "android", "ios", "docs", "checks"})
+        self.assertComponents(("native/linux-x64/libtsubasa_awslc.so",), {"core", "android", "ios", "checks"})
+        self.assertComponents(("data/rule-data/manifest.json",), {"core", "android", "ios", "docs", "checks"})
 
-    def test_gvisor_helper_source_and_binaries_trigger_helper_core_desktop_only(self) -> None:
-        self.assertComponents(("native/gvisor-helper/main.go", "native/gvisor-helper/go.mod"), {"core", "desktop", "gvisor", "checks"})
-        for path in (
-            "native/win-x64/gvisor-helper.exe",
-            "native/win-arm64/gvisor-helper.exe",
-            "native/linux-x64/gvisor-helper",
-            "native/linux-arm64/gvisor-helper",
-            "native/osx-arm64/gvisor-helper",
-            "native/osx-x64/gvisor-helper",
-        ):
-            self.assertComponents((path,), {"core", "desktop", "gvisor", "checks"})
-        self.assertComponents(("scripts/native/build-gvisor-helper.sh",), {"gvisor", "checks"})
+    def test_gvisor_component_is_absent_from_affected_outputs(self) -> None:
+        self.assertNotIn("gvisor", affected.COMPONENTS)
+        result = affected.compute(["docs/en/development.md"])
+        self.assertNotIn("gvisor", result["components"])
+        full = affected.full_result()
+        self.assertNotIn("gvisor", full["components"])
 
     def test_wintun_windows_payload_triggers_cli_and_desktop_only(self) -> None:
         for path in (
@@ -155,7 +149,7 @@ class AffectedComponentsTests(unittest.TestCase):
         tun_runtime = "src/TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj"
         ios_extension = "src/TsubasaSharp.App.Avalonia/Platforms/iOS/Extension/TsubasaSharp.App.iOS.Extension.csproj"
         self.assertIn("src/TsubasaSharp.SystemProxy/TsubasaSharp.SystemProxy.csproj", edges["app:desktop"])
-        self.assertIn(tun_runtime, edges["app:desktop"])
+        self.assertNotIn(tun_runtime, edges["app:desktop"])
         self.assertIn(tun_runtime, edges["app:android"])
         self.assertIn("src/TsubasaSharp.Presentation/TsubasaSharp.Presentation.csproj", edges["app:ios"])
         self.assertIn(ios_extension, edges["app:ios"])
@@ -188,7 +182,7 @@ class AffectedComponentsTests(unittest.TestCase):
             self.assertEqual(values["desktop"], "false")
             self.assertEqual(values["android"], "false")
             self.assertEqual(values["ios"], "false")
-            self.assertEqual(values["gvisor"], "false")
+            self.assertNotIn("gvisor", values)
             self.assertEqual(values["mode"], "diff")
             self.assertIn("CI affected components", summary.read_text(encoding="utf-8"))
 

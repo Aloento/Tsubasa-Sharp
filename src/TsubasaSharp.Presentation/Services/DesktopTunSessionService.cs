@@ -15,7 +15,7 @@ public sealed class DesktopTunSessionOptions
     /// <summary>Overrides <see cref="ClientSessionOptions.EngineHost"/> when set.</summary>
     public IClientEngineHost? EngineHost { get; init; }
 
-    /// <summary>Current capture preferences; read at every launch. Defaults to TUN with gVisor and IPv4 only.</summary>
+    /// <summary>Current capture preferences; read at every launch. Defaults to TUN with the in-process managed data plane and IPv4 only.</summary>
     public Func<CapturePreferences>? PreferencesProvider { get; init; }
 
     /// <summary>Privilege probe. It fails closed (not elevated) when omitted.</summary>
@@ -39,8 +39,8 @@ public sealed class DesktopTunSessionOptions
 
 /// <summary>
 /// Desktop TUN session backend. It launches the same <c>tsubasa-sharp tun</c> command the CLI exposes, with
-/// <c>--control</c>, so GUI and CLI share one data plane (gVisor netstack helper by default, managed netstack
-/// only by explicit opt-in), one rule/DNS implementation and one OS state restoration path. The child inherits
+/// <c>--control</c>, so GUI and CLI share one in-process managed TUN data plane, one rule/DNS implementation
+/// and one OS state restoration path. The child inherits
 /// elevation from this process: callers must ensure the GUI runs elevated. While stopped, the snapshot reports
 /// TUN capture inactive; once the child reports ready, capture is active for all traffic roles and the session
 /// becomes protected only while fresh stats evidence exists. Connections/bytes are aggregate TUN data-plane
@@ -131,7 +131,6 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 generation = ++_generation;
                 _stopRestoreUnconfirmed = false;
             }
-            string modeText = preferences.UseManagedNetstack ? "managed netstack" : "gVisor netstack";
             Publish(s => FreshSnapshot(ClientConnectionState.Connecting, profile) with
             {
                 Lifecycle = ClientLifecycleState.Starting,
@@ -140,7 +139,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 CaptureRoles = SystemProxyEndpointRole.All,
                 Health = ClientSessionHealth.Unknown,
                 SessionGeneration = generation,
-            }, $"Starting TUN engine for profile '{profile.Name}' ({modeText}, IPv6 {(preferences.EnableIpv6 ? "enabled" : "disabled")}).");
+            }, $"Starting TUN engine for profile '{profile.Name}' (in-process managed data plane, IPv6 {(preferences.EnableIpv6 ? "enabled" : "disabled")}).");
 
             string? directory = null;
             IClientEngineProcess? process = null;
@@ -266,8 +265,6 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         arguments.Add("--control");
         // ProcessClientEngineHost closes stdin to ask the child to stop before it escalates to a kill.
         arguments.Add("--stop-on-stdin-eof");
-        arguments.Add("--netstack");
-        arguments.Add(normalized.UseManagedNetstack ? "managed" : "gvisor");
         if (targetPlatform == OSPlatform.Windows && normalized.CreateWintunAdapter) arguments.Add("--create-adapter");
         if (normalized.EnableIpv6) arguments.Add("--ipv6");
         if (normalized.RulesPath.Length > 0)
@@ -530,7 +527,6 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             return;
         }
         string interfaceName = ReadString(root, "interface") ?? TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform);
-        string netstack = ReadString(root, "netstack") ?? "unknown";
         bool ipv6 = root.TryGetProperty("ipv6", out JsonElement ipv6Element) && ipv6Element.ValueKind == JsonValueKind.True;
         bool changed = false;
         lock (_stateLock)
@@ -553,7 +549,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 ErrorMessage = null,
             };
             AppendLogLocked(ClientSessionLogLevel.Info,
-                $"TUN interface '{interfaceName}' is active (netstack {netstack}, IPv6 {(ipv6 ? "enabled" : "disabled")}).");
+                $"TUN interface '{interfaceName}' is active (in-process managed data plane, IPv6 {(ipv6 ? "enabled" : "disabled")}).");
             changed = true;
         }
         if (changed) RaiseChanged();

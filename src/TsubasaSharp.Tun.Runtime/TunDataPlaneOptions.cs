@@ -58,14 +58,6 @@ public sealed class TunDataPlaneOptions
     /// <summary>Options for the built-in <see cref="VpnHoodTcpTerminator"/>.</summary>
     public VpnHoodTcpTerminatorOptions? TcpTerminatorOptions { get; init; }
 
-    /// <summary>
-    /// When set, TCP is terminated by the external gVisor netstack helper instead of the
-    /// in-process managed terminator. The helper receives raw TCP packets through a framed stdio
-    /// pipe and hands accepted flows back through an authenticated loopback bridge to
-    /// <see cref="TunTcpFlowHandler"/>; UDP, DNS interception and the device stay in this process.
-    /// </summary>
-    public GvisorNetstackOptions? GvisorNetstack { get; init; }
-
     /// <summary>Socket protection hook applied right after each direct TCP/UDP socket is created, before bind or connect.</summary>
     public ISocketProtector? SocketProtector { get; init; }
 
