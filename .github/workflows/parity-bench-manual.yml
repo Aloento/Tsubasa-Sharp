@@ -1,0 +1,144 @@
+# TEMPLATE ONLY - inactive while it lives under scripts/bench/parity/workflows/.
+# Copy it to .github/workflows/parity-bench-manual.yml on a TEMPORARY branch and
+# dispatch with workflow_dispatch. No existing CI/release workflow is touched.
+name: parity-bench-manual
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "loopback = host throughput/CPU; netem = Linux namespaces + tc netem (root)"
+        type: choice
+        options: [netem, loopback]
+        default: netem
+      adapters:
+        description: "Comma-separated adapter ids (built-in and/or loaded from adapter_files)"
+        type: string
+        default: "upstream-direct,our-direct"
+      adapter_files:
+        description: "Comma-separated repo-relative adapter JSON files loaded before selecting adapters"
+        type: string
+        default: ""
+      settings:
+        description: "Comma-separated profile subset base,fec,adaptive"
+        type: string
+        default: "base,fec,adaptive"
+      filter:
+        description: "Optional regex over scenario ids, e.g. ^(loss|reorder)-"
+        type: string
+        default: ""
+      rounds:
+        description: "Fresh rounds per scenario/adapter (2 default; use 3 for final evidence)"
+        type: string
+        default: "2"
+      duration:
+        description: "Optional measurement-seconds override (empty = per-scenario defaults)"
+        type: string
+        default: ""
+      warmup:
+        description: "Optional warm-up-seconds override (empty = per-scenario defaults)"
+        type: string
+        default: ""
+      drain:
+        description: "Optional drain-seconds override (empty = per-scenario defaults)"
+        type: string
+        default: ""
+      fail_fast:
+        description: "Stop at the first failed case"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      UPSTREAM_REPO: https://github.com/AFK-in-RL/tsubasa.git
+      UPSTREAM_PIN: 0fcb1e03fa8871aedeba6797a397129bd3f711ff
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up .NET SDK from global.json
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Go for the pinned upstream
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.5"
+          cache: false
+      - name: Ensure netem tooling (ubuntu-latest, passwordless sudo)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends iproute2 iptables kmod
+          sudo modprobe sch_netem
+      - name: Build current CLI (Release)
+        run: |
+          dotnet build src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj -c Release --nologo
+          cli_dll="$(find src/TsubasaSharp.Cli/bin/Release -type f -name TsubasaSharp.Cli.dll -not -path '*/ref/*' | sort | head -n 1)"
+          test -n "$cli_dll"
+          echo "CLI_DLL=$cli_dll" >> "$GITHUB_ENV"
+          echo "CLI_DLL=$cli_dll"
+      - name: Build pinned upstream binaries from a read-only clone
+        run: |
+          rm -rf "$RUNNER_TEMP/upstream-src" "$RUNNER_TEMP/upstream-bin"
+          git clone --filter=blob:none --no-checkout "$UPSTREAM_REPO" "$RUNNER_TEMP/upstream-src"
+          git -C "$RUNNER_TEMP/upstream-src" checkout --detach "$UPSTREAM_PIN"
+          python scripts/bench/parity/parity_bench.py build-upstream --src "$RUNNER_TEMP/upstream-src" --out "$RUNNER_TEMP/upstream-bin" --go "$(command -v go)"
+      - name: Harness unit tests
+        run: python -m unittest discover -s scripts/bench/parity/tests -t scripts/bench/parity -v
+      - name: Netem preflight (host proof)
+        if: ${{ inputs.suite == 'netem' }}
+        run: |
+          sudo env "PATH=$PATH" python3 scripts/bench/parity/parity_bench.py preflight > "$RUNNER_TEMP/preflight.json"
+          cat "$RUNNER_TEMP/preflight.json"
+      - name: Run parity benchmark
+        id: run
+        shell: bash
+        run: |
+          set -u
+          args=(run --suite "${{ inputs.suite }}" --out "$RUNNER_TEMP/parity-out" --rounds "${{ inputs.rounds }}" --dotnet "$(command -v dotnet)" --cli "$CLI_DLL" --upstream-bin "$RUNNER_TEMP/upstream-bin" --upstream-src "$RUNNER_TEMP/upstream-src")
+          if [ -n "${{ inputs.adapters }}" ]; then args+=(--adapters "${{ inputs.adapters }}"); fi
+          if [ -n "${{ inputs.adapter_files }}" ]; then
+            IFS=',' read -r -a files <<< "${{ inputs.adapter_files }}"
+            for f in "${files[@]}"; do args+=(--adapter-file "$f"); done
+          fi
+          if [ -n "${{ inputs.settings }}" ]; then args+=(--settings "${{ inputs.settings }}"); fi
+          if [ -n "${{ inputs.filter }}" ]; then args+=(--filter "${{ inputs.filter }}"); fi
+          if [ -n "${{ inputs.duration }}" ]; then args+=(--duration "${{ inputs.duration }}"); fi
+          if [ -n "${{ inputs.warmup }}" ]; then args+=(--warmup "${{ inputs.warmup }}"); fi
+          if [ -n "${{ inputs.drain }}" ]; then args+=(--drain "${{ inputs.drain }}"); fi
+          if [ "${{ inputs.fail_fast }}" = "true" ]; then args+=(--fail-fast); fi
+          set +e
+          sudo env "PATH=$PATH" python3 scripts/bench/parity/parity_bench.py "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/parity.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          run_dir="$(sed -n 's/^RUN_DIR //p' "$RUNNER_TEMP/parity.log" | tail -n 1)"
+          echo "run_dir=$run_dir" >> "$GITHUB_OUTPUT"
+          if [ -n "$run_dir" ] && [ -f "$run_dir/report.md" ]; then
+            { echo '## Parity benchmark report'; cat "$run_dir/report.md"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
+      - name: Collect artifacts
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/parity-artifact/run"
+          cp "$RUNNER_TEMP/parity.log" "$RUNNER_TEMP/parity-artifact/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/preflight.json" "$RUNNER_TEMP/parity-artifact/" 2>/dev/null || true
+          run_dir="${{ steps.run.outputs.run_dir }}"
+          if [ -n "$run_dir" ]; then cp -R "$run_dir/." "$RUNNER_TEMP/parity-artifact/run/" 2>/dev/null || true; fi
+      - name: Upload parity run
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-${{ inputs.suite }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/parity-artifact
+          if-no-files-found: warn
+          retention-days: 30
