@@ -14,7 +14,7 @@ Tsubasa-Sharp 提供桌面 GUI、Android、iOS 与命令行四种客户端形态
 
 - **配置档案页面**负责新建、编辑、导入分享 URI/二维码、删除配置档案，并切换活动档案。`carrier`、`upstreamStreams` 与 `lookName` 在这里设置，不在设置页。
 - `lookName` 要求混淆为 `off`、载体为 UDP（`udp` 或 `auto`），并且必须是合法主机名；使用它时连接先走 QUIC 风格外观握手，该路径具备混合后量子保护。
-- `upstreamStreams` 是部分兼容的测试用途模式，启用后客户端向中继声明上游流能力（`CapStream`），仅应与兼容对端配合使用；它不是生产级互操作承诺。`socks5` 与 `tun` 遵循配置档案中的这个字段；`tun --l3-vpn` 要求 TSMS/1，会在创建隧道前拒绝启用它的配置档案。
+- `upstreamStreams=true` 为 `socks5` 与普通 TUN 选择 `CapStream` 上游风格流层（包含 REPAIR 流级 FEC、pacing、拥塞控制、流控与 DATAGRAM）而不是 `CapTsm`/TSMS/1；默认中继同时提供两种流。该实现有本仓库的协议测试、已知答案向量与中继集成测试，但没有使用真实上游二进制做实机互操作测试，也不保证时序行为与上游完全一致。`tun --l3-vpn` 要求 TSMS/1，会在创建隧道前拒绝启用 `upstreamStreams` 的配置档案。
 - `profile use` 只切换活动指针，不启动、停止或重启会话。桌面应用的“启动”按钮会在当前活动档案上建立会话。
 
 导入与导出只处理分享信息，不会把密码写入配置档案或秘密无关的导出结果；需要含密码的分享 URI 时请显式使用 `profile export --share-uri` 并保护输出。详见[配置](configuration.md)。

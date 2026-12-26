@@ -70,7 +70,7 @@
 | `harq`、`reorder` | 必填布尔值；`harq=true` 要求 `fecRepairs>0` |
 | `obfsPrefix` | 必填，`off`、`tls` 或 `random` |
 | `carrier` | 可选，默认 `auto`；`auto`、`udp` 或 `fake-tcp` |
-| `upstreamStreams` | 可选，默认 `false`；为 `true` 时声明上游 Tsubasa 流能力（`CapStream`），属于部分兼容的测试用途路径 |
+| `upstreamStreams` | 可选，默认 `false`；为 `true` 时 `socks5` 与普通 TUN 选择 `CapStream`（上游风格流层），否则使用 TSMS/1；Layer 3 会拒绝启用它的配置档案 |
 | `lookName` | 可选；合法 DNS 主机名（ASCII 字母、数字、连字符、点；标签 1..63 字符，总长不超过 253，不能是 IP 地址）。要求 `obfsPrefix=off`，且载体不能为 `fake-tcp` |
 
 应用内置的配置档案模板 **Basic** 使用生成数 16、修复数 0、HARQ 与重排关闭、混淆关闭；**DefaultLossy** 使用生成数 16、修复数 8，其余相同。中继服务端不应用这些外层 FEC/重排设置；它们只对直连 UDP 会话（`client`/`server`）生效。

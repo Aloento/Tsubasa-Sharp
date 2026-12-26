@@ -17,7 +17,7 @@
 | --- | --- |
 | `src/TsubasaSharp.Crypto`、`Protocol` | 口令派生、握手、密钥调度、会话、帧编解码、抗重放与能力协商。 |
 | `src/TsubasaSharp.Obfs`、`Look`、`FakeTcp`、`Carrier` | PSK 外层混淆、Look 外观、fake-TCP 载体与载体选择。 |
-| `src/TsubasaSharp.Streams`、`UpstreamStreams`、`Socks5` | TSMS/1 流复用、上游风格流实验实现、SOCKS5 与 HTTP 代理。 |
+| `src/TsubasaSharp.Streams`、`UpstreamStreams`、`Socks5` | TSMS/1 流复用、独立实现的 `CapStream` 上游风格流层（REPAIR、pacing、拥塞/流控与 DATAGRAM）、SOCKS5 与 HTTP 代理。 |
 | `src/TsubasaSharp.Client.Core`、`Client.Net`、`Client.Relay` | 客户端隧道、网络与数据报处理、中继会话客户端。 |
 | `src/TsubasaSharp.Tun`、`Tun.Runtime`、`TcpStack`、`L3Vpn` | TUN 设备与恢复、数据面、用户态 TCP 栈、三层 VPN。 |
 | `src/TsubasaSharp.Tun` 的 gVisor 桥接、`native/gvisor-helper` | gVisor 辅助进程及进程序列的本地 TCP 桥。 |
@@ -98,7 +98,7 @@ scripts/native/build-gvisor-helper.sh linux-x64 osx-arm64
 | 服务端 CLI | Windows x64/arm64、Linux x64/arm64、macOS arm64 | NativeAOT 自包含归档；可执行文件旁带对应 RID 的 `gvisor-helper`（Windows 为 `.exe`）与 `SHA256SUMS`。 |
 | 桌面客户端 | 同上五个 RID | 自包含 CoreCLR 打包，内含对应 CLI 归档和与桌面可执行文件配套的辅助程序。 |
 | Android | 通用 APK | 包含 arm64-v8a 与 x86_64。设置了 `ANDROID_KEYSTORE_*` 密钥时用该密钥签名，否则生成并丢弃临时演示密钥，发布签名证据。 |
-| iOS | 自签名 IPA | 设备构建，包含应用与数据包隧道扩展；**ad-hoc 签名不能启动扩展**，真实使用必须用付费 Apple Developer 团队为应用与扩展重新签名，并为两者配置 Network Extension 与 App Groups。 |
+| iOS | 自签名 IPA（默认）；完整配置签名机密时另产出 Apple 签名 IPA | 设备构建，包含应用与数据包隧道扩展；**ad-hoc 签名不能启动扩展**，真实使用必须用付费 Apple Developer 团队为应用与扩展重新签名，并为两者配置 Network Extension 与 App Groups。可选的 Apple 签名路径要求仓库中完整配置六个 `IOS_*` 签名机密；只设置一部分时打包失败，不会混用身份。 |
 | 汇总 | `assemble` | 用 `scripts/release/build_release.py` 生成签名清单、更新源、rollout 清单、校验和与发布说明，并通过 `gh` 创建或更新 GitHub Release。 |
 
 服务端 Linux 归档中的 `install.sh` 会校验 `SHA256SUMS`，把 `gvisor-helper` 安装为 `/usr/local/lib/tsubasa-sharp/releases/<版本>/gvisor-helper`（可执行权限）并与 `tsubasa-sharp` 放在一起；使用 `--skip-verify` 会同时跳过对辅助程序的校验。macOS 安装器按发布包中的辅助程序安装桌面与 CLI 文件；Windows 卸载器只删除已知的归属路径，即使目录中存在标记也不扩大删除范围；无关文件会保留，仅当目录为空时移除目录。
@@ -113,5 +113,5 @@ scripts/native/build-gvisor-helper.sh linux-x64 osx-arm64
 
 - 文档分为 `docs/en` 与 `docs/zh-CN` 各十页，根 `README.md` 与 `README.zh-CN.md` 与它们相互链接。`scripts/ci/check-docs.py` 检查页面集合、标题、语言切换链接、README 图片与必需链接、相对链接及锚点，并检查 README 末尾的许可要求。改标题或增删页面时必须同时更新中英文两侧与检查器。
 - `scripts/ci/check-privacy.py` 扫描本机路径、分享主机、私人令牌、密钥材料与不允许公开的字符串；不要为了绕过检查而改写机密，应真正移除它们。
-- 文档只描述当前代码的实际行为与已知边界；不写开发过程、实施状态、后续计划或内部编号，不把部分实现或测试路径写成可用功能。命令输出与示例使用三反引号代码围栏。
+- 文档只描述当前代码的实际行为与已知边界；不写开发过程、实施状态、后续计划或内部编号。功能与限制必须与代码一致，已实现并由测试覆盖但未实机验证的能力要明确标注其验证边界。命令输出与示例使用三反引号代码围栏。
 - 提交前从干净工作树运行仓库检查并确认没有生成物、个人路径或敏感值混入改动。源码行为改变时同步修改对应文档页面与检查器期望。

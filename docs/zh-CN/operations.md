@@ -43,9 +43,9 @@ tsubasa-sharp doctor --recovery [--data-dir PATH] [--json]
 - **密码或分享信息不一致**：客户端与服务端的口令必须完全一致；分享 URI 在修改服务端密码后不会自动更新。错误不会回显口令。先确认服务端配置与客户端引用的环境变量都指向正确密码，再检查地址是否可达。
 - **外层设置不匹配**：`obfsPrefix` 必须两边相同（`off`、`random` 或 `tls`）。服务端配有 `lookSite` 时使用 Look；客户端配置 `lookName` 时连接必须走 Look 握手，它要求混淆为 `off`、载体为 UDP（`udp` 或 `auto`）、且不能用 `--pq off`。Look 只接受本产品的 Look 客户端，不是通用 QUIC 服务。
 - **载体不匹配或不可用**：`fake-tcp` 只在 Linux x64/arm64（需原始套接字与 RST 抑制）和 Windows x64（需管理员与 WinDivert）可用，macOS、移动端与其他架构不支持。`--carrier auto` 会先尝试 UDP，失败且探测成功时可切到 fake-TCP；显式 `fake-tcp` 不会回退。两边应允许同一 UDP 端口，并确认防火墙没有拦截。
-- **流式功能与上游不互通**：SOCKS5、TUN 与中继的流数据面使用 TSMS/1；上游风格流 `upstreamStreams=true` 只是部分实现的测试路径，不保证被上游对端接受。只有基础 v2 UDP 数据报会话可以按[协议](protocol.md)所列条件互通；不要把流式、Look、后量子升级或三层 VPN 连到上游服务端。
+- **流式功能与上游默认不互通**：`socks5`、普通 TUN 与中继默认使用本项目的 TSMS/1，也可通过 `upstreamStreams=true` 在 `socks5` 与普通 TUN 选择独立实现的 CapStream（含 REPAIR/FEC、pacing、拥塞/流控与 DATAGRAM）。CapStream 只有本仓库测试与已知答案向量，没有针对真实上游二进制的实机互操作测试，也不保证时序完全一致。只有基础 v2 UDP 数据报会话可以按[协议](protocol.md)所列条件互通（其中包括已双向验证的 ML-KEM 交换）；不要把流式、Look、中继 UDP 扩展、Layer 3 VPN 或多路径当作上游协议。
 - **UDP 代理失败**：经中继的 UDP 代理与三层 VPN 的 PROXY UDP 依赖私有认证数据报扩展，中继必须支持它；协商不到或拒绝时失败关闭，不直接回退。直连 UDP 需要有效的套接字保护。
-- **自动探测与失败关闭**：`socks5` 不解析目标主机名，中继必须能解析并访问目标。`--paths` 只打开本地套接字与发送报告，线路仍只使用路径 0，不提供多路径。
+- **自动探测与失败关闭**：`socks5` 不解析目标主机名，中继必须能解析并访问目标。直连 `client`/`server` 的 `--paths` 是本产品多路径实现：本地打开 1..16 条 UDP 套接字、协商路径与漫游并发送 RTT/丢包报告；它不适用于 `socks5`、普通 TUN、中继或移动端，也不是上游多路径格式。
 
 ### 适配器、DNS 与 IPv6
 

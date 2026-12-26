@@ -101,7 +101,7 @@ fake-TCP 在 Linux 上需要 `CAP_NET_RAW` 与 `CAP_NET_ADMIN`（或 root）以�
 - 直接运行 `install.sh` 只准备文件与配置，不启用、不启动服务，也不执行 rollout。它校验归档的 `SHA256SUMS`，在 `/usr/local/lib/tsubasa-sharp/releases/<VERSION>` 放置版本目录（`tsubasa-sharp` 与可执行的 `gvisor-helper` 并列，供默认 gVisor TUN 定位），把 `current` 链接指向它，并在 `/usr/local/bin/tsubasa-sharp` 建立入口。`--skip-verify` 会同时跳过对辅助程序的校验。
 - 一键安装脚本还会调用 `rollout bootstrap --version <VERSION> --release-dir <path>`：写入 rollout 状态、以原子方式更新 `current`，启动 `tsubasa-sharp.service` 并做健康检查。之后可以用 `systemctl status tsubasa-sharp` 与日志查看运行情况。
 - 服务单元的 `ExecStart` 固定指向 `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`，不写死版本目录。升级与回滚由带签名的 rollout 命令原子地切换指针，不直接覆盖正在运行的版本。
-- 单元保留 `CAP_NET_BIND_SERVICE`（绑定低于 1024 的端口）、`CAP_NET_RAW` 与 `CAP_NET_ADMIN`（fake-TCP），设置 `NoNewPrivileges`、`ProtectSystem=strict` 与只允许 IP 与网络链路地址族。由于 `/etc/tsubasa-sharp/server.json` 通常为 root 所有且模式为 `0600`，服务以默认的 root 身份运行；它是受限的中继服务，不是通用的 root 权限服务。只有 `/run/tsubasa-sharp` 是产品可写路径，日志进入 systemd journal。
+- 单元保留 `CAP_NET_BIND_SERVICE`（绑定低于 1024 的端口）、`CAP_NET_RAW` 与 `CAP_NET_ADMIN`（fake-TCP），地址族允许 IPv4、IPv6 与 `AF_NETLINK`（供 iptables/nft 设置作用域受限的 RST 抑制规则），并设置 `NoNewPrivileges`、`ProtectSystem=strict`。由于 `/etc/tsubasa-sharp/server.json` 通常为 root 所有且模式为 `0600`，服务以默认的 root 身份运行；它是受限的中继服务，不是通用的 root 权限服务。只有 `/run/tsubasa-sharp` 是产品可写路径，日志进入 systemd journal。
 
 ### macOS
 
@@ -129,7 +129,7 @@ macOS arm64 发布包提供 NativeAOT 的 `tsubasa-sharp` 命令行程序与使�
 
 ## 调优与边界
 
-- **后量子**：`postQuantum` 默认 `auto`，客户端与服务端都支持时在基础握手后执行 ML-KEM-768 交换并切换到后量子阶段密钥；`require` 在没有完成升级时失败。上游实现不参与这个扩展。
+- **后量子**：`postQuantum` 默认 `auto`，客户端与服务端都支持 `CapPq` 时在基础握手后执行 ML-KEM-768 交换并切换到后量子阶段密钥；`require` 在没有完成升级时失败，`off` 不声明升级；`auto` 也接受没有 `CapPq` 的对端并留在基础会话。固定版本的上游基础 v2 UDP 实现已与本实现完成双向混合交换测试；该结论不扩展到中继流层。
 - **Look 外观**：`lookSite` 与 `--look quic` 只在 UDP 上做 QUIC 风格握手外观；与 `obfsPrefix` 非 `off` 或 fake-TCP 不兼容，`postQuantum=off` 时不能使用。形状文件的 `afterMs` 会被校验但不会作为发送延迟生效；默认外观是两个 1250 字节的数据报（带 ACK 与 ServerHello 的 Initial，随后是 Handshake）。它不提供真实 QUIC/TLS 服务器行为，也没有回退。
-- **性能与完整性**：中继不对外层流应用 FEC、HARQ 或重排；这些机制属于直接 `client`/`server` 的 UDP 隧道。架构中没有多路径、路径切换或跨载体迁移。
-- **与上游的关系**：本服务端的配置格式与命令行与上游 tsubasa 不兼容。与上游实现可互操作的只有基础 v2 UDP 数据报会话；TSMS/1、中继 UDP 扩展与后量子升级属于 Tsubasa-Sharp 的扩展。逐项矩阵见[协议](protocol.md)。
+- **性能与完整性**：中继不对外层流应用 FEC、HARQ 或重排；这些机制属于直接 `client`/`server` 的 UDP 隧道。`serve` 不配置多路径：中继、普通 TUN、`socks5` 与移动端使用单一路径，直接 UDP 客户端的多路径能力见[协议](protocol.md)。已建立的会话不会在载体之间迁移。
+- **与上游的关系**：本服务端的配置格式与命令行与上游 tsubasa 不兼容。与上游实现可互操作的只有基础 v2 UDP 数据报会话（含 ML-KEM 交换）；TSMS/1、本仓库独立实现的 CapStream 上游风格流层（`upstreamStreams`）、中继 UDP 扩展、Look 与 Layer 3 VPN 属于不同实现。CapStream 有自有测试与向量，但未与真实上游二进制做流层互操作测试，也不保证时序一致。逐项矩阵见[协议](protocol.md)。

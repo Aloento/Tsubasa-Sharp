@@ -58,7 +58,7 @@ tsubasa-sharp profile export ID [--json | --share-uri] [--dir PATH]
 - **`import`** 解码恰好一个分享 URI 或 UTF-8 分享文件。配置档案 ID 默认由分享名称生成，`--id` 可覆盖它（没有 `--name` 选项）；目标 ID 已存在时必须加 `--overwrite`。如果目录中尚无活动档案，导入的档案会成为活动档案。**密码不会被保存、打印或放入 JSON**：导入后需要自行设置配置档案引用的环境变量，供 `socks5`、`tun` 与桌面应用读取。JSON 输出含 `activated` 与 `passwordStored: false`（schema `tsubasa-sharp.profile.import`）。
 - **`export ID`** 默认与 `--json` 都输出**不含机密**的 `ShareExport`（schema `tsubasa-sharp.share.export`，`containsSecret=false`），不读取任何密码；默认文本把密码显示为 `<redacted>`。`--share-uri` 是**机密输出**：读取该配置档案引用的环境变量，向标准错误打印警告，并把包含密码的完整分享 URI 写到标准输出；不能与 `--json` 同时使用；环境变量缺失或密码无效时失败且不回显密码值。导入与导出都会保留 `carrier`、`upstreamStreams`（仅在为真时写出）与 `lookName`（设置时写出）；不含这些字段的旧分享仍可解析，载体按 `auto` 处理。
 
-配置档案对象包含：`id`、`name`、`serverHost`、`serverPort`、`passwordEnvironmentVariable`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`、`carrier`、`upstreamStreams`、`lookName`、`active`。`carrier` 为 `auto`、`udp` 或 `fake-tcp`；`upstreamStreams=true` 选择 `CapStream` 上游风格流层（部分实现的测试路径，不保证与上游流实现互通，常规路径为 TSMS/1）；`lookName` 是 QUIC 外观服务器的可选名称（关闭时为 `null`）。
+配置档案对象包含：`id`、`name`、`serverHost`、`serverPort`、`passwordEnvironmentVariable`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`、`carrier`、`upstreamStreams`、`lookName`、`active`。`carrier` 为 `auto`、`udp` 或 `fake-tcp`；`upstreamStreams=true` 为 `socks5` 与普通 TUN 选择 `CapStream`（上游风格流层，包含 REPAIR 流级 FEC、pacing、拥塞控制、流控与 DATAGRAM；默认中继同时提供 TSMS/1 与 CapStream）；它由独立测试与已知答案向量覆盖，但没有使用真实上游二进制做实机互操作测试或时序等价性验证；常规路径为 TSMS/1；`lookName` 是 QUIC 外观服务器的可选名称（关闭时为 `null`）。
 
 运行失败退出 1：非 JSON 模式在标准错误打印 `tsubasa-sharp: CODE: message`；`--json` 在标准输出打印 schema `tsubasa-sharp.profile.error`（`v=1`、`ok=false`、`command`、`code`、`message`）。用法错误退出 2。错误码包括 `E_PROFILE_INVALID_ID`、`E_PROFILE_NOT_FOUND`、`E_PROFILE_EXISTS`、`E_PROFILE_PASSWORD_MISSING`、`E_PROFILE_PASSWORD_INVALID`、`E_PROFILE_ACTIVE_MISSING`、`E_PROFILE_ACTIVE_INVALID`、`E_PROFILE_ACTIVE_INVALID_FILE`、`E_PROFILE_INVALID_PROFILE_FILE`、`E_PROFILE_LIMIT_REACHED`、`E_PROFILE_IO_FAILURE`，以及 `E_SHARE_IMPORT_*`、`E_SHARE_URI_*`、`E_PROFILE_EXPORT_*`。
 
@@ -70,7 +70,7 @@ tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--nam
     [--force] [--json]
 ```
 
-生成严格 v1 服务端配置并打印分享信息（文本模式含机密；`--json` 不含机密），不安装服务、不启动中继、不修改防火墙、不探测 `lookSite`。默认监听 `*:PORT`（双栈），`--host` 优先选用可用的非回环 IPv4 地址，否则 IPv6，仍无则 `127.0.0.1`；默认名称 `basic-v1`、载体 `auto`、`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`、`obfsPrefix=off`、`postQuantum=auto`。Linux 默认配置文件为 `/etc/tsubasa-sharp/server.json`；Windows 与 macOS 默认位于用户配置目录。已存在的文件拒绝覆盖，除非 `--force`。分享 URI 超过 2331 个 UTF-8 字节时报 `E_SETUP_QR_TOO_LARGE`。JSON 成功输出 schema `tsubasa-sharp.setup.server`（版本 1），错误输出 `tsubasa-sharp.setup.server.error`。字段、默认值与机密文件说明见[服务端](server.md)。
+生成严格 v1 服务端配置并打印分享信息（文本模式含机密；`--json` 不含机密），不安装服务、不启动中继、不修改防火墙、不探测 `lookSite`。默认监听 `*:PORT`（双栈），`--host` 默认选用可用的非回环 IPv4 地址并跳过链路本地地址，没有可用地址时退回 `127.0.0.1` 并警告分享仅限本机；默认名称 `basic-v1`、载体 `auto`、`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`、`obfsPrefix=off`、`postQuantum=auto`。Linux 默认配置文件为 `/etc/tsubasa-sharp/server.json`；Windows 与 macOS 默认位于用户配置目录。已存在的文件拒绝覆盖，除非 `--force`。分享 URI 超过 2331 个 UTF-8 字节时报 `E_SETUP_QR_TOO_LARGE`。JSON 成功输出 schema `tsubasa-sharp.setup.server`（版本 1），错误输出 `tsubasa-sharp.setup.server.error`。字段、默认值与机密文件说明见[服务端](server.md)。
 
 ## `serve`
 
@@ -78,7 +78,7 @@ tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--nam
 tsubasa-sharp serve --config PATH [--state-file PATH] [--windows-service]
 ```
 
-从严格 v1 配置启动真正的中继（v2 + TSMS/1，可带 `vpn` 三层网关）。中继模式要求 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，否则报 `E_SERVE_PROFILE_UNSUPPORTED`。可以前台运行；它不是服务安装器，也不探测 `lookSite` 或管理 TUN。默认状态文件位于平台默认路径，`--state-file` 可覆盖；状态以 schema `tsubasa-sharp.service-state` 版本 1 写入，监听绑定后才写 `running`，每 5 秒刷新，退出写 `stopped`。状态写入失败会停止中继。`serve.log` 位于状态文件所在目录，不记录密码或分享 URI。`--windows-service` 由 SCM 调用，报告启动待定、就绪、接受停止/关机并报告最终服务状态。退出码：0 正常，1 配置/监听/状态/运行失败，2 用法错误。
+从严格 v1 配置启动中继（默认 TSMS/1，向请求的客户端提供 CapStream；可带 `postQuantum` 策略、`lookSite`/`lookShapePath` 的 UDP 外观入口以及 `vpn` 的 Layer 3 网关）。省略 `transport` 或 `postQuantum` 时均为 `auto`。中继模式要求 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，否则报 `E_SERVE_PROFILE_UNSUPPORTED`。可以前台运行；它不是服务安装器，也不探测 `lookSite` 或管理 TUN。普通控制台运行无需管理员，绑定特权端口或启用 fake-TCP 可能例外。默认状态文件位于平台默认路径，`--state-file` 可覆盖；状态以 schema `tsubasa-sharp.service-state` 版本 1 写入，监听绑定后才写 `running`，每 5 秒刷新，退出写 `stopped`。状态写入失败会停止中继。`serve.log` 位于状态文件所在目录，不记录密码或分享 URI。`--windows-service` 由 SCM 调用，报告启动待定、就绪、接受停止/关机并报告最终服务状态。退出码：0 正常，1 配置/监听/状态/运行/服务失败，2 用法错误。配置字段见[配置](configuration.md)。
 
 ## `share`
 
@@ -123,10 +123,9 @@ tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|aut
     [--look quic --look-site HOST:PORT [--look-shape PATH]]
 ```
 
-在本地监听并终结 Tsubasa 客户端会话的代理入口。它协商 `CapStream 0x8`（上游 Tsubasa 流层）或 `CapTsm 0x1000`（TSMS/1），由客户端选择，并协商 `CapPq 0x1` 与可选的私有 UDP 数据报能力 `0x100`；目标名称由它解析。它不应用外层 FEC、HARQ 或重排。
+在本地监听并终结 Tsubasa 客户端会话的代理入口。它同时提供 `CapStream 0x8`（上游风格流层，包含 REPAIR 流级 FEC、pacing、拥塞控制、流控与 DATAGRAM）与 `CapTsm 0x1000`（TSMS/1），由客户端请求选择；支持 `CapPq` 混合后量子协商（默认策略 `auto`）与可选的私有 UDP 数据报能力 `0x100`；目标名称由它解析。它不应用直接 UDP 会话的外层 FEC、HARQ 或重排；中继 UDP 扩展 `0x100` 不等同于 CapStream DATAGRAM。
 
-- `--carrier` 默认 `auto`，`udp` 与 `fake-tcp` 只在相应平台可用；不支持时不回退。
-- `--look quic` 使用 QUIC 外观握手并以 QUIC 1-RTT 短头部数据报承载会话；它与 `--obfs` 互斥（外观替换混淆），不能与 fake-TCP 或 `--pq off` 组合。`--look-site HOST:PORT` 指定真实 HTTP/3 站点：不携带本中继外观握手的 UDP 数据报会被送往该站点，使外观具有真实回退目的地。`--look-shape PATH` 是 `schemaVersion` 为 1 的校准 JSON，第一个有效样本设置服务器首包数据报的大小、包类别与填充；默认是两个 1250 字节数据报（带 ACK+ServerHello 的 Initial，随后是 Handshake）。`afterMs` 会被校验但不会作为发送延迟生效。
+- `--look quic` 使用 QUIC 外观握手并以 QUIC 1-RTT 短头部数据报承载会话；它与 `--obfs` 互斥（外观替换混淆），不能与 fake-TCP 或 `--pq off` 组合，且只通过 UDP 工作。`--look-site HOST:PORT` 指定真实站点的 UDP 地址（通常是 HTTP/3 服务）：不携带本中继外观握手的 UDP 数据报会作为普通 UDP 数据报转发到该站点，使非 Look 流量有真实目的地；中继只转发数据报，不探测站点或终止其 TLS。`--look-shape PATH` 是 `schemaVersion` 为 1 的校准 JSON，第一个有效样本设置服务器首包数据报的大小、包类别与填充；默认是两个 1250 字节数据报（带 ACK+ServerHello 的 Initial，随后是 Handshake）。`afterMs` 会被校验但不会作为发送延迟生效。
 - `--carrier auto`（默认）先使用 UDP；连接无响应且本机 fake-TCP 探测可用时尝试 fake-TCP，否则留在 UDP；`udp` 与 `fake-tcp` 固定载体，不可用时不回退。
 
 ## `socks5`
@@ -136,7 +135,7 @@ tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [option
 tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [options]
 ```
 
-在单个 TCP 端口上提供**无认证的混合 SOCKS5 + HTTP 代理**：SOCKS5 支持 CONNECT（IPv4、IPv6 与域名）；HTTP 支持 CONNECT 与单条 absolute-form 的明文 HTTP/1.x 请求。BIND 与 UDP ASSOCIATE 被拒绝；一个 HTTP 连接只处理一条请求，不提供 keep-alive 或 WebSocket 升级。目标域名始终由远端中继解析。默认监听 `127.0.0.1:1080`。`--profile PATH` 读取配置档案中的服务器、混淆、密码环境变量、载体、`upstreamStreams` 与 `lookName`；命令行 `--server`、`--carrier`、`--password` 等优先。`--carrier` 可取 `udp`、`fake-tcp`、`auto`（默认 `auto`）。`--look quic --look-name NAME` 启用 QUIC 外观并以 NAME 作为 ClientHello 的 SNI；`--look` 替换 `--obfs`，不能与混淆组合。
+在单个 TCP 端口上提供**无认证的混合 SOCKS5 + HTTP 代理**：SOCKS5 支持 CONNECT（IPv4、IPv6 与域名）；HTTP 支持 CONNECT 与单条 absolute-form 的明文 HTTP/1.x 请求。BIND 与 UDP ASSOCIATE 被拒绝；一个 HTTP 连接只处理一条请求，不提供 keep-alive 或 WebSocket 升级。目标域名始终由远端中继解析。默认监听 `127.0.0.1:1080`。`--profile PATH` 读取配置档案中的服务器、混淆、密码环境变量、载体、`upstreamStreams` 与 `lookName`；命令行 `--server`、`--carrier`、`--password` 等优先。`--carrier` 可取 `udp`、`fake-tcp`、`auto`（默认 `auto`）。`--look quic --look-name NAME` 启用 QUIC 外观并以 NAME 作为 ClientHello 的 SNI；`--look` 替换 `--obfs`，不能与混淆组合。配置档案中的 FEC/HARQ/reorder 在流模式下只校验、不应用并给出警告；`--pq off|auto|require` 设置后量子策略，Look 天然使用 `CapPq` 并拒绝 `--pq off`。
 
 **`--control`** 在标准输出写 NDJSON 事件，日志仍在标准错误：
 

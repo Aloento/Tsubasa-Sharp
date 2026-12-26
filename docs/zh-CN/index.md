@@ -57,16 +57,12 @@ Tsubasa-Sharp 是用 C# 15 / .NET 11 编写的跨平台隧道服务端与客户�
 
 ## 兼容性边界
 
-Tsubasa-Sharp 不是上游 tsubasa 或 yamabiko 的完整替代品。可以与上游实现互操作的只有 **基础 v2 UDP 数据报会话**：使用相同的 X25519 + Argon2id PSK 派生、AES-GCM 与 TLV 握手、基础 DATA/FRAG/FEC/HARQ/重排特性，以及参数一致的外层混淆。即使在这个范围内，两边默认值也不一致（例如 HARQ 与重排在 Tsubasa-Sharp 中默认关闭）。以下能力属于 Tsubasa-Sharp 自身的扩展或与上游不互通的部分：
+Tsubasa-Sharp 不是上游 tsubasa 或 yamabiko 的完整替代品。**兼容性按层划分**：基础 v2 UDP 数据报会话可与固定版本的上游 tsubasa/yamabiko 互通，包括已与上游二进制双向验证过的混合 ML-KEM-768 交换。TSMS/1 流、UpstreamStreams（CapStream）、中继 UDP 扩展、Look、Layer 3 TSLV、本地 TUN 与多路径都是独立实现；除[协议](protocol.md)兼容性矩阵所写的内容外，不应假定与上游互通。即使基础会话也有默认值差异：Tsubasa-Sharp 默认关闭 HARQ 与重排，上游默认开启；未匹配的调优设置不会自动协商为兼容设置。
 
-- 后量子升级（ML-KEM-768 交换与阶段切换）是与本产品客户端/服务端配套的协议扩展；上游没有这一交换。
-- 分发版本中的流式入口（`relay`、`socks5`、`tun`）使用专有的 TSMS/1 流协议，并不实现上游的流语义；`UpstreamStreams` 模式只是部分兼容的测试用途路径，不是生产级互操作承诺。
-- 中继 UDP 扩展使用私有能力位 `0x100`，上游不识别。
-- 上游的多路径、路径选择、端口范围、漫游、报告、跳数与携带字段在 Tsubasa-Sharp 中不实现；线协议只使用路径 0。CLI 的 `--paths` 是本产品多 UDP 套接字发送的本地选项，不改变线协议路径语义。
-- 自适应 FEC 只实现单向升级到固定 FEC + HARQ；上游的 Rest/Wide 自适应模式未实现。
-- `--look quic` 是合成的 QUIC 握手外观，只对支持该能力的对端生效，不提供到真实 QUIC/TLS 回退。
-- TUN、Android `VpnService` 与 iOS Network Extension 是本产品自己的本地 TCP 栈（gVisor 辅助程序或托管栈）经 TSMS/1 转发，不是上游的 VPN/网关协议。
-- 命令行参数与配置文件格式与上游不兼容。
+- **TUN 是本地捕获，不是上游 VPN 网关协议。** 普通 TUN 经 TSMS/1 或 CapStream 转发 TCP，经认证的中继 UDP 扩展转发 UDP，并按策略处理 DNS；Layer 3 VPN 则在配置了 `serve` 网关时以 TSLV/1 承载原始 IPv4/IPv6 包。移动应用使用内置托管栈。
+- **载体有明确限制。** 已建立的会话不会在载体之间迁移，中继不提供普通 TCP/TLS 回退，缺少 gVisor 辅助程序时不会自动改用托管栈。fake-TCP 有平台与权限要求：Linux x64/arm64 使用原始套接字，Windows x64 使用 WinDivert，其他平台明确拒绝。
+- **出口仍可检查流量。** 中继终结隧道，能看到目标地址；除非应用自己使用端到端加密，也能看到应用数据。回环上的本地代理监听器没有认证。见[安全与隐私](security.md)。
+- **部分平台路径的实机验证有限。** 自动化测试覆盖协议状态机、注入进程执行器的宿主逻辑、CLI 与打包；仓库不宣称已在真实提权会话中端到端验证 TUN 路由、真实网络上的 fake-TCP、实体 Android VPN、iOS 扩展执行或 Layer 3 网关运行。CapStream 已有本仓库测试与向量，但未与真实上游二进制互操作，也不保证时序一致；Look 仅经本地测试，未与上游实测。Android 的 IPv6 默认开启并有单元覆盖但未在设备验证；iOS 扩展同样需要在设备上验证。
 
 逐项对照、能力位与协议细节见[协议](protocol.md)页的兼容性矩阵；压缩包内的第三方说明见 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)。上游 tsubasa 与 yamabiko 采用 PolyForm Noncommercial 许可证，本仓库只在测试与基准测试中把它们作为参考资料。
 
