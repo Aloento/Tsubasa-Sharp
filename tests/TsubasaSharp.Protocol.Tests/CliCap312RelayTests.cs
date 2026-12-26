@@ -15,38 +15,27 @@ public sealed class CliCap312RelayTests
     private const string SamplePassword = "cap312-relay-test-password-0123456789";
 
     [Fact]
-    public void Parse_Cap312_IsAnExplicitRelayAndLocalProxyOptIn()
+    public void Parse_Cap312Flag_IsRejectedAsUnknown()
     {
-        Assert.False(CommandLine.Parse(new[] { "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword }, _ => null).Cap312);
-        Assert.True(CommandLine.Parse(new[] { "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword, "--cap312" }, _ => null).Cap312);
-        Assert.True(CommandLine.Parse(new[] { "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", SamplePassword, "--cap312" }, _ => null).Cap312);
-        Assert.True(CommandLine.Parse(new[] { "http", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", SamplePassword, "--cap312" }, _ => null).Cap312);
-        Assert.Contains("only supported", Assert.Throws<CommandLineException>(() => CommandLine.Parse(new[] { "client", "--listen", "127.0.0.1:42000", "--server", "127.0.0.1:42001", "--password", SamplePassword, "--cap312" }, _ => null)).Message);
-        Assert.Contains("only supported", Assert.Throws<CommandLineException>(() => CommandLine.Parse(new[] { "server", "--listen", "127.0.0.1:42000", "--upstream", "127.0.0.1:42001", "--password", SamplePassword, "--cap312" }, _ => null)).Message);
-        Assert.Contains("takes no value", Assert.Throws<CommandLineException>(() => CommandLine.Parse(new[] { "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword, "--cap312=1" }, _ => null)).Message);
+        CommandLineException error = Assert.Throws<CommandLineException>(() => CommandLine.Parse(
+            new[] { "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword, "--cap312" }, _ => null));
+        Assert.Contains("unknown option '--cap312'", error.Message);
+        Assert.Equal("relay", CommandLine.Parse(new[] { "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword }, _ => null).Command);
     }
 
     [Fact]
-    public async Task DefaultRelay_DoesNotNegotiateCap312_WhenOptInClientAsks()
+    public async Task DefaultRelay_NegotiatesCap312AndShortHeaders()
     {
-        var result = await RoundTripAsync(serverCap312: false, clientCap312: true, useUpstreamStreams: true);
-        Assert.False(result.SupportsCap312);
-        Assert.Equal(0UL, result.NegotiatedCapabilities & ProtocolV2.Cap312);
+        var result = await RoundTripAsync(useUpstreamStreams: true);
+        Assert.True(result.SupportsCap312);
+        Assert.Equal(ProtocolV2.Cap312, result.NegotiatedCapabilities & ProtocolV2.Cap312);
         Assert.True(result.UsesUpstreamStreams);
-    }
-
-    [Fact]
-    public async Task Cap312Relay_OldClientDoesNotSelectShortFormat()
-    {
-        var result = await RoundTripAsync(serverCap312: true, clientCap312: false, useUpstreamStreams: true);
-        Assert.False(result.SupportsCap312);
-        Assert.Equal(0UL, result.NegotiatedCapabilities & ProtocolV2.Cap312);
     }
 
     [Fact]
     public async Task UdpRelay_Cap312UpstreamStreams_RoundTripsWithShortNegotiatedHeaders()
     {
-        var result = await RoundTripAsync(serverCap312: true, clientCap312: true, useUpstreamStreams: true);
+        var result = await RoundTripAsync(useUpstreamStreams: true);
         Assert.True(result.SupportsCap312);
         Assert.NotEqual(0UL, result.NegotiatedCapabilities & ProtocolV2.CapStream);
         Assert.Equal(0UL, result.NegotiatedCapabilities & ProtocolV2.CapTsm);
@@ -55,7 +44,7 @@ public sealed class CliCap312RelayTests
     [Fact]
     public async Task UdpRelay_Cap312Tsm_RoundTripsLongMuxFramesUnderShortSessionHeaders()
     {
-        var result = await RoundTripAsync(serverCap312: true, clientCap312: true, useUpstreamStreams: false);
+        var result = await RoundTripAsync(useUpstreamStreams: false);
         Assert.True(result.SupportsCap312);
         Assert.NotEqual(0UL, result.NegotiatedCapabilities & ProtocolV2.CapTsm);
         Assert.Equal(0UL, result.NegotiatedCapabilities & ProtocolV2.CapStream);
@@ -66,7 +55,7 @@ public sealed class CliCap312RelayTests
     [InlineData(ObfsPrefixStyle.TlsRecord)]
     public async Task ObfsRelay_Cap312_SwitchesToShortObfsAfterOldHandshake(ObfsPrefixStyle style)
     {
-        var result = await RoundTripAsync(serverCap312: true, clientCap312: true, useUpstreamStreams: true, obfsStyle: style);
+        var result = await RoundTripAsync(useUpstreamStreams: true, obfsStyle: style);
         Assert.True(result.SupportsCap312);
         Assert.True(result.UsesUpstreamStreams);
     }
@@ -74,7 +63,7 @@ public sealed class CliCap312RelayTests
     [Fact]
     public async Task LookRelay_Cap312_SwitchesToShortLookDataAfterLookHandshake()
     {
-        var result = await RoundTripAsync(serverCap312: true, clientCap312: true, useUpstreamStreams: true, useLook: true);
+        var result = await RoundTripAsync(useUpstreamStreams: true, useLook: true);
         Assert.True(result.SupportsCap312);
         Assert.Equal(CarrierKind.Udp, result.SelectedCarrier);
         Assert.True(result.UsesUpstreamStreams);
@@ -88,7 +77,7 @@ public sealed class CliCap312RelayTests
     {
         if (!FakeTcpCapabilities.Probe().Supported) return;
 
-        var result = await RoundTripAsync(serverCap312: true, clientCap312: true, useUpstreamStreams: true,
+        var result = await RoundTripAsync(useUpstreamStreams: true,
             obfsStyle: style, transport: CarrierSelectionMode.FakeTcp);
         Assert.True(result.SupportsCap312);
         Assert.Equal(CarrierKind.FakeTcp, result.SelectedCarrier);
@@ -96,7 +85,7 @@ public sealed class CliCap312RelayTests
     }
 
     private static async Task<RoundTripResult> RoundTripAsync(
-        bool serverCap312, bool clientCap312, bool useUpstreamStreams,
+        bool useUpstreamStreams,
         ObfsPrefixStyle? obfsStyle = null, bool useLook = false,
         CarrierSelectionMode transport = CarrierSelectionMode.Udp)
     {
@@ -110,7 +99,7 @@ public sealed class CliCap312RelayTests
         using var relayCts = new CancellationTokenSource();
         Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
             relayEndPoint, psk, relayCts.Token, obfs: obfs, transport: transport,
-            lookSite: lookSiteEndPoint, cap312: serverCap312));
+            lookSite: lookSiteEndPoint));
         await using var echo = new Cap312EchoServer();
         RelayStreamClient? client = null;
         RoundTripResult? outcome = null;
@@ -119,7 +108,7 @@ public sealed class CliCap312RelayTests
         try
         {
             await Task.Delay(200, ct);
-            client = await ConnectWithRetryAsync(relayTask, relayEndPoint, psk, obfs, useUpstreamStreams, clientCap312, useLook, transport, ct);
+            client = await ConnectWithRetryAsync(relayTask, relayEndPoint, psk, obfs, useUpstreamStreams, useLook, transport, ct);
             Assert.Equal(useUpstreamStreams, client.UsesUpstreamStreams);
             await using (Stream stream = await client.OpenStreamAsync("127.0.0.1", echo.Port, ct))
             {
@@ -142,7 +131,7 @@ public sealed class CliCap312RelayTests
     private sealed record RoundTripResult(ulong NegotiatedCapabilities, bool SupportsCap312, bool UsesUpstreamStreams, CarrierKind SelectedCarrier);
 
     private static async Task<RelayStreamClient> ConnectWithRetryAsync(Task<int> relayTask, IPEndPoint relayEndPoint, byte[] psk,
-        ObfsCodec? obfs, bool useUpstreamStreams, bool useCap312, bool useLook, CarrierSelectionMode transport, CancellationToken ct)
+        ObfsCodec? obfs, bool useUpstreamStreams, bool useLook, CarrierSelectionMode transport, CancellationToken ct)
     {
         DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(45);
         Exception? last = null;
@@ -157,7 +146,6 @@ public sealed class CliCap312RelayTests
                     options: new RelayStreamClientOptions
                     {
                         UseUpstreamStreams = useUpstreamStreams,
-                        UseCap312 = useCap312,
                         Carrier = transport,
                         LookName = useLook ? "www.example.test" : null,
                         HandshakeTimeout = TimeSpan.FromSeconds(10),

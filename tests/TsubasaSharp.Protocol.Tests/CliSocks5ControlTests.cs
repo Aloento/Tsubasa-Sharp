@@ -779,7 +779,7 @@ public sealed class CliSocks5ControlTests
             {
                 var initiator = new HandshakeInitiator(
                     psk, ProtocolConstants.Version, ProtocolConstants.Version,
-                    ProtocolV2.CapTsm | RelayDatagramProtocol.Capability);
+                    ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | ProtocolV2.Cap312);
                 try
                 {
                     socket.Send(initiator.CreateInit());

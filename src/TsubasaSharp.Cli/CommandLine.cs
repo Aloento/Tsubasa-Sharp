@@ -16,7 +16,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, bool SystemProxy = false, string? SystemProxyDataDirectory = null, int Paths = 1, int? Carry = null, PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic, bool UpstreamStreams = false, string? Look = null, string? LookName = null, IPEndPoint? LookSite = null, LookFirstFlightShape? LookShape = null, ProxyProtocolMode Protocol = ProxyProtocolMode.Mixed, string? ProxyUsername = null, string? ProxyPassphrase = null, bool Cap312 = false);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, bool SystemProxy = false, string? SystemProxyDataDirectory = null, int Paths = 1, int? Carry = null, PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic, bool UpstreamStreams = false, string? Look = null, string? LookName = null, IPEndPoint? LookSite = null, LookFirstFlightShape? LookShape = null, ProxyProtocolMode Protocol = ProxyProtocolMode.Mixed, string? ProxyUsername = null, string? ProxyPassphrase = null);
 
 internal static class CommandLine
 {
@@ -127,7 +127,6 @@ internal static class CommandLine
         writer.WriteLine("  --pq MODE              client, server, relay and socks5: off (do not advertise CapPq), auto (default; advertise CapPq and");
         writer.WriteLine("                         upgrade with the ML-KEM-768 0x0e exchange when both peers negotiate it) or require (fail the");
         writer.WriteLine("                         handshake when the peer does not negotiate CapPq). No application data is sent under phase-0 keys.");
-        writer.WriteLine("  --cap312               relay and socks5/http only: opt in to upstream Cap312 (0x8000) short headers and wrappers. Off by default.");
         writer.WriteLine("  --look quic            relay and socks5 only: establish the relay session with the QUIC look handshake and send data as");
         writer.WriteLine("                         QUIC 1-RTT short-header packets over UDP. Replaces --obfs and cannot be combined with it.");
         writer.WriteLine("  --look-name NAME       socks5 (or a client profile): site name used as the SNI of the look ClientHello.");
@@ -354,7 +353,6 @@ internal static class CommandLine
         CarrierSelectionMode? carrier = null;
         ProxyProtocolMode? protocol = null;
         bool systemProxy = false;
-        bool cap312 = false;
         string? systemProxyDataDirectory = null;
         int paths = 1;
         int? carry = null;
@@ -467,12 +465,6 @@ internal static class CommandLine
                     if (inline != null) throw new CommandLineException("--control takes no value");
                     control = true;
                     break;
-                case "--cap312" when command == "relay" || isLocalProxy:
-                    if (inline != null) throw new CommandLineException("--cap312 takes no value");
-                    cap312 = true;
-                    break;
-                case "--cap312":
-                    throw new CommandLineException("--cap312 is only supported by relay, socks5 and http");
                 case "--system-proxy" when isLocalProxy:
                     if (inline != null) throw new CommandLineException("--system-proxy takes no value");
                     systemProxy = true;
@@ -710,8 +702,7 @@ internal static class CommandLine
             lookShape,
             effectiveProtocol,
             proxyUsername,
-            proxyPassphrase,
-            cap312);
+            proxyPassphrase);
     }
 
     private static PostQuantumPolicy ParsePostQuantum(string text) => text.ToLowerInvariant() switch

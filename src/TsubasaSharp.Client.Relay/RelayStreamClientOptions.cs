@@ -94,15 +94,6 @@ public sealed class RelayStreamClientOptions
     public bool UseUpstreamStreams { get; init; }
 
     /// <summary>
-    /// Offers <see cref="ProtocolV2.Cap312"/> (bit 15) together with the normal stream offer. The flag is
-    /// optional: a relay that does not negotiate it falls back to the existing long header and long frame
-    /// path. When negotiated, session headers use the short form, carrier shapers mask only that short
-    /// header, and upstream-stream tokens are chosen non-zero so short STREAM frames can name them.
-    /// Defaults to false, so existing callers never advertise the new wire format.
-    /// </summary>
-    public bool UseCap312 { get; init; }
-
-    /// <summary>
     /// Server name for the QUIC look handshake (the SNI placed in the synthetic ClientHello and the
     /// ECH payload bound to the handshake). When set, the client establishes its relay session with
     /// the look handshake instead of the v2 handshake, shapes every data packet as a QUIC
