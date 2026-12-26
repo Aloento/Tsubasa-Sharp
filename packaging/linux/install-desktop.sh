@@ -74,6 +74,7 @@ case "$version" in *[!0-9A-Za-z.+-]*) echo "$SELF: VERSION contains unsafe chara
 client_root="$PREFIX/client"
 dest="$client_root/$version"
 current="$client_root/current"
+wrapper="$BIN_DIR/$WRAPPER_NAME"
 mkdir -p "$client_root" "$BIN_DIR"
 staging=""
 backup=""
@@ -81,23 +82,49 @@ installed=0
 succeeded=0
 had_current=0
 previous_current=""
+touched_uninstall=0
+touched_install=0
+touched_wrapper=0
+touched_desktop=0
+touched_current=0
+restore_one() {
+  local target=$1 saved=$2
+  if [ -e "$saved" ] || [ -L "$saved" ]; then
+    rm -f -- "$target" || return 1
+    mv -f -- "$saved" "$target" || return 1
+  else
+    rm -f -- "$target" || return 1
+  fi
+}
 cleanup() {
   local status=$?
+  local restore_failed=0
   if [ -n "${staging:-}" ] && [ -d "$staging" ]; then rm -rf -- "$staging" || true; fi
-  if [ "$installed" -eq 1 ] && [ "$succeeded" -ne 1 ]; then
-    # The payload swap completed but a later launcher/desktop-entry step failed or was interrupted.
-    # Put back the prior version (or remove the incomplete fresh install) and its current link.
+  if [ "$succeeded" -ne 1 ]; then
+    # A failed or interrupted install restores every path this transaction touched:
+    # launcher, desktop entry, root scripts, current link and payload. New paths are removed.
+    if [ "$touched_desktop" -eq 1 ]; then restore_one "$DESKTOP_FILE" "$backup/desktop-entry" || restore_failed=1; fi
+    if [ "$touched_wrapper" -eq 1 ]; then restore_one "$wrapper" "$backup/wrapper" || restore_failed=1; fi
+    if [ "$touched_install" -eq 1 ]; then restore_one "$client_root/install.sh" "$backup/install.sh" || restore_failed=1; fi
+    if [ "$touched_uninstall" -eq 1 ]; then restore_one "$client_root/uninstall.sh" "$backup/uninstall.sh" || restore_failed=1; fi
     if [ -n "${backup:-}" ] && [ -e "$backup/old" ]; then
-      rm -rf -- "$dest" || true
-      mv -- "$backup/old" "$dest" || echo "$SELF: could not restore the previous payload; kept $backup" >&2
-    else
-      rm -rf -- "$dest" || true
+      rm -rf -- "$dest" || restore_failed=1
+      mv -- "$backup/old" "$dest" || restore_failed=1
+      if [ "$restore_failed" -ne 0 ]; then echo "$SELF: could not restore the previous payload; kept $backup" >&2; fi
+    elif [ "$installed" -eq 1 ]; then
+      rm -rf -- "$dest" || restore_failed=1
     fi
-    if [ "$had_current" -eq 1 ]; then ln -sfn -- "$previous_current" "$current" || true; else rm -f -- "$current" || true; fi
+    if [ "$had_current" -eq 1 ]; then
+      ln -sfn -- "$previous_current" "$current" || restore_failed=1
+    elif [ "$touched_current" -eq 1 ] || [ "$installed" -eq 1 ]; then
+      rm -f -- "$current" || restore_failed=1
+    fi
   fi
   if [ -n "${backup:-}" ] && [ -d "$backup" ]; then
-    if [ "$succeeded" -eq 1 ] || [ ! -e "$backup/old" ]; then
+    if [ "$succeeded" -eq 1 ] || [ "$restore_failed" -eq 0 ]; then
       rm -rf -- "$backup" || true
+    else
+      echo "$SELF: rollback was incomplete; backup kept at $backup" >&2
     fi
   fi
   return "$status"
@@ -122,21 +149,29 @@ fi
 staging=$(mktemp -d "$client_root/.install-$version.XXXXXX")
 cp -Rp "$SCRIPT_DIR"/. "$staging"/
 chmod 0755 "$staging/$APP_BIN"
+# Keep prior copies until every replacement step has succeeded. These copies stay
+# in place while targets are overwritten, so a failure before a target changes
+# cannot lose the only copy of the old file.
+backup=$(mktemp -d "$client_root/.previous-$version.XXXXXX")
+if [ -e "$client_root/uninstall.sh" ] || [ -L "$client_root/uninstall.sh" ]; then cp -p -- "$client_root/uninstall.sh" "$backup/uninstall.sh"; fi
+if [ -e "$client_root/install.sh" ] || [ -L "$client_root/install.sh" ]; then cp -p -- "$client_root/install.sh" "$backup/install.sh"; fi
+if [ -e "$wrapper" ] || [ -L "$wrapper" ]; then cp -p -- "$wrapper" "$backup/wrapper"; fi
+if [ "$desktop_entry" -eq 1 ] && { [ -e "$DESKTOP_FILE" ] || [ -L "$DESKTOP_FILE" ]; }; then cp -p -- "$DESKTOP_FILE" "$backup/desktop-entry"; fi
 if [ -e "$dest" ]; then
-  backup=$(mktemp -d "$client_root/.previous-$version.XXXXXX")
   mv -- "$dest" "$backup/old"
 fi
 mv -- "$staging" "$dest"
 staging=""
 installed=1
+touched_uninstall=1
 cp -p "$SCRIPT_DIR/uninstall.sh" "$client_root/uninstall.sh"
 chmod 0755 "$client_root/uninstall.sh"
+touched_install=1
 cp -p "$SCRIPT_DIR/install.sh" "$client_root/install.sh"
 chmod 0755 "$client_root/install.sh"
-ln -sfn "$version" "$current"
 
-wrapper="$BIN_DIR/$WRAPPER_NAME"
 mkdir -p "$BIN_DIR"
+touched_wrapper=1
 printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$current/$APP_BIN" > "$wrapper"
 chmod 0755 "$wrapper"
 
@@ -183,6 +218,7 @@ if [ "$desktop_entry" -eq 1 ]; then
   mkdir -p "$APPS_DIR"
   icon="$dest/Assets/logo.png"
   exec_arg=$(desktop_exec_arg "$wrapper")
+  touched_desktop=1
   {
     printf "%s\n" "[Desktop Entry]" "Type=Application" "Name=Tsubasa-Sharp" "Comment=Tsubasa-Sharp desktop client" "Exec=$exec_arg" "Terminal=false" "Categories=Network;Utility;"
     if [ -f "$icon" ]; then printf 'Icon=%s\n' "$(desktop_string_escape "$icon")"; fi
@@ -190,6 +226,11 @@ if [ "$desktop_entry" -eq 1 ]; then
   chmod 0644 "$DESKTOP_FILE"
   echo "Desktop entry: $DESKTOP_FILE"
 fi
+
+# Publish the launcher only after every other replacement has succeeded (the trap
+# still restores the previous link if even this step fails).
+touched_current=1
+ln -sfn "$version" "$current"
 
 echo "Installed Tsubasa-Sharp desktop client $version"
 echo "  payload: $dest"
