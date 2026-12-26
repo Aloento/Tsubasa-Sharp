@@ -9,5 +9,40 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.FakeTcp.Tests" />
   </ItemGroup>
+  <!--
+    WinDivert x64 is the Windows raw-TCP transport. It is copied only when the target RID
+    is win-x64, so win-arm64 and non-Windows outputs never carry unusable driver payloads.
+    The official DLL, driver, and license notice stay next to the consuming executable.
+  -->
+  <PropertyGroup>
+    <TsubasaWinDivertRid Condition="'$(TsubasaWinDivertRid)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</TsubasaWinDivertRid>
+    <TsubasaWinDivertRid Condition="'$(TsubasaWinDivertRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</TsubasaWinDivertRid>
+    <TsubasaWinDivertDir>$(MSBuildProjectDirectory)/../../native/win-x64</TsubasaWinDivertDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TsubasaMobile)' != 'true' and '$(TsubasaWinDivertRid)' == 'win-x64'">
+    <Content Include="$(TsubasaWinDivertDir)/WinDivert.dll">
+      <Link>WinDivert.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+    <Content Include="$(TsubasaWinDivertDir)/WinDivert64.sys">
+      <Link>WinDivert64.sys</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+    <Content Include="$(TsubasaWinDivertDir)/LICENSE.WinDivert">
+      <Link>LICENSE.WinDivert</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+    <Content Include="$(TsubasaWinDivertDir)/NOTICE.WinDivert">
+      <Link>NOTICE.WinDivert</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+  </ItemGroup>
 </Project>
-

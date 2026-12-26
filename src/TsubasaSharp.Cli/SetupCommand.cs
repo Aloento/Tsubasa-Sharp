@@ -125,8 +125,8 @@ internal static class SetupCommand
             : string.Empty;
         string transportWarning = options.Transport switch
         {
-            CarrierSelectionMode.FakeTcp => " transport fake-tcp requires Linux x64 or arm64 with root or CAP_NET_RAW/CAP_NET_ADMIN and iptables/nftables; setup does not check whether the server supports it.",
-            CarrierSelectionMode.Auto => " transport auto uses UDP and also listens on fake-TCP when the server has Linux x64/arm64 raw-socket and RST-suppression support.",
+            CarrierSelectionMode.FakeTcp => " transport fake-tcp requires Linux x64/arm64 with root (or CAP_NET_RAW/CAP_NET_ADMIN) and iptables/nftables, or Windows x64 run as Administrator with WinDivert.dll and WinDivert64.sys beside the executable; setup does not check whether this host is ready.",
+            CarrierSelectionMode.Auto => " transport auto uses UDP and also listens on fake-TCP on Linux x64/arm64 (raw sockets and iptables/nftables) or Windows x64 (Administrator and WinDivert.dll/WinDivert64.sys beside the executable) when the runtime probe succeeds.",
             _ => string.Empty,
         };
         string warning = secretWarning + endpointWarning + qrPngWarning + transportWarning + " No firewall rules were changed.";
@@ -142,8 +142,8 @@ internal static class SetupCommand
         string portText = options.Port.ToString(CultureInfo.InvariantCulture);
         steps.Add(options.Transport switch
         {
-            CarrierSelectionMode.FakeTcp => $"If remote clients should connect, allow TCP port {portText} (fake-TCP uses raw IPv4/TCP packets) in the host firewall and any NAT/router. The server needs Linux x64/arm64 raw-socket and RST-suppression privileges. No firewall rules were changed.",
-            CarrierSelectionMode.Auto => $"If remote clients should connect, allow UDP port {portText}; transport auto also listens on fake-TCP (TCP port {portText}) when the server has Linux x64/arm64 raw-socket and RST-suppression privileges. No firewall rules were changed.",
+            CarrierSelectionMode.FakeTcp => $"If remote clients should connect, allow TCP port {portText} (fake-TCP uses raw IPv4/TCP packets) in the host firewall and any NAT/router. The server needs Linux x64/arm64 raw sockets plus iptables/nftables, or Windows x64 run as Administrator with WinDivert.dll and WinDivert64.sys beside the executable; Windows arm64 and other platforms are unsupported. No firewall rules were changed.",
+            CarrierSelectionMode.Auto => $"If remote clients should connect, allow UDP port {portText}; transport auto also listens on fake-TCP (TCP port {portText}) on Linux x64/arm64 with raw sockets and iptables/nftables, or on Windows x64 run as Administrator with WinDivert.dll and WinDivert64.sys beside the executable. Windows arm64 falls back to UDP. No firewall rules were changed.",
             _ => $"If remote clients should connect, allow UDP port {portText} in the host firewall and any NAT/router. No firewall rules were changed.",
         });
         if (options.Json)
@@ -390,7 +390,8 @@ internal static class SetupCommand
         writer.WriteLine("Explicit --host and --listen values are preserved. When the advertised host is loopback, text and JSON output");
         writer.WriteLine("include a warning that the share URI is local-only and suggest --host <reachable-IPv4-or-DNS-name>.");
         writer.WriteLine("Other defaults: --name basic-v1, --transport auto, FEC generation=16 repairs=0, harq=false, reorder=false, obfsPrefix=off,");
-        writer.WriteLine("transport udp listens on UDP only; transport fake-tcp requires a Linux x64/arm64 server with raw-socket and RST-suppression privileges;");
+        writer.WriteLine("transport udp listens on UDP only; transport fake-tcp requires Linux x64/arm64 with root or CAP_NET_RAW/CAP_NET_ADMIN and iptables/nftables,");
+        writer.WriteLine("or Windows x64 run as Administrator with WinDivert.dll and WinDivert64.sys beside the executable. Windows arm64 is unsupported for fake-TCP.");
         writer.WriteLine("transport auto (default) listens on UDP and adds fake-TCP on the same port when the server supports it, staying on UDP otherwise.");
         writer.WriteLine("--config = platform default (Linux: /etc/tsubasa-sharp/server.json; Windows and macOS use a per-user directory).");
         writer.WriteLine("--host must be a valid share host; --listen accepts an IP literal, '*' or 'localhost' with a port. No firewall rules are changed.");

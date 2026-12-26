@@ -96,6 +96,23 @@ def assert_raises(exc_type, function, *args, **kwargs):
     raise AssertionError(f"expected {names} from {getattr(function, '__name__', function)}")
 
 
+def _fake_pe(machine=0x8664):
+    """Return a minimal PE/COFF header carrying the requested machine value."""
+    image = bytearray(0x48)
+    image[:2] = b"MZ"
+    image[0x3c:0x40] = (0x40).to_bytes(4, "little")
+    image[0x40:0x44] = b"PE\0\0"
+    image[0x44:0x46] = machine.to_bytes(2, "little")
+    return bytes(image)
+
+
+def _write_windivert_fixture(directory):
+    (directory / "WinDivert.dll").write_bytes(_fake_pe())
+    (directory / "WinDivert64.sys").write_bytes(_fake_pe())
+    (directory / "LICENSE.WinDivert").write_text("WinDivert fixture license\n", encoding="utf-8")
+    (directory / "NOTICE.WinDivert").write_text("WinDivert fixture notice\n", encoding="utf-8")
+
+
 def _run_command(command, *, env=None, cwd=None):
     if os.name == "nt" and command and os.path.basename(str(command[0])).lower() == "powershell.exe":
         # When this harness is launched from PowerShell 7 its PSModulePath points at
@@ -400,6 +417,10 @@ def package_cli_builds_platform_archives():
             helper = "gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper"
             (publish / helper).write_bytes(magic)
             (publish / "extra.txt").write_text("extra", encoding="utf-8")
+            windivert_files = ()
+            if rid == package_cli.WINDIVERT_RID:
+                _write_windivert_fixture(publish)
+                windivert_files = tuple(package_cli.WINDIVERT_RUNTIME_FILES)
             out = root / f"out-{rid}"
             extra = {}
             if rid == "win-x64":
@@ -421,10 +442,30 @@ def package_cli_builds_platform_archives():
             assert (extracted / "VERSION").read_text(encoding="utf-8").strip() == VERSION
             info = (extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
             assert "kind=cli" in info and "runtime=NativeAOT" in info and f"rid={rid}" in info and f"commit={COMMIT}" in info
-            expected = {"extra.txt", helper, executable, "VERSION", "BUILD-INFO.txt"} | set(extra)
+            for name in windivert_files:
+                assert (extracted / name).read_bytes() == (publish / name).read_bytes(), name
+            for name in set(package_cli.WINDIVERT_RUNTIME_FILES) - set(windivert_files):
+                assert not (extracted / name).exists(), (rid, name)
+            expected = {"extra.txt", helper, executable, "VERSION", "BUILD-INFO.txt"} | set(extra) | set(windivert_files)
             assert set(archive_utils.verify_sha256sums(extracted)) == expected
             if extra:
                 assert (extracted / "install-server.ps1").read_text(encoding="utf-8") == "# installer"
+        missing_payload = root / "publish-missing-windivert"
+        shutil.copytree(root / "publish-win-x64", missing_payload)
+        (missing_payload / "WinDivert64.sys").unlink()
+        exc = assert_raises(
+            package_cli.PackagingError, package_cli.package_cli, rid="win-x64", version=VERSION,
+            publish_dir=missing_payload, output_dir=root / "bad-missing-payload", commit=COMMIT,
+        )
+        assert "WinDivert64.sys" in str(exc), exc
+        wrong_arch = root / "publish-x86-windivert"
+        shutil.copytree(root / "publish-win-x64", wrong_arch)
+        (wrong_arch / "WinDivert.dll").write_bytes(_fake_pe(0x14C))
+        exc = assert_raises(
+            package_cli.PackagingError, package_cli.package_cli, rid="win-x64", version=VERSION,
+            publish_dir=wrong_arch, output_dir=root / "bad-arch-payload", commit=COMMIT,
+        )
+        assert "x64" in str(exc), exc
         bad_publish = root / "bad-publish"
         bad_publish.mkdir()
         (bad_publish / "TsubasaSharp.Cli.exe").write_bytes(b"not an executable")
@@ -446,11 +487,13 @@ def package_desktop_builds_archives_and_plist():
         win_cli_publish.mkdir()
         (win_cli_publish / "TsubasaSharp.Cli.exe").write_bytes(b"MZ" + b"\x00" * 32)
         (win_cli_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        _write_windivert_fixture(win_cli_publish)
         win_cli = package_cli.package_cli(rid="win-x64", version=VERSION, publish_dir=win_cli_publish, output_dir=root / "win-cli-out", commit=COMMIT)
         win_publish = root / "win-publish"
         win_publish.mkdir()
         (win_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
         (win_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        _write_windivert_fixture(win_publish)
         (win_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
             json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
             encoding="utf-8",
@@ -466,11 +509,23 @@ def package_desktop_builds_archives_and_plist():
         assert (win_extracted / "cli" / "tsubasa-sharp.exe").is_file()
         assert (win_extracted / "app" / "gvisor-helper.exe").is_file()
         assert (win_extracted / "cli" / "gvisor-helper.exe").is_file()
+        for name in package_cli.WINDIVERT_RUNTIME_FILES:
+            assert (win_extracted / "app" / name).read_bytes() == (win_publish / name).read_bytes(), name
+            assert (win_extracted / "cli" / name).read_bytes() == (win_cli_publish / name).read_bytes(), name
         for required in ("install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt"):
             assert (win_extracted / required).is_file(), required
         info = (win_extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
         assert "kind=desktop" in info and "runtime=CoreCLR self-contained" in info
         archive_utils.verify_sha256sums(win_extracted)
+        missing_desktop_payload = root / "win-publish-missing-windivert"
+        shutil.copytree(win_publish, missing_desktop_payload)
+        (missing_desktop_payload / "NOTICE.WinDivert").unlink()
+        exc = assert_raises(
+            package_desktop.PackagingError, package_desktop.package_desktop, rid="win-x64", version=VERSION,
+            publish_dir=missing_desktop_payload, output_dir=root / "bad-missing-desktop-payload", commit=COMMIT,
+            cli_archive=win_cli,
+        )
+        assert "NOTICE.WinDivert" in str(exc), exc
         bad_publish = root / "bad-desktop"
         bad_publish.mkdir()
         (bad_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
@@ -1014,6 +1069,8 @@ def _make_fake_release_input(root: Path) -> Path:
             (publish / name).write_bytes(magic)
             (publish / ("gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper")).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
+            if rid == package_cli.WINDIVERT_RID:
+                _write_windivert_fixture(publish)
             out = inputs / f"release-cli-{rid}"
             extra = {}
             if rid.startswith("win-"):
@@ -1040,6 +1097,8 @@ def _make_fake_release_input(root: Path) -> Path:
             (publish / name).write_bytes(magic)
             (publish / ("gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper")).write_bytes(magic)
             (publish / "native.txt").write_text(rid, encoding="utf-8")
+            if rid == package_cli.WINDIVERT_RID:
+                _write_windivert_fixture(publish)
             (publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
                 json.dumps({"runtimeOptions": {"tfm": "net11.0", "includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
                 encoding="utf-8",
@@ -1174,14 +1233,22 @@ def build_release_ephemeral_bundle_and_installers():
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-x64")) as client:
             win_names = set(client.namelist())
             assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe"} <= win_names
+            for name in package_cli.WINDIVERT_RUNTIME_FILES:
+                assert {"app/" + name, "cli/" + name} <= win_names, name
             assert client.read("VERSION").decode("utf-8").strip() == VERSION
             assert "runtime=CoreCLR self-contained" in client.read("BUILD-INFO.txt").decode("utf-8")
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-arm64")) as client:
-            assert {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe"} <= set(client.namelist())
+            arm_client_names = set(client.namelist())
+            assert {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe"} <= arm_client_names
+            assert not {name for name in arm_client_names if name.rsplit("/", 1)[-1] in package_cli.WINDIVERT_RUNTIME_FILES}
         with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-x64")) as server:
-            assert {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt"} <= set(server.namelist())
+            server_names = set(server.namelist())
+            assert {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt"} <= server_names
+            assert set(package_cli.WINDIVERT_RUNTIME_FILES) <= server_names
         with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-arm64")) as server:
-            assert "install-server.ps1" in server.namelist()
+            arm_server_names = set(server.namelist())
+            assert "install-server.ps1" in arm_server_names
+            assert not set(package_cli.WINDIVERT_RUNTIME_FILES) & arm_server_names
         with tarfile.open(out / build_release.desktop_archive_name(VERSION, "osx-arm64")) as client_mac:
             mac_names = set(client_mac.getnames())
             assert {"install.zsh", "uninstall.zsh", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp", "TsubasaSharp.app/Contents/Info.plist", "TsubasaSharp.app/Contents/MacOS/TsubasaSharp.App.Avalonia", "TsubasaSharp.app/Contents/MacOS/gvisor-helper"} <= mac_names
@@ -1199,6 +1266,20 @@ def build_release_ephemeral_bundle_and_installers():
         assert build_release.ios_ipa_name(VERSION) in notes and "install-server-zh-CN.sh" in notes
         readme = (out / "README.txt").read_text(encoding="utf-8")
         assert "install-server-en.ps1" in readme and build_release.ios_ipa_name(VERSION) in readme
+        bad_windivert_cli_stage = root / "bad-windivert-cli-stage"
+        archive_utils.extract_archive(inputs / "release-cli-win-x64" / build_release.cli_archive_name(VERSION, "win-x64"), bad_windivert_cli_stage)
+        (bad_windivert_cli_stage / "WinDivert64.sys").unlink()
+        bad_windivert_cli = root / "bad-windivert-cli.zip"
+        archive_utils.make_zip_from_dir(bad_windivert_cli_stage, bad_windivert_cli)
+        exc = assert_raises(build_release.ReleaseError, build_release._validate_cli_archive, "win-x64", bad_windivert_cli, VERSION)
+        assert "WinDivert64.sys" in str(exc), exc
+        bad_windivert_client_stage = root / "bad-windivert-client-stage"
+        archive_utils.extract_archive(inputs / "release-desktop-win-x64" / build_release.desktop_archive_name(VERSION, "win-x64"), bad_windivert_client_stage)
+        (bad_windivert_client_stage / "app" / "WinDivert.dll").unlink()
+        bad_windivert_client = root / "bad-windivert-client.zip"
+        archive_utils.make_zip_from_dir(bad_windivert_client_stage, bad_windivert_client)
+        exc = assert_raises(build_release.ReleaseError, build_release._validate_client_archive, "win-x64", bad_windivert_client, VERSION)
+        assert "app/WinDivert.dll" in str(exc), exc
         tampered = root / "tampered"
         shutil.copytree(inputs, tampered)
         bad_client = tampered / "release-desktop-win-x64" / build_release.desktop_archive_name(VERSION, "win-x64")

@@ -15,10 +15,11 @@ public sealed record FakeTcpCapability(bool Supported, string Detail)
 }
 
 /// <summary>
-/// Runtime capability detection for the raw-socket fake-TCP transport. A probe opens a real raw
-/// IPv4/TCP socket, attaches the port filter and installs and removes a scoped RST-suppression rule,
-/// so a positive result means the transport can actually be used by this process, not just that the OS
-/// is Linux. Results are cached for the process lifetime.
+/// Runtime capability detection for the raw fake-TCP transport. On Linux a probe opens a real raw
+/// IPv4/TCP socket, attaches the port filter and installs and removes a scoped RST-suppression rule;
+/// on Windows x64 it opens and closes the WinDivert receive and send handles, including signed driver
+/// installation where needed. A positive result means the transport can actually be used by this
+/// process. Results are cached for the process lifetime.
 /// </summary>
 public static class FakeTcpCapabilities
 {
@@ -26,7 +27,8 @@ public static class FakeTcpCapabilities
 
     /// <summary>
     /// Returns the cached capability. When unsupported, <see cref="FakeTcpCapability.Detail"/> explains why
-    /// (unsupported OS/architecture, missing raw-socket privilege, or missing RST-suppression tooling/privilege).
+    /// (unsupported OS/architecture, missing raw-socket/WinDivert privilege, missing WinDivert files,
+    /// or missing RST-suppression tooling).
     /// </summary>
     public static FakeTcpCapability Probe() => Cached.Value;
 
@@ -35,9 +37,9 @@ public static class FakeTcpCapabilities
         if (!FakeTcpPlatform.IsSupported)
         {
             return FakeTcpCapability.Unsupported(
-                $"fake-TCP requires Linux x64 or arm64 raw sockets; this process is " +
+                $"fake-TCP requires Linux x64/arm64 raw sockets or Windows x64 with WinDivert; this process is " +
                 $"{RuntimeInformation.OSDescription} ({RuntimeInformation.ProcessArchitecture}). " +
-                "raw fake-TCP transports for Windows, macOS, and other architectures are not implemented.");
+                "raw fake-TCP transports for macOS, Windows arm64, and other architectures are not implemented.");
         }
 
         ushort port;
@@ -58,7 +60,14 @@ public static class FakeTcpCapabilities
             socket.Dispose();
             Exception? cleanupError = socket.CleanupError;
             if (cleanupError is not null)
-                return FakeTcpCapability.Unsupported($"could not remove the probe RST-suppression rule: {cleanupError.Message}");
+            {
+                return FakeTcpCapability.Unsupported(OperatingSystem.IsWindows()
+                    ? $"could not release the probe WinDivert handles: {cleanupError.Message}"
+                    : $"could not remove the probe RST-suppression rule: {cleanupError.Message}");
+            }
+            if (OperatingSystem.IsWindows())
+                return FakeTcpCapability.Available(
+                    "WinDivert 2.2.2 x64 receive/send handles are available; installing or opening the signed driver requires Administrator rights.");
             return FakeTcpCapability.Available(
                 "raw IPv4/TCP sockets (CAP_NET_RAW) and RST suppression via iptables/nftables (CAP_NET_ADMIN) are available.");
         }

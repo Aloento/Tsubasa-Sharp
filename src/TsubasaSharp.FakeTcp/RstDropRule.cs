@@ -45,7 +45,7 @@ public sealed class RstDropRule : IDisposable
     /// <summary>Checks for or installs scoped RST suppression for a local TCP source port.</summary>
     public static RstDropRule Acquire(ushort port)
     {
-        FakeTcpPlatform.EnsureSupported("fake-TCP RST suppression");
+        FakeTcpPlatform.EnsureLinuxSupported("fake-TCP RST suppression");
         if (port == 0)
             throw new ArgumentOutOfRangeException(nameof(port), "the local TCP port must be non-zero");
         return Acquire(port, ProcessCommandRunner.Instance);
@@ -137,4 +137,3 @@ public sealed class RstDropRule : IDisposable
         return new RstDropRule(port, owned: true, usedNft: true, runner);
     }
 }
-

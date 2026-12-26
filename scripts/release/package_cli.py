@@ -29,6 +29,53 @@ class PackagingError(RuntimeError):
     pass
 
 
+WINDIVERT_RID = "win-x64"
+WINDIVERT_RUNTIME_FILES = ("WinDivert.dll", "WinDivert64.sys", "LICENSE.WinDivert", "NOTICE.WinDivert")
+_PE32_PLUS_MACHINE_AMD64 = 0x8664
+
+
+def _pe_machine(path: Path) -> int | None:
+    """Return the COFF machine field for a PE image, or None for a truncated/invalid header."""
+    try:
+        with path.open("rb") as handle:
+            dos = handle.read(0x40)
+            if len(dos) < 0x40 or dos[:2] != b"MZ":
+                return None
+            pe_offset = int.from_bytes(dos[0x3c:0x40], "little")
+            if pe_offset < 0x40 or pe_offset > 16 * 1024 * 1024:
+                return None
+            handle.seek(pe_offset)
+            header = handle.read(6)
+    except OSError:
+        return None
+    if len(header) != 6 or header[:4] != b"PE\0\0":
+        return None
+    return int.from_bytes(header[4:6], "little")
+
+
+def require_windivert_payload(publish_dir: Path, rid: str) -> None:
+    """Require the signed-driver payload beside win-x64 executables that support fake-TCP."""
+    if rid != WINDIVERT_RID:
+        return
+    missing: list[str] = []
+    for name in WINDIVERT_RUNTIME_FILES:
+        path = publish_dir / name
+        if path.is_symlink() or not path.is_file():
+            missing.append(name)
+        elif path.stat().st_size == 0:
+            raise PackagingError(f"win-x64 publish output has an empty WinDivert runtime file: {name}")
+    if missing:
+        raise PackagingError(
+            "win-x64 publish output is missing the WinDivert fake-TCP runtime payload: "
+            + ", ".join(missing)
+        )
+    for name in ("WinDivert.dll", "WinDivert64.sys"):
+        path = publish_dir / name
+        verify_binary_magic(path, rid)
+        if _pe_machine(path) != _PE32_PLUS_MACHINE_AMD64:
+            raise PackagingError(f"{name} is not a Windows x64 PE image for win-x64")
+
+
 def cli_candidates(rid: str) -> tuple[str, ...]:
     if rid.startswith("win-"):
         return ("tsubasa-sharp.exe", "TsubasaSharp.Cli.exe")
@@ -57,6 +104,7 @@ def _copy_publish_files(publish_dir: Path, stage_dir: Path, rid: str) -> tuple[s
     verify_binary_magic(source_main, rid)
     if source_main.stat().st_size == 0:
         raise PackagingError(f"published CLI executable is empty: {source_main.name}")
+    require_windivert_payload(publish_dir, rid)
     destination_name = "tsubasa-sharp.exe" if rid.startswith("win-") else "tsubasa-sharp"
     for item in sorted(publish_dir.rglob("*")):
         if item.is_symlink():

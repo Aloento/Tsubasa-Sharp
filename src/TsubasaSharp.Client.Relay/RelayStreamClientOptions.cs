@@ -32,15 +32,16 @@ public sealed class RelayStreamClientOptions
 
     /// <summary>
     /// Carrier policy. <see cref="CarrierSelectionMode.Auto"/> (the default) tries UDP first, then fake-TCP when the
-    /// process has the Linux raw-socket privilege and capability probe succeeds, and falls back to UDP until the overall
-    /// handshake deadline. <see cref="CarrierSelectionMode.Udp"/> uses only UDP. <see cref="CarrierSelectionMode.FakeTcp"/>
+    /// capability probe succeeds (Linux x64/arm64 raw sockets with RST suppression, or Windows x64 with the WinDivert
+    /// driver and an elevated process), and falls back to UDP until the overall handshake deadline.
+    /// <see cref="CarrierSelectionMode.Udp"/> uses only UDP. <see cref="CarrierSelectionMode.FakeTcp"/>
     /// uses only fake-TCP and fails when the platform, privilege, or IPv4 endpoint requirement is not met.
     /// </summary>
     public CarrierSelectionMode Carrier { get; init; } = CarrierSelectionMode.Auto;
 
     /// <summary>
     /// In <see cref="CarrierSelectionMode.Auto"/>, how long the initial UDP handshake may run before fake-TCP is tried.
-    /// Defaults to 2 seconds. When fake-TCP is unavailable or not usable (for example, on Windows or with an IPv6
+    /// Defaults to 2 seconds. When fake-TCP is unavailable or not usable (for example, on Windows arm64, macOS, or with an IPv6
     /// relay endpoint), auto stays on UDP for the full <see cref="HandshakeTimeout"/> and this delay does not apply.
     /// </summary>
     public TimeSpan UdpFallbackDelay { get; init; } = TimeSpan.FromSeconds(2);
