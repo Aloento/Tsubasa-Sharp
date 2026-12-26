@@ -89,6 +89,19 @@ class AffectedComponentsTests(unittest.TestCase):
             self.assertComponents((path,), {"core", "desktop", "gvisor", "checks"})
         self.assertComponents(("scripts/native/build-gvisor-helper.sh",), {"gvisor", "checks"})
 
+    def test_wintun_windows_payload_triggers_cli_and_desktop_only(self) -> None:
+        for path in (
+            "native/win-x64/wintun/wintun.dll",
+            "native/win-x64/wintun/LICENSE.txt",
+            "native/win-x64/wintun/PROVENANCE.txt",
+            "native/win-x64/wintun/SHA256SUMS",
+            "native/win-arm64/wintun/wintun.dll",
+            "native/win-arm64/wintun/LICENSE.txt",
+            "native/win-arm64/wintun/PROVENANCE.txt",
+            "native/win-arm64/wintun/SHA256SUMS",
+        ):
+            self.assertComponents((path,), {"core", "desktop", "checks"})
+
     def test_unknown_path_and_build_inputs_fall_back_to_full_coverage(self) -> None:
         for path in ("benchmarks/oracle/go.mod", "global.json", "Directory.Build.props", "TsubasaSharp.Core.slnf"):
             result = affected.compute([path], ROOT, self.graph)

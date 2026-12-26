@@ -107,6 +107,13 @@ New-Item -ItemType Directory -Force -Path $Current | Out-Null
 foreach ($item in @(Get-ChildItem -LiteralPath $Bundle -File)) {
     Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $Current $item.Name) -Force
 }
+# Keep the Wintun license and provenance beside the bundled DLL in Windows server installs.
+$wintunDir = Join-Path $Bundle 'wintun'
+if (Test-Path -LiteralPath $wintunDir -PathType Container) {
+    $targetWintun = Join-Path $Current 'wintun'
+    if (Test-Path -LiteralPath $targetWintun) { Remove-Item -LiteralPath $targetWintun -Recurse -Force }
+    Copy-Item -LiteralPath $wintunDir -Destination $targetWintun -Recurse -Force
+}
 $exe = Join-Path $Current 'tsubasa-sharp.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Installed payload is missing tsubasa-sharp.exe: $exe" }
 $stateDir = Join-Path $InstallDir 'state'

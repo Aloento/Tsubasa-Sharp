@@ -1,3 +1,4 @@
+using TsubasaSharp.Tun.Runtime;
 using Xunit;
 
 namespace TsubasaSharp.TunnelHost.Tests;
@@ -25,6 +26,41 @@ public sealed class TunnelHostLifecycleTests
         Assert.False(snapshot.PendingRestore);
         Assert.Equal(TunnelHostErrorCode.DeviceOpenFailed, snapshot.LastErrorCode);
         Assert.DoesNotContain(host.GetLogs(), entry => entry.Message.Contains("raw-device-detail-7154", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Managed_netstack_starts_without_gvisor_helper_and_disposes_device_on_stop()
+    {
+        using var folder = new TempFolder();
+        var device = new FakeTunDevice();
+        var platform = new FakeTunnelPlatform(folder.JournalPath);
+        var options = new TunnelHostOptions
+        {
+            InterfaceName = "tsubasa0",
+            TunnelAddress = System.Net.IPAddress.Parse("10.111.222.1"),
+            PrefixLength = 30,
+            Mtu = 1400,
+            DnsServers = [TestOptions.DnsPrimary],
+            RelayBypassAddresses = [TestOptions.RelayAddress],
+            RuleText = TestOptions.RejectAllRules,
+            Platform = platform,
+            DeviceFactory = _ => device,
+            JournalPath = folder.JournalPath,
+            Netstack = TunNetstack.Managed,
+            GvisorHelperPath = null,
+        };
+        await using var host = new TunnelHost(options);
+
+        await host.StartAsync();
+        Assert.Equal(TunnelHostState.Running, host.State);
+        Assert.True(host.GetSnapshot().DataPlaneStarted);
+        Assert.NotEmpty(platform.Calls);
+        Assert.Equal(0, device.DisposeCount);
+
+        await host.StopAsync();
+        Assert.Equal(TunnelHostState.Stopped, host.State);
+        Assert.Equal(1, device.DisposeCount);
+        Assert.False(File.Exists(folder.JournalPath));
     }
 
     [Fact]

@@ -1,0 +1,17 @@
+Wintun for win-arm64
+==================
+Project: https://www.wintun.net/
+Release: 0.14.1
+Upstream repository: https://git.zx2c4.com/wintun
+Upstream tag: 0.14.1 (commit bfef136abfa1665c2592be09a7e383d646cdbe6e)
+Distribution archive: https://www.wintun.net/builds/wintun-0.14.1.zip
+Distribution archive SHA-256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+Archive member: bin/arm64/wintun.dll
+File: wintun.dll (copied verbatim from the official archive)
+File size: 222488 bytes
+File SHA-256: f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80
+PE machine: 0xaa64 (ARM64)
+License: Wintun Prebuilt Binaries License (WireGuard LLC). See LICENSE.txt, copied verbatim from the archive root.
+Deployment: TsubasaSharp publishes this unmodified, platform-specific wintun.dll beside the executable in Windows CLI and desktop builds. No separate driver file is distributed; the official prebuilt wintun.dll is the complete Wintun runtime payload.
+Adapter lifecycle: TsubasaSharp uses WintunCreateAdapter to create a new adapter when requested and closes it with WintunCloseAdapter when the device is disposed; the DLL removes an adapter it created.
+Verification: these hashes are checked by scripts/ci/check-release.py and the Windows packaging scripts against the vendored copy.

@@ -133,6 +133,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         if (_captureControl is not null)
         {
             CapturePreferences capture = _captureControl.Preferences;
+            _createWintunAdapter = capture.CreateWintunAdapter;
             _useManagedNetstack = capture.UseManagedNetstack;
             _enableIpv6 = capture.EnableIpv6;
             _rulesPath = capture.RulesPath;
@@ -249,6 +250,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string? _captureError;
     private string? _elevationError;
     private bool _captureSaved;
+    private bool _createWintunAdapter;
     private bool _useManagedNetstack;
     private bool _enableIpv6;
     private string _rulesPath = string.Empty;
@@ -269,6 +271,25 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool HasCaptureError => !string.IsNullOrEmpty(_captureError);
     public string CaptureErrorText => _captureError ?? string.Empty;
     public bool CaptureSaved => _captureSaved;
+
+    /// <summary>
+    /// Whether the Windows TUN host creates its own Wintun adapter. The option is shown only on
+    /// Windows TUN; saved preferences on other platforms always carry false.
+    /// </summary>
+    public bool IsWintunAdapterOptionAvailable => IsTunAvailable && OperatingSystem.IsWindows();
+
+    public bool CreateWintunAdapter
+    {
+        get => _createWintunAdapter;
+        set
+        {
+            if (_createWintunAdapter == value) return;
+            _createWintunAdapter = value;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
 
     public bool UseManagedNetstack
     {
@@ -373,6 +394,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         {
             CapturePreferences next = _captureControl.Preferences with
             {
+                CreateWintunAdapter = _createWintunAdapter,
                 UseManagedNetstack = _useManagedNetstack,
                 EnableIpv6 = _enableIpv6,
                 RulesPath = _rulesPath.Trim(),

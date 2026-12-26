@@ -911,7 +911,8 @@ def check_release_installers(repo_root: Path, chk: Findings) -> str | None:
     for rel in ("packaging/install-server/install-server-en.ps1", "packaging/install-server/install-server-zh-CN.ps1"):
         require(rel, "SHA256SUMS", "Get-FileHash", "Expand-Archive", "install-server.ps1", "ArchivePath", "releases")
     require("packaging/install-server/install-server-zh-CN.ps1", "安装")
-    require("packaging/windows/server/install-server.ps1", "Register-ScheduledTask", "Tsubasa-Sharp Server", "server.json", "SHA256SUMS", "install-server.ps1")
+    require("packaging/windows/server/install-server.ps1", "Register-ScheduledTask", "Tsubasa-Sharp Server", "server.json", "SHA256SUMS", "install-server.ps1", "wintun")
+    require("packaging/windows/install.ps1", "foreach ($dirName in @('cli', 'app'))", "-Recurse")
     require("packaging/windows/server/uninstall-server.ps1", "Unregister-ScheduledTask", "Tsubasa-Sharp Server")
     require("packaging/windows/README.txt", "tsubasa-sharp-client-", "install-server-en.ps1", "BUILD-INFO.txt")
     require("packaging/macos/README.txt", "tsubasa-sharp-client-", "install.zsh", "TsubasaSharp.app")

@@ -55,6 +55,34 @@ public sealed partial class CliServerProductTests
         Assert.Contains("unknown option '--bogus'", unknown.Stderr);
         Assert.DoesNotContain(sampleValue, unknown.Stdout);
         Assert.DoesNotContain(sampleValue, unknown.Stderr);
+        Assert.Contains("wintun.dll bundled next to tsubasa-sharp.exe", help.Stdout);
+    }
+
+    [Fact]
+    public void Tun_RunFailure_SurfacesDeviceOpenDetail_ForGuiAndInteractiveUsers()
+    {
+        var missing = new TunnelHostException(
+            TunnelHostErrorCode.DeviceOpenFailed,
+            "The TUN device could not be opened.",
+            new DllNotFoundException("Could not find 'wintun.dll' next to the application at 'C:\\app\\'."));
+        string line = TunCommand.FormatRunFailure(missing);
+        Assert.Equal(
+            "tsubasa-sharp: E_TUN_RUN_FAILED: DeviceOpenFailed: The TUN device could not be opened. Could not find 'wintun.dll' next to the application at 'C:\\app\\'.",
+            line);
+        Assert.DoesNotContain("\n", line);
+
+        var denied = new TunnelHostException(
+            TunnelHostErrorCode.DeviceOpenFailed,
+            "The TUN device could not be opened.",
+            new TunDeviceException("WintunCreateAdapter(\"tsubasa0\", tunnelType=\"TsubasaSharp\") failed: Windows error 5 (Access is denied)."));
+        Assert.Contains("WintunCreateAdapter", TunCommand.FormatRunFailure(denied));
+        Assert.Contains("Windows error 5", TunCommand.FormatRunFailure(denied));
+
+        var unrelated = new TunnelHostException(
+            TunnelHostErrorCode.PlatformApplyFailed,
+            "The OS interface, route and DNS changes could not be applied.",
+            new InvalidOperationException("internal detail"));
+        Assert.DoesNotContain("internal detail", TunCommand.FormatRunFailure(unrelated));
     }
 
     [Fact]

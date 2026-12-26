@@ -305,6 +305,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         catch (ArgumentException ex) { return Failure(ex.Message); }
         if (!CapturePreferences.IsModeSupported(normalized.Mode, _platform))
             return Failure("Capture method is not supported on this platform.");
+        normalized = normalized.NormalizeForPlatform(_platform);
 
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
         try

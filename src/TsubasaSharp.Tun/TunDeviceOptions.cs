@@ -53,8 +53,9 @@ public sealed class TunDeviceOptions
     public int WintunRingCapacity { get; init; } = DefaultWintunRingCapacity;
 
     /// <summary>
-    /// Windows only: absolute path to wintun.dll. Null uses the default DllImport-style probing
-    /// (application directory and the runtime native search directories). The library is not bundled.
+    /// Windows only: absolute path to wintun.dll. Null first probes the wintun.dll bundled next to
+    /// the application, then the default DllImport-style search directories. The official DLL for
+    /// the build architecture is shipped by the Windows CLI and desktop builds.
     /// </summary>
     public string? WintunDllPath { get; init; }
 

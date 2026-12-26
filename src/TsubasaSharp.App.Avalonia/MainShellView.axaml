@@ -641,6 +641,8 @@
 
                         <StackPanel Spacing="10" IsVisible="{Binding IsCaptureTunSelected}">
                             <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.OptionsTitle}" />
+                            <CheckBox IsChecked="{Binding CreateWintunAdapter, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsWintunAdapterOptionAvailable}" Content="{ui:Loc Settings.Capture.CreateWintunAdapter}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding IsWintunAdapterOptionAvailable}" Text="{ui:Loc Settings.Capture.CreateWintunAdapterHint}" />
                             <CheckBox IsChecked="{Binding UseManagedNetstack, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.ManagedNetstack}" />
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.ManagedNetstackHint}" />
                             <CheckBox IsChecked="{Binding EnableIpv6, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.Ipv6}" />

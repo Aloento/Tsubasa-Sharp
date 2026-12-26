@@ -397,6 +397,8 @@ public static class LocalizationCatalog
         (LocKeys.SettingsCaptureNone, "无（仅本地引擎）", "None (local engine only)"),
         (LocKeys.SettingsCaptureNoneHint, "只启动本地引擎，不更改路由或系统代理。", "Starts the local engine without changing routes or system proxy settings."),
         (LocKeys.SettingsCaptureOptionsTitle, "TUN 选项", "TUN options"),
+        (LocKeys.SettingsCaptureCreateWintunAdapter, "自动创建 Wintun 适配器", "Create a Wintun adapter automatically"),
+        (LocKeys.SettingsCaptureCreateWintunAdapterHint, "使用随应用提供的 wintun.dll，由 Windows TUN 引擎创建并在会话结束后移除适配器。关闭后需先手动创建同名 Wintun 适配器。", "Use the bundled wintun.dll to let the Windows TUN engine create its own adapter and remove it when the session ends. When off, an adapter with the configured name must already exist."),
         (LocKeys.SettingsCaptureManagedNetstack, "使用托管 netstack（兼容回退）", "Use managed netstack (compatibility fallback)"),
         (LocKeys.SettingsCaptureManagedNetstackHint, "关闭（默认）时使用固定版本的 gVisor netstack 辅助程序；仅当此平台无法使用 gVisor 时开启。", "Off (default) uses the pinned gVisor netstack helper. Enable only if gVisor is unavailable on this platform."),
         (LocKeys.SettingsCaptureIpv6, "启用 IPv6", "Enable IPv6"),

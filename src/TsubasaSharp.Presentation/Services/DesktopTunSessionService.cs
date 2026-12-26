@@ -1,4 +1,5 @@
 #if !ANDROID && !IOS
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using TsubasaSharp.Client.Core;
 
@@ -13,7 +14,10 @@ public sealed class DesktopTunSessionOptions
     /// <summary>Overrides <see cref="ClientSessionOptions.EngineHost"/> when set.</summary>
     public IClientEngineHost? EngineHost { get; init; }
 
-    /// <summary>Current capture preferences; read at every launch. Defaults to TUN with gVisor and IPv4 only.</summary>
+    /// <summary>
+    /// Current capture preferences; read at every launch. Defaults to TUN with gVisor, IPv4 only and,
+    /// on Windows, a Wintun adapter created and removed by the TUN host.
+    /// </summary>
     public Func<CapturePreferences>? PreferencesProvider { get; init; }
 
     /// <summary>Privilege probe. It fails closed (not elevated) when omitted.</summary>
@@ -225,8 +229,17 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         }
     }
 
-    /// <summary>Builds the literal <c>tun --control</c> argument list shared by the GUI launch path.</summary>
-    public static IReadOnlyList<string> BuildArguments(ClientCliExecutable executable, string profilePath, CapturePreferences preferences)
+    /// <summary>
+    /// Builds the literal <c>tun --control</c> argument list shared by the GUI launch path.
+    /// <paramref name="platform"/> defaults to the current desktop OS. On Windows,
+    /// <see cref="CapturePreferences.CreateWintunAdapter"/> forwards <c>--create-adapter</c>; the CLI
+    /// resolves the bundled wintun.dll next to itself unless a path is configured separately.
+    /// </summary>
+    public static IReadOnlyList<string> BuildArguments(
+        ClientCliExecutable executable,
+        string profilePath,
+        CapturePreferences preferences,
+        OSPlatform? platform = null)
     {
         ArgumentNullException.ThrowIfNull(executable);
         ArgumentException.ThrowIfNullOrWhiteSpace(profilePath);
@@ -239,6 +252,8 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         arguments.Add("--control");
         arguments.Add("--netstack");
         arguments.Add(preferences.UseManagedNetstack ? "managed" : "gvisor");
+        OSPlatform targetPlatform = platform ?? CapturePreferences.CurrentPlatform;
+        if (targetPlatform == OSPlatform.Windows && preferences.CreateWintunAdapter) arguments.Add("--create-adapter");
         if (preferences.EnableIpv6) arguments.Add("--ipv6");
         string rules = (preferences.RulesPath ?? string.Empty).Trim();
         if (rules.Length > 0)
@@ -494,8 +509,9 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         }
         if (!timedOut) return;
         run.TimedOut = true;
+        string detail = string.IsNullOrWhiteSpace(run.LastErrorLine) ? string.Empty : " " + run.LastErrorLine;
         PublishFailure(run.Profile,
-            $"Timed out after {(int)_options.ReadyTimeout.TotalSeconds}s waiting for the TUN engine to report ready.", run.Generation);
+            $"Timed out after {(int)_options.ReadyTimeout.TotalSeconds}s waiting for the TUN engine to report ready.{detail}", run.Generation);
         try { await run.Process.StopAsync(TimeSpan.FromSeconds(1), CancellationToken.None).ConfigureAwait(false); }
         catch (Exception) { }
     }

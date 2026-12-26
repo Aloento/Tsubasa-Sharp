@@ -320,6 +320,16 @@ jobs:
             echo "Published CLI is missing $helper; TUN cannot ship without the gVisor helper" >&2
             exit 1
           fi
+          case "$RID" in
+            win-*)
+              for member in wintun.dll wintun/LICENSE.txt wintun/PROVENANCE.txt; do
+                if [ ! -s "$out/$member" ]; then
+                  echo "Published Windows CLI is missing $member; TUN needs the bundled official Wintun payload" >&2
+                  exit 1
+                fi
+              done
+              ;;
+          esac
           extras=()
           case "$RID" in
             win-*)
@@ -437,7 +447,15 @@ jobs:
             -p:Version="$VERSION" -p:SourceRevisionId="$COMMIT" \
             -o "$out" --nologo
           case "$RID" in
-            win-*) ext=zip ;;
+            win-*)
+              ext=zip
+              for member in wintun.dll wintun/LICENSE.txt wintun/PROVENANCE.txt; do
+                if [ ! -s "$out/$member" ]; then
+                  echo "Published Windows desktop client is missing $member; TUN needs the bundled official Wintun payload" >&2
+                  exit 1
+                fi
+              done
+              ;;
             *) ext=tar.gz ;;
           esac
           PY="${{ runner.os == 'Windows' && 'python' || 'python3' }}"

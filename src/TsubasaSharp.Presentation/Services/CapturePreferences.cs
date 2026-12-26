@@ -9,11 +9,20 @@ namespace TsubasaSharp.Presentation;
 /// Persisted capture preferences. <see cref="Mode"/> defaults to TUN where a TUN host exists (Windows/Linux)
 /// and to system proxy on macOS;
 /// the remaining fields configure that TUN session (gVisor netstack or the explicit managed fallback,
-/// IPv6, an optional rules file and optional DNS servers). No credential, token or password is ever stored here.
+/// IPv6, an optional rules file and optional DNS servers). On Windows, <see cref="CreateWintunAdapter"/>
+/// defaults to true so the GUI TUN host creates and later removes its own Wintun adapter.
+/// No credential, token or password is ever stored here.
 /// </summary>
 public sealed record CapturePreferences
 {
     public ClientCaptureMode Mode { get; init; } = ClientCaptureMode.Tun;
+
+    /// <summary>
+    /// Ask the Windows TUN host to create its own Wintun adapter (and remove it when the device is
+    /// disposed) instead of attaching to an adapter that already exists. Defaults to true on Windows
+    /// and is cleared for other platforms; the CLI flag is <c>--create-adapter</c>.
+    /// </summary>
+    public bool CreateWintunAdapter { get; init; } = true;
 
     /// <summary>Explicit fallback to the in-process managed TCP terminator; false selects the gVisor netstack helper.</summary>
     public bool UseManagedNetstack { get; init; }
@@ -44,17 +53,29 @@ public sealed record CapturePreferences
         return mode != ClientCaptureMode.Tun || platform == OSPlatform.Windows || platform == OSPlatform.Linux;
     }
 
-    /// <summary>Fresh-install default for a specific platform: TUN on Windows/Linux, system proxy on macOS.</summary>
+    /// <summary>
+    /// Fresh-install default for a specific platform: TUN on Windows/Linux, system proxy on macOS.
+    /// The adapter-creation flag is enabled only on Windows, where Wintun is available.
+    /// </summary>
     public static CapturePreferences DefaultForPlatform(OSPlatform platform) =>
-        new() { Mode = IsModeSupported(ClientCaptureMode.Tun, platform) ? ClientCaptureMode.Tun : ClientCaptureMode.SystemProxy };
+        new()
+        {
+            Mode = IsModeSupported(ClientCaptureMode.Tun, platform) ? ClientCaptureMode.Tun : ClientCaptureMode.SystemProxy,
+            CreateWintunAdapter = platform == OSPlatform.Windows,
+        };
 
-    /// <summary>Validates and normalizes stored preferences, replacing an unsupported mode with the platform default.</summary>
+    /// <summary>
+    /// Validates and normalizes stored preferences for a platform, replacing an unsupported mode with
+    /// the platform default and clearing the Windows-only adapter-creation flag elsewhere.
+    /// </summary>
     public CapturePreferences NormalizeForPlatform(OSPlatform platform)
     {
         CapturePreferences normalized = Normalize();
-        return IsModeSupported(normalized.Mode, platform)
-            ? normalized
-            : normalized with { Mode = DefaultForPlatform(platform).Mode };
+        return normalized with
+        {
+            Mode = IsModeSupported(normalized.Mode, platform) ? normalized.Mode : DefaultForPlatform(platform).Mode,
+            CreateWintunAdapter = platform == OSPlatform.Windows && normalized.CreateWintunAdapter,
+        };
     }
 
     /// <summary>Returns a trimmed copy with empty strings for missing text and validates the enum values.</summary>
@@ -162,6 +183,7 @@ public static class CapturePreferencesJson
             writer.WriteStartObject();
             writer.WriteNumber("version", 1);
             writer.WriteString("mode", ToToken(normalized.Mode));
+            writer.WriteBoolean("createWintunAdapter", normalized.CreateWintunAdapter);
             writer.WriteBoolean("useManagedNetstack", normalized.UseManagedNetstack);
             writer.WriteBoolean("enableIpv6", normalized.EnableIpv6);
             writer.WriteString("rulesPath", normalized.RulesPath);
@@ -202,6 +224,9 @@ public static class CapturePreferencesJson
                     _ => throw new FormatException("Unknown capture mode."),
                 };
             }
+            // Version 1 documents written before adapter creation existed omit this field. On Windows
+            // new Windows TUN sessions should create their own adapter; other platforms never use it.
+            bool createAdapter = ReadBoolean(root, "createWintunAdapter", CapturePreferences.DefaultForPlatform(CapturePreferences.CurrentPlatform).CreateWintunAdapter);
             bool managed = ReadBoolean(root, "useManagedNetstack", false);
             bool ipv6 = ReadBoolean(root, "enableIpv6", false);
             string rules = ReadString(root, "rulesPath", string.Empty);
@@ -209,6 +234,7 @@ public static class CapturePreferencesJson
             return new CapturePreferences
             {
                 Mode = mode,
+                CreateWintunAdapter = createAdapter,
                 UseManagedNetstack = managed,
                 EnableIpv6 = ipv6,
                 RulesPath = rules,

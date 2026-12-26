@@ -5,7 +5,8 @@ Every client archive carries the platform installer next to the payload:
 
 * win-x64 / win-arm64 (zip): app/ (Avalonia publish output), cli/ (extracted
   NativeAOT server archive), install.ps1, uninstall.ps1, README.txt, VERSION,
-  BUILD-INFO.txt and SHA256SUMS.
+  BUILD-INFO.txt and SHA256SUMS. Both app/ and cli/ contain the matching-RID
+  wintun.dll with wintun/LICENSE.txt and wintun/PROVENANCE.txt.
 * osx-arm64 (tar.gz): TsubasaSharp.app (ad-hoc signed bundle), cli/, install.zsh,
   uninstall.zsh, README.txt, VERSION, BUILD-INFO.txt and SHA256SUMS. Requires a
   macOS host with codesign.
@@ -34,7 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from archive_utils import extract_archive, verify_sha256_sidecar, write_sha256_sidecar, write_sha256sums
-from package_cli import PackagingError, verify_binary_magic
+from package_cli import PackagingError, reject_wintun_payload, verify_binary_magic, verify_wintun_payload
 from release_schema import is_release_version
 
 
@@ -163,7 +164,12 @@ def _stage_client(
         extract_archive(cli_archive, stage / "cli")
         for source in _copy_installer(rid):
             shutil.copyfile(source, stage / Path(source).name)
-        required = ("app/" + APP_BINARY + ".exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe", "install.ps1", "uninstall.ps1", "README.txt")
+        required = (
+            "app/" + APP_BINARY + ".exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe",
+            "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt",
+            "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt",
+            "install.ps1", "uninstall.ps1", "README.txt",
+        )
     elif rid.startswith("linux-"):
         if cli_archive is None:
             raise PackagingError("a Linux client bundle needs --cli-archive (the matching server archive)")
@@ -200,6 +206,12 @@ def _stage_client(
     for relative in required:
         if not (stage / relative).is_file():
             raise PackagingError(f"client bundle staging is missing {relative}")
+    if rid in ("win-x64", "win-arm64"):
+        verify_wintun_payload(stage / "app", rid)
+        verify_wintun_payload(stage / "cli", rid)
+    else:
+        reject_wintun_payload(stage / "app", rid)
+        reject_wintun_payload(stage / "cli", rid)
     if rid.startswith("linux-") or rid.startswith("osx-"):
         # Unix tar archives derive execute bits from the staged file modes. The GUI executable,
         # the CLI and the helpers may arrive from artifact storage without them; restore all four.

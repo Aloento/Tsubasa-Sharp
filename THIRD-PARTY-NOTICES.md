@@ -16,8 +16,9 @@ This file summarizes the third-party components, data sets, and reference materi
 | Microsoft.Extensions.Configuration, Microsoft.Extensions.Configuration.Binder, Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.Logging, Microsoft.Extensions.Logging.Configuration, Microsoft.Extensions.Logging.Console, Microsoft.Extensions.Options.ConfigurationExtensions | 11.0.1 | Configuration, dependency injection, logging, and options support brought in with the TUN TCP stack | MIT | Transitive package metadata of VpnHood.Net.TcpStack 9.1.908 |
 | .NET SDK and .NET runtime | SDK 11.0.101 (pinned in `global.json`); runtime 11.0.1 | Build and run prerequisite. The SDK and runtime are not bundled in this repository. | MIT | [global.json](global.json); the license shipped with your .NET installation |
 | gVisor helper (bundled native executable) | Go 1.27.5; `gvisor.dev/gvisor v0.0.0-20261010064756-cd110d9dec04`; checked-in binaries under `native/<rid>/gvisor-helper[.exe]` | Default TCP terminator for desktop TUN sessions; built for win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, and osx-arm64 | gVisor and `github.com/google/btree`: Apache-2.0; `golang.org/x/exp`, `golang.org/x/sys`, `golang.org/x/time`: BSD-3-Clause | [native/gvisor-helper/licenses](native/gvisor-helper/licenses) |
+| Wintun | 0.14.1 | Windows TUN driver DLL; prebuilt official `wintun.dll` is bundled for win-x64 and win-arm64 in Windows CLI and desktop builds | Wintun Prebuilt Binaries License (WireGuard LLC) | `native/win-x64/wintun/LICENSE.txt` and `native/win-arm64/wintun/LICENSE.txt`; provenance in [native/PROVENANCE.md](native/PROVENANCE.md) and per-RID `wintun/PROVENANCE.txt` |
 
-AWS-LC is distributed only as prebuilt binaries together with the unchanged license and notice files; see [native/PROVENANCE.md](native/PROVENANCE.md) for per-file sizes, hashes, and build provenance. Avalonia and the VpnHood packages bring their own transitive dependencies at restore time; consult each package's metadata for those components.
+AWS-LC is distributed only as prebuilt binaries together with the unchanged license and notice files; see [native/PROVENANCE.md](native/PROVENANCE.md) for per-file sizes, hashes, and build provenance. Avalonia and the VpnHood packages bring their own transitive dependencies at restore time; consult each package's metadata for those components. Wintun is distributed only as the unmodified official prebuilt `wintun.dll` with the upstream license; no separate driver binary is included.
 
 ## Rule data
 
@@ -57,6 +58,7 @@ These tools are not part of the runtime and are not redistributed with the produ
 - Tsubasa-Sharp itself: [LICENSE](LICENSE) (GNU AGPL v3.0 only).
 - AWS-LC: `LICENSE.aws-lc` and `NOTICE.aws-lc` in each directory under `native/`.
 - gVisor helper: `native/gvisor-helper/licenses/LICENSE.gvisor`, `LICENSE.github.com-google-btree`, `LICENSE.golang.org-x-exp`, `LICENSE.golang.org-x-sys`, and `LICENSE.golang.org-x-time`.
+- Wintun: `native/win-x64/wintun/LICENSE.txt` and `native/win-arm64/wintun/LICENSE.txt` (the upstream Prebuilt Binaries License); provenance in `native/PROVENANCE.md` and per-RID `wintun/PROVENANCE.txt`.
 - Rule data: files under `data/rule-data/licenses/`.
 - AWS-LC notices: `native/PROVENANCE.md` and per-RID files under `native/`.
 - Other packages: the license file or metadata included in each NuGet package.

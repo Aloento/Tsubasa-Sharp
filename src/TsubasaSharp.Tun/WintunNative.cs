@@ -53,10 +53,12 @@ internal sealed unsafe class WintunNative : IDisposable
     }
 
     /// <summary>
-    /// Loads wintun.dll. With a null path, standard DllImport-style probing is used (assembly
-    /// directory, then the runtime native search path, e.g. the application directory). With an
-    /// explicit path, the file must exist and the path must be absolute. Failures throw a descriptive
-    /// DllNotFoundException / FileNotFoundException instead of a raw native error.
+    /// Loads wintun.dll. With a null path, a wintun.dll next to the application is loaded first;
+    /// Windows CLI and desktop builds publish the official DLL for the build architecture there.
+    /// Without a bundled file, standard DllImport-style probing is used (assembly directory, then
+    /// the runtime native search path). With an explicit path, the file must exist and the path must
+    /// be absolute. Failures throw a descriptive DllNotFoundException / FileNotFoundException
+    /// instead of a raw native error.
     /// </summary>
     public static WintunNative Load(string? explicitPath)
     {
@@ -68,12 +70,22 @@ internal sealed unsafe class WintunNative : IDisposable
         nint library;
         if (explicitPath is null)
         {
-            if (!NativeLibrary.TryLoad(DefaultLibraryName, typeof(WintunNative).Assembly, searchPath: null, out library))
+            string? bundledPath = FindBundledLibrary();
+            if (bundledPath is not null)
+            {
+                if (!NativeLibrary.TryLoad(bundledPath, out library))
+                {
+                    throw new DllNotFoundException(
+                        $"Found '{bundledPath}' next to the application but could not load it as a native library for {RuntimeInformation.ProcessArchitecture}. " +
+                        "The file may be corrupt, blocked by policy, or built for another architecture. Use the official Wintun DLL for this build's RID or set TunDeviceOptions.WintunDllPath to another absolute path.");
+                }
+            }
+            else if (!NativeLibrary.TryLoad(DefaultLibraryName, typeof(WintunNative).Assembly, searchPath: null, out library))
             {
                 throw new DllNotFoundException(
-                    $"Could not load '{DefaultLibraryName}' using the default DllImport search path. " +
-                    $"Place the official Wintun DLL for {RuntimeInformation.ProcessArchitecture} next to the application or the TsubasaSharp.Tun assembly, " +
-                    "or set TunDeviceOptions.WintunDllPath to its absolute path. TsubasaSharp does not bundle or install the Wintun driver.");
+                    $"Could not find '{DefaultLibraryName}' next to the application at '{AppContext.BaseDirectory}' or through the default DllImport search path. " +
+                    $"Use an official Wintun 0.14 DLL for {RuntimeInformation.ProcessArchitecture}; restore the bundled wintun.dll to the application directory, " +
+                    "or set TunDeviceOptions.WintunDllPath (CLI: --wintun-dll) to its absolute path.");
             }
         }
         else
@@ -87,7 +99,7 @@ internal sealed unsafe class WintunNative : IDisposable
             {
                 throw new FileNotFoundException(
                     $"wintun.dll was not found at the configured absolute path '{explicitPath}'. " +
-                    "Download the official Wintun archive for the process architecture and point TunDeviceOptions.WintunDllPath at its wintun.dll.",
+                    "Point TunDeviceOptions.WintunDllPath (CLI: --wintun-dll) at an official wintun.dll for the process architecture.",
                     explicitPath);
             }
 
@@ -108,6 +120,23 @@ internal sealed unsafe class WintunNative : IDisposable
             NativeLibrary.Free(library);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Returns the full path of wintun.dll in the application base directory (or the supplied
+    /// directory), or null when no bundled file is present. This is the first lookup used when no
+    /// explicit WintunDllPath is configured.
+    /// </summary>
+    internal static string? FindBundledLibrary(string? directory = null)
+    {
+        string baseDirectory = string.IsNullOrEmpty(directory) ? AppContext.BaseDirectory : directory!;
+        if (string.IsNullOrEmpty(baseDirectory))
+        {
+            return null;
+        }
+
+        string candidate = Path.GetFullPath(Path.Combine(baseDirectory, DefaultLibraryName));
+        return File.Exists(candidate) ? candidate : null;
     }
 
     private static nint Export(nint library, string name)

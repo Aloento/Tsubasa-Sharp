@@ -8,11 +8,13 @@ using TsubasaSharp.Client.Net;
 namespace TsubasaSharp.Tun;
 
 /// <summary>
-/// Windows TUN adapter backed by Wintun (wintun.dll must be supplied by the application; this library
-/// never bundles, extracts or installs the driver). One Wintun session is started per device. A
-/// dedicated background thread waits on the Wintun read event, copies each received packet into a
-/// bounded pooled inbox and releases the Wintun ring slot immediately; writes allocate a send packet,
-/// copy the complete IP packet and always call WintunSendPacket, which releases the slot.
+/// Windows TUN adapter backed by the official Wintun DLL. Windows CLI and desktop builds publish
+/// wintun.dll next to the executable; callers can override its location with WintunDllPath. One
+/// Wintun session is started per device. A dedicated background thread waits on the Wintun read
+/// event, copies each received packet into a bounded pooled inbox and releases the Wintun ring slot
+/// immediately; writes allocate a send packet, copy the complete IP packet and always call
+/// WintunSendPacket, which releases the slot. Disposing the device ends the session and closes the
+/// adapter; Wintun removes an adapter opened in Create mode when it was created with WintunCreateAdapter.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class WindowsWintunDevice : ITunDevice, IDisposable
@@ -79,9 +81,10 @@ public sealed class WindowsWintunDevice : ITunDevice, IDisposable
     }
 
     /// <summary>
-    /// Loads wintun.dll, opens or creates the configured adapter, starts a session and begins
-    /// receiving. Options.InterfaceName is required on Windows. No addresses, MTU, routes or DNS are
-    /// configured here and the driver is never installed.
+    /// Loads wintun.dll (next to the application unless WintunDllPath is set), opens or creates the
+    /// configured adapter, starts a session and begins receiving. Options.InterfaceName is required
+    /// on Windows. No addresses, MTU, routes or DNS are configured here. Wintun is deployed as its
+    /// official DLL; no separate driver file is extracted by this class.
     /// </summary>
     /// <exception cref="PlatformNotSupportedException">The current OS is not Windows.</exception>
     /// <exception cref="ArgumentException">Options are invalid (for example no adapter name).</exception>
@@ -181,9 +184,9 @@ public sealed class WindowsWintunDevice : ITunDevice, IDisposable
                     error = Kernel32.GetLastError();
                     string hint = error switch
                     {
-                        5 => " Creating a Wintun adapter requires an elevated process and a matching, installed Wintun driver.",
+                        5 => " Creating a Wintun adapter requires an elevated process and a matching Wintun driver from the official wintun.dll.",
                         183 or 190 => " An adapter with this name already exists; use WintunAdapterMode.OpenExisting or choose another name.",
-                        _ => " Ensure wintun.dll matches the installed Wintun driver and the process architecture.",
+                        _ => " Ensure wintun.dll is the official Wintun DLL for the process architecture and matches any already installed Wintun driver.",
                     };
                     throw WintunNative.Error($"WintunCreateAdapter(\"{name}\", tunnelType=\"{options.WintunTunnelType}\")", error, hint);
                 }
