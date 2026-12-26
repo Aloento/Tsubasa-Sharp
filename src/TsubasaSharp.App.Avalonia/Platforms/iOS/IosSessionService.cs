@@ -28,6 +28,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     private readonly Action<Action> _dispatch;
     private readonly ProfilePasswordStore _passwords;
     private readonly SemaphoreSlim _operations = new(1, 1);
+    private readonly IosAdoptionGate _adoption = new();
     private ClientSessionSnapshot _snapshot;
     private long _revision = 1;
     private long _operation;
@@ -58,7 +59,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             _foregroundObserver = null;
         }
 
-        _ = Task.Run(InitializeAsync);
+        BeginAdoption();
     }
 
     public event EventHandler? Changed;
@@ -88,7 +89,11 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         if (ct.IsCancellationRequested)
             return Task.FromCanceled<ClientSessionSnapshot>(ct);
         profile.Validate();
+        return StartAfterAdoptionAsync(profile, ct);
+    }
 
+    private async Task<ClientSessionSnapshot> StartAfterAdoptionAsync(ClientProfile profile, CancellationToken ct)
+    {
         ClientSessionSnapshot snapshot;
         List<TaskCompletionSource<bool>>? waiters = null;
         bool notify = false;
@@ -96,48 +101,59 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         long operation = 0;
         string? profileId = null;
         string? password = null;
-        lock (_gate)
+        while (true)
         {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(IosSessionService));
-
-            if (_phase is IosTunnelPhase.Stopped or IosTunnelPhase.Failed)
+            ct.ThrowIfCancellationRequested();
+            lock (_gate)
             {
-                profileId = _passwords.FindProfileId(profile);
-                password = _passwords.ResolveFor(profile);
-                if (profileId is null)
+                if (_disposed)
+                    throw new ObjectDisposedException(nameof(IosSessionService));
+                if (!_adoption.IsPending)
                 {
-                    _connectedSince = null;
-                    waiters = PublishLocked(profile, IosTunnelPhase.Failed, IosTunnelFailure.ProfileUnavailable);
-                    notify = true;
+                    if (_phase is IosTunnelPhase.Stopped or IosTunnelPhase.Failed)
+                    {
+                        profileId = _passwords.FindProfileId(profile);
+                        password = _passwords.ResolveFor(profile);
+                        if (profileId is null)
+                        {
+                            _connectedSince = null;
+                            waiters = PublishLocked(profile, IosTunnelPhase.Failed, IosTunnelFailure.ProfileUnavailable);
+                            notify = true;
+                        }
+                        else if (string.IsNullOrEmpty(password))
+                        {
+                            _connectedSince = null;
+                            waiters = PublishLocked(profile, IosTunnelPhase.Failed, IosTunnelFailure.PasswordMissing);
+                            notify = true;
+                        }
+                        else
+                        {
+                            _connectedSince = null;
+                            operation = ++_operation;
+                            waiters = PublishLocked(profile, IosTunnelPhase.Starting, IosTunnelFailure.None);
+                            notify = true;
+                            schedule = true;
+                        }
+                        snapshot = _snapshot;
+                    }
+                    else if (_phase == IosTunnelPhase.Connected)
+                    {
+                        if (Equals(_profile, profile))
+                            return _snapshot;
+                        throw new ClientSessionConflictException(_profile!, profile);
+                    }
+                    else
+                    {
+                        // Starting, reasserting or stopping: the in-flight transition already owns the session.
+                        return _snapshot;
+                    }
+                    break;
                 }
-                else if (string.IsNullOrEmpty(password))
-                {
-                    _connectedSince = null;
-                    waiters = PublishLocked(profile, IosTunnelPhase.Failed, IosTunnelFailure.PasswordMissing);
-                    notify = true;
-                }
-                else
-                {
-                    _connectedSince = null;
-                    operation = ++_operation;
-                    waiters = PublishLocked(profile, IosTunnelPhase.Starting, IosTunnelFailure.None);
-                    notify = true;
-                    schedule = true;
-                }
-                snapshot = _snapshot;
             }
-            else if (_phase == IosTunnelPhase.Connected)
-            {
-                if (Equals(_profile, profile))
-                    return Task.FromResult(_snapshot);
-                throw new ClientSessionConflictException(_profile!, profile);
-            }
-            else
-            {
-                // Starting, reasserting or stopping: the in-flight transition already owns the session.
-                return Task.FromResult(_snapshot);
-            }
+            ct.ThrowIfCancellationRequested();
+            // An early user Start must wait for the initial/foreground adoption pass instead of cancelling it
+            // through _operation and racing its platform reads.
+            await _adoption.WaitAsync(ct).ConfigureAwait(false);
         }
 
         if (schedule)
@@ -145,7 +161,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         if (notify)
             NotifyChanged();
         SignalWaiters(waiters);
-        return Task.FromResult(snapshot);
+        return snapshot;
     }
 
     public Task<ClientSessionSnapshot> StopAsync(CancellationToken ct = default)
@@ -153,8 +169,31 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         ThrowIfDisposed();
         if (ct.IsCancellationRequested)
             return Task.FromCanceled<ClientSessionSnapshot>(ct);
-        RequestStop();
-        return Task.FromResult(Snapshot);
+        return StopAfterAdoptionAsync(ct);
+    }
+
+    private async Task<ClientSessionSnapshot> StopAfterAdoptionAsync(CancellationToken ct)
+    {
+        StopPlan plan;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (_gate)
+            {
+                if (_disposed)
+                    throw new ObjectDisposedException(nameof(IosSessionService));
+                if (!_adoption.IsPending)
+                {
+                    plan = PlanStopLocked();
+                    break;
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            // Stopping during the adoption window must first observe what the system VPN is doing; otherwise
+            // publishing Stopped with a null _session would leave a running extension untracked and unstoppable.
+            await _adoption.WaitAsync(ct).ConfigureAwait(false);
+        }
+        return ExecuteStopPlan(plan);
     }
 
     public async Task<ClientSessionSnapshot> RestartAsync(ClientProfile profile, CancellationToken ct = default)
@@ -165,20 +204,30 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         profile.Validate();
 
         TaskCompletionSource<bool>? waiter = null;
-        lock (_gate)
+        while (true)
         {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(IosSessionService));
-            if (!IsTerminal(_phase))
+            ct.ThrowIfCancellationRequested();
+            lock (_gate)
             {
-                waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                (_terminalWaiters ??= new List<TaskCompletionSource<bool>>()).Add(waiter);
+                if (_disposed)
+                    throw new ObjectDisposedException(nameof(IosSessionService));
+                if (!_adoption.IsPending)
+                {
+                    if (!IsTerminal(_phase))
+                    {
+                        waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        (_terminalWaiters ??= new List<TaskCompletionSource<bool>>()).Add(waiter);
+                    }
+                    break;
+                }
             }
+            ct.ThrowIfCancellationRequested();
+            await _adoption.WaitAsync(ct).ConfigureAwait(false);
         }
 
         if (waiter is not null)
         {
-            RequestStop();
+            await StopAfterAdoptionAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
                 await waiter.Task.WaitAsync(ct).ConfigureAwait(false);
@@ -253,49 +302,81 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         return ValueTask.CompletedTask;
     }
 
-    private ClientSessionSnapshot RequestStop()
+    private readonly record struct StopPlan(
+        ClientSessionSnapshot Snapshot,
+        List<TaskCompletionSource<bool>>? Waiters,
+        bool Notify,
+        bool ScheduleStop,
+        long Operation);
+
+    /// <summary>Plans a stop while the caller holds _gate; the returned plan is executed after releasing it.</summary>
+    private StopPlan PlanStopLocked()
     {
-        ClientSessionSnapshot snapshot;
         List<TaskCompletionSource<bool>>? waiters = null;
         bool notify = false;
         bool scheduleStop = false;
         long operation = 0;
-        lock (_gate)
-        {
-            if (_disposed)
-                throw new ObjectDisposedException(nameof(IosSessionService));
-            if (_phase == IosTunnelPhase.Stopped)
-                return _snapshot;
-            if (_phase == IosTunnelPhase.Stopping && _session is null)
-                return _snapshot;
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(IosSessionService));
+        if (_phase == IosTunnelPhase.Stopped)
+            return new StopPlan(_snapshot, null, false, false, 0);
+        if (_phase == IosTunnelPhase.Stopping && _session is null)
+            return new StopPlan(_snapshot, null, false, false, 0);
 
-            operation = ++_operation;
-            if (_session is null)
+        operation = ++_operation;
+        if (_session is null)
+        {
+            // Once adoption has completed there is no platform session attached (or the start has not attached
+            // one yet): bumping _operation makes any in-flight start stale.
+            _connectedSince = null;
+            waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
+            notify = true;
+        }
+        else
+        {
+            if (_phase != IosTunnelPhase.Stopping)
             {
-                // The start has not attached a VPN session yet (or it already failed): bumping _operation makes
-                // the in-flight work stale; there is nothing platform-side to stop.
-                _connectedSince = null;
-                waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
+                waiters = PublishLocked(_profile, IosTunnelPhase.Stopping, IosTunnelFailure.None);
                 notify = true;
             }
-            else
-            {
-                if (_phase != IosTunnelPhase.Stopping)
-                {
-                    waiters = PublishLocked(_profile, IosTunnelPhase.Stopping, IosTunnelFailure.None);
-                    notify = true;
-                }
-                scheduleStop = true;
-            }
-            snapshot = _snapshot;
+            scheduleStop = true;
         }
+        return new StopPlan(_snapshot, waiters, notify, scheduleStop, operation);
+    }
 
-        if (notify)
+    private ClientSessionSnapshot ExecuteStopPlan(StopPlan plan)
+    {
+        if (plan.Notify)
             NotifyChanged();
-        SignalWaiters(waiters);
-        if (scheduleStop)
-            _ = Task.Run(() => StopCoreAsync(operation));
-        return snapshot;
+        SignalWaiters(plan.Waiters);
+        if (plan.ScheduleStop)
+            _ = Task.Run(() => StopCoreAsync(plan.Operation));
+        return plan.Snapshot;
+    }
+
+    /// <summary>
+    /// Starts one adoption/foreground re-check pass. User commands wait on the gate instead of cancelling
+    /// the pass, so an early Start/Stop observes the real system VPN state before deciding what to do.
+    /// </summary>
+    private void BeginAdoption()
+    {
+        TaskCompletionSource<bool>? completion = _adoption.TryBegin();
+        if (completion is null)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await InitializeAsync().ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+            finally
+            {
+                _adoption.Complete(completion);
+            }
+        });
     }
 
     private async Task InitializeAsync()
@@ -359,19 +440,17 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     private void OnForeground()
     {
         NETunnelProviderSession? session;
-        bool retry = false;
         lock (_gate)
         {
             if (_disposed)
                 return;
             session = _session;
-            retry = session is null && _phase == IosTunnelPhase.Stopped && _operation == 0;
+            if (session is null && _phase == IosTunnelPhase.Stopped && _operation == 0)
+                BeginAdoption();
         }
 
         if (session is not null)
             OnSessionStatusChanged(session);
-        else if (retry)
-            _ = Task.Run(InitializeAsync);
     }
 
     private async Task StartCoreAsync(long operation, ClientProfile profile, string profileId, string password)
@@ -381,6 +460,8 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         NETunnelProviderSession? session = null;
         NSObject? observer = null;
         bool attached = false;
+        bool secretSaved = false;
+        bool tunnelStarted = false;
         try
         {
             if (!IsCurrent(operation))
@@ -389,6 +470,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             try
             {
                 IosTunnelSecretStore.Save(profileId, password);
+                secretSaved = true;
             }
             catch (Exception)
             {
@@ -471,6 +553,8 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
 
                 if (!started)
                     FailStart(operation, profile, ClassifyVpnError(error));
+                else
+                    tunnelStarted = true;
                 // Success: the attached session stays owned by this service; VPN status notifications drive
                 // Connecting -> Connected -> Reasserting/Disconnecting -> Stopped or Failed.
             }
@@ -499,6 +583,12 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                 {
                     try { manager.Dispose(); } catch (Exception) { }
                 }
+            }
+            if (secretSaved && !tunnelStarted)
+            {
+                // A failed or superseded start (including a stop before StartTunnel completed) must not leave
+                // the password behind in the App Group keychain; a later start saves it again first.
+                try { IosTunnelSecretStore.Remove(profileId); } catch (Exception) { }
             }
             _operations.Release();
         }

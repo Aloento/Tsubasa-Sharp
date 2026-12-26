@@ -3,6 +3,9 @@ using System.Globalization;
 using System.Text;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
+#if IOS
+using TsubasaSharp.App.Avalonia.Platforms.iOS;
+#endif
 
 namespace TsubasaSharp.Presentation;
 
@@ -111,6 +114,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     private readonly NodeLatencyProbe? _probe;
     private readonly TimeSpan _latencyTimeout;
     private readonly ProfilePasswordStore? _passwords;
+    private readonly Action<string>? _profileSecretRemoved;
     private readonly List<ClientProfileCatalogEntry> _invalidEntries = new();
 
     private ProfileItemViewModel? _selectedProfile;
@@ -156,7 +160,13 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     private string? _editorGeneralKey;
     private string? _editorGeneralDetail;
 
-    public ProfilesViewModel(IProfileCatalog catalog, LocalizationService loc, NodeLatencyProbe? probe = null, TimeSpan? latencyTimeout = null, ProfilePasswordStore? passwords = null)
+    public ProfilesViewModel(
+        IProfileCatalog catalog,
+        LocalizationService loc,
+        NodeLatencyProbe? probe = null,
+        TimeSpan? latencyTimeout = null,
+        ProfilePasswordStore? passwords = null,
+        Action<string>? profileSecretRemoved = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(loc);
@@ -164,6 +174,13 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _loc = loc;
         _probe = probe;
         _passwords = passwords;
+        _profileSecretRemoved = profileSecretRemoved;
+#if IOS
+        // The iOS head compiles this view model into the app assembly alongside the shared keychain store.
+        // Defaulting here removes the saved extension password on profile deletion even when the head does
+        // not pass an explicit callback; desktop and Android keep their platform-agnostic defaults.
+        _profileSecretRemoved ??= IosTunnelSecretStore.Remove;
+#endif
         _latencyTimeout = latencyTimeout ?? TimeSpan.FromSeconds(3);
         if (_latencyTimeout <= TimeSpan.Zero || _latencyTimeout > NodeLatencyProbe.MaxTimeout)
             throw new ArgumentOutOfRangeException(nameof(latencyTimeout), "Latency timeout must be positive and at most five minutes.");
@@ -768,6 +785,20 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         {
             await _catalog.DeleteAsync(item.Id).ConfigureAwait(true);
             _passwords?.Remove(item.Id);
+            bool secretCleanupFailed = false;
+            if (_profileSecretRemoved is not null)
+            {
+                try
+                {
+                    _profileSecretRemoved(item.Id);
+                }
+                catch (Exception)
+                {
+                    // The catalog entry is already gone. Keep removing it from the UI and memory, but
+                    // surface a localized error; never echo an exception message from secret storage.
+                    secretCleanupFailed = true;
+                }
+            }
             _pendingDelete = null;
             if (string.Equals(_selectedProfile?.Id, item.Id, StringComparison.Ordinal))
                 SelectedProfile = null;
@@ -777,6 +808,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
                 _editorPassword = string.Empty;
             }
             await LoadCoreAsync().ConfigureAwait(true);
+            if (secretCleanupFailed)
+                _deleteErrorKey = LocKeys.NodesDeleteError;
         }
         catch (Exception ex)
         {

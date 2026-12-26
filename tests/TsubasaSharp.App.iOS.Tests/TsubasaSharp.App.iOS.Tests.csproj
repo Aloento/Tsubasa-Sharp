@@ -16,6 +16,7 @@
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConstants.cs" Link="Linked/IosTunnelConstants.cs" />
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/Shared/IosTunnelConfiguration.cs" Link="Linked/IosTunnelConfiguration.cs" />
     <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosTunnelSessionMapping.cs" Link="Linked/IosTunnelSessionMapping.cs" />
+    <Compile Include="../../src/TsubasaSharp.App.Avalonia/Platforms/iOS/IosAdoptionGate.cs" Link="Linked/IosAdoptionGate.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
