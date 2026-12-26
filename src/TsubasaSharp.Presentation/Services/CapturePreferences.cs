@@ -83,8 +83,8 @@ public sealed record CapturePreferences
     /// <summary>TUN interface MTU passed as <c>--mtu</c> when it differs from 1400.</summary>
     public int Mtu { get; init; } = TunOptionValidation.DefaultMtu;
 
-    /// <summary>TUN interface name passed as <c>--interface</c> when it differs from tsubasa0.</summary>
-    public string InterfaceName { get; init; } = TunOptionValidation.DefaultInterfaceName;
+    /// <summary>TUN interface name passed as <c>--interface</c> when it differs from this platform's default (tsubasa0 on Windows/Linux, utun on macOS).</summary>
+    public string InterfaceName { get; init; } = TunOptionValidation.DefaultInterfaceNameFor(CurrentPlatform);
 
     /// <summary>Optional IPv4 system DNS sink passed as <c>--system-dns</c>.</summary>
     public string SystemDnsServers { get; init; } = string.Empty;
@@ -121,6 +121,7 @@ public sealed record CapturePreferences
         {
             Mode = IsModeSupported(ClientCaptureMode.Tun, platform) ? ClientCaptureMode.Tun : ClientCaptureMode.SystemProxy,
             CreateWintunAdapter = platform == OSPlatform.Windows,
+            InterfaceName = TunOptionValidation.DefaultInterfaceNameFor(platform),
         };
 
     /// <summary>
@@ -163,7 +164,11 @@ public sealed record CapturePreferences
         }
 
         string rules = (RulesPath ?? string.Empty).Trim();
-        string dnsServers = NormalizeDns(DnsServers);
+        // The CLI TUN host accepts only 1..4 IPv4 literals for plain UDP/TCP DNS. Encrypted modes
+        // ignore DnsServers, so their dormant draft value keeps the lenient normalization.
+        string dnsServers = DnsProtocol is CaptureDnsProtocol.Udp or CaptureDnsProtocol.Tcp
+            ? TunOptionValidation.NormalizeIpv4List(DnsServers, "DNS servers", 4)
+            : NormalizeDns(DnsServers);
         string dohUrl = (DohUrl ?? string.Empty).Trim();
         string dotHost = (DotHost ?? string.Empty).Trim();
         string bootstrap = NormalizeDns(DnsBootstrap);
@@ -511,7 +516,7 @@ public static class CapturePreferencesJson
                 DnsServerName = dnsServerName,
                 RelayIp = ReadString(root, "relayIp", string.Empty),
                 Mtu = ReadInt32(root, "mtu", TunOptionValidation.DefaultMtu),
-                InterfaceName = ReadString(root, "interfaceName", TunOptionValidation.DefaultInterfaceName),
+                InterfaceName = ReadString(root, "interfaceName", TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform)),
                 SystemDnsServers = ReadString(root, "systemDnsServers", string.Empty),
                 LinuxDnsBackend = linuxBackend,
                 JournalPath = ReadString(root, "journalPath", string.Empty),
@@ -603,7 +608,7 @@ public interface ICaptureModeSessionControl
 {
     CapturePreferences Preferences { get; }
     bool IsElevated { get; }
-    /// <summary>Whether this desktop platform has a TUN host; macOS offers only system proxy or no capture.</summary>
+    /// <summary>Whether this desktop platform has a TUN host (Windows, Linux and macOS).</summary>
     bool IsTunSupported { get; }
     Task<ClientCaptureControlResult> SetCaptureModeAsync(ClientCaptureMode mode, CancellationToken ct = default);
     Task<ClientCaptureControlResult> UpdateCapturePreferencesAsync(CapturePreferences preferences, CancellationToken ct = default);

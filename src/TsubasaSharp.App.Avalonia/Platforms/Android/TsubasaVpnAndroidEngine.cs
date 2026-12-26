@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using Android.OS;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Client.Relay;
@@ -60,6 +61,8 @@ public sealed class TsubasaVpnAndroidEngineFactory : ITsubasaVpnEngineFactory
         {
             throw new TsubasaVpnConfigurationException("The active client profile is invalid (" + ex.Field + ").");
         }
+        if (profile.Carrier == CarrierSelectionMode.FakeTcp)
+            throw new TsubasaVpnConfigurationException("The Android VPN engine does not support the fake-TCP carrier; use udp or auto.");
 
         string? password = TsubasaVpnAndroidHost.ResolvePassword(profile);
         if (string.IsNullOrEmpty(password))
@@ -192,6 +195,7 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
         }
 
         var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
+        RelayStreamClientOptions relayOptions = TsubasaVpnAndroidRelayOptions.Create(profile);
         TsubasaVpnRelayUdpShim tcpShim = TsubasaVpnRelayUdpShim.Create(relayEndPoint, _context.ProtectSocket);
         _tcpShim = tcpShim;
         TsubasaVpnRelayUdpShim udpShim = TsubasaVpnRelayUdpShim.Create(relayEndPoint, _context.ProtectSocket);
@@ -200,10 +204,10 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
         // Both relay clients reach only their loopback shim. The shims' upstream sockets are the
         // protected carriers, so no relay client creates an unprotected off-device UDP socket.
         RelayProxyTcpConnector proxyTcp = RelayProxyTcpConnector.FromRelayClient(ct =>
-            RelayStreamClient.ConnectAsync(tcpShim.LocalEndPoint, psk, obfs, options: null, ct));
+            RelayStreamClient.ConnectAsync(tcpShim.LocalEndPoint, psk, obfs, options: relayOptions, ct));
         _proxyTcp = proxyTcp;
         _proxyUdp = RelayProxyUdpTransport.FromRelayClient(ct =>
-            RelayStreamClient.ConnectAsync(udpShim.LocalEndPoint, psk, obfs, options: null, ct));
+            RelayStreamClient.ConnectAsync(udpShim.LocalEndPoint, psk, obfs, options: relayOptions, ct));
 
         // IPv6 mode resolves real A and AAAA answers. Proxy-policy DNS must therefore use the relay
         // tier instead of fake-IP or direct DNS: each configured resolver is reached over a

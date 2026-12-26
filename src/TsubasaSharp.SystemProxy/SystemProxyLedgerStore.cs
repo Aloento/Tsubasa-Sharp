@@ -1,6 +1,8 @@
 using System.Security;
 using System.Text.Json;
 
+using TsubasaSharp.Client.Core;
+
 namespace TsubasaSharp.SystemProxy;
 
 /// <summary>
@@ -52,9 +54,13 @@ public sealed class SystemProxyLedgerStore
     /// Default app-data directory: <c>TsubasaSharp</c> under the platform's local application data folder
     /// (<c>%LocalAppData%</c> on Windows, <c>$XDG_DATA_HOME</c>/<c>~/.local/share</c> on Linux,
     /// <c>~/Library/Application Support</c> on macOS), falling back to the user profile and then the temp directory.
+    /// A valid <c>TSUBASA_ELEVATION_DATA_DIR</c> published by an elevated launch takes precedence.
     /// </summary>
     public static string GetDefaultDirectory()
     {
+        if (ElevationDataDirectory.TryResolveProcessOverride(out string elevatedDataDirectory))
+            return elevatedDataDirectory;
+
         var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrEmpty(root))
         {

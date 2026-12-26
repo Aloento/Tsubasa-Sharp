@@ -183,7 +183,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             _relayIp = capture.RelayIp ?? string.Empty;
             _mtuText = (capture.Mtu is >= TunOptionValidation.MinimumMtu and <= TunOptionValidation.MaximumMtu
                 ? capture.Mtu : TunOptionValidation.DefaultMtu).ToString(CultureInfo.InvariantCulture);
-            _interfaceName = string.IsNullOrWhiteSpace(capture.InterfaceName) ? TunOptionValidation.DefaultInterfaceName : capture.InterfaceName;
+            _interfaceName = string.IsNullOrWhiteSpace(capture.InterfaceName) ? TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform) : capture.InterfaceName;
             _systemDnsServers = capture.SystemDnsServers ?? string.Empty;
             _useResolvconfBackend = capture.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf;
             _journalPath = capture.JournalPath ?? string.Empty;
@@ -316,7 +316,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string _dotPortText = string.Empty;
     private string _relayIp = string.Empty;
     private string _mtuText = TunOptionValidation.DefaultMtu.ToString(CultureInfo.InvariantCulture);
-    private string _interfaceName = TunOptionValidation.DefaultInterfaceName;
+    private string _interfaceName = TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform);
     private string _systemDnsServers = string.Empty;
     private bool _useResolvconfBackend;
     private string _journalPath = string.Empty;
@@ -324,7 +324,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private DnsProtocolOptionViewModel _selectedDnsProtocolOption;
 
     public bool HasCaptureControl => _captureControl is not null;
-    /// <summary>Whether this desktop platform has a TUN host; macOS offers system proxy or no capture only.</summary>
+    /// <summary>Whether this desktop platform has a TUN host (Windows, Linux and macOS).</summary>
     public bool IsTunAvailable => _captureControl?.IsTunSupported ?? false;
     public bool IsCaptureTun => _captureControl?.Preferences.Mode == ClientCaptureMode.Tun;
     public bool IsCaptureSystemProxy => _captureControl?.Preferences.Mode == ClientCaptureMode.SystemProxy;

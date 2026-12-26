@@ -4,6 +4,7 @@ using Foundation;
 using NetworkExtension;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Client.Relay;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.Dns;
 using TsubasaSharp.Obfs;
@@ -138,11 +139,17 @@ internal sealed class IosTunnelSession : IAsyncDisposable
         }
 
         var relayEndPoint = new IPEndPoint(relayAddress, configuration.ServerPort);
+        var relayOptions = new RelayStreamClientOptions
+        {
+            Carrier = (CarrierSelectionMode)configuration.Carrier,
+            UseUpstreamStreams = configuration.UpstreamStreams,
+            LookName = configuration.LookName,
+        };
         RelayProxyTcpConnector proxyTcp = RelayProxyTcpConnector.FromRelayClient(ct =>
-            RelayStreamClient.ConnectAsync(relayEndPoint, psk, obfs, options: null, ct));
+            RelayStreamClient.ConnectAsync(relayEndPoint, psk, obfs, options: relayOptions, ct));
         _proxyTcp = proxyTcp;
         RelayProxyUdpTransport proxyUdp = RelayProxyUdpTransport.FromRelayClient(ct =>
-            RelayStreamClient.ConnectAsync(relayEndPoint, psk, obfs, options: null, ct));
+            RelayStreamClient.ConnectAsync(relayEndPoint, psk, obfs, options: relayOptions, ct));
         _proxyUdp = proxyUdp;
 
         // Real-address mode cannot use fake-IP lookups. Proxy-policy A and AAAA questions therefore

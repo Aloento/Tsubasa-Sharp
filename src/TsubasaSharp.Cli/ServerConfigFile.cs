@@ -6,12 +6,13 @@ using System.Text.Json;
 using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.L3Vpn;
+using TsubasaSharp.Protocol;
 using TsubasaSharp.Share;
 
 namespace TsubasaSharp.Cli;
 
 /// <summary>Strict v1 server configuration shared by setup and serve. Instances contain a password: never log them.</summary>
-internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAddress, int ListenPort, CarrierSelectionMode Transport = CarrierSelectionMode.Auto, ServerVpnConfigFile? Vpn = null)
+internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAddress, int ListenPort, CarrierSelectionMode Transport = CarrierSelectionMode.Auto, ServerVpnConfigFile? Vpn = null, PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? LookSite = null, string? LookShapePath = null)
 {
     public const string Schema = "tsubasa-sharp.server.config";
     public const int Version = 1;
@@ -21,8 +22,9 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
     [
         "schema", "version", "mode", "transport", "listen", "advertise", "name", "password",
         "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "vpn",
+        "postQuantum", "lookSite", "lookShapePath",
     ];
-    private static readonly string[] OptionalRootProperties = ["transport", "vpn"];
+    private static readonly string[] OptionalRootProperties = ["transport", "vpn", "postQuantum", "lookSite", "lookShapePath"];
 
     private static readonly string[] EndpointProperties = ["host", "port"];
 
@@ -32,13 +34,31 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
 
     public string AdvertiseText => Profile.FormatServerEndpoint();
 
-    public static ServerConfigFile Create(ShareProfile profile, IPEndPoint listen, CarrierSelectionMode transport = CarrierSelectionMode.Auto, ServerVpnConfigFile? vpn = null)
+    public static ServerConfigFile Create(ShareProfile profile, IPEndPoint listen, CarrierSelectionMode transport = CarrierSelectionMode.Auto, ServerVpnConfigFile? vpn = null, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, string? lookShapePath = null)
     {
         ValidateProfile(profile);
         if (listen.Port is < 1 or > 65535)
             throw new CliOperationException("E_SERVER_CONFIG_INVALID", "server config listen port must be 1..65535.");
         if (!Enum.IsDefined(transport))
             throw new CliOperationException("E_SERVER_CONFIG_INVALID", "transport must be udp, fake-tcp or auto.");
+        if (!Enum.IsDefined(postQuantum))
+            throw Invalid("postQuantum must be off, auto or require.");
+        if (lookSite is not null)
+        {
+            if (lookSite.Port is < 1 or > 65535)
+                throw Invalid("lookSite port must be in 1..65535.");
+            if (profile.ObfsPrefix != ObfsPrefix.Off)
+                throw Invalid("lookSite (QUIC look) cannot be combined with obfsPrefix; QUIC look replaces outer OBFS and requires obfsPrefix 'off'.");
+            if (transport == CarrierSelectionMode.FakeTcp)
+                throw Invalid("lookSite (QUIC look) is only available on the UDP carrier; transport cannot be fake-tcp (use udp or auto).");
+        }
+        if (lookShapePath is not null)
+        {
+            if (lookSite is null)
+                throw Invalid("lookShapePath requires lookSite (QUIC look).");
+            if (string.IsNullOrWhiteSpace(lookShapePath) || lookShapePath.Contains('\0', StringComparison.Ordinal))
+                throw Invalid("lookShapePath must be a non-empty file path.");
+        }
         ShareProfile effective = profile.Carrier == transport
             ? profile
             : new ShareProfile
@@ -52,10 +72,12 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
                 Reorder = profile.Reorder,
                 ObfsPrefix = profile.ObfsPrefix,
                 Carrier = transport,
+                UpstreamStreams = profile.UpstreamStreams,
+                LookName = profile.LookName,
                 PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
                 Password = profile.Password,
             };
-        return new ServerConfigFile(effective, listen.Address, listen.Port, transport, vpn);
+        return new ServerConfigFile(effective, listen.Address, listen.Port, transport, vpn, postQuantum, lookSite, lookShapePath);
     }
 
     public static ServerConfigFile Load(string path)
@@ -134,6 +156,9 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             writer.WriteBoolean("harq", Profile.Harq);
             writer.WriteBoolean("reorder", Profile.Reorder);
             writer.WriteString("obfsPrefix", ObfsPrefixToText(Profile.ObfsPrefix));
+            if (PostQuantum != PostQuantumPolicy.Opportunistic) writer.WriteString("postQuantum", PostQuantumToText(PostQuantum));
+            if (LookSite is not null) writer.WriteString("lookSite", FormatEndpoint(LookSite));
+            if (LookShapePath is not null) writer.WriteString("lookShapePath", LookShapePath);
             if (Vpn is not null) WriteVpn(writer, Vpn);
             writer.WriteEndObject();
         });
@@ -216,6 +241,15 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
         bool reorder = RequireBool(values, "reorder", "reorder");
         ObfsPrefix obfs = ParseObfsPrefix(RequireString(values, "obfsPrefix", "obfsPrefix"));
         ServerVpnConfigFile? vpn = values.TryGetValue("vpn", out JsonElement vpnElement) ? ParseVpn(vpnElement) : null;
+        PostQuantumPolicy postQuantum = values.TryGetValue("postQuantum", out _)
+            ? ParsePostQuantum(RequireString(values, "postQuantum", "postQuantum"))
+            : PostQuantumPolicy.Opportunistic;
+        IPEndPoint? lookSite = values.TryGetValue("lookSite", out _)
+            ? ParseLookSite(RequireString(values, "lookSite", "lookSite"))
+            : null;
+        string? lookShapePath = values.TryGetValue("lookShapePath", out _)
+            ? RequireString(values, "lookShapePath", "lookShapePath")
+            : null;
 
         var profile = new ShareProfile
         {
@@ -230,8 +264,69 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
             Password = password,
             Carrier = transport,
         };
-        return Create(profile, new IPEndPoint(listenAddress, listenPort), transport, vpn);
+        return Create(profile, new IPEndPoint(listenAddress, listenPort), transport, vpn, postQuantum, lookSite, lookShapePath);
     }
+
+    private static IPEndPoint ParseLookSite(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) throw Invalid("lookSite must be HOST:PORT.");
+        string host;
+        string portText;
+        if (value.StartsWith('[', StringComparison.Ordinal))
+        {
+            int close = value.IndexOf(']', StringComparison.Ordinal);
+            if (close <= 1 || close + 1 >= value.Length || value[close + 1] != ':')
+                throw Invalid("lookSite must be HOST:PORT; bracket IPv6 literals.");
+            host = value[1..close];
+            portText = value[(close + 2)..];
+        }
+        else
+        {
+            int colon = value.LastIndexOf(':');
+            if (colon <= 0 || colon == value.Length - 1) throw Invalid("lookSite must be HOST:PORT.");
+            host = value[..colon];
+            portText = value[(colon + 1)..];
+            if (host.Contains(':', StringComparison.Ordinal)) throw Invalid("lookSite: bracket IPv6 hosts, e.g. [::1]:port.");
+        }
+        if (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out int port) || port is < 1 or > 65535)
+            throw Invalid("lookSite port must be in 1..65535.");
+        if (host == "*" || host.Any(char.IsWhiteSpace) || host.Contains('%', StringComparison.Ordinal))
+            throw Invalid("lookSite host must be a DNS name or an IP literal without a scope id.");
+        if (IPAddress.TryParse(host, out IPAddress? literal)) return new IPEndPoint(literal, port);
+        IPAddress[] addresses;
+        try
+        {
+            addresses = global::System.Net.Dns.GetHostAddresses(host);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            throw Invalid("lookSite host could not be resolved.");
+        }
+        IPAddress? chosen = null;
+        foreach (IPAddress candidate in addresses)
+        {
+            if (candidate.AddressFamily == AddressFamily.InterNetwork) { chosen = candidate; break; }
+        }
+        chosen ??= addresses.Length > 0 ? addresses[0] : null;
+        if (chosen is null) throw Invalid("lookSite host could not be resolved.");
+        return new IPEndPoint(chosen, port);
+    }
+
+    public static PostQuantumPolicy ParsePostQuantum(string value) => value switch
+    {
+        "off" => PostQuantumPolicy.Disabled,
+        "auto" => PostQuantumPolicy.Opportunistic,
+        "require" => PostQuantumPolicy.Required,
+        _ => throw Invalid("postQuantum must be off, auto or require."),
+    };
+
+    public static string PostQuantumToText(PostQuantumPolicy value) => value switch
+    {
+        PostQuantumPolicy.Disabled => "off",
+        PostQuantumPolicy.Opportunistic => "auto",
+        PostQuantumPolicy.Required => "require",
+        _ => throw Invalid("postQuantum must be off, auto or require."),
+    };
 
     private static IPAddress ParseListenHostOnly(string host)
     {

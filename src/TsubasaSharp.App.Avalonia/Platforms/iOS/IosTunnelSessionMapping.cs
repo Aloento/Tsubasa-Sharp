@@ -1,4 +1,5 @@
 using TsubasaSharp.Client.Core;
+using TsubasaSharp.Carrier;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.iOS;
 
@@ -159,6 +160,9 @@ internal static class IosTunnelSessionMapping
             Harq = profile.Harq,
             Reorder = profile.Reorder,
             ObfsPrefix = (int)profile.ObfsPrefix,
+            Carrier = (int)profile.Carrier,
+            UpstreamStreams = profile.UpstreamStreams,
+            LookName = profile.LookName,
             DnsServers = IosTunnelConstants.CreateDefaultDnsServers(),
             Mtu = IosTunnelConstants.DefaultMtu,
         };
@@ -179,6 +183,9 @@ internal static class IosTunnelSessionMapping
             Harq = configuration.Harq,
             Reorder = configuration.Reorder,
             ObfsPrefix = (ObfsPrefix)configuration.ObfsPrefix,
+            Carrier = (CarrierSelectionMode)configuration.Carrier,
+            UpstreamStreams = configuration.UpstreamStreams,
+            LookName = configuration.LookName,
         };
     }
 }

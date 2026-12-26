@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security;
 using System.Text.Json;
+using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.TunnelHost;
 
@@ -36,7 +37,7 @@ public sealed class TunnelJournalStore
 {
     private const int MaxJournalBytes = 1024 * 1024;
     /// <summary>Set by an elevated desktop launch to the invoking user's TsubasaSharp data directory.</summary>
-    public const string DataDirectoryEnvironmentVariable = "TSUBASA_ELEVATION_DATA_DIR";
+    public const string DataDirectoryEnvironmentVariable = ElevationDataDirectory.EnvironmentVariable;
 
     public TunnelJournalStore(string? journalPath = null)
     {
@@ -55,13 +56,8 @@ public sealed class TunnelJournalStore
         // The desktop app forwards its user-scoped data directory to an elevated child (and that child
         // re-exports the same variable for the tunnel CLI). Keep the recovery journal with the other
         // user data instead of in root's or a separate administrator profile's local application data.
-        string? elevatedDataDirectory = Environment.GetEnvironmentVariable(DataDirectoryEnvironmentVariable);
-        if (!string.IsNullOrWhiteSpace(elevatedDataDirectory) &&
-            Path.IsPathFullyQualified(elevatedDataDirectory))
-        {
-            try { return Path.Combine(Path.GetFullPath(elevatedDataDirectory), "tunnel-host.journal.json"); }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
-        }
+        if (ElevationDataDirectory.TryResolveProcessOverride(out string elevatedDataDirectory))
+            return Path.Combine(elevatedDataDirectory, "tunnel-host.journal.json");
 
         string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         if (string.IsNullOrEmpty(root))

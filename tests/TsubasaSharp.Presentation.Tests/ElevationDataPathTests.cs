@@ -339,4 +339,32 @@ public sealed class ElevationDataPathTests : IDisposable
             "--profile \"My Profile\" --other value",
             DesktopElevationDataPath.BuildWindowsElevationArguments(arguments, string.Empty));
     }
+
+    [Fact]
+    public void AppPaths_UsesPublishedEnvironmentOverride_WhenNoInProcessOverride()
+    {
+        string directory = AbsoluteDirectory("published");
+        string normalized = Normalized(directory);
+        try
+        {
+            Environment.SetEnvironmentVariable(DesktopElevationDataPath.EnvironmentVariable, "  " + directory + Path.DirectorySeparatorChar + "  ");
+            AppPaths.ClearDataDirectoryOverride();
+            Assert.Equal(normalized, AppPaths.DataDirectory);
+            Assert.Equal(Path.Combine(normalized, AppPaths.ProfilesDirectoryName), AppPaths.ProfilesDirectory);
+
+            string explicitDirectory = AbsoluteDirectory("explicit-wins");
+            Assert.True(AppPaths.SetDataDirectoryOverride(explicitDirectory));
+            Assert.Equal(Normalized(explicitDirectory), AppPaths.DataDirectory);
+            Assert.False(AppPaths.SetDataDirectoryOverride("relative/path"));
+            Assert.Equal(normalized, AppPaths.DataDirectory);
+
+            Environment.SetEnvironmentVariable(DesktopElevationDataPath.EnvironmentVariable, "relative/environment");
+            Assert.Equal(DefaultDataDirectory(), AppPaths.DataDirectory);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(DesktopElevationDataPath.EnvironmentVariable, null);
+            AppPaths.ClearDataDirectoryOverride();
+        }
+    }
 }

@@ -76,6 +76,13 @@ public static class ShareExport
         "name", "host", "port", "fecGeneration", "fecRepairs", "harq", "reorder", "obfsPrefix", "carrier", "passwordEnvironmentVariable",
     ];
 
+    // Optional extensions to schema version 2. Older readers still see the original ten required
+    // fields, while current readers preserve these when present. Legacy version 1 stays strict.
+    private static readonly string[] OptionalProfileProperties =
+    [
+        "upstreamStreams", "lookName",
+    ];
+
     /// <summary>
     /// Produces a versioned, secret-free JSON export with an unkeyed SHA-256 integrity checksum. The input
     /// profile is validated first (throwing <see cref="ShareUriException"/> on failure); its password is
@@ -85,7 +92,7 @@ public static class ShareExport
     {
         ArgumentNullException.ThrowIfNull(profile);
         ExportedProfile exported = ExportedProfile.FromShareProfile(profile.NormalizeAndValidate());
-        byte[] profileJson = WriteProfileJson(exported, includeCarrier: true);
+        byte[] profileJson = WriteProfileJson(exported, includeCarrier: true, includeOptionalFields: true);
         byte[] digest = SHA256.HashData(profileJson);
 
         byte[] jsonBytes;
@@ -129,6 +136,8 @@ public static class ShareExport
             "Reorder: " + (normalized.Reorder ? "true" : "false"),
             "ObfsPrefix: " + ShareRules.ToText(normalized.ObfsPrefix),
             "Carrier: " + ShareRules.CarrierToText(normalized.Carrier),
+            "UpstreamStreams: " + (normalized.UpstreamStreams ? "true" : "false"),
+            "LookName: " + (normalized.LookName ?? "none"),
             "Password environment variable: " + normalized.PasswordEnvironmentVariable,
             "Password: <redacted>",
             "Notice: " + Warning,
@@ -256,7 +265,9 @@ public static class ShareExport
             }
 
             var profileValues = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            error = ReadProperties(rootValues["profile"], legacy ? LegacyProfileProperties : ProfileProperties, profileValues);
+            error = legacy
+                ? ReadProperties(rootValues["profile"], LegacyProfileProperties, profileValues)
+                : ReadProperties(rootValues["profile"], ProfileProperties, OptionalProfileProperties, profileValues);
             if (error != ShareExportError.None)
             {
                 return false;
@@ -320,6 +331,23 @@ public static class ShareExport
                 return false;
             }
 
+            bool upstreamStreams = false;
+            if (profileValues.TryGetValue("upstreamStreams", out JsonElement upstreamElement))
+            {
+                if (upstreamElement.ValueKind == JsonValueKind.True) upstreamStreams = true;
+                else if (upstreamElement.ValueKind != JsonValueKind.False) return false;
+            }
+
+            string? lookName = null;
+            if (profileValues.TryGetValue("lookName", out JsonElement lookElement))
+            {
+                if (lookElement.ValueKind != JsonValueKind.String) return false;
+                lookName = lookElement.GetString();
+                if (!ClientProfile.IsValidLookName(lookName)) return false;
+                if (obfsPrefix != ObfsPrefix.Off) return false;
+                if (carrier == CarrierSelectionMode.FakeTcp) return false;
+            }
+
             error = ShareExportError.IntegrityMismatch;
             if (!TryReadString(rootValues, "integritySha256", out string integrity) || integrity.Length != 64)
             {
@@ -352,9 +380,13 @@ public static class ShareExport
                 Reorder = reorder,
                 ObfsPrefix = obfsPrefix,
                 Carrier = carrier,
+                UpstreamStreams = upstreamStreams,
+                LookName = lookName,
                 PasswordEnvironmentVariable = environmentVariable,
             };
-            byte[] actual = SHA256.HashData(WriteProfileJson(exported, includeCarrier: !legacy));
+            byte[] actual = SHA256.HashData(legacy
+                ? WriteProfileJson(exported)
+                : WriteProfileJson(exported, includeCarrier: true, includeOptionalFields: true));
             if (!CryptographicOperations.FixedTimeEquals(actual, expected))
             {
                 return false;
@@ -370,7 +402,9 @@ public static class ShareExport
                 exported.Reorder,
                 exported.ObfsPrefix,
                 exported.Carrier,
-                exported.PasswordEnvironmentVariable);
+                exported.PasswordEnvironmentVariable,
+                exported.UpstreamStreams,
+                exported.LookName);
             error = ShareExportError.None;
             return true;
         }
@@ -395,6 +429,36 @@ public static class ShareExport
         }
 
         foreach (string name in allowed)
+        {
+            if (!values.ContainsKey(name))
+            {
+                return ShareExportError.MissingProperty;
+            }
+        }
+
+        return ShareExportError.None;
+    }
+
+    private static ShareExportError ReadProperties(
+        JsonElement element,
+        string[] required,
+        string[] optional,
+        Dictionary<string, JsonElement> values)
+    {
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (Array.IndexOf(required, property.Name) < 0 && Array.IndexOf(optional, property.Name) < 0)
+            {
+                return ShareExportError.UnexpectedProperty;
+            }
+
+            if (!values.TryAdd(property.Name, property.Value))
+            {
+                return ShareExportError.DuplicateProperty;
+            }
+        }
+
+        foreach (string name in required)
         {
             if (!values.ContainsKey(name))
             {
@@ -456,7 +520,7 @@ public static class ShareExport
         return false;
     }
 
-    private static byte[] WriteProfileJson(ExportedProfile profile, bool includeCarrier)
+    private static byte[] WriteProfileJson(ExportedProfile profile, bool includeCarrier = false, bool includeOptionalFields = false)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream))
@@ -473,6 +537,13 @@ public static class ShareExport
             if (includeCarrier)
                 writer.WriteString("carrier", ShareRules.CarrierToText(profile.Carrier));
             writer.WriteString("passwordEnvironmentVariable", profile.PasswordEnvironmentVariable);
+            if (includeOptionalFields)
+            {
+                if (profile.UpstreamStreams)
+                    writer.WriteBoolean("upstreamStreams", true);
+                if (profile.LookName is not null)
+                    writer.WriteString("lookName", profile.LookName);
+            }
             writer.WriteEndObject();
         }
 
@@ -490,6 +561,8 @@ public static class ShareExport
         public required bool Reorder { get; init; }
         public required ObfsPrefix ObfsPrefix { get; init; }
         public required CarrierSelectionMode Carrier { get; init; }
+        public bool UpstreamStreams { get; init; }
+        public string? LookName { get; init; }
         public required string PasswordEnvironmentVariable { get; init; }
 
         public static ExportedProfile FromShareProfile(ShareProfile profile) => new()
@@ -503,6 +576,8 @@ public static class ShareExport
             Reorder = profile.Reorder,
             ObfsPrefix = profile.ObfsPrefix,
             Carrier = profile.Carrier,
+            UpstreamStreams = profile.UpstreamStreams,
+            LookName = profile.LookName,
             PasswordEnvironmentVariable = profile.PasswordEnvironmentVariable,
         };
     }
@@ -522,4 +597,6 @@ public sealed record ShareExportProfile(
     bool Reorder,
     ObfsPrefix ObfsPrefix,
     CarrierSelectionMode Carrier,
-    string PasswordEnvironmentVariable);
+    string PasswordEnvironmentVariable,
+    bool UpstreamStreams = false,
+    string? LookName = null);

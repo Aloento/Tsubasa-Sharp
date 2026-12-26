@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="../TsubasaSharp.Tun.Runtime/TsubasaSharp.Tun.Runtime.csproj" />
     <ProjectReference Include="../TsubasaSharp.Tun/TsubasaSharp.Tun.csproj" />
+    <ProjectReference Include="../TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
     <ProjectReference Include="../TsubasaSharp.Client.Net/TsubasaSharp.Client.Net.csproj" />
     <ProjectReference Include="../TsubasaSharp.Client.Relay/TsubasaSharp.Client.Relay.csproj" />
     <ProjectReference Include="../TsubasaSharp.Dns/TsubasaSharp.Dns.csproj" />

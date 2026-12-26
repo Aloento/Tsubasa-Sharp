@@ -6,6 +6,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
     <InternalsVisibleTo Include="TsubasaSharp.SystemProxy.Tests" />
   </ItemGroup>
 </Project>

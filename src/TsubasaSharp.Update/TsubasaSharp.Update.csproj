@@ -8,6 +8,7 @@
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Client.Core/TsubasaSharp.Client.Core.csproj" />
     <InternalsVisibleTo Include="TsubasaSharp.Update.Tests" />
   </ItemGroup>
 </Project>

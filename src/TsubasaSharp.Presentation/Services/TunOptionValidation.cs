@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 
 namespace TsubasaSharp.Presentation;
 
@@ -33,6 +34,11 @@ public static class TunOptionValidation
     public const int DefaultMtu = 1400;
     public const int DefaultDotPort = 853;
     public const string DefaultInterfaceName = "tsubasa0";
+    public const string DefaultMacInterfaceName = "utun";
+
+    /// <summary>The TUN interface name used when the user has not chosen one: tsubasa0 on Windows/Linux and utun on macOS.</summary>
+    public static string DefaultInterfaceNameFor(OSPlatform platform) =>
+        platform == OSPlatform.OSX ? DefaultMacInterfaceName : DefaultInterfaceName;
 
     /// <summary>Parses the MTU text accepted by the settings page; throws <see cref="ArgumentException"/> when it is not a whole number in range.</summary>
     public static int ParseMtu(string? text)
