@@ -67,6 +67,7 @@ public sealed class StreamConnection
         public int SentRepairs;
         public uint GeneratedBaseIndex;
         public bool MissingKnown;
+        public bool CoverageKnown;
         public bool Priority;
         public bool Brief;
         public long OpenedAtMilliseconds;
@@ -1024,7 +1025,11 @@ public sealed class StreamConnection
                 stripe.RemoteRepairs = 0;
                 if (stripe.Got == stripe.K && stripe.Closed) MarkSendStripeWholeLocked(stripe);
             }
-            if (!stripe.Done && covered) stripe.MissingKnown = stripe.Got < stripe.K;
+            if (!stripe.Done && covered)
+            {
+                stripe.CoverageKnown = true;
+                stripe.MissingKnown = stripe.Got < stripe.K;
+            }
         }
         _stripes.RemoveAll(stripe => stripe.Done);
 
@@ -1752,6 +1757,9 @@ public sealed class StreamConnection
                 stripe!.Members.Add(member);
                 stripe.LastPn = pn;
                 _unacked.Add(pn, member);
+                // A report can cover an open brief stripe before its next member arrives. When
+                // that member is added the stripe is known to be short by at least one.
+                if (stripe.CoverageKnown && stripe.Got < stripe.K) stripe.MissingKnown = true;
             }
             _nextPacketNumber = pn;
             if (!repair)

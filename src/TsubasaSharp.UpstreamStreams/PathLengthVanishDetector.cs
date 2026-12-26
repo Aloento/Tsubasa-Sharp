@@ -118,7 +118,8 @@ public sealed class PathLengthVanishDetector
             suffixLost += lostHere;
             shorterLost -= lostHere;
             shorterDelivered -= deliveredHere;
-            if (lostHere == 0 || deliveredHere > 0 || longerDelivered > 0 || suffixLost == 0)
+            if (lostHere == 0 || deliveredHere > 0 || longerDelivered > 0 || suffixLost == 0
+                || shorterDelivered <= 0)
             {
                 longerDelivered += deliveredHere;
                 continue;
@@ -144,7 +145,7 @@ public sealed class PathLengthVanishDetector
         for (int bucket = 1; bucket < BucketCount; bucket++)
         {
             long lostHere = _lostByBucket[bucket];
-            if (lostHere == 0 || _deliveredByBucket[bucket] > 0) continue;
+            if (lostHere == 0 || _deliveredByBucket[bucket] > 0 || deliveredTotal == 0) continue;
             Evidence evidence = _buckets[bucket];
             evidence.Reports++;
             evidence.Packets += lostHere;
