@@ -335,6 +335,8 @@ internal static class TunnelHostValidation
         ValidateTunnelAddress(request.TunnelAddress, nameof(request.TunnelAddress));
         if (request.PrefixLength is < 1 or > 30)
             throw new ArgumentOutOfRangeException(nameof(request.PrefixLength), "PrefixLength must be in 1..30.");
+        if (request.BlockIpv6 && !request.EnableIpv6)
+            throw new ArgumentException("BlockIpv6 requires EnableIpv6=true so existing IPv6 state is captured and restored.", nameof(request));
         if (request.EnableIpv6)
         {
             ValidateIpv6TunnelAddress(request.Ipv6TunnelAddress, nameof(request.Ipv6TunnelAddress));
@@ -345,8 +347,6 @@ internal static class TunnelHostValidation
         {
             throw new ArgumentException("Ipv6TunnelAddress and Ipv6PrefixLength must be unset when EnableIpv6 is false.", nameof(request));
         }
-        if (request.BlockIpv6 && !request.EnableIpv6)
-            throw new ArgumentException("BlockIpv6 requires EnableIpv6=true so existing IPv6 state is captured and restored.", nameof(request));
         if (request.Mtu is < TunnelHostOptions.MinimumMtu or > TunnelHostOptions.MaximumMtu)
             throw new ArgumentOutOfRangeException(nameof(request.Mtu), "Mtu is out of range.");
         ValidateDnsServers(request.DnsServers, nameof(request.DnsServers));

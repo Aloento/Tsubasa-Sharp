@@ -93,7 +93,7 @@ public sealed class MacOsTunnelPlatform : ITunnelPlatform
         MacOsRouteNextHopState? upstreamIpv6 = null;
         if (request.EnableIpv6)
         {
-            RouteEntry? ipv6Default = await GetRouteAsync(AddressFamily.InterNetworkV6, "default", "capture", cancellationToken).ConfigureAwait(false);
+            RouteEntry? ipv6Default = await GetRouteAsync(AddressFamily.InterNetworkV6, "default", "capture", cancellationToken, allowMissing: request.BlockIpv6).ConfigureAwait(false);
             if (ipv6Default is null)
             {
                 // Leak-block capture is valid without an upstream IPv6 route: the platform still

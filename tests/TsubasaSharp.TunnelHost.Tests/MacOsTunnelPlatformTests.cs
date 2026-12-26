@@ -675,7 +675,7 @@ public sealed class MacOsTunnelPlatformTests
         };
 
         TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
-        Assert.Equal(JsonValueKind.Null, snapshot.OriginalState.GetProperty("upstreamIpv6").ValueKind);
+        Assert.False(snapshot.OriginalState.TryGetProperty("upstreamIpv6", out JsonElement upstream6) && upstream6.ValueKind != JsonValueKind.Null);
         Assert.Empty(state.Mutations);
 
         await platform.ApplyAsync(snapshot, request);
