@@ -1,0 +1,57 @@
+{
+  "schema": "tsubasa-parity-adapter/1",
+  "id": "our-final-tun",
+  "description": "SKELETON ONLY (not runnable unmodified): intended final TUN/serve adapter. Replace argv flags, config/profile file schemas and readiness regexes with the merged CLI. Shows how the harness parameterizes any server/client argv through {placeholders} and materializes adapter.files in the case directory.",
+  "mode": "tun",
+  "server_argv": [
+    "{dotnet}",
+    "{cli_dll}",
+    "serve",
+    "--config",
+    "{run_dir}/server-config.json",
+    "{transport_args}",
+    "{setting_args}"
+  ],
+  "client_argv": [
+    "{dotnet}",
+    "{cli_dll}",
+    "tun",
+    "--profile",
+    "{run_dir}/tun-profile.json",
+    "{transport_args}",
+    "{setting_args}"
+  ],
+  "env": {
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+    "DOTNET_NOLOGO": "1"
+  },
+  "ready_regex_server": "ready",
+  "ready_regex_client": "ready",
+  "settings": {
+    "base": [],
+    "fec": [],
+    "adaptive": []
+  },
+  "transport_args": {
+    "udp": [],
+    "fake-tcp": [],
+    "auto": []
+  },
+  "carriers": [
+    "udp",
+    "fake-tcp",
+    "auto"
+  ],
+  "files": [
+    {
+      "path": "server-config.json",
+      "content": "{\n  \"_template\": \"Replace with the final serve config schema; server listens on {server_wire_addr}, forwards decrypted payloads to the echo server. Password must come from {password} or a throwaway env/file written per case.\"\n}\n"
+    },
+    {
+      "path": "tun-profile.json",
+      "content": "{\n  \"_template\": \"Replace with the final tun profile schema; connect to {server_wire_addr}, bring up a TUN inside this case's server/client netns so the echo probe target {echo_addr} is routed through the tunnel.\"\n}\n"
+    }
+  ],
+  "requires_root": true,
+  "notes": "TUN needs /dev/net/tun and root; the runner only runs tun adapters in the netem suite. Upstream reference: built-in upstream-tun uses tsubasa-tun -mode server/client with -tun/-tun-addr in each namespace. If the final TUN uses --tun-addr rather than profile files, delete files and put placeholders {tun_server_name}/{tun_server_addr} or {tun_client_name}/{tun_client_addr} in argv. Keep {setting_args}/{transport_args} tokens; fill settings/transport_args when the final flags are known."
+}

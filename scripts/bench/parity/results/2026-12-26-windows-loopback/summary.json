@@ -1,0 +1,5174 @@
+{
+  "adapters": [
+    {
+      "carriers": [
+        "udp",
+        "fake-tcp",
+        "auto"
+      ],
+      "description": "Pinned upstream tsubasa-server/tsubasa-client (UDP, faketcp, auto).",
+      "id": "upstream-direct",
+      "mode": "direct",
+      "notes": "base disables FEC/HARQ/reorder/calibration/window shaping to match our --basic; adapters apply transport_args before setting_args.",
+      "settings": [
+        "adaptive",
+        "base",
+        "fec"
+      ],
+      "source": "builtin"
+    },
+    {
+      "carriers": [
+        "udp"
+      ],
+      "description": "Current Tsubasa-Sharp CLI direct server/client. Baseline at a95d58f: UDP carrier only; no --carrier/--transport flags on direct commands.",
+      "id": "our-direct",
+      "mode": "direct",
+      "notes": "Carriers fake-tcp/auto are declared unsupported for this adapter, so those scenarios are recorded as skipped rather than failed. --fec implies one FEC repair per generation; --harq and --reorder are explicit.",
+      "settings": [
+        "adaptive",
+        "base",
+        "fec"
+      ],
+      "source": "builtin"
+    }
+  ],
+  "aggregates": [
+    {
+      "adapter": "our-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "max": 128183.20194470318,
+          "mean": 117995.50818658335,
+          "median": 126385.96790206658,
+          "min": 99417.3547129803,
+          "n": 3
+        },
+        "delivered_mbps": {
+          "max": 328.6088889751505,
+          "mean": 283.2358306316606,
+          "median": 309.82035960081083,
+          "min": 211.27824331902036,
+          "n": 3
+        },
+        "delivery_ratio": {
+          "max": 0.9997152463666532,
+          "mean": 0.9996031622484054,
+          "median": 0.9996902454417681,
+          "min": 0.9994039949367951,
+          "n": 3
+        },
+        "duplicates": {
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "n": 3
+        },
+        "echo_cpu_pct": {
+          "max": 49.80427661448824,
+          "mean": 38.21560199424693,
+          "median": 38.866379564073014,
+          "min": 25.97614980417954,
+          "n": 3
+        },
+        "echoes_unique": {
+          "max": 273843.0,
+          "mean": 236033.33333333334,
+          "median": 258189.0,
+          "min": 176068.0,
+          "n": 3
+        },
+        "loadgen_cpu_pct": {
+          "max": 74.9984409678595,
+          "mean": 60.741259088433225,
+          "median": 62.49948437896563,
+          "min": 44.72585191847455,
+          "n": 3
+        },
+        "offered_mbps": {
+          "max": 328.7024882029564,
+          "mean": 283.34102904181145,
+          "median": 309.91635760524963,
+          "min": 211.4042413172284,
+          "n": 3
+        },
+        "rtt_max_ms": {
+          "max": 59.4092,
+          "mean": 58.52213333333333,
+          "median": 58.1712,
+          "min": 57.986,
+          "n": 3
+        },
+        "rtt_p50_ms": {
+          "max": 1.1321,
+          "mean": 1.0146333333333335,
+          "median": 1.1245,
+          "min": 0.7873,
+          "n": 3
+        },
+        "rtt_p95_ms": {
+          "max": 2.5448,
+          "mean": 2.2727,
+          "median": 2.3006,
+          "min": 1.9727,
+          "n": 3
+        },
+        "rtt_p99_ms": {
+          "max": 6.5524,
+          "mean": 5.450866666666666,
+          "median": 5.6581,
+          "min": 4.1421,
+          "n": 3
+        },
+        "sent": {
+          "max": 273921.0,
+          "mean": 236121.0,
+          "median": 258269.0,
+          "min": 176173.0,
+          "n": 3
+        },
+        "tunnel_cpu_pct": {
+          "max": 466.7871716489172,
+          "mean": 393.02783898862134,
+          "median": 389.4499120364296,
+          "min": 322.84643328051715,
+          "n": 3
+        },
+        "tunnel_cpu_seconds": {
+          "max": 37.34375,
+          "mean": 31.442708333333332,
+          "median": 31.15625,
+          "min": 25.828125,
+          "n": 3
+        }
+      },
+      "mode": "loopback",
+      "rounds_ok": 3,
+      "rounds_total": 3,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "max": 58823.09309272727,
+          "mean": 56887.249305903446,
+          "median": 57035.38959772133,
+          "min": 54803.26522726175,
+          "n": 3
+        },
+        "delivered_mbps": {
+          "max": 331.2478012498059,
+          "mean": 318.24688263512155,
+          "median": 328.00635742829826,
+          "min": 295.4864892272605,
+          "n": 3
+        },
+        "delivery_ratio": {
+          "max": 1.0,
+          "mean": 1.0,
+          "median": 1.0,
+          "min": 1.0,
+          "n": 3
+        },
+        "duplicates": {
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "n": 3
+        },
+        "echo_cpu_pct": {
+          "max": 43.164036601380836,
+          "mean": 41.33773861017602,
+          "median": 41.79116162548987,
+          "min": 39.058017603657355,
+          "n": 3
+        },
+        "echoes_unique": {
+          "max": 276040.0,
+          "mean": 265227.6666666667,
+          "median": 273376.0,
+          "min": 246267.0,
+          "n": 3
+        },
+        "loadgen_cpu_pct": {
+          "max": 57.414025784551505,
+          "mean": 54.74795243117678,
+          "median": 53.906217656023124,
+          "min": 52.92361385295572,
+          "n": 3
+        },
+        "offered_mbps": {
+          "max": 331.2478012498059,
+          "mean": 318.24688263512155,
+          "median": 328.00635742829826,
+          "min": 295.4864892272605,
+          "n": 3
+        },
+        "rtt_max_ms": {
+          "max": 63.1581,
+          "mean": 46.65473333333333,
+          "median": 47.638,
+          "min": 29.1681,
+          "n": 3
+        },
+        "rtt_p50_ms": {
+          "max": 3.5303,
+          "mean": 3.4802,
+          "median": 3.4603,
+          "min": 3.45,
+          "n": 3
+        },
+        "rtt_p95_ms": {
+          "max": 6.1521,
+          "mean": 5.403233333333333,
+          "median": 5.0668,
+          "min": 4.9908,
+          "n": 3
+        },
+        "rtt_p99_ms": {
+          "max": 17.7954,
+          "mean": 11.747066666666667,
+          "median": 9.2021,
+          "min": 8.2437,
+          "n": 3
+        },
+        "sent": {
+          "max": 276040.0,
+          "mean": 265227.6666666667,
+          "median": 273376.0,
+          "min": 246267.0,
+          "n": 3
+        },
+        "tunnel_cpu_pct": {
+          "max": 223.0163858706048,
+          "mean": 215.5417631377821,
+          "median": 216.4061201553392,
+          "min": 207.20278338740226,
+          "n": 3
+        },
+        "tunnel_cpu_seconds": {
+          "max": 17.84375,
+          "mean": 17.244791666666668,
+          "median": 17.3125,
+          "min": 16.578125,
+          "n": 3
+        }
+      },
+      "mode": "loopback",
+      "rounds_ok": 3,
+      "rounds_total": 3,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "max": 160963.2255244377,
+          "mean": 117737.97923242346,
+          "median": 103370.16852519494,
+          "min": 88880.5436476377,
+          "n": 3
+        },
+        "delivered_mbps": {
+          "max": 309.31713392343477,
+          "mean": 229.32569630217162,
+          "median": 286.2386614508764,
+          "min": 92.42129353220369,
+          "n": 3
+        },
+        "delivery_ratio": {
+          "max": 0.999693613192473,
+          "mean": 0.9992265778850659,
+          "median": 0.9995935248934574,
+          "min": 0.9983925955692675,
+          "n": 3
+        },
+        "duplicates": {
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "n": 3
+        },
+        "echo_cpu_pct": {
+          "max": 49.607756544725454,
+          "mean": 34.50455261961805,
+          "median": 39.25770257988088,
+          "min": 14.648198734247828,
+          "n": 3
+        },
+        "echoes_unique": {
+          "max": 257765.0,
+          "mean": 191108.0,
+          "median": 238540.0,
+          "min": 77019.0,
+          "n": 3
+        },
+        "loadgen_cpu_pct": {
+          "max": 56.834083285492554,
+          "mean": 45.76742261508201,
+          "median": 55.27328273684721,
+          "min": 25.194901822906264,
+          "n": 3
+        },
+        "offered_mbps": {
+          "max": 309.41193365799904,
+          "mean": 229.44569413941542,
+          "median": 286.3550576534451,
+          "min": 92.5700911068021,
+          "n": 3
+        },
+        "rtt_max_ms": {
+          "max": 42.013,
+          "mean": 33.251533333333334,
+          "median": 29.2881,
+          "min": 28.4535,
+          "n": 3
+        },
+        "rtt_p50_ms": {
+          "max": 1.2219,
+          "mean": 0.7592333333333333,
+          "median": 0.7709,
+          "min": 0.2849,
+          "n": 3
+        },
+        "rtt_p95_ms": {
+          "max": 2.6641,
+          "mean": 1.7435666666666665,
+          "median": 1.7788,
+          "min": 0.7878,
+          "n": 3
+        },
+        "rtt_p99_ms": {
+          "max": 5.9002,
+          "mean": 4.382066666666667,
+          "median": 5.6745,
+          "min": 1.5715,
+          "n": 3
+        },
+        "sent": {
+          "max": 257844.0,
+          "mean": 191208.0,
+          "median": 238637.0,
+          "min": 77143.0,
+          "n": 3
+        },
+        "tunnel_cpu_pct": {
+          "max": 352.72286740068574,
+          "mean": 285.93239470057375,
+          "median": 327.73345735840854,
+          "min": 177.34085934262703,
+          "n": 3
+        },
+        "tunnel_cpu_seconds": {
+          "max": 28.21875,
+          "mean": 22.875,
+          "median": 26.21875,
+          "min": 14.1875,
+          "n": 3
+        }
+      },
+      "mode": "loopback",
+      "rounds_ok": 3,
+      "rounds_total": 3,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "max": 51452.36345824149,
+          "mean": 51212.00812080736,
+          "median": 51133.14037765278,
+          "min": 51050.52052652782,
+          "n": 3
+        },
+        "delivered_mbps": {
+          "max": 433.9062738783227,
+          "mean": 423.15553734600644,
+          "median": 418.09670186535254,
+          "min": 417.463636294344,
+          "n": 3
+        },
+        "delivery_ratio": {
+          "max": 1.0,
+          "mean": 1.0,
+          "median": 1.0,
+          "min": 1.0,
+          "n": 3
+        },
+        "duplicates": {
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "n": 3
+        },
+        "echo_cpu_pct": {
+          "max": 49.99970125096539,
+          "mean": 49.4123098190256,
+          "median": 49.21385014812329,
+          "min": 49.02337805798811,
+          "n": 3
+        },
+        "echoes_unique": {
+          "max": 361589.0,
+          "mean": 352642.0,
+          "median": 348416.0,
+          "min": 347921.0,
+          "n": 3
+        },
+        "loadgen_cpu_pct": {
+          "max": 67.57804306001547,
+          "mean": 65.10189277122585,
+          "median": 63.866805894787824,
+          "min": 63.86082935887427,
+          "n": 3
+        },
+        "offered_mbps": {
+          "max": 433.9062738783227,
+          "mean": 423.15553734600644,
+          "median": 418.09670186535254,
+          "min": 417.463636294344,
+          "n": 3
+        },
+        "rtt_max_ms": {
+          "max": 43.0794,
+          "mean": 33.562000000000005,
+          "median": 35.8262,
+          "min": 21.7804,
+          "n": 3
+        },
+        "rtt_p50_ms": {
+          "max": 2.4629,
+          "mean": 2.4201333333333337,
+          "median": 2.4496,
+          "min": 2.3479,
+          "n": 3
+        },
+        "rtt_p95_ms": {
+          "max": 5.0876,
+          "mean": 4.855833333333334,
+          "median": 4.9778,
+          "min": 4.5021,
+          "n": 3
+        },
+        "rtt_p99_ms": {
+          "max": 10.1137,
+          "mean": 9.480866666666666,
+          "median": 9.6334,
+          "min": 8.6955,
+          "n": 3
+        },
+        "sent": {
+          "max": 361589.0,
+          "mean": 352642.0,
+          "median": 348416.0,
+          "min": 347921.0,
+          "n": 3
+        },
+        "tunnel_cpu_pct": {
+          "max": 264.0621798183264,
+          "mean": 258.3242707391053,
+          "median": 256.4437802442092,
+          "min": 254.46685215478033,
+          "n": 3
+        },
+        "tunnel_cpu_seconds": {
+          "max": 21.125,
+          "mean": 20.666666666666668,
+          "median": 20.515625,
+          "min": 20.359375,
+          "n": 3
+        }
+      },
+      "mode": "loopback",
+      "rounds_ok": 3,
+      "rounds_total": 3,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "max": 136334.09987445024,
+          "mean": 132096.8814245601,
+          "median": 133154.52856049713,
+          "min": 126802.0158387329,
+          "n": 3
+        },
+        "delivered_mbps": {
+          "max": 237.84577700750282,
+          "mean": 175.9911679144204,
+          "median": 156.7900686040248,
+          "min": 133.33765813173355,
+          "n": 3
+        },
+        "delivery_ratio": {
+          "max": 0.9995763758957885,
+          "mean": 0.9993987598642818,
+          "median": 0.9993662864385298,
+          "min": 0.9992536172585272,
+          "n": 3
+        },
+        "duplicates": {
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "n": 3
+        },
+        "echo_cpu_pct": {
+          "max": 45.507769834154246,
+          "mean": 30.647997499229763,
+          "median": 26.5152951520375,
+          "min": 19.920927511497553,
+          "n": 3
+        },
+        "echoes_unique": {
+          "max": 198205.0,
+          "mean": 146738.66666666666,
+          "median": 130891.0,
+          "min": 111120.0,
+          "n": 3
+        },
+        "loadgen_cpu_pct": {
+          "max": 58.593695065434645,
+          "mean": 43.27015158263783,
+          "median": 39.77294272805625,
+          "min": 31.443816954422605,
+          "n": 3
+        },
+        "offered_mbps": {
+          "max": 237.9465769129978,
+          "mean": 176.0911073034134,
+          "median": 156.88949160250547,
+          "min": 133.43725339473693,
+          "n": 3
+        },
+        "rtt_max_ms": {
+          "max": 2345.4421,
+          "mean": 1158.0705333333333,
+          "median": 1061.288,
+          "min": 67.4815,
+          "n": 3
+        },
+        "rtt_p50_ms": {
+          "max": 1.4565,
+          "mean": 1.3372666666666666,
+          "median": 1.3012,
+          "min": 1.2541,
+          "n": 3
+        },
+        "rtt_p95_ms": {
+          "max": 3.7495,
+          "mean": 3.4205,
+          "median": 3.3426,
+          "min": 3.1694,
+          "n": 3
+        },
+        "rtt_p99_ms": {
+          "max": 13.9576,
+          "mean": 11.6031,
+          "median": 10.707,
+          "min": 10.1447,
+          "n": 3
+        },
+        "sent": {
+          "max": 198289.0,
+          "mean": 146822.0,
+          "median": 130974.0,
+          "min": 111203.0,
+          "n": 3
+        },
+        "tunnel_cpu_pct": {
+          "max": 377.5387085382839,
+          "mean": 277.9704690704418,
+          "median": 254.81978502730155,
+          "min": 201.55291364573995,
+          "n": 3
+        },
+        "tunnel_cpu_seconds": {
+          "max": 30.203125,
+          "mean": 22.25,
+          "median": 20.421875,
+          "min": 16.125,
+          "n": 3
+        }
+      },
+      "mode": "loopback",
+      "rounds_ok": 3,
+      "rounds_total": 3,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "max": 56569.72120117796,
+          "mean": 55555.46533563,
+          "median": 55222.51987176672,
+          "min": 54874.1549339453,
+          "n": 3
+        },
+        "delivered_mbps": {
+          "max": 290.18011058986707,
+          "mean": 262.2360568052667,
+          "median": 273.2491718654416,
+          "min": 223.2788879604914,
+          "n": 3
+        },
+        "delivery_ratio": {
+          "max": 1.0,
+          "mean": 0.9997708704773771,
+          "median": 1.0,
+          "min": 0.9993126114321311,
+          "n": 3
+        },
+        "duplicates": {
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
+          "min": 0.0,
+          "n": 3
+        },
+        "echo_cpu_pct": {
+          "max": 41.20612513959389,
+          "mean": 35.804619057904695,
+          "median": 37.49961187824448,
+          "min": 28.70812015587571,
+          "n": 3
+        },
+        "echoes_unique": {
+          "max": 241845.0,
+          "mean": 218546.33333333334,
+          "median": 227710.0,
+          "min": 186084.0,
+          "n": 3
+        },
+        "loadgen_cpu_pct": {
+          "max": 48.62713345857288,
+          "mean": 43.876886002377695,
+          "median": 43.94485766981775,
+          "min": 39.058666878742464,
+          "n": 3
+        },
+        "offered_mbps": {
+          "max": 290.18011058986707,
+          "mean": 262.28725178111796,
+          "median": 273.2491718654416,
+          "min": 223.4324728880453,
+          "n": 3
+        },
+        "rtt_max_ms": {
+          "max": 82.6603,
+          "mean": 46.09553333333334,
+          "median": 31.2617,
+          "min": 24.3646,
+          "n": 3
+        },
+        "rtt_p50_ms": {
+          "max": 3.505,
+          "mean": 3.4623333333333335,
+          "median": 3.4962,
+          "min": 3.3858,
+          "n": 3
+        },
+        "rtt_p95_ms": {
+          "max": 7.3827,
+          "mean": 5.942633333333333,
+          "median": 5.3691,
+          "min": 5.0761,
+          "n": 3
+        },
+        "rtt_p99_ms": {
+          "max": 26.1053,
+          "mean": 14.2321,
+          "median": 9.4637,
+          "min": 7.1273,
+          "n": 3
+        },
+        "sent": {
+          "max": 241845.0,
+          "mean": 218589.0,
+          "median": 227710.0,
+          "min": 186212.0,
+          "n": 3
+        },
+        "tunnel_cpu_pct": {
+          "max": 189.82158121177847,
+          "mean": 173.42456425259488,
+          "median": 179.88095072845397,
+          "min": 150.5711608175522,
+          "n": 3
+        },
+        "tunnel_cpu_seconds": {
+          "max": 15.1875,
+          "mean": 13.875,
+          "median": 14.390625,
+          "min": 12.046875,
+          "n": 3
+        }
+      },
+      "mode": "loopback",
+      "rounds_ok": 3,
+      "rounds_total": 3,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "transport": "udp"
+    }
+  ],
+  "argv": [
+    "scripts/bench/parity/parity_bench.py",
+    "run",
+    "--suite",
+    "loopback",
+    "--out",
+    "C:/Users/Aloento/AppData/Local/Temp/pb-runs/final-loopback",
+    "--rounds",
+    "3",
+    "--settings",
+    "base,fec,adaptive",
+    "--dotnet",
+    "C:/Users/Aloento/.dotnet/dotnet.exe",
+    "--cli",
+    "src/TsubasaSharp.Cli/bin/Release/net11.0/TsubasaSharp.Cli.dll",
+    "--upstream-bin",
+    "C:/Users/Aloento/AppData/Local/Temp/pb-upstream-win",
+    "--upstream-src",
+    "C:/Codes/upstream-research/tsubasa"
+  ],
+  "comparisons": [
+    {
+      "baseline_adapter": "upstream-direct",
+      "candidate_adapter": "our-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "baseline": {
+            "max": 58823.09309272727,
+            "mean": 56887.249305903446,
+            "median": 57035.38959772133,
+            "min": 54803.26522726175,
+            "n": 3
+          },
+          "candidate": {
+            "max": 128183.20194470318,
+            "mean": 117995.50818658335,
+            "median": 126385.96790206658,
+            "min": 99417.3547129803,
+            "n": 3
+          },
+          "delta_median": 69350.57830434525,
+          "direction": "lower_is_better",
+          "pct_change_median": 121.5921882772866,
+          "range_position": "above_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "delivered_mbps": {
+          "baseline": {
+            "max": 331.2478012498059,
+            "mean": 318.24688263512155,
+            "median": 328.00635742829826,
+            "min": 295.4864892272605,
+            "n": 3
+          },
+          "candidate": {
+            "max": 328.6088889751505,
+            "mean": 283.2358306316606,
+            "median": 309.82035960081083,
+            "min": 211.27824331902036,
+            "n": 3
+          },
+          "delta_median": -18.185997827487427,
+          "direction": "higher_is_better",
+          "pct_change_median": -5.5444040688945675,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "delivery_ratio": {
+          "baseline": {
+            "max": 1.0,
+            "mean": 1.0,
+            "median": 1.0,
+            "min": 1.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 0.9997152463666532,
+            "mean": 0.9996031622484054,
+            "median": 0.9996902454417681,
+            "min": 0.9994039949367951,
+            "n": 3
+          },
+          "delta_median": -0.00030975455823190057,
+          "direction": "higher_is_better",
+          "pct_change_median": -0.030975455823190057,
+          "range_position": "below_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "duplicates": {
+          "baseline": {
+            "max": 0.0,
+            "mean": 0.0,
+            "median": 0.0,
+            "min": 0.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 0.0,
+            "mean": 0.0,
+            "median": 0.0,
+            "min": 0.0,
+            "n": 3
+          },
+          "delta_median": 0.0,
+          "direction": "lower_is_better",
+          "pct_change_median": null,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "echo_cpu_pct": {
+          "baseline": {
+            "max": 43.164036601380836,
+            "mean": 41.33773861017602,
+            "median": 41.79116162548987,
+            "min": 39.058017603657355,
+            "n": 3
+          },
+          "candidate": {
+            "max": 49.80427661448824,
+            "mean": 38.21560199424693,
+            "median": 38.866379564073014,
+            "min": 25.97614980417954,
+            "n": 3
+          },
+          "delta_median": -2.924782061416856,
+          "direction": "neutral",
+          "pct_change_median": -6.998566078701509,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "echoes_unique": {
+          "baseline": {
+            "max": 276040.0,
+            "mean": 265227.6666666667,
+            "median": 273376.0,
+            "min": 246267.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 273843.0,
+            "mean": 236033.33333333334,
+            "median": 258189.0,
+            "min": 176068.0,
+            "n": 3
+          },
+          "delta_median": -15187.0,
+          "direction": "neutral",
+          "pct_change_median": -5.55535233524523,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "loadgen_cpu_pct": {
+          "baseline": {
+            "max": 57.414025784551505,
+            "mean": 54.74795243117678,
+            "median": 53.906217656023124,
+            "min": 52.92361385295572,
+            "n": 3
+          },
+          "candidate": {
+            "max": 74.9984409678595,
+            "mean": 60.741259088433225,
+            "median": 62.49948437896563,
+            "min": 44.72585191847455,
+            "n": 3
+          },
+          "delta_median": 8.59326672294251,
+          "direction": "neutral",
+          "pct_change_median": 15.941142036297837,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "offered_mbps": {
+          "baseline": {
+            "max": 331.2478012498059,
+            "mean": 318.24688263512155,
+            "median": 328.00635742829826,
+            "min": 295.4864892272605,
+            "n": 3
+          },
+          "candidate": {
+            "max": 328.7024882029564,
+            "mean": 283.34102904181145,
+            "median": 309.91635760524963,
+            "min": 211.4042413172284,
+            "n": 3
+          },
+          "delta_median": -18.08999982304863,
+          "direction": "neutral",
+          "pct_change_median": -5.515136951881513,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "rtt_max_ms": {
+          "baseline": {
+            "max": 63.1581,
+            "mean": 46.65473333333333,
+            "median": 47.638,
+            "min": 29.1681,
+            "n": 3
+          },
+          "candidate": {
+            "max": 59.4092,
+            "mean": 58.52213333333333,
+            "median": 58.1712,
+            "min": 57.986,
+            "n": 3
+          },
+          "delta_median": 10.5332,
+          "direction": "lower_is_better",
+          "pct_change_median": 22.11091985389815,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "rtt_p50_ms": {
+          "baseline": {
+            "max": 3.5303,
+            "mean": 3.4802,
+            "median": 3.4603,
+            "min": 3.45,
+            "n": 3
+          },
+          "candidate": {
+            "max": 1.1321,
+            "mean": 1.0146333333333335,
+            "median": 1.1245,
+            "min": 0.7873,
+            "n": 3
+          },
+          "delta_median": -2.3358,
+          "direction": "lower_is_better",
+          "pct_change_median": -67.50281767476808,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "rtt_p95_ms": {
+          "baseline": {
+            "max": 6.1521,
+            "mean": 5.403233333333333,
+            "median": 5.0668,
+            "min": 4.9908,
+            "n": 3
+          },
+          "candidate": {
+            "max": 2.5448,
+            "mean": 2.2727,
+            "median": 2.3006,
+            "min": 1.9727,
+            "n": 3
+          },
+          "delta_median": -2.7661999999999995,
+          "direction": "lower_is_better",
+          "pct_change_median": -54.594615931159694,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "rtt_p99_ms": {
+          "baseline": {
+            "max": 17.7954,
+            "mean": 11.747066666666667,
+            "median": 9.2021,
+            "min": 8.2437,
+            "n": 3
+          },
+          "candidate": {
+            "max": 6.5524,
+            "mean": 5.450866666666666,
+            "median": 5.6581,
+            "min": 4.1421,
+            "n": 3
+          },
+          "delta_median": -3.5439999999999996,
+          "direction": "lower_is_better",
+          "pct_change_median": -38.512948131404784,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "sent": {
+          "baseline": {
+            "max": 276040.0,
+            "mean": 265227.6666666667,
+            "median": 273376.0,
+            "min": 246267.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 273921.0,
+            "mean": 236121.0,
+            "median": 258269.0,
+            "min": 176173.0,
+            "n": 3
+          },
+          "delta_median": -15107.0,
+          "direction": "neutral",
+          "pct_change_median": -5.526088610558352,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "tunnel_cpu_pct": {
+          "baseline": {
+            "max": 223.0163858706048,
+            "mean": 215.5417631377821,
+            "median": 216.4061201553392,
+            "min": 207.20278338740226,
+            "n": 3
+          },
+          "candidate": {
+            "max": 466.7871716489172,
+            "mean": 393.02783898862134,
+            "median": 389.4499120364296,
+            "min": 322.84643328051715,
+            "n": 3
+          },
+          "delta_median": 173.0437918810904,
+          "direction": "lower_is_better",
+          "pct_change_median": 79.96252220449091,
+          "range_position": "above_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "tunnel_cpu_seconds": {
+          "baseline": {
+            "max": 17.84375,
+            "mean": 17.244791666666668,
+            "median": 17.3125,
+            "min": 16.578125,
+            "n": 3
+          },
+          "candidate": {
+            "max": 37.34375,
+            "mean": 31.442708333333332,
+            "median": 31.15625,
+            "min": 25.828125,
+            "n": 3
+          },
+          "delta_median": 13.84375,
+          "direction": "neutral",
+          "pct_change_median": 79.96389891696751,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        }
+      },
+      "mode": "loopback",
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "signals": {
+        "improvement_signal": [
+          "rtt_p50_ms",
+          "rtt_p95_ms",
+          "rtt_p99_ms"
+        ],
+        "not_scored": [
+          "echo_cpu_pct",
+          "echoes_unique",
+          "loadgen_cpu_pct",
+          "offered_mbps",
+          "sent",
+          "tunnel_cpu_seconds"
+        ],
+        "regression_signal": [
+          "cpu_us_per_mib_delivered",
+          "delivery_ratio",
+          "tunnel_cpu_pct"
+        ],
+        "within_variance": [
+          "delivered_mbps",
+          "duplicates",
+          "rtt_max_ms"
+        ]
+      },
+      "transport": "udp"
+    },
+    {
+      "baseline_adapter": "upstream-direct",
+      "candidate_adapter": "our-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "baseline": {
+            "max": 51452.36345824149,
+            "mean": 51212.00812080736,
+            "median": 51133.14037765278,
+            "min": 51050.52052652782,
+            "n": 3
+          },
+          "candidate": {
+            "max": 160963.2255244377,
+            "mean": 117737.97923242346,
+            "median": 103370.16852519494,
+            "min": 88880.5436476377,
+            "n": 3
+          },
+          "delta_median": 52237.02814754216,
+          "direction": "lower_is_better",
+          "pct_change_median": 102.1588499390736,
+          "range_position": "above_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "delivered_mbps": {
+          "baseline": {
+            "max": 433.9062738783227,
+            "mean": 423.15553734600644,
+            "median": 418.09670186535254,
+            "min": 417.463636294344,
+            "n": 3
+          },
+          "candidate": {
+            "max": 309.31713392343477,
+            "mean": 229.32569630217162,
+            "median": 286.2386614508764,
+            "min": 92.42129353220369,
+            "n": 3
+          },
+          "delta_median": -131.85804041447614,
+          "direction": "higher_is_better",
+          "pct_change_median": -31.53768968427329,
+          "range_position": "below_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "delivery_ratio": {
+          "baseline": {
+            "max": 1.0,
+            "mean": 1.0,
+            "median": 1.0,
+            "min": 1.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 0.999693613192473,
+            "mean": 0.9992265778850659,
+            "median": 0.9995935248934574,
+            "min": 0.9983925955692675,
+            "n": 3
+          },
+          "delta_median": -0.0004064751065425698,
+          "direction": "higher_is_better",
+          "pct_change_median": -0.04064751065425698,
+          "range_position": "below_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "duplicates": {
+          "baseline": {
+            "max": 0.0,
+            "mean": 0.0,
+            "median": 0.0,
+            "min": 0.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 0.0,
+            "mean": 0.0,
+            "median": 0.0,
+            "min": 0.0,
+            "n": 3
+          },
+          "delta_median": 0.0,
+          "direction": "lower_is_better",
+          "pct_change_median": null,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "echo_cpu_pct": {
+          "baseline": {
+            "max": 49.99970125096539,
+            "mean": 49.4123098190256,
+            "median": 49.21385014812329,
+            "min": 49.02337805798811,
+            "n": 3
+          },
+          "candidate": {
+            "max": 49.607756544725454,
+            "mean": 34.50455261961805,
+            "median": 39.25770257988088,
+            "min": 14.648198734247828,
+            "n": 3
+          },
+          "delta_median": -9.956147568242415,
+          "direction": "neutral",
+          "pct_change_median": -20.230377298822415,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "echoes_unique": {
+          "baseline": {
+            "max": 361589.0,
+            "mean": 352642.0,
+            "median": 348416.0,
+            "min": 347921.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 257765.0,
+            "mean": 191108.0,
+            "median": 238540.0,
+            "min": 77019.0,
+            "n": 3
+          },
+          "delta_median": -109876.0,
+          "direction": "neutral",
+          "pct_change_median": -31.535865172667155,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "loadgen_cpu_pct": {
+          "baseline": {
+            "max": 67.57804306001547,
+            "mean": 65.10189277122585,
+            "median": 63.866805894787824,
+            "min": 63.86082935887427,
+            "n": 3
+          },
+          "candidate": {
+            "max": 56.834083285492554,
+            "mean": 45.76742261508201,
+            "median": 55.27328273684721,
+            "min": 25.194901822906264,
+            "n": 3
+          },
+          "delta_median": -8.593523157940616,
+          "direction": "neutral",
+          "pct_change_median": -13.455382710225585,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "offered_mbps": {
+          "baseline": {
+            "max": 433.9062738783227,
+            "mean": 423.15553734600644,
+            "median": 418.09670186535254,
+            "min": 417.463636294344,
+            "n": 3
+          },
+          "candidate": {
+            "max": 309.41193365799904,
+            "mean": 229.44569413941542,
+            "median": 286.3550576534451,
+            "min": 92.5700911068021,
+            "n": 3
+          },
+          "delta_median": -131.74164421190744,
+          "direction": "neutral",
+          "pct_change_median": -31.509850143313173,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "rtt_max_ms": {
+          "baseline": {
+            "max": 43.0794,
+            "mean": 33.562000000000005,
+            "median": 35.8262,
+            "min": 21.7804,
+            "n": 3
+          },
+          "candidate": {
+            "max": 42.013,
+            "mean": 33.251533333333334,
+            "median": 29.2881,
+            "min": 28.4535,
+            "n": 3
+          },
+          "delta_median": -6.5381,
+          "direction": "lower_is_better",
+          "pct_change_median": -18.249493387520864,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "rtt_p50_ms": {
+          "baseline": {
+            "max": 2.4629,
+            "mean": 2.4201333333333337,
+            "median": 2.4496,
+            "min": 2.3479,
+            "n": 3
+          },
+          "candidate": {
+            "max": 1.2219,
+            "mean": 0.7592333333333333,
+            "median": 0.7709,
+            "min": 0.2849,
+            "n": 3
+          },
+          "delta_median": -1.6787,
+          "direction": "lower_is_better",
+          "pct_change_median": -68.52955584585239,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "rtt_p95_ms": {
+          "baseline": {
+            "max": 5.0876,
+            "mean": 4.855833333333334,
+            "median": 4.9778,
+            "min": 4.5021,
+            "n": 3
+          },
+          "candidate": {
+            "max": 2.6641,
+            "mean": 1.7435666666666665,
+            "median": 1.7788,
+            "min": 0.7878,
+            "n": 3
+          },
+          "delta_median": -3.1990000000000003,
+          "direction": "lower_is_better",
+          "pct_change_median": -64.26533810116919,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "rtt_p99_ms": {
+          "baseline": {
+            "max": 10.1137,
+            "mean": 9.480866666666666,
+            "median": 9.6334,
+            "min": 8.6955,
+            "n": 3
+          },
+          "candidate": {
+            "max": 5.9002,
+            "mean": 4.382066666666667,
+            "median": 5.6745,
+            "min": 1.5715,
+            "n": 3
+          },
+          "delta_median": -3.9589,
+          "direction": "lower_is_better",
+          "pct_change_median": -41.09556335250275,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "sent": {
+          "baseline": {
+            "max": 361589.0,
+            "mean": 352642.0,
+            "median": 348416.0,
+            "min": 347921.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 257844.0,
+            "mean": 191208.0,
+            "median": 238637.0,
+            "min": 77143.0,
+            "n": 3
+          },
+          "delta_median": -109779.0,
+          "direction": "neutral",
+          "pct_change_median": -31.508024889786924,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "tunnel_cpu_pct": {
+          "baseline": {
+            "max": 264.0621798183264,
+            "mean": 258.3242707391053,
+            "median": 256.4437802442092,
+            "min": 254.46685215478033,
+            "n": 3
+          },
+          "candidate": {
+            "max": 352.72286740068574,
+            "mean": 285.93239470057375,
+            "median": 327.73345735840854,
+            "min": 177.34085934262703,
+            "n": 3
+          },
+          "delta_median": 71.28967711419932,
+          "direction": "lower_is_better",
+          "pct_change_median": 27.7993395068154,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "tunnel_cpu_seconds": {
+          "baseline": {
+            "max": 21.125,
+            "mean": 20.666666666666668,
+            "median": 20.515625,
+            "min": 20.359375,
+            "n": 3
+          },
+          "candidate": {
+            "max": 28.21875,
+            "mean": 22.875,
+            "median": 26.21875,
+            "min": 14.1875,
+            "n": 3
+          },
+          "delta_median": 5.703125,
+          "direction": "neutral",
+          "pct_change_median": 27.798933739527797,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        }
+      },
+      "mode": "loopback",
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "signals": {
+        "improvement_signal": [
+          "rtt_p50_ms",
+          "rtt_p95_ms",
+          "rtt_p99_ms"
+        ],
+        "not_scored": [
+          "echo_cpu_pct",
+          "echoes_unique",
+          "loadgen_cpu_pct",
+          "offered_mbps",
+          "sent",
+          "tunnel_cpu_seconds"
+        ],
+        "regression_signal": [
+          "cpu_us_per_mib_delivered",
+          "delivered_mbps",
+          "delivery_ratio"
+        ],
+        "within_variance": [
+          "duplicates",
+          "rtt_max_ms",
+          "tunnel_cpu_pct"
+        ]
+      },
+      "transport": "udp"
+    },
+    {
+      "baseline_adapter": "upstream-direct",
+      "candidate_adapter": "our-direct",
+      "metrics": {
+        "cpu_us_per_mib_delivered": {
+          "baseline": {
+            "max": 56569.72120117796,
+            "mean": 55555.46533563,
+            "median": 55222.51987176672,
+            "min": 54874.1549339453,
+            "n": 3
+          },
+          "candidate": {
+            "max": 136334.09987445024,
+            "mean": 132096.8814245601,
+            "median": 133154.52856049713,
+            "min": 126802.0158387329,
+            "n": 3
+          },
+          "delta_median": 77932.0086887304,
+          "direction": "lower_is_better",
+          "pct_change_median": 141.12360114985304,
+          "range_position": "above_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "delivered_mbps": {
+          "baseline": {
+            "max": 290.18011058986707,
+            "mean": 262.2360568052667,
+            "median": 273.2491718654416,
+            "min": 223.2788879604914,
+            "n": 3
+          },
+          "candidate": {
+            "max": 237.84577700750282,
+            "mean": 175.9911679144204,
+            "median": 156.7900686040248,
+            "min": 133.33765813173355,
+            "n": 3
+          },
+          "delta_median": -116.4591032614168,
+          "direction": "higher_is_better",
+          "pct_change_median": -42.62011206341944,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "delivery_ratio": {
+          "baseline": {
+            "max": 1.0,
+            "mean": 0.9997708704773771,
+            "median": 1.0,
+            "min": 0.9993126114321311,
+            "n": 3
+          },
+          "candidate": {
+            "max": 0.9995763758957885,
+            "mean": 0.9993987598642818,
+            "median": 0.9993662864385298,
+            "min": 0.9992536172585272,
+            "n": 3
+          },
+          "delta_median": -0.0006337135614702394,
+          "direction": "higher_is_better",
+          "pct_change_median": -0.06337135614702394,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "duplicates": {
+          "baseline": {
+            "max": 0.0,
+            "mean": 0.0,
+            "median": 0.0,
+            "min": 0.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 0.0,
+            "mean": 0.0,
+            "median": 0.0,
+            "min": 0.0,
+            "n": 3
+          },
+          "delta_median": 0.0,
+          "direction": "lower_is_better",
+          "pct_change_median": null,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "echo_cpu_pct": {
+          "baseline": {
+            "max": 41.20612513959389,
+            "mean": 35.804619057904695,
+            "median": 37.49961187824448,
+            "min": 28.70812015587571,
+            "n": 3
+          },
+          "candidate": {
+            "max": 45.507769834154246,
+            "mean": 30.647997499229763,
+            "median": 26.5152951520375,
+            "min": 19.920927511497553,
+            "n": 3
+          },
+          "delta_median": -10.98431672620698,
+          "direction": "neutral",
+          "pct_change_median": -29.291814437630396,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "echoes_unique": {
+          "baseline": {
+            "max": 241845.0,
+            "mean": 218546.33333333334,
+            "median": 227710.0,
+            "min": 186084.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 198205.0,
+            "mean": 146738.66666666666,
+            "median": 130891.0,
+            "min": 111120.0,
+            "n": 3
+          },
+          "delta_median": -96819.0,
+          "direction": "neutral",
+          "pct_change_median": -42.51855430152387,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "loadgen_cpu_pct": {
+          "baseline": {
+            "max": 48.62713345857288,
+            "mean": 43.876886002377695,
+            "median": 43.94485766981775,
+            "min": 39.058666878742464,
+            "n": 3
+          },
+          "candidate": {
+            "max": 58.593695065434645,
+            "mean": 43.27015158263783,
+            "median": 39.77294272805625,
+            "min": 31.443816954422605,
+            "n": 3
+          },
+          "delta_median": -4.1719149417615,
+          "direction": "neutral",
+          "pct_change_median": -9.49352248016691,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "offered_mbps": {
+          "baseline": {
+            "max": 290.18011058986707,
+            "mean": 262.28725178111796,
+            "median": 273.2491718654416,
+            "min": 223.4324728880453,
+            "n": 3
+          },
+          "candidate": {
+            "max": 237.9465769129978,
+            "mean": 176.0911073034134,
+            "median": 156.88949160250547,
+            "min": 133.43725339473693,
+            "n": 3
+          },
+          "delta_median": -116.35968026293614,
+          "direction": "neutral",
+          "pct_change_median": -42.58372659231191,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "rtt_max_ms": {
+          "baseline": {
+            "max": 82.6603,
+            "mean": 46.09553333333334,
+            "median": 31.2617,
+            "min": 24.3646,
+            "n": 3
+          },
+          "candidate": {
+            "max": 2345.4421,
+            "mean": 1158.0705333333333,
+            "median": 1061.288,
+            "min": 67.4815,
+            "n": 3
+          },
+          "delta_median": 1030.0263,
+          "direction": "lower_is_better",
+          "pct_change_median": 3294.8505679473606,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "rtt_p50_ms": {
+          "baseline": {
+            "max": 3.505,
+            "mean": 3.4623333333333335,
+            "median": 3.4962,
+            "min": 3.3858,
+            "n": 3
+          },
+          "candidate": {
+            "max": 1.4565,
+            "mean": 1.3372666666666666,
+            "median": 1.3012,
+            "min": 1.2541,
+            "n": 3
+          },
+          "delta_median": -2.1950000000000003,
+          "direction": "lower_is_better",
+          "pct_change_median": -62.78244951661806,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "rtt_p95_ms": {
+          "baseline": {
+            "max": 7.3827,
+            "mean": 5.942633333333333,
+            "median": 5.3691,
+            "min": 5.0761,
+            "n": 3
+          },
+          "candidate": {
+            "max": 3.7495,
+            "mean": 3.4205,
+            "median": 3.3426,
+            "min": 3.1694,
+            "n": 3
+          },
+          "delta_median": -2.0265000000000004,
+          "direction": "lower_is_better",
+          "pct_change_median": -37.74375593674918,
+          "range_position": "below_baseline_range",
+          "signal": "improvement_signal",
+          "single_round_caveat": false
+        },
+        "rtt_p99_ms": {
+          "baseline": {
+            "max": 26.1053,
+            "mean": 14.2321,
+            "median": 9.4637,
+            "min": 7.1273,
+            "n": 3
+          },
+          "candidate": {
+            "max": 13.9576,
+            "mean": 11.6031,
+            "median": 10.707,
+            "min": 10.1447,
+            "n": 3
+          },
+          "delta_median": 1.2433000000000014,
+          "direction": "lower_is_better",
+          "pct_change_median": 13.137567758910379,
+          "range_position": "overlapping_ranges",
+          "signal": "within_variance",
+          "single_round_caveat": false
+        },
+        "sent": {
+          "baseline": {
+            "max": 241845.0,
+            "mean": 218589.0,
+            "median": 227710.0,
+            "min": 186212.0,
+            "n": 3
+          },
+          "candidate": {
+            "max": 198289.0,
+            "mean": 146822.0,
+            "median": 130974.0,
+            "min": 111203.0,
+            "n": 3
+          },
+          "delta_median": -96736.0,
+          "direction": "neutral",
+          "pct_change_median": -42.48210443107461,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        },
+        "tunnel_cpu_pct": {
+          "baseline": {
+            "max": 189.82158121177847,
+            "mean": 173.42456425259488,
+            "median": 179.88095072845397,
+            "min": 150.5711608175522,
+            "n": 3
+          },
+          "candidate": {
+            "max": 377.5387085382839,
+            "mean": 277.9704690704418,
+            "median": 254.81978502730155,
+            "min": 201.55291364573995,
+            "n": 3
+          },
+          "delta_median": 74.93883429884758,
+          "direction": "lower_is_better",
+          "pct_change_median": 41.6602391722814,
+          "range_position": "above_baseline_range",
+          "signal": "regression_signal",
+          "single_round_caveat": false
+        },
+        "tunnel_cpu_seconds": {
+          "baseline": {
+            "max": 15.1875,
+            "mean": 13.875,
+            "median": 14.390625,
+            "min": 12.046875,
+            "n": 3
+          },
+          "candidate": {
+            "max": 30.203125,
+            "mean": 22.25,
+            "median": 20.421875,
+            "min": 16.125,
+            "n": 3
+          },
+          "delta_median": 6.03125,
+          "direction": "neutral",
+          "pct_change_median": 41.91096634093377,
+          "range_position": "not_scored",
+          "signal": "not_scored",
+          "single_round_caveat": false
+        }
+      },
+      "mode": "loopback",
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "signals": {
+        "improvement_signal": [
+          "rtt_p50_ms",
+          "rtt_p95_ms"
+        ],
+        "not_scored": [
+          "echo_cpu_pct",
+          "echoes_unique",
+          "loadgen_cpu_pct",
+          "offered_mbps",
+          "sent",
+          "tunnel_cpu_seconds"
+        ],
+        "regression_signal": [
+          "cpu_us_per_mib_delivered",
+          "tunnel_cpu_pct"
+        ],
+        "within_variance": [
+          "delivered_mbps",
+          "delivery_ratio",
+          "duplicates",
+          "rtt_max_ms",
+          "rtt_p99_ms"
+        ]
+      },
+      "transport": "udp"
+    }
+  ],
+  "environment": {
+    "cpu_count": 32,
+    "cpu_model": "Intel64 Family 6 Model 173 Stepping 1, GenuineIntel",
+    "hostname": "Soar-ECS",
+    "is_root": false,
+    "machine": "AMD64",
+    "netem_available": null,
+    "platform": "Windows 10 AMD64",
+    "python": "3.14.7",
+    "release": "10",
+    "system": "Windows",
+    "tun_device": false,
+    "version": "10.0.19045"
+  },
+  "generated_at": "2026-12-26T13:05:56Z",
+  "options": {
+    "drain_override_s": null,
+    "duration_override_s": null,
+    "pairs": [
+      [
+        "upstream-direct",
+        "our-direct"
+      ]
+    ],
+    "rounds": 3,
+    "warmup_override_s": null
+  },
+  "results": [
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-base__upstream-direct__r1",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.203125,
+            "echo": 0.109375,
+            "server": 0.25
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.015625,
+            "echo": 0.8125,
+            "load": 0.8125,
+            "server": 1.875
+          },
+          "delta_seconds": {
+            "client": 11.25,
+            "echo": 3.9375,
+            "load": 5.109375,
+            "server": 9.109375
+          },
+          "end": {
+            "client": 13.265625,
+            "echo": 4.75,
+            "load": 5.921875,
+            "server": 10.984375
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-base__upstream-direct__r1/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-base__upstream-direct__r1/client.log",
+          "echo": "cases/loopback-throughput-base__upstream-direct__r1/echo.log",
+          "load": "cases/loopback-throughput-base__upstream-direct__r1/load.log",
+          "server": "cases/loopback-throughput-base__upstream-direct__r1/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290113552716800,
+          "measurement_begin": 1798290104342113400,
+          "measurement_end": 1798290112344414500,
+          "warmup_begin": 1798290102846575200
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:50814",
+            "-server",
+            "127.0.0.1:50813",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=false",
+            "-harq=false",
+            "-reorder=false"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:50815"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:50814",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r1\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-base/upstream-direct/r1"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:50813",
+            "-upstream",
+            "127.0.0.1:50815",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=false",
+            "-harq=false",
+            "-reorder=false"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:50814 -server 127.0.0.1:50813 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:50813 -upstream 127.0.0.1:50815 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
+        },
+        "tunnel_cpu_seconds": 20.359375,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 347921,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 347921
+        },
+        "workload_rtt_ms": {
+          "max": 21.7804,
+          "mean": 2.801697303698253,
+          "min": 0.5701,
+          "p50": 2.4629,
+          "p95": 5.0876,
+          "p99": 9.6334,
+          "samples": 347921
+        }
+      },
+      "elapsed_wall_s": 12.05931806564331,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 51133.14037765278,
+        "delivered_mbps": 417.463636294344,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 49.21385014812329,
+        "echoes_unique": 347921,
+        "loadgen_cpu_pct": 63.86082935887427,
+        "offered_mbps": 417.463636294344,
+        "rtt_max_ms": 21.7804,
+        "rtt_p50_ms": 2.4629,
+        "rtt_p95_ms": 5.0876,
+        "rtt_p99_ms": 9.6334,
+        "sent": 347921,
+        "tunnel_cpu_pct": 254.46685215478033,
+        "tunnel_cpu_seconds": 20.359375
+      },
+      "mode": "loopback",
+      "round": 1,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-base__our-direct__r1",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.8125,
+            "echo": 0.125,
+            "server": 0.8125
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.875,
+            "echo": 0.640625,
+            "load": 0.578125,
+            "server": 3.40625
+          },
+          "delta_seconds": {
+            "client": 13.1875,
+            "echo": 3.140625,
+            "load": 4.421875,
+            "server": 13.03125
+          },
+          "end": {
+            "client": 16.0625,
+            "echo": 3.78125,
+            "load": 5.0,
+            "server": 16.4375
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-base__our-direct__r1/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-base__our-direct__r1/client.log",
+          "echo": "cases/loopback-throughput-base__our-direct__r1/echo.log",
+          "load": "cases/loopback-throughput-base__our-direct__r1/load.log",
+          "server": "cases/loopback-throughput-base__our-direct__r1/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290126752967900,
+          "measurement_begin": 1798290117538141600,
+          "measurement_end": 1798290125538958300,
+          "warmup_begin": 1798290116035146700
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:50355",
+            "--server",
+            "127.0.0.1:50354",
+            "--password",
+            "<password>",
+            "--basic"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:50356"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:50355",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r1\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-base/our-direct/r1"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:50354",
+            "--upstream",
+            "127.0.0.1:50356",
+            "--password",
+            "<password>",
+            "--basic"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:50355 --server 127.0.0.1:50354 --password <password> --basic",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:50354 --upstream 127.0.0.1:50356 --password <password> --basic"
+        },
+        "tunnel_cpu_seconds": 26.21875,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 257765,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 257844
+        },
+        "workload_rtt_ms": {
+          "max": 42.013,
+          "mean": 1.4761244249607202,
+          "min": 0.258,
+          "p50": 1.2219,
+          "p95": 2.6641,
+          "p99": 5.9002,
+          "samples": 257765
+        }
+      },
+      "elapsed_wall_s": 13.131389617919922,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 88880.5436476377,
+        "delivered_mbps": 309.31713392343477,
+        "delivery_ratio": 0.999693613192473,
+        "duplicates": 0,
+        "echo_cpu_pct": 39.25770257988088,
+        "echoes_unique": 257765,
+        "loadgen_cpu_pct": 55.27328273684721,
+        "offered_mbps": 309.41193365799904,
+        "rtt_max_ms": 42.013,
+        "rtt_p50_ms": 1.2219,
+        "rtt_p95_ms": 2.6641,
+        "rtt_p99_ms": 5.9002,
+        "sent": 257844,
+        "tunnel_cpu_pct": 327.73345735840854,
+        "tunnel_cpu_seconds": 26.21875
+      },
+      "mode": "loopback",
+      "round": 1,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-fec__upstream-direct__r1",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.171875,
+            "echo": 0.109375,
+            "server": 0.1875
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 1.796875,
+            "echo": 0.828125,
+            "load": 1.0625,
+            "server": 2.21875
+          },
+          "delta_seconds": {
+            "client": 7.203125,
+            "echo": 3.296875,
+            "load": 3.890625,
+            "server": 7.984375
+          },
+          "end": {
+            "client": 9.0,
+            "echo": 4.125,
+            "load": 4.953125,
+            "server": 10.203125
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-fec__upstream-direct__r1/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-fec__upstream-direct__r1/client.log",
+          "echo": "cases/loopback-throughput-fec__upstream-direct__r1/echo.log",
+          "load": "cases/loopback-throughput-fec__upstream-direct__r1/load.log",
+          "server": "cases/loopback-throughput-fec__upstream-direct__r1/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290138587531900,
+          "measurement_begin": 1798290129383578800,
+          "measurement_end": 1798290137380135800,
+          "warmup_begin": 1798290127877849400
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:58255",
+            "-server",
+            "127.0.0.1:58254",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:58256"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:58255",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r1\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-fec/upstream-direct/r1"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:58254",
+            "-upstream",
+            "127.0.0.1:58256",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:58255 -server 127.0.0.1:58254 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:58254 -upstream 127.0.0.1:58256 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+        },
+        "tunnel_cpu_seconds": 15.1875,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 241845,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 241845
+        },
+        "workload_rtt_ms": {
+          "max": 82.6603,
+          "mean": 4.084743165250471,
+          "min": 0.5367,
+          "p50": 3.3858,
+          "p95": 7.3827,
+          "p99": 26.1053,
+          "samples": 241845
+        }
+      },
+      "elapsed_wall_s": 11.7515709400177,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 54874.1549339453,
+        "delivered_mbps": 290.18011058986707,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 41.20612513959389,
+        "echoes_unique": 241845,
+        "loadgen_cpu_pct": 48.62713345857288,
+        "offered_mbps": 290.18011058986707,
+        "rtt_max_ms": 82.6603,
+        "rtt_p50_ms": 3.3858,
+        "rtt_p95_ms": 7.3827,
+        "rtt_p99_ms": 26.1053,
+        "sent": 241845,
+        "tunnel_cpu_pct": 189.82158121177847,
+        "tunnel_cpu_seconds": 15.1875
+      },
+      "mode": "loopback",
+      "round": 1,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-fec__our-direct__r1",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.71875,
+            "echo": 0.078125,
+            "server": 0.734375
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.921875,
+            "echo": 0.5,
+            "load": 0.5,
+            "server": 3.0625
+          },
+          "delta_seconds": {
+            "client": 17.046875,
+            "echo": 3.640625,
+            "load": 4.6875,
+            "server": 13.15625
+          },
+          "end": {
+            "client": 19.96875,
+            "echo": 4.140625,
+            "load": 5.1875,
+            "server": 16.21875
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-fec__our-direct__r1/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-fec__our-direct__r1/client.log",
+          "echo": "cases/loopback-throughput-fec__our-direct__r1/echo.log",
+          "load": "cases/loopback-throughput-fec__our-direct__r1/load.log",
+          "server": "cases/loopback-throughput-fec__our-direct__r1/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290151587537600,
+          "measurement_begin": 1798290142389729200,
+          "measurement_end": 1798290150385706000,
+          "warmup_begin": 1798290140889258600
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:63367",
+            "--server",
+            "127.0.0.1:63366",
+            "--password",
+            "<password>",
+            "--fec",
+            "--harq",
+            "--reorder",
+            "--fec-gen",
+            "16"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:63368"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:63367",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r1\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-fec/our-direct/r1"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:63366",
+            "--upstream",
+            "127.0.0.1:63368",
+            "--password",
+            "<password>",
+            "--fec",
+            "--harq",
+            "--reorder",
+            "--fec-gen",
+            "16"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:63367 --server 127.0.0.1:63366 --password <password> --fec --harq --reorder --fec-gen 16",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:63366 --upstream 127.0.0.1:63368 --password <password> --fec --harq --reorder --fec-gen 16"
+        },
+        "tunnel_cpu_seconds": 30.203125,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 198205,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 198289
+        },
+        "workload_rtt_ms": {
+          "max": 67.4815,
+          "mean": 1.7195430750990135,
+          "min": 0.3127,
+          "p50": 1.2541,
+          "p95": 3.1694,
+          "p99": 10.1447,
+          "samples": 198205
+        }
+      },
+      "elapsed_wall_s": 12.977310419082642,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 133154.52856049713,
+        "delivered_mbps": 237.84577700750282,
+        "delivery_ratio": 0.9995763758957885,
+        "duplicates": 0,
+        "echo_cpu_pct": 45.507769834154246,
+        "echoes_unique": 198205,
+        "loadgen_cpu_pct": 58.593695065434645,
+        "offered_mbps": 237.9465769129978,
+        "rtt_max_ms": 67.4815,
+        "rtt_p50_ms": 1.2541,
+        "rtt_p95_ms": 3.1694,
+        "rtt_p99_ms": 10.1447,
+        "sent": 198289,
+        "tunnel_cpu_pct": 377.5387085382839,
+        "tunnel_cpu_seconds": 30.203125
+      },
+      "mode": "loopback",
+      "round": 1,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-adaptive__upstream-direct__r1",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.28125,
+            "echo": 0.09375,
+            "server": 0.28125
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.109375,
+            "echo": 0.71875,
+            "load": 0.84375,
+            "server": 1.9375
+          },
+          "delta_seconds": {
+            "client": 8.234375,
+            "echo": 3.125,
+            "load": 4.234375,
+            "server": 8.34375
+          },
+          "end": {
+            "client": 10.34375,
+            "echo": 3.84375,
+            "load": 5.078125,
+            "server": 10.28125
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-adaptive__upstream-direct__r1/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-adaptive__upstream-direct__r1/client.log",
+          "echo": "cases/loopback-throughput-adaptive__upstream-direct__r1/echo.log",
+          "load": "cases/loopback-throughput-adaptive__upstream-direct__r1/load.log",
+          "server": "cases/loopback-throughput-adaptive__upstream-direct__r1/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290163481728300,
+          "measurement_begin": 1798290154261508700,
+          "measurement_end": 1798290162261867200,
+          "warmup_begin": 1798290152764242600
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:60721",
+            "-server",
+            "127.0.0.1:60720",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:60722"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:60721",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r1\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-adaptive/upstream-direct/r1"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:60720",
+            "-upstream",
+            "127.0.0.1:60722",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:60721 -server 127.0.0.1:60720 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:60720 -upstream 127.0.0.1:60722 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+        },
+        "tunnel_cpu_seconds": 16.578125,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 246267,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 246267
+        },
+        "workload_rtt_ms": {
+          "max": 47.638,
+          "mean": 3.9640112690697493,
+          "min": 0.541,
+          "p50": 3.5303,
+          "p95": 6.1521,
+          "p99": 17.7954,
+          "samples": 246267
+        }
+      },
+      "elapsed_wall_s": 11.828044176101685,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 58823.09309272727,
+        "delivered_mbps": 295.4864892272605,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 39.058017603657355,
+        "echoes_unique": 246267,
+        "loadgen_cpu_pct": 52.92361385295572,
+        "offered_mbps": 295.4864892272605,
+        "rtt_max_ms": 47.638,
+        "rtt_p50_ms": 3.5303,
+        "rtt_p95_ms": 6.1521,
+        "rtt_p99_ms": 17.7954,
+        "sent": 246267,
+        "tunnel_cpu_pct": 207.20278338740226,
+        "tunnel_cpu_seconds": 16.578125
+      },
+      "mode": "loopback",
+      "round": 1,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-adaptive__our-direct__r1",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.765625,
+            "echo": 0.125,
+            "server": 0.84375
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 3.21875,
+            "echo": 0.53125,
+            "load": 0.5625,
+            "server": 2.8125
+          },
+          "delta_seconds": {
+            "client": 14.640625,
+            "echo": 2.078125,
+            "load": 3.578125,
+            "server": 11.1875
+          },
+          "end": {
+            "client": 17.859375,
+            "echo": 2.609375,
+            "load": 4.140625,
+            "server": 14.0
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-adaptive__our-direct__r1/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-adaptive__our-direct__r1/client.log",
+          "echo": "cases/loopback-throughput-adaptive__our-direct__r1/echo.log",
+          "load": "cases/loopback-throughput-adaptive__our-direct__r1/load.log",
+          "server": "cases/loopback-throughput-adaptive__our-direct__r1/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290176705222100,
+          "measurement_begin": 1798290167492496300,
+          "measurement_end": 1798290175494852300,
+          "warmup_begin": 1798290165992433700
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:51020",
+            "--server",
+            "127.0.0.1:51019",
+            "--password",
+            "<password>",
+            "--reorder"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:51021"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:51020",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r1\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-adaptive/our-direct/r1"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:51019",
+            "--upstream",
+            "127.0.0.1:51021",
+            "--password",
+            "<password>",
+            "--reorder"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:51020 --server 127.0.0.1:51019 --password <password> --reorder",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:51019 --upstream 127.0.0.1:51021 --password <password> --reorder"
+        },
+        "tunnel_cpu_seconds": 25.828125,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 176068,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 176173
+        },
+        "workload_rtt_ms": {
+          "max": 57.986,
+          "mean": 1.003984412272531,
+          "min": 0.2322,
+          "p50": 0.7873,
+          "p95": 1.9727,
+          "p99": 4.1421,
+          "samples": 176068
+        }
+      },
+      "elapsed_wall_s": 13.137124061584473,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 128183.20194470318,
+        "delivered_mbps": 211.27824331902036,
+        "delivery_ratio": 0.9994039949367951,
+        "duplicates": 0,
+        "echo_cpu_pct": 25.97614980417954,
+        "echoes_unique": 176068,
+        "loadgen_cpu_pct": 44.72585191847455,
+        "offered_mbps": 211.4042413172284,
+        "rtt_max_ms": 57.986,
+        "rtt_p50_ms": 0.7873,
+        "rtt_p95_ms": 1.9727,
+        "rtt_p99_ms": 4.1421,
+        "sent": 176173,
+        "tunnel_cpu_pct": 322.84643328051715,
+        "tunnel_cpu_seconds": 25.828125
+      },
+      "mode": "loopback",
+      "round": 1,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-base__our-direct__r2",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.6875,
+            "echo": 0.109375,
+            "server": 0.796875
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 3.03125,
+            "echo": 0.65625,
+            "load": 0.703125,
+            "server": 3.671875
+          },
+          "delta_seconds": {
+            "client": 7.03125,
+            "echo": 1.171875,
+            "load": 2.015625,
+            "server": 7.15625
+          },
+          "end": {
+            "client": 10.0625,
+            "echo": 1.828125,
+            "load": 2.71875,
+            "server": 10.828125
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-base__our-direct__r2/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-base__our-direct__r2/client.log",
+          "echo": "cases/loopback-throughput-base__our-direct__r2/echo.log",
+          "load": "cases/loopback-throughput-base__our-direct__r2/load.log",
+          "server": "cases/loopback-throughput-base__our-direct__r2/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290189735670600,
+          "measurement_begin": 1798290180528862000,
+          "measurement_end": 1798290189129368400,
+          "warmup_begin": 1798290179032315500
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:61427",
+            "--server",
+            "127.0.0.1:61426",
+            "--password",
+            "<password>",
+            "--basic"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:61428"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:61427",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r2\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-base/our-direct/r2"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:61426",
+            "--upstream",
+            "127.0.0.1:61428",
+            "--password",
+            "<password>",
+            "--basic"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:61427 --server 127.0.0.1:61426 --password <password> --basic",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:61426 --upstream 127.0.0.1:61428 --password <password> --basic"
+        },
+        "tunnel_cpu_seconds": 14.1875,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 77019,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 77143
+        },
+        "workload_rtt_ms": {
+          "max": 29.2881,
+          "mean": 0.3811590269933393,
+          "min": 0.0973,
+          "p50": 0.2849,
+          "p95": 0.7878,
+          "p99": 1.5715,
+          "samples": 77019
+        }
+      },
+      "elapsed_wall_s": 12.918272495269775,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 160963.2255244377,
+        "delivered_mbps": 92.42129353220369,
+        "delivery_ratio": 0.9983925955692675,
+        "duplicates": 0,
+        "echo_cpu_pct": 14.648198734247828,
+        "echoes_unique": 77019,
+        "loadgen_cpu_pct": 25.194901822906264,
+        "offered_mbps": 92.5700911068021,
+        "rtt_max_ms": 29.2881,
+        "rtt_p50_ms": 0.2849,
+        "rtt_p95_ms": 0.7878,
+        "rtt_p99_ms": 1.5715,
+        "sent": 77143,
+        "tunnel_cpu_pct": 177.34085934262703,
+        "tunnel_cpu_seconds": 14.1875
+      },
+      "mode": "loopback",
+      "round": 2,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-base__upstream-direct__r2",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.234375,
+            "echo": 0.125,
+            "server": 0.359375
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.5,
+            "echo": 0.875,
+            "load": 1.03125,
+            "server": 2.28125
+          },
+          "delta_seconds": {
+            "client": 11.359375,
+            "echo": 4.0,
+            "load": 5.109375,
+            "server": 9.15625
+          },
+          "end": {
+            "client": 13.859375,
+            "echo": 4.875,
+            "load": 6.140625,
+            "server": 11.4375
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-base__upstream-direct__r2/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-base__upstream-direct__r2/client.log",
+          "echo": "cases/loopback-throughput-base__upstream-direct__r2/echo.log",
+          "load": "cases/loopback-throughput-base__upstream-direct__r2/load.log",
+          "server": "cases/loopback-throughput-base__upstream-direct__r2/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290201616884800,
+          "measurement_begin": 1798290192395454300,
+          "measurement_end": 1798290200398289500,
+          "warmup_begin": 1798290190928036000
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:49818",
+            "-server",
+            "127.0.0.1:49817",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=false",
+            "-harq=false",
+            "-reorder=false"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:49819"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:49818",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r2\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-base/upstream-direct/r2"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:49817",
+            "-upstream",
+            "127.0.0.1:49819",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=false",
+            "-harq=false",
+            "-reorder=false"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:49818 -server 127.0.0.1:49817 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:49817 -upstream 127.0.0.1:49819 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
+        },
+        "tunnel_cpu_seconds": 20.515625,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 348416,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 348416
+        },
+        "workload_rtt_ms": {
+          "max": 35.8262,
+          "mean": 2.7976035486315207,
+          "min": 0.5337,
+          "p50": 2.4496,
+          "p95": 4.9778,
+          "p99": 10.1137,
+          "samples": 348416
+        }
+      },
+      "elapsed_wall_s": 11.97993278503418,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 51452.36345824149,
+        "delivered_mbps": 418.09670186535254,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 49.99970125096539,
+        "echoes_unique": 348416,
+        "loadgen_cpu_pct": 63.866805894787824,
+        "offered_mbps": 418.09670186535254,
+        "rtt_max_ms": 35.8262,
+        "rtt_p50_ms": 2.4496,
+        "rtt_p95_ms": 4.9778,
+        "rtt_p99_ms": 10.1137,
+        "sent": 348416,
+        "tunnel_cpu_pct": 256.4437802442092,
+        "tunnel_cpu_seconds": 20.515625
+      },
+      "mode": "loopback",
+      "round": 2,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-fec__our-direct__r2",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.75,
+            "echo": 0.078125,
+            "server": 0.859375
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 3.234375,
+            "echo": 0.34375,
+            "load": 0.484375,
+            "server": 3.65625
+          },
+          "delta_seconds": {
+            "client": 8.734375,
+            "echo": 1.59375,
+            "load": 2.515625,
+            "server": 7.390625
+          },
+          "end": {
+            "client": 11.96875,
+            "echo": 1.9375,
+            "load": 3.0,
+            "server": 11.046875
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-fec__our-direct__r2/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-fec__our-direct__r2/client.log",
+          "echo": "cases/loopback-throughput-fec__our-direct__r2/echo.log",
+          "load": "cases/loopback-throughput-fec__our-direct__r2/load.log",
+          "server": "cases/loopback-throughput-fec__our-direct__r2/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290214765087700,
+          "measurement_begin": 1798290207855445500,
+          "measurement_end": 1798290213549149400,
+          "warmup_begin": 1798290204047533000
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:61558",
+            "--server",
+            "127.0.0.1:61557",
+            "--password",
+            "<password>",
+            "--fec",
+            "--harq",
+            "--reorder",
+            "--fec-gen",
+            "16"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:61559"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:61558",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r2\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-fec/our-direct/r2"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:61557",
+            "--upstream",
+            "127.0.0.1:61559",
+            "--password",
+            "<password>",
+            "--fec",
+            "--harq",
+            "--reorder",
+            "--fec-gen",
+            "16"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:61558 --server 127.0.0.1:61557 --password <password> --fec --harq --reorder --fec-gen 16",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:61557 --upstream 127.0.0.1:61559 --password <password> --fec --harq --reorder --fec-gen 16"
+        },
+        "tunnel_cpu_seconds": 16.125,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 111120,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 111203
+        },
+        "workload_rtt_ms": {
+          "max": 1061.288,
+          "mean": 2.274443272138229,
+          "min": 0.3742,
+          "p50": 1.4565,
+          "p95": 3.3426,
+          "p99": 10.707,
+          "samples": 111120
+        }
+      },
+      "elapsed_wall_s": 12.986356735229492,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 126802.0158387329,
+        "delivered_mbps": 133.33765813173355,
+        "delivery_ratio": 0.9992536172585272,
+        "duplicates": 0,
+        "echo_cpu_pct": 19.920927511497553,
+        "echoes_unique": 111120,
+        "loadgen_cpu_pct": 31.443816954422605,
+        "offered_mbps": 133.43725339473693,
+        "rtt_max_ms": 1061.288,
+        "rtt_p50_ms": 1.4565,
+        "rtt_p95_ms": 3.3426,
+        "rtt_p99_ms": 10.707,
+        "sent": 111203,
+        "tunnel_cpu_pct": 201.55291364573995,
+        "tunnel_cpu_seconds": 16.125
+      },
+      "mode": "loopback",
+      "round": 2,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-fec__upstream-direct__r2",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.171875,
+            "echo": 0.109375,
+            "server": 0.21875
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 1.96875,
+            "echo": 0.875,
+            "load": 0.8125,
+            "server": 2.1875
+          },
+          "delta_seconds": {
+            "client": 7.171875,
+            "echo": 3.0,
+            "load": 3.515625,
+            "server": 7.21875
+          },
+          "end": {
+            "client": 9.140625,
+            "echo": 3.875,
+            "load": 4.328125,
+            "server": 9.40625
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-fec__upstream-direct__r2/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-fec__upstream-direct__r2/client.log",
+          "echo": "cases/loopback-throughput-fec__upstream-direct__r2/echo.log",
+          "load": "cases/loopback-throughput-fec__upstream-direct__r2/load.log",
+          "server": "cases/loopback-throughput-fec__upstream-direct__r2/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290226499526300,
+          "measurement_begin": 1798290218694388200,
+          "measurement_end": 1798290225292182300,
+          "warmup_begin": 1798290215801999600
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:57467",
+            "-server",
+            "127.0.0.1:57466",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:57468"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:57467",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r2\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-fec/upstream-direct/r2"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:57466",
+            "-upstream",
+            "127.0.0.1:57468",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:57467 -server 127.0.0.1:57466 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:57466 -upstream 127.0.0.1:57468 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+        },
+        "tunnel_cpu_seconds": 14.390625,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 227710,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 227710
+        },
+        "workload_rtt_ms": {
+          "max": 31.2617,
+          "mean": 3.6434837771727198,
+          "min": 0.8159,
+          "p50": 3.505,
+          "p95": 5.3691,
+          "p99": 9.4637,
+          "samples": 227710
+        }
+      },
+      "elapsed_wall_s": 11.737176418304443,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 55222.51987176672,
+        "delivered_mbps": 273.2491718654416,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 37.49961187824448,
+        "echoes_unique": 227710,
+        "loadgen_cpu_pct": 43.94485766981775,
+        "offered_mbps": 273.2491718654416,
+        "rtt_max_ms": 31.2617,
+        "rtt_p50_ms": 3.505,
+        "rtt_p95_ms": 5.3691,
+        "rtt_p99_ms": 9.4637,
+        "sent": 227710,
+        "tunnel_cpu_pct": 179.88095072845397,
+        "tunnel_cpu_seconds": 14.390625
+      },
+      "mode": "loopback",
+      "round": 2,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-adaptive__our-direct__r2",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.765625,
+            "echo": 0.125,
+            "server": 0.84375
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 3.375,
+            "echo": 0.5,
+            "load": 0.5625,
+            "server": 3.1875
+          },
+          "delta_seconds": {
+            "client": 18.296875,
+            "echo": 3.984375,
+            "load": 5.0,
+            "server": 12.859375
+          },
+          "end": {
+            "client": 21.671875,
+            "echo": 4.484375,
+            "load": 5.5625,
+            "server": 16.046875
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-adaptive__our-direct__r2/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-adaptive__our-direct__r2/client.log",
+          "echo": "cases/loopback-throughput-adaptive__our-direct__r2/echo.log",
+          "load": "cases/loopback-throughput-adaptive__our-direct__r2/load.log",
+          "server": "cases/loopback-throughput-adaptive__our-direct__r2/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290241200329500,
+          "measurement_begin": 1798290231996868200,
+          "measurement_end": 1798290240008170000,
+          "warmup_begin": 1798290230491572300
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:57188",
+            "--server",
+            "127.0.0.1:57187",
+            "--password",
+            "<password>",
+            "--reorder"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:57189"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:57188",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r2\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-adaptive/our-direct/r2"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:57187",
+            "--upstream",
+            "127.0.0.1:57189",
+            "--password",
+            "<password>",
+            "--reorder"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:57188 --server 127.0.0.1:57187 --password <password> --reorder",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:57187 --upstream 127.0.0.1:57189 --password <password> --reorder"
+        },
+        "tunnel_cpu_seconds": 31.15625,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 273843,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 273921
+        },
+        "workload_rtt_ms": {
+          "max": 59.4092,
+          "mean": 1.4185921670446204,
+          "min": 0.3067,
+          "p50": 1.1245,
+          "p95": 2.5448,
+          "p99": 5.6581,
+          "samples": 273843
+        }
+      },
+      "elapsed_wall_s": 14.708171129226685,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 99417.3547129803,
+        "delivered_mbps": 328.6088889751505,
+        "delivery_ratio": 0.9997152463666532,
+        "duplicates": 0,
+        "echo_cpu_pct": 49.80427661448824,
+        "echoes_unique": 273843,
+        "loadgen_cpu_pct": 62.49948437896563,
+        "offered_mbps": 328.7024882029564,
+        "rtt_max_ms": 59.4092,
+        "rtt_p50_ms": 1.1245,
+        "rtt_p95_ms": 2.5448,
+        "rtt_p99_ms": 5.6581,
+        "sent": 273921,
+        "tunnel_cpu_pct": 389.4499120364296,
+        "tunnel_cpu_seconds": 31.15625
+      },
+      "mode": "loopback",
+      "round": 2,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-adaptive__upstream-direct__r2",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.1875,
+            "echo": 0.140625,
+            "server": 0.171875
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.015625,
+            "echo": 0.84375,
+            "load": 0.828125,
+            "server": 2.03125
+          },
+          "delta_seconds": {
+            "client": 8.546875,
+            "echo": 3.34375,
+            "load": 4.59375,
+            "server": 9.296875
+          },
+          "end": {
+            "client": 10.5625,
+            "echo": 4.1875,
+            "load": 5.421875,
+            "server": 11.328125
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-adaptive__upstream-direct__r2/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-adaptive__upstream-direct__r2/client.log",
+          "echo": "cases/loopback-throughput-adaptive__upstream-direct__r2/echo.log",
+          "load": "cases/loopback-throughput-adaptive__upstream-direct__r2/load.log",
+          "server": "cases/loopback-throughput-adaptive__upstream-direct__r2/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290253077259300,
+          "measurement_begin": 1798290243869713500,
+          "measurement_end": 1798290251868244500,
+          "warmup_begin": 1798290242366734300
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:57900",
+            "-server",
+            "127.0.0.1:57899",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:57901"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:57900",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r2\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-adaptive/upstream-direct/r2"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:57899",
+            "-upstream",
+            "127.0.0.1:57901",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:57900 -server 127.0.0.1:57899 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:57899 -upstream 127.0.0.1:57901 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+        },
+        "tunnel_cpu_seconds": 17.84375,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 273376,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 273376
+        },
+        "workload_rtt_ms": {
+          "max": 63.1581,
+          "mean": 3.5778800721350814,
+          "min": 0.4581,
+          "p50": 3.4603,
+          "p95": 5.0668,
+          "p99": 8.2437,
+          "samples": 273376
+        }
+      },
+      "elapsed_wall_s": 11.801669359207153,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 57035.38959772133,
+        "delivered_mbps": 328.00635742829826,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 41.79116162548987,
+        "echoes_unique": 273376,
+        "loadgen_cpu_pct": 57.414025784551505,
+        "offered_mbps": 328.00635742829826,
+        "rtt_max_ms": 63.1581,
+        "rtt_p50_ms": 3.4603,
+        "rtt_p95_ms": 5.0668,
+        "rtt_p99_ms": 8.2437,
+        "sent": 273376,
+        "tunnel_cpu_pct": 223.0163858706048,
+        "tunnel_cpu_seconds": 17.84375
+      },
+      "mode": "loopback",
+      "round": 2,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-base__upstream-direct__r3",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.265625,
+            "echo": 0.09375,
+            "server": 0.265625
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.375,
+            "echo": 0.84375,
+            "load": 1.015625,
+            "server": 1.828125
+          },
+          "delta_seconds": {
+            "client": 12.0,
+            "echo": 3.921875,
+            "load": 5.40625,
+            "server": 9.125
+          },
+          "end": {
+            "client": 14.375,
+            "echo": 4.765625,
+            "load": 6.421875,
+            "server": 10.953125
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-base__upstream-direct__r3/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-base__upstream-direct__r3/client.log",
+          "echo": "cases/loopback-throughput-base__upstream-direct__r3/echo.log",
+          "load": "cases/loopback-throughput-base__upstream-direct__r3/load.log",
+          "server": "cases/loopback-throughput-base__upstream-direct__r3/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290265081022400,
+          "measurement_begin": 1798290255871916700,
+          "measurement_end": 1798290263869721800,
+          "warmup_begin": 1798290254366051600
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:61762",
+            "-server",
+            "127.0.0.1:61761",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=false",
+            "-harq=false",
+            "-reorder=false"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:61763"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:61762",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__upstream-direct__r3\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-base/upstream-direct/r3"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:61761",
+            "-upstream",
+            "127.0.0.1:61763",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=false",
+            "-harq=false",
+            "-reorder=false"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:61762 -server 127.0.0.1:61761 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=false -harq=false -reorder=false",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:61761 -upstream 127.0.0.1:61763 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=false -harq=false -reorder=false"
+        },
+        "tunnel_cpu_seconds": 21.125,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 361589,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 361589
+        },
+        "workload_rtt_ms": {
+          "max": 43.0794,
+          "mean": 2.679234234725061,
+          "min": 0.5357,
+          "p50": 2.3479,
+          "p95": 4.5021,
+          "p99": 8.6955,
+          "samples": 361589
+        }
+      },
+      "elapsed_wall_s": 12.050220251083374,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 51050.52052652782,
+        "delivered_mbps": 433.9062738783227,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 49.02337805798811,
+        "echoes_unique": 361589,
+        "loadgen_cpu_pct": 67.57804306001547,
+        "offered_mbps": 433.9062738783227,
+        "rtt_max_ms": 43.0794,
+        "rtt_p50_ms": 2.3479,
+        "rtt_p95_ms": 4.5021,
+        "rtt_p99_ms": 8.6955,
+        "sent": 361589,
+        "tunnel_cpu_pct": 264.0621798183264,
+        "tunnel_cpu_seconds": 21.125
+      },
+      "mode": "loopback",
+      "round": 3,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-base__our-direct__r3",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.6875,
+            "echo": 0.109375,
+            "server": 0.71875
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.671875,
+            "echo": 0.734375,
+            "load": 0.65625,
+            "server": 3.40625
+          },
+          "delta_seconds": {
+            "client": 13.796875,
+            "echo": 3.96875,
+            "load": 4.546875,
+            "server": 14.421875
+          },
+          "end": {
+            "client": 16.46875,
+            "echo": 4.703125,
+            "load": 5.203125,
+            "server": 17.828125
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-base__our-direct__r3/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-base__our-direct__r3/client.log",
+          "echo": "cases/loopback-throughput-base__our-direct__r3/echo.log",
+          "load": "cases/loopback-throughput-base__our-direct__r3/load.log",
+          "server": "cases/loopback-throughput-base__our-direct__r3/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290282607224500,
+          "measurement_begin": 1798290273397703700,
+          "measurement_end": 1798290281402146300,
+          "warmup_begin": 1798290271897000100
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:56879",
+            "--server",
+            "127.0.0.1:56878",
+            "--password",
+            "<password>",
+            "--basic"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:56880"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:56879",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-base__our-direct__r3\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-base/our-direct/r3"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:56878",
+            "--upstream",
+            "127.0.0.1:56880",
+            "--password",
+            "<password>",
+            "--basic"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:56879 --server 127.0.0.1:56878 --password <password> --basic",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:56878 --upstream 127.0.0.1:56880 --password <password> --basic"
+        },
+        "tunnel_cpu_seconds": 28.21875,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 238540,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 238637
+        },
+        "workload_rtt_ms": {
+          "max": 28.4535,
+          "mean": 0.9924124658338224,
+          "min": 0.2104,
+          "p50": 0.7709,
+          "p95": 1.7788,
+          "p99": 5.6745,
+          "samples": 238540
+        }
+      },
+      "elapsed_wall_s": 17.527680158615112,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 103370.16852519494,
+        "delivered_mbps": 286.2386614508764,
+        "delivery_ratio": 0.9995935248934574,
+        "duplicates": 0,
+        "echo_cpu_pct": 49.607756544725454,
+        "echoes_unique": 238540,
+        "loadgen_cpu_pct": 56.834083285492554,
+        "offered_mbps": 286.3550576534451,
+        "rtt_max_ms": 28.4535,
+        "rtt_p50_ms": 0.7709,
+        "rtt_p95_ms": 1.7788,
+        "rtt_p99_ms": 5.6745,
+        "sent": 238637,
+        "tunnel_cpu_pct": 352.72286740068574,
+        "tunnel_cpu_seconds": 28.21875
+      },
+      "mode": "loopback",
+      "round": 3,
+      "scenario_id": "loopback-throughput-base",
+      "setting": "base",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-fec__upstream-direct__r3",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.28125,
+            "echo": 0.09375,
+            "server": 0.265625
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 1.875,
+            "echo": 0.796875,
+            "load": 0.84375,
+            "server": 2.015625
+          },
+          "delta_seconds": {
+            "client": 5.984375,
+            "echo": 2.296875,
+            "load": 3.125,
+            "server": 6.0625
+          },
+          "end": {
+            "client": 7.859375,
+            "echo": 3.09375,
+            "load": 3.96875,
+            "server": 8.078125
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-fec__upstream-direct__r3/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-fec__upstream-direct__r3/client.log",
+          "echo": "cases/loopback-throughput-fec__upstream-direct__r3/echo.log",
+          "load": "cases/loopback-throughput-fec__upstream-direct__r3/load.log",
+          "server": "cases/loopback-throughput-fec__upstream-direct__r3/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290295204004100,
+          "measurement_begin": 1798290288030516900,
+          "measurement_end": 1798290295203503800,
+          "warmup_begin": 1798290283952069000
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:54493",
+            "-server",
+            "127.0.0.1:54492",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:54494"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:54493",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__upstream-direct__r3\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-fec/upstream-direct/r3"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:54492",
+            "-upstream",
+            "127.0.0.1:54494",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:54493 -server 127.0.0.1:54492 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:54492 -upstream 127.0.0.1:54494 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+        },
+        "tunnel_cpu_seconds": 12.046875,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 186084,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 186212
+        },
+        "workload_rtt_ms": {
+          "max": 24.3646,
+          "mean": 3.558279756991466,
+          "min": 0.6866,
+          "p50": 3.4962,
+          "p95": 5.0761,
+          "p99": 7.1273,
+          "samples": 186084
+        }
+      },
+      "elapsed_wall_s": 12.350699424743652,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 56569.72120117796,
+        "delivered_mbps": 223.2788879604914,
+        "delivery_ratio": 0.9993126114321311,
+        "duplicates": 0,
+        "echo_cpu_pct": 28.70812015587571,
+        "echoes_unique": 186084,
+        "loadgen_cpu_pct": 39.058666878742464,
+        "offered_mbps": 223.4324728880453,
+        "rtt_max_ms": 24.3646,
+        "rtt_p50_ms": 3.4962,
+        "rtt_p95_ms": 5.0761,
+        "rtt_p99_ms": 7.1273,
+        "sent": 186212,
+        "tunnel_cpu_pct": 150.5711608175522,
+        "tunnel_cpu_seconds": 12.046875
+      },
+      "mode": "loopback",
+      "round": 3,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-fec__our-direct__r3",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.703125,
+            "echo": 0.109375,
+            "server": 0.796875
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.875,
+            "echo": 0.359375,
+            "load": 0.59375,
+            "server": 2.84375
+          },
+          "delta_seconds": {
+            "client": 11.578125,
+            "echo": 2.125,
+            "load": 3.1875,
+            "server": 8.84375
+          },
+          "end": {
+            "client": 14.453125,
+            "echo": 2.484375,
+            "load": 3.78125,
+            "server": 11.6875
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-fec__our-direct__r3/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-fec__our-direct__r3/client.log",
+          "echo": "cases/loopback-throughput-fec__our-direct__r3/echo.log",
+          "load": "cases/loopback-throughput-fec__our-direct__r3/load.log",
+          "server": "cases/loopback-throughput-fec__our-direct__r3/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290308164630700,
+          "measurement_begin": 1798290298953842800,
+          "measurement_end": 1798290306971565100,
+          "warmup_begin": 1798290297453714900
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:63482",
+            "--server",
+            "127.0.0.1:63481",
+            "--password",
+            "<password>",
+            "--fec",
+            "--harq",
+            "--reorder",
+            "--fec-gen",
+            "16"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:63483"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:63482",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-fec__our-direct__r3\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-fec/our-direct/r3"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:63481",
+            "--upstream",
+            "127.0.0.1:63483",
+            "--password",
+            "<password>",
+            "--fec",
+            "--harq",
+            "--reorder",
+            "--fec-gen",
+            "16"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:63482 --server 127.0.0.1:63481 --password <password> --fec --harq --reorder --fec-gen 16",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:63481 --upstream 127.0.0.1:63483 --password <password> --fec --harq --reorder --fec-gen 16"
+        },
+        "tunnel_cpu_seconds": 20.421875,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 130891,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 130974
+        },
+        "workload_rtt_ms": {
+          "max": 2345.4421,
+          "mean": 2.6946271989670794,
+          "min": 0.3643,
+          "p50": 1.3012,
+          "p95": 3.7495,
+          "p99": 13.9576,
+          "samples": 130891
+        }
+      },
+      "elapsed_wall_s": 12.914661169052124,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 136334.09987445024,
+        "delivered_mbps": 156.7900686040248,
+        "delivery_ratio": 0.9993662864385298,
+        "duplicates": 0,
+        "echo_cpu_pct": 26.5152951520375,
+        "echoes_unique": 130891,
+        "loadgen_cpu_pct": 39.77294272805625,
+        "offered_mbps": 156.88949160250547,
+        "rtt_max_ms": 2345.4421,
+        "rtt_p50_ms": 1.3012,
+        "rtt_p95_ms": 3.7495,
+        "rtt_p99_ms": 13.9576,
+        "sent": 130974,
+        "tunnel_cpu_pct": 254.81978502730155,
+        "tunnel_cpu_seconds": 20.421875
+      },
+      "mode": "loopback",
+      "round": 3,
+      "scenario_id": "loopback-throughput-fec",
+      "setting": "fec",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "upstream-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-adaptive__upstream-direct__r3",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.234375,
+            "echo": 0.109375,
+            "server": 0.203125
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 2.21875,
+            "echo": 0.78125,
+            "load": 1.0,
+            "server": 2.3125
+          },
+          "delta_seconds": {
+            "client": 8.46875,
+            "echo": 3.453125,
+            "load": 4.3125,
+            "server": 8.84375
+          },
+          "end": {
+            "client": 10.6875,
+            "echo": 4.234375,
+            "load": 5.3125,
+            "server": 11.15625
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-adaptive__upstream-direct__r3/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-adaptive__upstream-direct__r3/client.log",
+          "echo": "cases/loopback-throughput-adaptive__upstream-direct__r3/echo.log",
+          "load": "cases/loopback-throughput-adaptive__upstream-direct__r3/load.log",
+          "server": "cases/loopback-throughput-adaptive__upstream-direct__r3/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290324583264900,
+          "measurement_begin": 1798290315383420200,
+          "measurement_end": 1798290323382795000,
+          "warmup_begin": 1798290313879621900
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe",
+            "-listen",
+            "127.0.0.1:62793",
+            "-server",
+            "127.0.0.1:62792",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-calibrate=false",
+            "-pmtu=false",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-paths",
+            "1",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:62794"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:62793",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__upstream-direct__r3\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-adaptive/upstream-direct/r3"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe",
+            "-listen",
+            "127.0.0.1:62792",
+            "-upstream",
+            "127.0.0.1:62794",
+            "-password",
+            "<password>",
+            "-window",
+            "none",
+            "-cc=false",
+            "-obfs=false",
+            "-look",
+            "",
+            "-transport",
+            "udp",
+            "-fec=true",
+            "-harq=true",
+            "-fec-gen",
+            "16",
+            "-fec-min",
+            "0",
+            "-fec-target",
+            "0.001",
+            "-reorder=true"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-client.exe -listen 127.0.0.1:62793 -server 127.0.0.1:62792 -password <password> -window none -calibrate=false -pmtu=false -cc=false -obfs=false -look \"\" -paths 1 -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true",
+          "server": "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-upstream-win\\tsubasa-server.exe -listen 127.0.0.1:62792 -upstream 127.0.0.1:62794 -password <password> -window none -cc=false -obfs=false -look \"\" -transport udp -fec=true -harq=true -fec-gen 16 -fec-min 0 -fec-target 0.001 -reorder=true"
+        },
+        "tunnel_cpu_seconds": 17.3125,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 276040,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 276040
+        },
+        "workload_rtt_ms": {
+          "max": 29.1681,
+          "mean": 3.5703034741341835,
+          "min": 0.5424,
+          "p50": 3.45,
+          "p95": 4.9908,
+          "p99": 9.2021,
+          "samples": 276040
+        }
+      },
+      "elapsed_wall_s": 16.44426417350769,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 54803.26522726175,
+        "delivered_mbps": 331.2478012498059,
+        "delivery_ratio": 1.0,
+        "duplicates": 0,
+        "echo_cpu_pct": 43.164036601380836,
+        "echoes_unique": 276040,
+        "loadgen_cpu_pct": 53.906217656023124,
+        "offered_mbps": 331.2478012498059,
+        "rtt_max_ms": 29.1681,
+        "rtt_p50_ms": 3.45,
+        "rtt_p95_ms": 4.9908,
+        "rtt_p99_ms": 9.2021,
+        "sent": 276040,
+        "tunnel_cpu_pct": 216.4061201553392,
+        "tunnel_cpu_seconds": 17.3125
+      },
+      "mode": "loopback",
+      "round": 3,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    },
+    {
+      "adapter": "our-direct",
+      "detail": {
+        "case_dir": "cases/loopback-throughput-adaptive__our-direct__r3",
+        "cpu": {
+          "baseline_before_load": {
+            "client": 0.75,
+            "echo": 0.09375,
+            "server": 0.8125
+          },
+          "basis": "server+client process tree CPU between measurement_begin and measurement_end markers (tree on Linux; root process only on Windows)",
+          "begin": {
+            "client": 3.515625,
+            "echo": 0.390625,
+            "load": 0.578125,
+            "server": 3.234375
+          },
+          "delta_seconds": {
+            "client": 23.015625,
+            "echo": 3.109375,
+            "load": 6.0,
+            "server": 14.328125
+          },
+          "end": {
+            "client": 26.53125,
+            "echo": 3.5,
+            "load": 6.578125,
+            "server": 17.5625
+          }
+        },
+        "load_report_path": "cases/loopback-throughput-adaptive__our-direct__r3/load-report.json",
+        "logs": {
+          "client": "cases/loopback-throughput-adaptive__our-direct__r3/client.log",
+          "echo": "cases/loopback-throughput-adaptive__our-direct__r3/echo.log",
+          "load": "cases/loopback-throughput-adaptive__our-direct__r3/load.log",
+          "server": "cases/loopback-throughput-adaptive__our-direct__r3/server.log"
+        },
+        "phase_wall_ns_detected": {
+          "drain_end": 1798290355851244500,
+          "measurement_begin": 1798290346655874100,
+          "measurement_end": 1798290354650558700,
+          "warmup_begin": 1798290345148791200
+        },
+        "phases": [
+          "warmup_begin",
+          "measurement_begin",
+          "measurement_end",
+          "drain_end"
+        ],
+        "resolved": {
+          "client_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "client",
+            "--listen",
+            "127.0.0.1:65086",
+            "--server",
+            "127.0.0.1:65085",
+            "--password",
+            "<password>",
+            "--reorder"
+          ],
+          "echo_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "echo",
+            "--listen",
+            "127.0.0.1:65087"
+          ],
+          "load_argv": [
+            "C:\\Users\\Aloento\\scoop\\apps\\python\\current\\python.exe",
+            "-u",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\scripts\\bench\\parity\\workload.py",
+            "load",
+            "--target",
+            "127.0.0.1:65086",
+            "--report",
+            "C:\\Users\\Aloento\\AppData\\Local\\Temp\\pb-runs\\final-loopback\\run-20261226T130141Z\\cases\\loopback-throughput-adaptive__our-direct__r3\\load-report.json",
+            "--duration",
+            "8.0",
+            "--warmup",
+            "1.5",
+            "--drain",
+            "1.2",
+            "--pps",
+            "0",
+            "--window",
+            "128",
+            "--payload-bytes",
+            "1200",
+            "--interval-ms",
+            "500.0",
+            "--label",
+            "loopback-throughput-adaptive/our-direct/r3"
+          ],
+          "server_argv": [
+            "C:\\Users\\Aloento\\.dotnet\\dotnet.exe",
+            "C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll",
+            "server",
+            "--listen",
+            "127.0.0.1:65085",
+            "--upstream",
+            "127.0.0.1:65087",
+            "--password",
+            "<password>",
+            "--reorder"
+          ]
+        },
+        "resolved_display": {
+          "client": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll client --listen 127.0.0.1:65086 --server 127.0.0.1:65085 --password <password> --reorder",
+          "server": "C:\\Users\\Aloento\\.dotnet\\dotnet.exe C:\\Codes\\tsubasa-wt\\v1-parity-bench\\src\\TsubasaSharp.Cli\\bin\\Release\\net11.0\\TsubasaSharp.Cli.dll server --listen 127.0.0.1:65085 --upstream 127.0.0.1:65087 --password <password> --reorder"
+        },
+        "tunnel_cpu_seconds": 37.34375,
+        "workload": {
+          "duplicates": 0,
+          "echoes_unique": 258189,
+          "errors": {
+            "invalid_packets": 0,
+            "recv_errors": 0,
+            "send_errors": 0,
+            "send_would_block": 0
+          },
+          "mode": "windowed",
+          "sent": 258269
+        },
+        "workload_rtt_ms": {
+          "max": 58.1712,
+          "mean": 1.3926692624395307,
+          "min": 0.2068,
+          "p50": 1.1321,
+          "p95": 2.3006,
+          "p99": 6.5524,
+          "samples": 258189
+        }
+      },
+      "elapsed_wall_s": 31.231688976287842,
+      "error": null,
+      "metrics": {
+        "cpu_us_per_mib_delivered": 126385.96790206658,
+        "delivered_mbps": 309.82035960081083,
+        "delivery_ratio": 0.9996902454417681,
+        "duplicates": 0,
+        "echo_cpu_pct": 38.866379564073014,
+        "echoes_unique": 258189,
+        "loadgen_cpu_pct": 74.9984409678595,
+        "offered_mbps": 309.91635760524963,
+        "rtt_max_ms": 58.1712,
+        "rtt_p50_ms": 1.1321,
+        "rtt_p95_ms": 2.3006,
+        "rtt_p99_ms": 6.5524,
+        "sent": 258269,
+        "tunnel_cpu_pct": 466.7871716489172,
+        "tunnel_cpu_seconds": 37.34375
+      },
+      "mode": "loopback",
+      "round": 3,
+      "scenario_id": "loopback-throughput-adaptive",
+      "setting": "adaptive",
+      "skip_reason": null,
+      "status": "ok",
+      "transport": "udp"
+    }
+  ],
+  "scenario_matrix": [
+    {
+      "delay_ms": 0.0,
+      "drain_s": 1.2,
+      "duration_s": 8.0,
+      "fault": null,
+      "id": "loopback-throughput-base",
+      "interval_ms": 500.0,
+      "jitter_ms": 0.0,
+      "limit": 20000,
+      "loss_pct": 0.0,
+      "netem_text": "host loopback, no qdisc",
+      "payload_bytes": 1200,
+      "pps": 0,
+      "rate_mbit": 0,
+      "reorder_corr_pct": 50.0,
+      "reorder_pct": 0.0,
+      "setting": "base",
+      "suite": "loopback",
+      "timeline": false,
+      "title": "No-impairment host-loopback windowed throughput/CPU; delivery_ratio reported",
+      "transport": "udp",
+      "warmup_s": 1.5,
+      "window": 128
+    },
+    {
+      "delay_ms": 0.0,
+      "drain_s": 1.2,
+      "duration_s": 8.0,
+      "fault": null,
+      "id": "loopback-throughput-fec",
+      "interval_ms": 500.0,
+      "jitter_ms": 0.0,
+      "limit": 20000,
+      "loss_pct": 0.0,
+      "netem_text": "host loopback, no qdisc",
+      "payload_bytes": 1200,
+      "pps": 0,
+      "rate_mbit": 0,
+      "reorder_corr_pct": 50.0,
+      "reorder_pct": 0.0,
+      "setting": "fec",
+      "suite": "loopback",
+      "timeline": false,
+      "title": "No-impairment host-loopback windowed throughput/CPU; delivery_ratio reported",
+      "transport": "udp",
+      "warmup_s": 1.5,
+      "window": 128
+    },
+    {
+      "delay_ms": 0.0,
+      "drain_s": 1.2,
+      "duration_s": 8.0,
+      "fault": null,
+      "id": "loopback-throughput-adaptive",
+      "interval_ms": 500.0,
+      "jitter_ms": 0.0,
+      "limit": 20000,
+      "loss_pct": 0.0,
+      "netem_text": "host loopback, no qdisc",
+      "payload_bytes": 1200,
+      "pps": 0,
+      "rate_mbit": 0,
+      "reorder_corr_pct": 50.0,
+      "reorder_pct": 0.0,
+      "setting": "adaptive",
+      "suite": "loopback",
+      "timeline": false,
+      "title": "No-impairment host-loopback windowed throughput/CPU; delivery_ratio reported",
+      "transport": "udp",
+      "warmup_s": 1.5,
+      "window": 128
+    }
+  ],
+  "schema": "tsubasa-parity-run/1",
+  "suite": "loopback",
+  "upstream": {
+    "commit": "808c8d6b231d4e1fc29f75843717d72ce63227ff",
+    "dirty": false,
+    "matches_pin": true,
+    "pinned_commit": "808c8d6b231d4e1fc29f75843717d72ce63227ff",
+    "source": "git-checkout",
+    "source_dir": "C:\\Codes\\upstream-research\\tsubasa"
+  }
+}

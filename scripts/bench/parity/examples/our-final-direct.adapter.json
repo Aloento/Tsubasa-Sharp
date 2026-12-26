@@ -1,0 +1,74 @@
+{
+  "schema": "tsubasa-parity-adapter/1",
+  "id": "our-final-direct",
+  "description": "TEMPLATE for the post-merge CLI direct tunnel. Assumes client/server accept --carrier MODE; edit transport_args/argv if the merged flag spelling differs. Not the measured baseline (that is built-in our-direct at a95d58f).",
+  "mode": "direct",
+  "server_argv": [
+    "{dotnet}",
+    "{cli_dll}",
+    "server",
+    "--listen",
+    "{server_wire_addr}",
+    "--upstream",
+    "{echo_addr}",
+    "--password",
+    "{password}",
+    "{transport_args}",
+    "{setting_args}"
+  ],
+  "client_argv": [
+    "{dotnet}",
+    "{cli_dll}",
+    "client",
+    "--listen",
+    "{app_listen}",
+    "--server",
+    "{server_wire_addr}",
+    "--password",
+    "{password}",
+    "{transport_args}",
+    "{setting_args}"
+  ],
+  "env": {
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+    "DOTNET_NOLOGO": "1"
+  },
+  "ready_regex_server": "ready listen=",
+  "ready_regex_client": "ready listen=",
+  "settings": {
+    "base": [
+      "--basic"
+    ],
+    "fec": [
+      "--fec",
+      "--fec-gen",
+      "16",
+      "--harq",
+      "--reorder"
+    ],
+    "adaptive": [
+      "--reorder"
+    ]
+  },
+  "transport_args": {
+    "udp": [
+      "--carrier",
+      "udp"
+    ],
+    "fake-tcp": [
+      "--carrier",
+      "fake-tcp"
+    ],
+    "auto": [
+      "--carrier",
+      "auto"
+    ]
+  },
+  "carriers": [
+    "udp",
+    "fake-tcp",
+    "auto"
+  ],
+  "requires_root": false,
+  "notes": "Mirror of built-in our-direct profile mapping with carriers enabled. The runner requires root automatically for fake-tcp/auto raw sockets; upstream-direct is paired with this adapter by mode. Copy/rename id freely; auto-pairing chooses the upstream adapter of the same mode."
+}
