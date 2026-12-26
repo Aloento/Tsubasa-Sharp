@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Dns;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Routing;
 using TsubasaSharp.Rules;
 using TsubasaSharp.TcpStack;
@@ -145,12 +146,55 @@ public sealed class TunnelHostOptions
     public VpnHoodTcpTerminatorOptions? TcpTerminatorOptions { get; init; }
 
     /// <summary>
+    /// <summary>
     /// Opt in to the raw IP Layer 3 tunnel instead of the proxy pipeline. Requires
-    /// EnableFakeIp=false, RelayClientFactory and no router/rules/DNS interceptor or legacy flow
-    /// transports. Packet admission is enforced by the server gateway, not by local rule or
-    /// destination filters; the default remains false.
+    /// EnableFakeIp=false, an L3 transport and no router/rules/DNS
+    /// interceptor or legacy flow transports. Packet admission is enforced by the server gateway,
+    /// not by local rule or destination filters; the desktop CLI always enables this mode.
     /// </summary>
     public bool EnableL3Vpn { get; init; }
+
+    /// <summary>
+    /// Opens the already authenticated Layer 3 datagram transport used for one session: a control
+    /// stream for the TSLV/1 hello/ack/bye exchange and the datagram channel that carries every raw
+    /// IP packet. The returned transport is owned and disposed by the session. The factory's token
+    /// cancels negotiation.
+    /// <para>
+    /// Returning null means the authenticated server does not offer the Layer 3 gateway: when
+    /// <see cref="EnableL3Vpn"/> is set and <see cref="RequireL3Vpn"/> is false, the host falls back
+    /// to client-local termination with the existing managed pipeline; when <see cref="RequireL3Vpn"/>
+    /// is set, startup fails closed. Any thrown exception is a visible failure and never triggers the
+    /// fallback. This factory takes precedence over <see cref="RelayClientFactory"/> for the Layer 3 path.
+    /// </para>
+    /// </summary>
+    public Func<CancellationToken, ValueTask<L3VpnDatagramSessionTransport?>>? L3VpnTransportFactory { get; init; }
+
+    /// <summary>
+    /// When <see cref="EnableL3Vpn"/> is set, refuse to start unless the server offers the Layer 3
+    /// gateway and the TSLV/1 handshake succeeds. When false (the default), a server without the
+    /// Layer 3 capability uses client-local termination with the managed pipeline instead.
+    /// </summary>
+    public bool RequireL3Vpn { get; init; }
+
+    /// <summary>
+    /// Explicit opt-in to the legacy reliable-stream binding for Layer 3 packet frames. It is never
+    /// selected implicitly: the final TUN data path must use the negotiated datagram channel, so
+    /// this is intended only for compatibility tests and for servers that predate the datagram rail.
+    /// </summary>
+    public bool AllowLegacyL3VpnStream { get; init; }
+
+    /// <summary>
+    /// IPv6 policy requested during the Layer 3 handshake. Auto (default) offers IPv6 and enables it
+    /// only when the gateway grants it; Require refuses to start when IPv6 is not granted; Disabled
+    /// never offers IPv6 and installs no IPv6 leak block.
+    /// </summary>
+    public L3VpnIpv6Mode L3VpnIpv6Mode { get; init; } = L3VpnIpv6Mode.Auto;
+
+    /// <summary>IPv6 client identity offered by the Layer 3 handshake. Defaults to fd74:7375:6261::1.</summary>
+    public IPAddress L3VpnIpv6Address { get; init; } = IPAddress.Parse("fd74:7375:6261::1");
+
+    /// <summary>Prefix length for <see cref="L3VpnIpv6Address"/> when IPv6 is negotiated or blocked. Defaults to 64.</summary>
+    public int L3VpnIpv6PrefixLength { get; init; } = 64;
 
     public IClock? Clock { get; init; }
 
@@ -231,22 +275,35 @@ public sealed class TunnelHostOptions
         }
         if (EnableL3Vpn)
         {
-            if (EnableFakeIp)
-                throw new ArgumentException("EnableL3Vpn requires EnableFakeIp=false: raw IP packets bypass fake-IP allocation.", nameof(EnableFakeIp));
-            if (RelayClientFactory is null)
-                throw new ArgumentException("EnableL3Vpn requires RelayClientFactory for the authenticated relay stream.", nameof(RelayClientFactory));
-            if (ProxyTcpConnector is not null || DirectTcpConnector is not null || DirectUdpTransport is not null || ProxyUdpTransport is not null)
-                throw new ArgumentException("EnableL3Vpn cannot be combined with proxy/direct TCP or UDP flow transports.", nameof(EnableL3Vpn));
-            if (Router is not null || RuleEngine is not null || RuleText is not null || RoutingStateProvider is not null || RuntimeState is not null)
-                throw new ArgumentException("EnableL3Vpn does not use flow routing rules; omit Router, RuleEngine, RuleText, RuntimeState and RoutingStateProvider.", nameof(EnableL3Vpn));
-            if (DnsResolver is not null || DnsInterceptor is not null || DnsTransportConfig is not null)
-                throw new ArgumentException("EnableL3Vpn does not use the in-process DNS interceptor or transport stack; omit DnsResolver, DnsInterceptor and DnsTransportConfig.", nameof(EnableL3Vpn));
+            if (L3VpnTransportFactory is null && !(AllowLegacyL3VpnStream && RelayClientFactory is not null))
+                throw new ArgumentException("EnableL3Vpn requires L3VpnTransportFactory for the negotiated Layer 3 datagram channel; the legacy reliable-stream binding is available only with AllowLegacyL3VpnStream=true and RelayClientFactory.", nameof(L3VpnTransportFactory));
+            if (!Enum.IsDefined(L3VpnIpv6Mode))
+                throw new ArgumentOutOfRangeException(nameof(L3VpnIpv6Mode), L3VpnIpv6Mode, "Unknown Layer 3 IPv6 mode.");
+            if (L3VpnIpv6Mode != L3VpnIpv6Mode.Disabled)
+            {
+                TunnelHostValidation.ValidateIpv6TunnelAddress(L3VpnIpv6Address, nameof(L3VpnIpv6Address));
+                if (L3VpnIpv6PrefixLength is < 1 or > 127)
+                    throw new ArgumentOutOfRangeException(nameof(L3VpnIpv6PrefixLength), L3VpnIpv6PrefixLength, "L3VpnIpv6PrefixLength must be in 1..127.");
+                if (RelayBypassAddresses.Any(a => a.Equals(L3VpnIpv6Address)) || DnsServers.Any(a => a.Equals(L3VpnIpv6Address)))
+                    throw new ArgumentException("The Layer 3 IPv6 client address must not also be a DNS server or relay bypass address.", nameof(L3VpnIpv6Address));
+            }
+            if (RequireL3Vpn)
+            {
+                if (EnableFakeIp)
+                    throw new ArgumentException("RequireL3Vpn requires EnableFakeIp=false: raw IP packets bypass fake-IP allocation and there is no fallback pipeline.", nameof(EnableFakeIp));
+                if (ProxyTcpConnector is not null || DirectTcpConnector is not null || DirectUdpTransport is not null || ProxyUdpTransport is not null)
+                    throw new ArgumentException("RequireL3Vpn cannot be combined with proxy/direct TCP or UDP flow transports.", nameof(RequireL3Vpn));
+                if (Router is not null || RuleEngine is not null || RuleText is not null || RoutingStateProvider is not null || RuntimeState is not null)
+                    throw new ArgumentException("RequireL3Vpn does not use flow routing rules; omit Router, RuleEngine, RuleText, RuntimeState and RoutingStateProvider.", nameof(RequireL3Vpn));
+                if (DnsResolver is not null || DnsInterceptor is not null || DnsTransportConfig is not null)
+                    throw new ArgumentException("RequireL3Vpn does not use the in-process DNS interceptor or transport stack; omit DnsResolver, DnsInterceptor and DnsTransportConfig.", nameof(RequireL3Vpn));
+            }
         }
 
         TunnelHostValidation.ValidateDnsServers(DnsServers, nameof(DnsServers));
         TunnelHostValidation.ValidateDnsTransportConfig(this);
         TunnelHostValidation.ValidateBypassAddresses(RelayBypassAddresses, nameof(RelayBypassAddresses));
-        if (!EnableIpv6 && (DnsServers.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)
+        if (!EnableIpv6 && !EnableL3Vpn && (DnsServers.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)
             || RelayBypassAddresses.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)))
             throw new ArgumentException("IPv6 DNS servers and IPv6 relay bypass addresses require EnableIpv6=true.", nameof(EnableIpv6));
         TunnelHostValidation.ValidateSystemDnsServers(this);
@@ -256,14 +313,14 @@ public sealed class TunnelHostOptions
             throw new ArgumentException("The tunnel address must not also be a DNS server or relay bypass address.", nameof(TunnelAddress));
         if (EnableIpv6 && (RelayBypassAddresses.Any(a => a.Equals(Ipv6TunnelAddress)) || DnsServers.Any(a => a.Equals(Ipv6TunnelAddress))))
             throw new ArgumentException("The IPv6 tunnel address must not also be a DNS server or relay bypass address.", nameof(Ipv6TunnelAddress));
-        if ((RelayClientFactory is not null || ProxyTcpConnector is not null) && RelayBypassAddresses.Count == 0)
-            throw new ArgumentException("RelayBypassAddresses must list the relay endpoint IPv4 address(es) when a relay factory or proxy connector is configured.", nameof(RelayBypassAddresses));
+        if ((RelayClientFactory is not null || ProxyTcpConnector is not null || L3VpnTransportFactory is not null) && RelayBypassAddresses.Count == 0)
+            throw new ArgumentException("RelayBypassAddresses must list the relay endpoint address(es) when a relay transport, relay factory or proxy connector is configured.", nameof(RelayBypassAddresses));
         if (RelayClientFactory is not null && ProxyTcpConnector is not null)
             throw new ArgumentException("RelayClientFactory and ProxyTcpConnector are mutually exclusive.", nameof(ProxyTcpConnector));
 
-        if (EnableL3Vpn)
+        if (EnableL3Vpn && RequireL3Vpn)
         {
-            // Rules are intentionally absent in raw Layer 3 mode; gateway allowlists govern forwarding.
+            // Rules are intentionally absent in strict Layer 3 mode; gateway allowlists govern forwarding.
         }
         else if (Router is not null)
         {

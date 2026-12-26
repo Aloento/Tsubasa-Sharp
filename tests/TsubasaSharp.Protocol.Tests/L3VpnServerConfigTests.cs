@@ -12,7 +12,7 @@ namespace TsubasaSharp.Protocol.Tests;
 public sealed class L3VpnServerConfigTests
 {
     [Fact]
-    public void ServerConfig_VpnRoundTrips_AndLegacyConfigStaysWithoutVpn()
+    public void ServerConfig_ExplicitVpnSettings_RoundTripStrictly()
     {
         using var directory = new TempDirectory();
         ShareProfile profile = CreateProfile();
@@ -24,7 +24,9 @@ public sealed class L3VpnServerConfigTests
             Mtu: 1280,
             MaxPacketBytes: 8500,
             MaxSessions: 8,
-            EnableIcmpEcho: false);
+            EnableIcmpEcho: false,
+            EnableIpv6: false,
+            DnsUpstream: ["192.0.2.53"]);
         string path = Path.Combine(directory.Path, "server-l3.json");
         ServerConfigFile.Create(profile, new IPEndPoint(IPAddress.Loopback, 43000), CarrierSelectionMode.Udp, vpn).Save(path, overwrite: false);
 
@@ -39,6 +41,8 @@ public sealed class L3VpnServerConfigTests
         Assert.Equal(8500, stored.MaxPacketBytes);
         Assert.Equal(8, stored.MaxSessions);
         Assert.False(stored.EnableIcmpEcho);
+        Assert.False(stored.EnableIpv6);
+        Assert.Equal(new[] { "192.0.2.53" }, stored.DnsUpstream);
 
         L3VpnGatewayOptions gateway = stored.ToGatewayOptions();
         Assert.Equal(2, gateway.ClientNetworks.Count);
@@ -50,6 +54,7 @@ public sealed class L3VpnServerConfigTests
         Assert.Equal(8500, gateway.MaxPacketBytes);
         Assert.Equal(8, gateway.MaxSessions);
         Assert.False(gateway.EnableIcmpEcho);
+        Assert.False(gateway.EnableIpv6);
         gateway.Validate();
 
         using (JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path)))
@@ -63,15 +68,92 @@ public sealed class L3VpnServerConfigTests
             Assert.Equal(8500, vpnElement.GetProperty("maxPacketBytes").GetInt32());
             Assert.Equal(8, vpnElement.GetProperty("maxSessions").GetInt32());
             Assert.False(vpnElement.GetProperty("enableIcmpEcho").GetBoolean());
+            Assert.False(vpnElement.GetProperty("enableIpv6").GetBoolean());
+            Assert.Equal("192.0.2.53", vpnElement.GetProperty("dnsUpstream")[0].GetString());
+        }
+    }
+
+    [Fact]
+    public void ServerConfig_CreateWithoutVpn_WritesReadyToUseDefaultLayer3Gateway()
+    {
+        using var directory = new TempDirectory();
+        ShareProfile profile = CreateProfile();
+        string path = Path.Combine(directory.Path, "server-default.json");
+        ServerConfigFile.Create(profile, new IPEndPoint(IPAddress.Loopback, 43000), CarrierSelectionMode.Auto).Save(path, overwrite: false);
+
+        using (JsonDocument document = JsonDocument.Parse(File.ReadAllBytes(path)))
+        {
+            JsonElement vpn = document.RootElement.GetProperty("vpn");
+            Assert.Equal("userspace", vpn.GetProperty("forwarder").GetString());
+            Assert.Equal(new[] { "10.111.222.0/24", "fd74:7375:6261::/64" }, vpn.GetProperty("clientNetworks").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(new[] { "0.0.0.0/0", "::/0" }, vpn.GetProperty("allowedNetworks").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(new[] { "10.111.222.2", "fd74:7375:6261::2" }, vpn.GetProperty("localAddresses").EnumerateArray().Select(e => e.GetString()).ToArray());
+            Assert.Equal(L3VpnProtocol.DefaultMtu, vpn.GetProperty("mtu").GetInt32());
+            Assert.Equal(L3VpnProtocol.MaxPacketBytes, vpn.GetProperty("maxPacketBytes").GetInt32());
+            Assert.Equal(64, vpn.GetProperty("maxSessions").GetInt32());
+            Assert.True(vpn.GetProperty("enableIcmpEcho").GetBoolean());
+            Assert.True(vpn.GetProperty("enableIpv6").GetBoolean());
+            Assert.Equal(new[] { "1.1.1.1", "9.9.9.9" }, vpn.GetProperty("dnsUpstream").EnumerateArray().Select(e => e.GetString()).ToArray());
         }
 
-        string legacyPath = Path.Combine(directory.Path, "server-legacy.json");
-        ServerConfigFile.Create(profile, new IPEndPoint(IPAddress.Loopback, 43000), CarrierSelectionMode.Auto).Save(legacyPath, overwrite: false);
-        using (JsonDocument legacyDocument = JsonDocument.Parse(File.ReadAllBytes(legacyPath)))
-        {
-            Assert.False(legacyDocument.RootElement.TryGetProperty("vpn", out _));
-        }
-        Assert.Null(ServerConfigFile.Load(legacyPath).Vpn);
+        ServerConfigFile loaded = ServerConfigFile.Load(path);
+        ServerVpnConfigFile stored = Assert.IsType<ServerVpnConfigFile>(loaded.Vpn);
+        Assert.Equal(ServerVpnConfigFile.DefaultClientNetworks, stored.ClientNetworks);
+        Assert.Equal(ServerVpnConfigFile.DefaultAllowedNetworks, stored.AllowedNetworks);
+        Assert.Equal(ServerVpnConfigFile.DefaultLocalAddresses, stored.LocalAddresses);
+        Assert.Equal(ServerVpnConfigFile.DefaultDnsUpstream, stored.DnsUpstream);
+        Assert.True(stored.EnableIpv6);
+        L3VpnGatewayOptions gateway = stored.ToGatewayOptions();
+        Assert.True(gateway.EnableIpv6);
+        Assert.Contains(gateway.ClientNetworks, c => c.ToString() == "10.111.222.0/24");
+        Assert.Contains(gateway.ClientNetworks, c => c.ToString() == "fd74:7375:6261::/64");
+        Assert.Contains(gateway.AllowedNetworks, c => c.ToString() == "0.0.0.0/0");
+        Assert.Contains(gateway.AllowedNetworks, c => c.ToString() == "::/0");
+        gateway.Validate();
+    }
+
+    [Fact]
+    public void ServerConfig_LegacyConfigWithoutVpn_IsUpgradedToDefaultGatewayOnLoad()
+    {
+        using var directory = new TempDirectory();
+        ShareProfile profile = CreateProfile();
+        string path = Path.Combine(directory.Path, "server-legacy.json");
+        ServerConfigFile.Create(profile, new IPEndPoint(IPAddress.Loopback, 43000), CarrierSelectionMode.Auto).Save(path, overwrite: false);
+        JsonObject json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.True(json.Remove("vpn"));
+        File.WriteAllText(path, json.ToJsonString());
+
+        ServerConfigFile loaded = ServerConfigFile.Load(path);
+        ServerVpnConfigFile upgraded = Assert.IsType<ServerVpnConfigFile>(loaded.Vpn);
+        Assert.Equal(ServerVpnConfigFile.DefaultClientNetworks, upgraded.ClientNetworks);
+        Assert.Equal(ServerVpnConfigFile.DefaultAllowedNetworks, upgraded.AllowedNetworks);
+        Assert.Equal(ServerVpnConfigFile.DefaultLocalAddresses, upgraded.LocalAddresses);
+        Assert.True(upgraded.EnableIpv6);
+        Assert.Equal(ServerVpnConfigFile.DefaultDnsUpstream, upgraded.DnsUpstream);
+        upgraded.Validate();
+    }
+
+    [Fact]
+    public void ServerConfig_VpnBlockWithoutOptionalIpv6OrDnsFields_DefaultsToIpv6EnabledAndDefaultDns()
+    {
+        using var directory = new TempDirectory();
+        ShareProfile profile = CreateProfile();
+        string path = Path.Combine(directory.Path, "server-legacy-vpn.json");
+        var vpn = new ServerVpnConfigFile(
+            ClientNetworks: ["10.44.0.0/24"],
+            AllowedNetworks: ["192.0.2.0/24"],
+            LocalAddresses: ["10.44.0.254"]);
+        ServerConfigFile.Create(profile, new IPEndPoint(IPAddress.Loopback, 43000), CarrierSelectionMode.Auto, vpn).Save(path, overwrite: false);
+        JsonObject json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        Assert.True(json["vpn"]!.AsObject().Remove("enableIpv6"));
+        json["vpn"]!.AsObject().Remove("dnsUpstream");
+        File.WriteAllText(path, json.ToJsonString());
+
+        ServerVpnConfigFile stored = Assert.IsType<ServerVpnConfigFile>(ServerConfigFile.Load(path).Vpn);
+        Assert.True(stored.EnableIpv6);
+        Assert.Null(stored.DnsUpstream);
+        Assert.True(stored.EnableIcmpEcho);
+        stored.Validate();
     }
 
     [Fact]
@@ -88,6 +170,9 @@ public sealed class L3VpnServerConfigTests
             (json => json["vpn"]!.AsObject()["localAddresses"] = new JsonArray("224.0.0.1"), "invalid"),
             (json => json["vpn"]!.AsObject()["maxSessions"] = 0, "invalid"),
             (json => json["vpn"]!.AsObject()["enableIcmpEcho"] = "yes", "enableIcmpEcho"),
+            (json => json["vpn"]!.AsObject()["enableIpv6"] = "yes", "enableIpv6"),
+            (json => json["vpn"]!.AsObject()["dnsUpstream"] = new JsonArray("not-an-ip"), "invalid"),
+            (json => json["vpn"]!.AsObject()["dnsUpstream"] = new JsonArray(), "invalid"),
         ];
 
         foreach ((Action<JsonObject> mutate, string expected) in cases)

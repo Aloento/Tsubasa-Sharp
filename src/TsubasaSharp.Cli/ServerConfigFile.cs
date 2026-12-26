@@ -430,7 +430,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
     private static readonly string[] VpnProperties =
     [
         "forwarder", "clientNetworks", "allowedNetworks", "localAddresses", "mtu",
-        "maxPacketBytes", "maxSessions", "enableIcmpEcho",
+        "maxPacketBytes", "maxSessions", "enableIcmpEcho", "enableIpv6", "dnsUpstream",
     ];
     private static readonly string[] OptionalVpnProperties = ["enableIpv6", "dnsUpstream"];
 

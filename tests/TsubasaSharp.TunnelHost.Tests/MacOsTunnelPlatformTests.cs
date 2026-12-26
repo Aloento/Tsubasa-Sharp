@@ -661,4 +661,40 @@ public sealed class MacOsTunnelPlatformTests
         Assert.Contains("route -n get -inet6 default", noV6.Message);
         Assert.Empty(noV6State.Mutations);
     }
+
+    [Fact]
+    public async Task BlockIpv6_without_upstream_v6_installs_half_and_tunnel_routes_without_v6_identity_or_dns()
+    {
+        (MacOsTunnelPlatform platform, MacOsFakeState state) = CreatePlatform(ipv6: false);
+        state.AddRoute(UpstreamIface, Gateway4, Relay4 + "/32", "UP,HOST,DONE,STATIC");
+        TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6(Iface) with
+        {
+            BlockIpv6 = true,
+            DnsServers = [IPAddress.Parse(Dns4)],
+            BypassAddresses = [IPAddress.Parse(Dns4), IPAddress.Parse(Relay4)],
+        };
+
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        Assert.Equal(JsonValueKind.Null, snapshot.OriginalState.GetProperty("upstreamIpv6").ValueKind);
+        Assert.Empty(state.Mutations);
+
+        await platform.ApplyAsync(snapshot, request);
+
+        Assert.False(state.HasV6);
+        foreach (string cidr in new[] { "::/1", "8000::/1", "2000::/4", "3000::/4", "fc00::/7" })
+            Assert.True(state.HasRoute(Iface, cidr), "missing tunnel route " + cidr);
+        Assert.Equal([Dns4], state.Enabled["Wi-Fi"]);
+        Assert.DoesNotContain(state.Commands(), static c => c.Contains(" inet6 ", StringComparison.Ordinal));
+        Assert.DoesNotContain(state.Commands(), static c => c.Contains("-inet6 -host", StringComparison.Ordinal));
+        Assert.True(state.HasRoute(UpstreamIface, Dns4 + "/32"));
+
+        await platform.RestoreAsync(snapshot, request);
+
+        Assert.Equal(0, state.CountRoutes(Iface));
+        Assert.False(state.HasV6);
+        Assert.False(state.HasRoute(UpstreamIface, Dns4 + "/32"));
+        Assert.True(state.HasRoute(UpstreamIface, Relay4 + "/32"));
+        Assert.Equal(["192.168.1.1"], state.Enabled["Wi-Fi"]);
+        Assert.Empty(state.Enabled["Ethernet"]);
+    }
 }

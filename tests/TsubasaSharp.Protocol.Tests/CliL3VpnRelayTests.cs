@@ -2,10 +2,13 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Cli;
+using TsubasaSharp.Client.Core;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.L3Vpn;
+using TsubasaSharp.Share;
 using TsubasaSharp.Streams;
 
 namespace TsubasaSharp.Protocol.Tests;
@@ -101,6 +104,81 @@ public sealed class CliL3VpnRelayTests
         {
             cts.Cancel();
             Assert.Equal(0, await relayTask.WaitAsync(TimeSpan.FromSeconds(15)));
+        }
+    }
+
+    [Fact]
+    public async Task Serve_DefaultServerConfig_OffersLayer3GatewayWithDefaultIdentitiesAndGrantsIpv6()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        string directory = Directory.CreateTempSubdirectory("tsubasa-l3-serve-").FullName;
+        Task<int>? serveTask = null;
+        try
+        {
+            int port = GetFreeUdpPort();
+            string password = "l3-default-serve-password-0123456789abcdef";
+            var profile = new ShareProfile
+            {
+                Name = "l3-default-serve",
+                ServerHost = "127.0.0.1",
+                ServerPort = port,
+                FecGeneration = 16,
+                FecRepairs = 0,
+                Harq = false,
+                Reorder = false,
+                ObfsPrefix = ObfsPrefix.Off,
+                Password = password,
+            };
+            string configPath = Path.Combine(directory, "server.json");
+            string statePath = Path.Combine(directory, "serve-state.json");
+            // No explicit vpn argument: the default generated server config must already carry a gateway.
+            ServerConfigFile.Create(profile, new IPEndPoint(IPAddress.Loopback, port), CarrierSelectionMode.Udp).Save(configPath, overwrite: false);
+            Assert.NotNull(ServerConfigFile.Load(configPath).Vpn);
+
+            var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<int> serving = Task.Run(() => ServeCommand.RunRelayAsync(new ServeOptions(configPath, statePath), cts.Token, () => running.TrySetResult()));
+            serveTask = serving;
+            Task first = await Task.WhenAny(running.Task, serving, Task.Delay(15000, cts.Token));
+            Assert.True(first == running.Task, "serve did not reach the running state in time.");
+
+            byte[] psk = PasswordKeyDerivation.DerivePsk(password);
+            await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
+                new IPEndPoint(IPAddress.Loopback, port), psk,
+                options: new RelayStreamClientOptions { HandshakeTimeout = TimeSpan.FromSeconds(10) }, ct: cts.Token);
+            Assert.True(client.SupportsL3Vpn);
+
+            await using MuxStream stream = await client.OpenL3VpnAsync(cts.Token);
+            L3VpnClientSession session = await L3VpnClientSession.ConnectAsync(stream, new L3VpnClientOptions
+            {
+                IPv4Address = IPAddress.Parse("10.111.222.1"),
+                IPv6Address = IPAddress.Parse("fd74:7375:6261::1"),
+                Ipv6Mode = L3VpnIpv6Mode.Auto,
+                Mtu = L3VpnProtocol.DefaultMtu,
+            }, cts.Token);
+            Assert.True(session.Ipv6Negotiated);
+            Assert.Equal(L3VpnProtocol.DefaultMtu, session.Mtu);
+
+            // The default gateway owns 10.111.222.2 (v4 DNS sink / local address) and answers its echo.
+            IPAddress sink = IPAddress.Parse("10.111.222.2");
+            byte[] request = BuildIcmpEcho(IPAddress.Parse("10.111.222.1"), sink, 0x2222, 1, Encoding.UTF8.GetBytes("default-gateway"));
+            Assert.True(await session.SendPacketAsync(request, cts.Token));
+            byte[]? reply = await session.ReadPacketAsync(cts.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.NotNull(reply);
+            Assert.True(L3VpnPacketCodec.TryParse(reply!, out L3VpnPacket parsed, out string? error), error);
+            Assert.Equal((byte)1, parsed.Protocol);
+            Assert.Equal(sink, parsed.Source);
+            Assert.Equal(IPAddress.Parse("10.111.222.1"), parsed.Destination);
+            Assert.Equal((byte)0, reply![parsed.TransportOffset]);
+            Assert.Equal(request.AsSpan(parsed.TransportOffset + 8).ToArray(), reply.AsSpan(parsed.TransportOffset + 8, parsed.TransportLength - 8).ToArray());
+
+            await session.CloseAsync(cts.Token);
+        }
+        finally
+        {
+            await cts.CancelAsync();
+            if (serveTask is not null) Assert.Equal(0, await serveTask.WaitAsync(TimeSpan.FromSeconds(15)));
+            try { Directory.Delete(directory, recursive: true); } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 

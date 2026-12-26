@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Net;
 using System.Text;
 using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Dns;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Rules;
 using TsubasaSharp.Tun;
 using TsubasaSharp.Tun.Runtime;
@@ -33,17 +35,18 @@ public sealed partial class CliServerProductTests
         CliResult help = await RunCliAsync(new[] { "tun", "--help" });
         Assert.Equal(0, help.ExitCode);
         Assert.Contains("tsubasa-sharp tun --profile PATH", help.Stdout);
-        Assert.Contains("E_TUN_RULES_UNSUPPORTED", help.Stdout);
         Assert.Contains("--linux-dns-backend resolvectl|resolvconf", help.Stdout);
-        Assert.Contains("--system-dns", help.Stdout);
         Assert.Contains("--run-seconds", help.Stdout);
         Assert.Contains("--stop-on-stdin-eof", help.Stdout);
-        Assert.Contains("MATCH,DIRECT is accepted only", help.Stdout);
-        Assert.Contains("Non-MATCH DIRECT is refused", help.Stdout);
-        Assert.Contains("resolvconf is Linux-only", help.Stdout);
         Assert.Contains("--pq off|auto|require", help.Stdout);
-        Assert.Contains("--l3-vpn requires the TSMS/1 stream layer", help.Stdout);
-        Assert.Contains("--pq off is refused while auto and require are satisfied by look", help.Stdout);
+        Assert.Contains("--l3 auto|require", help.Stdout);
+        Assert.Contains("--ipv6 [auto|off|require]", help.Stdout);
+        Assert.Contains("TUN is always Layer 3", help.Stdout);
+        Assert.Contains("--l3-vpn is accepted as a no-op", help.Stdout);
+        Assert.Contains("--pq off is refused while auto and require", help.Stdout);
+        Assert.Contains("IPv6 leak block", help.Stdout);
+        Assert.Contains("wintun.dll next to tsubasa-sharp.exe", help.Stdout);
+        Assert.Contains("Legacy local-pipeline options", help.Stdout);
         Assert.Equal(string.Empty, help.Stderr);
 
         CliResult general = await RunCliAsync(new[] { "--help" });
@@ -61,7 +64,12 @@ public sealed partial class CliServerProductTests
         Assert.Contains("unknown option '--bogus'", unknown.Stderr);
         Assert.DoesNotContain(sampleValue, unknown.Stdout);
         Assert.DoesNotContain(sampleValue, unknown.Stderr);
-        Assert.Contains("wintun.dll bundled next to tsubasa-sharp.exe", help.Stdout);
+
+        CliResult removed = await RunCliAsync(new[] { "tun", "--profile", "missing.json", "--rules", "rules.txt" });
+        Assert.Equal(2, removed.ExitCode);
+        Assert.Contains("--rules is not supported", removed.Stderr);
+        Assert.Contains("No tunnel was started", removed.Stderr);
+        Assert.DoesNotContain("tun: running", removed.Stdout);
     }
 
     [Fact]
@@ -84,6 +92,13 @@ public sealed partial class CliServerProductTests
         Assert.Contains("WintunCreateAdapter", TunCommand.FormatRunFailure(denied));
         Assert.Contains("Windows error 5", TunCommand.FormatRunFailure(denied));
 
+        var negotiation = new TunnelHostException(
+            TunnelHostErrorCode.L3VpnNegotiationFailed,
+            "The Layer 3 VPN session could not be negotiated before OS tunnel state was applied.",
+            new InvalidOperationException("The server offered Layer 3 but the datagram channel is unavailable."));
+        Assert.Contains("datagram channel is unavailable", TunCommand.FormatRunFailure(negotiation));
+        Assert.Contains("L3VpnNegotiationFailed", TunCommand.FormatRunFailure(negotiation));
+
         var unrelated = new TunnelHostException(
             TunnelHostErrorCode.PlatformApplyFailed,
             "The OS interface, route and DNS changes could not be applied.",
@@ -105,45 +120,13 @@ public sealed partial class CliServerProductTests
     }
 
     [Fact]
-    public async Task Tun_RejectsRulesTheDnsBridgeCannotRepresent_AndStartsNothing()
-    {
-        using var dir = new TempDir();
-        string profilePath = SaveTunSampleProfile(dir);
-        string rulesPath = Path.Combine(dir.Path, "rules.txt");
-        string sampleValue = "tun-invalid-rules-sample-71b2";
-
-        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE DOMAIN-KEYWORD,sample,DIRECT\nRULE MATCH,PROXY(g)\n");
-        CliResult unsupported = await RunCliAsync(new[] { "tun", "--profile", profilePath, "--password", sampleValue, "--rules", rulesPath, "--relay-ip", "192.0.2.10" });
-        Assert.Equal(1, unsupported.ExitCode);
-        Assert.Contains("E_TUN_RULES_UNSUPPORTED", unsupported.Stderr);
-        Assert.Contains("No tunnel was started", unsupported.Stderr);
-        Assert.DoesNotContain(sampleValue, unsupported.Stdout);
-        Assert.DoesNotContain(sampleValue, unsupported.Stderr);
-        Assert.DoesNotContain("tun: running", unsupported.Stdout);
-
-        File.WriteAllText(rulesPath, "THIS IS NOT A RULE\n");
-        CliResult invalid = await RunCliAsync(new[] { "tun", "--profile", profilePath, "--password", sampleValue, "--rules", rulesPath, "--relay-ip", "192.0.2.10" });
-        Assert.Equal(1, invalid.ExitCode);
-        Assert.Contains("E_TUN_RULES_INVALID", invalid.Stderr);
-        Assert.DoesNotContain(sampleValue, invalid.Stdout);
-        Assert.DoesNotContain(sampleValue, invalid.Stderr);
-        Assert.DoesNotContain("tun: running", invalid.Stdout);
-
-        CliResult missing = await RunCliAsync(new[] { "tun", "--profile", profilePath, "--password", sampleValue, "--rules", Path.Combine(dir.Path, "absent.txt"), "--relay-ip", "192.0.2.10" });
-        Assert.Equal(1, missing.ExitCode);
-        Assert.Contains("E_TUN_RULES_UNREADABLE", missing.Stderr);
-        Assert.DoesNotContain(sampleValue, missing.Stdout);
-        Assert.DoesNotContain(sampleValue, missing.Stderr);
-    }
-
-    [Fact]
-    public async Task Tun_Prepare_ComposesFailClosedOptions_WithoutOpeningAnyDevice()
+    public async Task Tun_Prepare_ComposesLayer3Options_WithoutOpeningAnyDevice()
     {
         using var dir = new TempDir();
         string profilePath = SaveTunSampleProfile(dir);
         TunCliOptions parsed = TunCommand.Parse(new[]
         {
-            "--profile", profilePath, "--relay-ip", "192.0.2.10", "--dns", "1.1.1.1, 9.9.9.9,1.1.1.1",
+            "--profile", profilePath, "--relay-ip", "192.0.2.10",
             "--interface", "tsutest0", "--mtu", "1380", "--journal", Path.Combine(dir.Path, "journal.json"),
             "--wintun-dll", Path.Combine(dir.Path, "wintun.dll"), "--create-adapter",
         });
@@ -153,162 +136,73 @@ public sealed partial class CliServerProductTests
         Assert.Equal(1380, options.Mtu);
         Assert.Equal(new[] { "1.1.1.1", "9.9.9.9" }, options.DnsServers.Select(a => a.ToString()).ToArray());
         Assert.Equal(new[] { "192.0.2.10" }, options.RelayBypassAddresses.Select(a => a.ToString()).ToArray());
+        Assert.True(options.EnableL3Vpn);
+        Assert.False(options.RequireL3Vpn);
         Assert.True(options.EnableFakeIp);
+        Assert.False(options.EnableIpv6);
+        Assert.Equal(TsubasaSharp.L3Vpn.L3VpnIpv6Mode.Auto, options.L3VpnIpv6Mode);
+        Assert.Equal("10.111.222.1", options.TunnelAddress.ToString());
+        Assert.Equal("fd74:7375:6261::1", options.L3VpnIpv6Address.ToString());
+        Assert.Equal(64, options.L3VpnIpv6PrefixLength);
+        Assert.NotNull(options.L3VpnTransportFactory);
+        Assert.NotNull(options.RelayClientFactory);
+        Assert.NotNull(options.ProxyUdpTransport);
         Assert.Null(options.DnsResolver);
         Assert.Null(options.DnsInterceptor);
+        Assert.Null(options.DnsTransportConfig);
         Assert.Empty(options.DnsPolicyRules!);
         CompiledRule onlyRule = Assert.Single(options.RuleEngine!.Rules);
         Assert.Equal(RuleType.Match, onlyRule.Type);
         Assert.Equal(RuleActionKind.Proxy, onlyRule.Action.Kind);
-        Assert.NotNull(options.RelayClientFactory);
+        Assert.Equal(DnsPolicyAction.Proxy, options.DnsPolicyDefaultAction);
+        Assert.Equal(new[] { "10.111.222.2" }, options.SystemDnsServers!.Select(static a => a.ToString()).ToArray());
         Assert.Equal(Path.GetFullPath(Path.Combine(dir.Path, "wintun.dll")), options.DeviceOptions.WintunDllPath);
         Assert.Equal(WintunAdapterMode.Create, options.DeviceOptions.WintunMode);
         Assert.Equal(Path.GetFullPath(Path.Combine(dir.Path, "journal.json")), options.JournalPath);
         Assert.Equal(32, prepared.Psk.Length);
         Assert.Equal(LinuxDnsBackend.Resolvectl, options.LinuxDnsBackend);
-        Assert.Equal(new[] { "10.111.222.2" }, options.SystemDnsServers!.Select(static a => a.ToString()).ToArray());
-        Assert.Equal(DnsPolicyAction.Proxy, options.DnsPolicyDefaultAction);
-        Assert.True(options.EnablePlatformSocketProtection);
         Assert.NotNull(options.Platform);
         Assert.True(options.Platform!.SupportsSocketProtection);
+        options.Validate();
 
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", profilePath, "--relay-ip", "not-an-ip" }));
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", profilePath, "--mtu", "100" }));
-        Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", profilePath, "--dns", "dns.example" }));
     }
 
     [Fact]
-    public async Task Tun_RejectsDomainDirectRulesBeforeResolvingOrOpeningDeviceEvenWithSocketProtection()
+    public async Task Tun_Prepare_ResolvesRelayOnce_AndKeepsDefaultRulesOnlyForManagedFallback()
     {
         using var dir = new TempDir();
         string profilePath = SaveTunSampleProfile(dir, serverHost: "relay.tun.example");
-        string rulesPath = Path.Combine(dir.Path, "direct-rules.txt");
-        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE DOMAIN-SUFFIX,direct.example,DIRECT\nRULE MATCH,PROXY(g)\n");
-        TunCliOptions parsed = TunCommand.Parse(new[] { "--profile", profilePath, "--rules", rulesPath });
-        int resolveCalls = 0;
-        var platform = new CliTunFakePlatform(supportsSocketProtection: true);
-        CliOperationException error = await Assert.ThrowsAsync<CliOperationException>(() => TunCommand.PrepareAsync(
-            parsed, CancellationToken.None,
-            resolveHost: _ => { resolveCalls++; return new[] { System.Net.IPAddress.Parse("192.0.2.44") }; },
-            environment: _ => "tun-sample-credential-55f1",
-            platform: platform));
-        Assert.Equal("E_TUN_RULES_UNSUPPORTED", error.Code);
-        Assert.Contains("domain-dependent DIRECT is not supported", error.Message);
-        Assert.Contains("No tunnel was started", error.Message);
-        Assert.Equal(0, resolveCalls);
-        Assert.Equal(0, platform.CaptureCalls);
-    }
-
-    [Fact]
-    public async Task Tun_Prepare_TranslatesProxyAndRejectRulesAndResolvesRelayOnce()
-    {
-        using var dir = new TempDir();
-        string profilePath = SaveTunSampleProfile(dir, serverHost: "relay.tun.example");
-        string rulesPath = Path.Combine(dir.Path, "proxied-rules.txt");
-        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE DOMAIN,proxied.example,PROXY(g)\nRULE DOMAIN,blocked.example,REJECT\nRULE MATCH,REJECT\n");
-        TunCliOptions parsed = TunCommand.Parse(new[] { "--profile", profilePath, "--rules", rulesPath });
+        TunCliOptions parsed = TunCommand.Parse(new[] { "--profile", profilePath });
         int resolveCalls = 0;
         using TunPreparedHost prepared = await TunCommand.PrepareAsync(
             parsed, CancellationToken.None,
-            resolveHost: _ => { resolveCalls++; return new[] { System.Net.IPAddress.IPv6Loopback, System.Net.IPAddress.Parse("192.0.2.44") }; },
+            resolveHost: _ => { resolveCalls++; return new[] { IPAddress.IPv6Loopback, IPAddress.Parse("192.0.2.44") }; },
             environment: _ => "tun-sample-credential-55f1");
         Assert.Equal(1, resolveCalls);
         TunnelHostOptions options = prepared.Options;
         Assert.Equal(new[] { "192.0.2.44" }, options.RelayBypassAddresses.Select(a => a.ToString()).ToArray());
-        Assert.Equal(3, options.RuleEngine!.Rules.Count);
-        Assert.NotNull(options.DnsPolicyRules);
-        Assert.Equal(2, options.DnsPolicyRules!.Count);
-        Assert.Equal(DnsPolicyAction.Proxy, options.DnsPolicyRules[0].Action);
-        Assert.Equal(DnsPolicyAction.Block, options.DnsPolicyRules[1].Action);
-        Assert.Equal("proxied.example", options.DnsPolicyRules[0].Pattern);
-        Assert.Equal("blocked.example", options.DnsPolicyRules[1].Pattern);
-    }
-
-    [Fact]
-    public async Task Tun_AcceptsFinalMatchDirectOnlyWhenPlatformSupportsSocketProtection()
-    {
-        using var dir = new TempDir();
-        string profilePath = SaveTunSampleProfile(dir, serverHost: "relay.tun.example");
-        string rulesPath = Path.Combine(dir.Path, "match-direct-rules.txt");
-        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE MATCH,DIRECT\n");
-        TunCliOptions parsed = TunCommand.Parse(new[] { "--profile", profilePath, "--rules", rulesPath });
-
-        var supporting = new CliTunFakePlatform(supportsSocketProtection: true);
-        int resolveCalls = 0;
-        using (TunPreparedHost prepared = await TunCommand.PrepareAsync(
-            parsed, CancellationToken.None,
-            resolveHost: _ => { resolveCalls++; return new[] { System.Net.IPAddress.Parse("192.0.2.44") }; },
-            environment: _ => "tun-sample-credential-55f1",
-            platform: supporting))
-        {
-            TunnelHostOptions options = prepared.Options;
-            Assert.Equal(1, resolveCalls);
-            Assert.Same(supporting, options.Platform);
-            Assert.True(options.EnablePlatformSocketProtection);
-            Assert.True(options.EnableDirectTcp);
-            Assert.True(options.EnableDirectUdpTransport);
-            Assert.Equal(DnsPolicyAction.Direct, options.DnsPolicyDefaultAction);
-            Assert.Empty(options.DnsPolicyRules!);
-            CompiledRule rule = Assert.Single(options.RuleEngine!.Rules);
-            Assert.Equal(RuleType.Match, rule.Type);
-            Assert.Equal(RuleActionKind.Direct, rule.Action.Kind);
-            Assert.Equal(new[] { "192.0.2.44" }, options.RelayBypassAddresses.Select(static a => a.ToString()).ToArray());
-        }
-        Assert.Equal(0, supporting.CaptureCalls);
-
-        var unsupported = new CliTunFakePlatform(supportsSocketProtection: false);
-        int refusedResolveCalls = 0;
-        CliOperationException error = await Assert.ThrowsAsync<CliOperationException>(() => TunCommand.PrepareAsync(
-            parsed, CancellationToken.None,
-            resolveHost: _ => { refusedResolveCalls++; return new[] { System.Net.IPAddress.Parse("192.0.2.44") }; },
-            environment: _ => "tun-sample-credential-55f1",
-            platform: unsupported));
-        Assert.Equal("E_TUN_RULES_UNSUPPORTED", error.Code);
-        Assert.Contains("cannot construct captured-upstream socket protection", error.Message);
-        Assert.Contains("No tunnel was started", error.Message);
-        Assert.Equal(0, refusedResolveCalls);
-        Assert.Equal(0, unsupported.CaptureCalls);
-    }
-
-    [Fact]
-    public async Task Tun_AcceptsMatchDirectOnTheDefaultRealPlatformWithoutStartingAProcess()
-    {
-        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
-            return;
-        using var dir = new TempDir();
-        string profilePath = SaveTunSampleProfile(dir, serverHost: "relay.tun.example");
-        string rulesPath = Path.Combine(dir.Path, "match-direct-rules.txt");
-        File.WriteAllText(rulesPath, "GROUP g type=manual nodes=relay selected=relay\nRULE MATCH,DIRECT\n");
-        TunCliOptions parsed = TunCommand.Parse(new[] { "--profile", profilePath, "--rules", rulesPath });
-        using TunPreparedHost prepared = await TunCommand.PrepareAsync(
-            parsed, CancellationToken.None,
-            resolveHost: _ => new[] { System.Net.IPAddress.Parse("192.0.2.44") },
-            environment: _ => "tun-sample-credential-55f1");
-        TunnelHostOptions options = prepared.Options;
-        Assert.NotNull(options.Platform);
-        Assert.True(options.Platform!.SupportsSocketProtection);
-        Assert.Equal(LinuxDnsBackend.Resolvectl, options.LinuxDnsBackend);
-        Assert.Equal(DnsPolicyAction.Direct, options.DnsPolicyDefaultAction);
         Assert.Empty(options.DnsPolicyRules!);
-        Assert.Equal(RuleActionKind.Direct, Assert.Single(options.RuleEngine!.Rules).Action.Kind);
-        Assert.Equal(new[] { "10.111.222.2" }, options.SystemDnsServers!.Select(static a => a.ToString()).ToArray());
+        Assert.Equal(DnsPolicyAction.Proxy, options.DnsPolicyDefaultAction);
+        Assert.Equal(RuleActionKind.Proxy, Assert.Single(options.RuleEngine!.Rules).Action.Kind);
+        Assert.True(options.EnableL3Vpn);
+        Assert.NotNull(options.L3VpnTransportFactory);
     }
 
     [Fact]
-    public async Task Tun_ParsesAndForwardsResolvConfSystemDnsAndRunSecondsOptions()
+    public async Task Tun_ParsesAndForwardsLinuxDnsBackendAndRunSecondsOptions()
     {
         TunCliOptions defaults = TunCommand.Parse(new[] { "--profile", "profile.json" });
         Assert.Equal(LinuxDnsBackend.Resolvectl, defaults.LinuxDnsBackend);
-        Assert.Null(defaults.SystemDnsServers);
         Assert.Null(defaults.RunSeconds);
+        Assert.Equal(L3VpnIpv6Mode.Auto, defaults.Ipv6Mode);
 
         TunCliOptions parsed = TunCommand.Parse(new[]
         {
-            "--profile", "profile.json", "--linux-dns-backend", "ResolvConf",
-            "--system-dns", "10.111.222.2", "--run-seconds", "120",
+            "--profile", "profile.json", "--linux-dns-backend", "ResolvConf", "--run-seconds", "120",
         });
         Assert.Equal(LinuxDnsBackend.ResolvConf, parsed.LinuxDnsBackend);
-        Assert.Equal(new[] { "10.111.222.2" }, parsed.SystemDnsServers!.Select(static a => a.ToString()).ToArray());
         Assert.Equal(120, parsed.RunSeconds);
 
         TunCliOptions defaultStdin = TunCommand.Parse(new[] { "--profile", "profile.json" });
@@ -321,29 +215,19 @@ public sealed partial class CliServerProductTests
             Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--linux-dns-backend", invalid }));
         foreach (string invalid in new[] { "0", "-1", "86401", "abc", "1.5", "" })
             Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--run-seconds", invalid }));
-        Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--system-dns", "2001:db8::1" }));
-        Assert.Throws<CommandLineException>(() => TunCommand.Parse(new[] { "--profile", "profile.json", "--system-dns", "" }));
 
         using var dir = new TempDir();
         string profilePath = SaveTunSampleProfile(dir);
         var platform = new CliTunFakePlatform(supportsSocketProtection: true);
         using (TunPreparedHost prepared = await TunCommand.PrepareAsync(
-            TunCommand.Parse(new[] { "--profile", profilePath, "--relay-ip", "192.0.2.10", "--system-dns", "10.111.222.2", "--run-seconds", "5", "--linux-dns-backend", "resolvectl" }),
+            TunCommand.Parse(new[] { "--profile", profilePath, "--relay-ip", "192.0.2.10", "--run-seconds", "5", "--linux-dns-backend", "resolvectl" }),
             CancellationToken.None, environment: _ => "tun-sample-credential-55f1", platform: platform))
         {
             TunnelHostOptions options = prepared.Options;
             Assert.Equal(LinuxDnsBackend.Resolvectl, options.LinuxDnsBackend);
-            Assert.Equal(new[] { "10.111.222.2" }, options.SystemDnsServers!.Select(static a => a.ToString()).ToArray());
-            Assert.Equal(new[] { "1.1.1.1", "9.9.9.9" }, options.DnsServers.Select(static a => a.ToString()).ToArray());
             Assert.Equal(new[] { "192.0.2.10" }, options.RelayBypassAddresses.Select(static a => a.ToString()).ToArray());
             Assert.Same(platform, options.Platform);
         }
-
-        CommandLineException outsideSubnet = await Assert.ThrowsAsync<CommandLineException>(() => TunCommand.PrepareAsync(
-            TunCommand.Parse(new[] { "--profile", profilePath, "--relay-ip", "192.0.2.10", "--system-dns", "192.0.2.53" }),
-            CancellationToken.None, environment: _ => "tun-sample-credential-55f1", platform: platform));
-        Assert.Contains("invalid tun options", outsideSubnet.Message);
-        Assert.Contains("SystemDnsServers", outsideSubnet.Message);
 
         if (!OperatingSystem.IsLinux())
         {
@@ -351,7 +235,7 @@ public sealed partial class CliServerProductTests
             CommandLineException nonLinux = await Assert.ThrowsAsync<CommandLineException>(() => TunCommand.PrepareAsync(
                 TunCommand.Parse(new[] { "--profile", profilePath, "--relay-ip", "192.0.2.10", "--linux-dns-backend", "resolvconf" }),
                 CancellationToken.None,
-                resolveHost: _ => { resolveCalls++; return new[] { System.Net.IPAddress.Parse("192.0.2.44") }; },
+                resolveHost: _ => { resolveCalls++; return new[] { IPAddress.Parse("192.0.2.44") }; },
                 environment: _ => "tun-sample-credential-55f1", platform: platform));
             Assert.Contains("only supported on Linux", nonLinux.Message);
             Assert.Contains("No tunnel was started", nonLinux.Message);
@@ -384,35 +268,6 @@ public sealed partial class CliServerProductTests
         for (int i = 0; i < 50 && !finite.IsCancellationRequested; i++)
             await Task.Delay(100);
         Assert.True(finite.IsCancellationRequested);
-    }
-
-    [Fact]
-    public void Tun_Parse_DefaultsToManagedDataPlane_AndRejectsRemovedNetstackOptions()
-    {
-        TunCliOptions defaults = TunCommand.Parse(["--profile", "profile.json"]);
-        Assert.False(defaults.EnableIpv6);
-
-        TunCliOptions ipv6 = TunCommand.Parse(["--profile", "profile.json", "--ipv6"]);
-        Assert.True(ipv6.EnableIpv6);
-
-        (string[] Args, string Option)[] removed =
-        [
-            (new[] { "--netstack", "gvisor" }, "--netstack"),
-            (new[] { "--netstack", "managed" }, "--netstack"),
-            (new[] { "--netstack=lwip" }, "--netstack"),
-            (new[] { "--gvisor-helper", "C:/tools/gvisor-helper.exe" }, "--gvisor-helper"),
-            (new[] { "--gvisor-helper=helper" }, "--gvisor-helper"),
-        ];
-        foreach ((string[] extra, string option) in removed)
-        {
-            string[] args = new[] { "--profile", "profile.json" }.Concat(extra).ToArray();
-            CommandLineException ex = Assert.Throws<CommandLineException>(() => TunCommand.Parse(args));
-            Assert.Contains(option + ": this option was removed", ex.Message, StringComparison.Ordinal);
-            Assert.Contains("built-in in-process managed netstack", ex.Message, StringComparison.Ordinal);
-            Assert.Contains("No tunnel was started", ex.Message, StringComparison.Ordinal);
-        }
-
-        Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--ipv6", "true"]));
     }
 
     [Fact]

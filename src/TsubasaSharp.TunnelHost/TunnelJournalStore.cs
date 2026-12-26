@@ -222,6 +222,7 @@ public sealed class TunnelJournalStore
             TunnelAddress = tunnel,
             PrefixLength = document.PrefixLength,
             EnableIpv6 = document.EnableIpv6,
+            BlockIpv6 = document.BlockIpv6,
             Ipv6TunnelAddress = ipv6Tunnel,
             Ipv6PrefixLength = document.Ipv6PrefixLength,
             Mtu = document.Mtu,
@@ -241,7 +242,7 @@ public sealed class TunnelJournalStore
             throw Corrupt($"unsupported journal version {raw.Version}; expected {TunnelJournal.MinimumSupportedVersion}..{TunnelJournal.CurrentVersion}.");
         if (raw.PlatformSnapshot is null || raw.Request is null)
             throw Corrupt("platformSnapshot or request is missing.");
-        if (raw.Version == 1 && (raw.Request.EnableIpv6 || raw.Request.Ipv6TunnelAddress is not null || raw.Request.Ipv6PrefixLength != 0))
+        if (raw.Version == 1 && (raw.Request.EnableIpv6 || raw.Request.BlockIpv6 || raw.Request.Ipv6TunnelAddress is not null || raw.Request.Ipv6PrefixLength != 0))
             throw Corrupt("journal version 1 must not contain IPv6 tunnel fields.");
         TunnelPlatformSnapshotDocument snapshotDoc = raw.PlatformSnapshot;
         if (string.IsNullOrWhiteSpace(snapshotDoc.PlatformId) || snapshotDoc.PlatformId.Length > 128 || snapshotDoc.PlatformId.Any(char.IsControl))
@@ -289,6 +290,7 @@ public sealed class TunnelJournalStore
                 TunnelAddress = request.TunnelAddress.ToString(),
                 PrefixLength = request.PrefixLength,
                 EnableIpv6 = request.EnableIpv6,
+                BlockIpv6 = request.BlockIpv6,
                 Ipv6TunnelAddress = request.EnableIpv6 ? request.Ipv6TunnelAddress?.ToString() : null,
                 Ipv6PrefixLength = request.EnableIpv6 ? request.Ipv6PrefixLength : 0,
                 Mtu = request.Mtu,

@@ -1,3 +1,4 @@
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Tun.Runtime;
 
 namespace TsubasaSharp.TunnelHost;
@@ -54,4 +55,14 @@ public readonly record struct TunnelHostSnapshot
     public long RollbackCount { get; init; }
     public DateTimeOffset TransitionedAtUtc { get; init; }
     public TunDataPlaneSnapshot DataPlane { get; init; }
+    /// <summary>True when the host is configured for the raw-IP Layer 3 session.</summary>
+    public bool IsLayer3 { get; init; }
+    /// <summary>The Layer 3 wire binding: "l3-datagram" for the negotiated datagram channel, "legacy-l3-stream" for the explicit reliable-stream binding.</summary>
+    public string? L3Backend { get; init; }
+    /// <summary>The configured Layer 3 IPv6 policy, or null for the legacy pipeline.</summary>
+    public L3VpnIpv6Mode? Ipv6Mode { get; init; }
+    /// <summary>True when the gateway granted the offered IPv6 identity; false when IPv6 was denied or disabled. Null before negotiation.</summary>
+    public bool? Ipv6Negotiated { get; init; }
+    /// <summary>The effective Layer 3 MTU negotiated with the gateway; null before negotiation.</summary>
+    public int? NegotiatedMtu { get; init; }
 }

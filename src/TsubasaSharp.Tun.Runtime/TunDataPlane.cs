@@ -33,6 +33,10 @@ public readonly record struct L3VpnTunnelSnapshot
     public long BytesToRelay { get; init; }
     public long BytesFromRelay { get; init; }
     public long LocalDrops { get; init; }
+    /// <summary>True only when the gateway acknowledged the offered IPv6 identity.</summary>
+    public bool Ipv6Negotiated { get; init; }
+    /// <summary>True when IPv6 was offered but the gateway refused it; the host must install the leak block.</summary>
+    public bool Ipv6Denied { get; init; }
 }
 
 /// <summary>
@@ -306,6 +310,8 @@ public sealed class TunDataPlane : IAsyncDisposable
             BytesToRelay = connection.BytesToRelay,
             BytesFromRelay = connection.BytesFromRelay,
             LocalDrops = connection.LocalDrops,
+            Ipv6Negotiated = connection.Ipv6Negotiated,
+            Ipv6Denied = connection.Ipv6Denied,
         };
     }
 

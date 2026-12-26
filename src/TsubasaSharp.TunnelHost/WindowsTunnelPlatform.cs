@@ -158,7 +158,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             return null;
         try
         {
-            if (request.EnableIpv6)
+            if (request.EnableIpv6 && !request.BlockIpv6 && state.Ipv6UpstreamGateway is not null)
             {
                 WindowsDefaultRouteState? ipv6Upstream = state.Ipv6DefaultRoutes?.FirstOrDefault(r =>
                     r.InterfaceIndex == state.Ipv6UpstreamInterfaceIndex
@@ -248,7 +248,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
                     throw Failure($"TUN interface '{iface}' already has IPv6 DNS servers configured; choose a fresh adapter.");
                 ipv6DefaultRoutes = ReadDefaultRoutes(root, "ipv6DefaultRoutes", AddressFamily.InterNetworkV6);
                 upstream6 = SelectUpstream(ipv6DefaultRoutes);
-                if (upstream6 is null)
+                if (upstream6 is null && !request.BlockIpv6)
                     throw Failure("No connected IPv6 default route with an explicit gateway exists; cannot construct loop-free bypass routes.");
             }
             WindowsDefaultRouteState[] defaultRoutes = ReadDefaultRoutes(root, "defaultRoutes", AddressFamily.InterNetwork);
@@ -308,7 +308,8 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         cancellationToken.ThrowIfCancellationRequested();
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
         string[] toAdd = GetBypassToMutate(state, ipv6: false);
-        string[] toAdd6 = request.EnableIpv6 ? GetBypassToMutate(state, ipv6: true) : [];
+        bool assignIpv6 = request.EnableIpv6 && !request.BlockIpv6;
+        string[] toAdd6 = assignIpv6 ? GetBypassToMutate(state, ipv6: true) : [];
         string dnsJson = JsonSerializer.Serialize(request.DnsServers.Select(static a => a.ToString()).ToArray(), TunnelHostJsonContext.Default.StringArray);
         string addJson = JsonSerializer.Serialize(toAdd, TunnelHostJsonContext.Default.StringArray);
         string addJson6 = JsonSerializer.Serialize(toAdd6, TunnelHostJsonContext.Default.StringArray);
@@ -325,11 +326,12 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__GATEWAY_B64__", B64(gateway.ToString())),
             ("__UP_INDEX__", state.UpstreamInterfaceIndex.ToString(CultureInfo.InvariantCulture)),
             ("__ENABLE_IPV6__", request.EnableIpv6 ? "$true" : "$false"),
+            ("__BLOCK_IPV6__", request.BlockIpv6 ? "$true" : "$false"),
             ("__ADDRESS6_B64__", B64((request.Ipv6TunnelAddress ?? IPAddress.IPv6Any).ToString())),
             ("__PREFIX6__", (request.EnableIpv6 ? request.Ipv6PrefixLength : 0).ToString(CultureInfo.InvariantCulture)),
             ("__TUNNEL_PREFIX6__", request.EnableIpv6 ? GetIpv6TunnelNetworkPrefix(request) : "::/0"),
             ("__ADD_BYPASS6_B64__", B64(addJson6)),
-            ("__GATEWAY6_B64__", B64(request.EnableIpv6 ? state.Ipv6UpstreamGateway! : "::")),
+            ("__GATEWAY6_B64__", B64(request.EnableIpv6 ? state.Ipv6UpstreamGateway ?? "::" : "::")),
             ("__UP_INDEX6__", (request.EnableIpv6 ? state.Ipv6UpstreamInterfaceIndex : 0).ToString(CultureInfo.InvariantCulture)));
         await RunJsonScriptAsync(script, "apply", cancellationToken).ConfigureAwait(false);
     }
@@ -342,7 +344,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         cancellationToken.ThrowIfCancellationRequested();
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
         string[] toRemove = GetBypassToMutate(state, ipv6: false);
-        string[] toRemove6 = request.EnableIpv6 ? GetBypassToMutate(state, ipv6: true) : [];
+        string[] toRemove6 = request.EnableIpv6 && !request.BlockIpv6 ? GetBypassToMutate(state, ipv6: true) : [];
         string removeJson = JsonSerializer.Serialize(toRemove, TunnelHostJsonContext.Default.StringArray);
         string removeJson6 = JsonSerializer.Serialize(toRemove6, TunnelHostJsonContext.Default.StringArray);
         string script = Fill(
@@ -358,10 +360,11 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__DHCP_B64__", B64(state.Dhcp)),
             ("__ORIGINAL_MTU__", state.Mtu.ToString(CultureInfo.InvariantCulture)),
             ("__ENABLE_IPV6__", request.EnableIpv6 ? "$true" : "$false"),
+            ("__BLOCK_IPV6__", request.BlockIpv6 ? "$true" : "$false"),
             ("__TUNNEL_PREFIX6__", request.EnableIpv6 ? GetIpv6TunnelNetworkPrefix(request) : "::/0"),
             ("__ADDRESS6_B64__", B64((request.Ipv6TunnelAddress ?? IPAddress.IPv6Any).ToString())),
             ("__PREFIX6__", (request.EnableIpv6 ? request.Ipv6PrefixLength : 0).ToString(CultureInfo.InvariantCulture)),
-            ("__GATEWAY6_B64__", B64(request.EnableIpv6 ? state.Ipv6UpstreamGateway! : "::")),
+            ("__GATEWAY6_B64__", B64(request.EnableIpv6 ? state.Ipv6UpstreamGateway ?? "::" : "::")),
             ("__UP_INDEX6__", (request.EnableIpv6 ? state.Ipv6UpstreamInterfaceIndex : 0).ToString(CultureInfo.InvariantCulture)),
             ("__REMOVE_BYPASS6_B64__", B64(removeJson6)),
             ("__DHCP6_B64__", B64(request.EnableIpv6 ? state.Ipv6Dhcp! : "Disabled")),
@@ -486,27 +489,39 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
                 throw Failure("snapshot state is missing required IPv6 clean-state arrays.");
             if (state.Ipv6Addresses.Length != 0 || state.Ipv6InterfaceRoutes.Length != 0 || state.Ipv6DnsServers.Length != 0)
                 throw Failure("snapshot state is not a clean-adapter capture; refusing to apply or restore it.");
-            if (state.Ipv6DefaultRoutes is null || state.Ipv6DefaultRoutes.Length == 0)
+            if (state.Ipv6DefaultRoutes is null)
                 throw Failure("snapshot state is missing IPv6 default routes.");
-            if (state.Ipv6UpstreamInterfaceIndex <= 0
-                || !IPAddress.TryParse(state.Ipv6UpstreamGateway, out IPAddress? gateway6)
-                || gateway6.AddressFamily != AddressFamily.InterNetworkV6
-                || gateway6.Equals(IPAddress.IPv6Any))
-                throw Failure("snapshot upstream IPv6 gateway is not a valid IPv6 address.");
-            bool upstreamPresent = false;
-            foreach (WindowsDefaultRouteState? route in state.Ipv6DefaultRoutes)
+            if (state.Ipv6DefaultRoutes.Length == 0 && request.BlockIpv6)
             {
-                if (route is null)
-                    throw Failure("snapshot IPv6 default routes contain a null entry.");
-                if (!IPAddress.TryParse(route.Gateway, out IPAddress? routeGateway) || routeGateway.AddressFamily != AddressFamily.InterNetworkV6)
-                    throw Failure("snapshot IPv6 default routes contain an invalid gateway.");
-                ValidateOptionalAddressArray(route.LocalIPv4Addresses, AddressFamily.InterNetwork, "localIPv4Addresses");
-                ValidateOptionalAddressArray(route.LocalIPv6Addresses, AddressFamily.InterNetworkV6, "localIPv6Addresses");
-                if (route.InterfaceIndex == state.Ipv6UpstreamInterfaceIndex && routeGateway.Equals(gateway6))
-                    upstreamPresent = true;
+                // Leak-block captures are valid without any upstream IPv6 route: the platform then
+                // installs the TUN half-defaults itself and the client drops what reaches the device.
+                if (state.Ipv6UpstreamGateway is not null || state.Ipv6UpstreamInterfaceIndex != 0)
+                    throw Failure("snapshot contains IPv6 upstream data without captured IPv6 default routes.");
             }
-            if (!upstreamPresent)
-                throw Failure("snapshot IPv6 upstream route does not match the captured IPv6 default routes.");
+            else
+            {
+                if (state.Ipv6DefaultRoutes.Length == 0)
+                    throw Failure("snapshot state is missing IPv6 default routes.");
+                if (state.Ipv6UpstreamInterfaceIndex <= 0
+                    || !IPAddress.TryParse(state.Ipv6UpstreamGateway, out IPAddress? gateway6)
+                    || gateway6.AddressFamily != AddressFamily.InterNetworkV6
+                    || gateway6.Equals(IPAddress.IPv6Any))
+                    throw Failure("snapshot upstream IPv6 gateway is not a valid IPv6 address.");
+                bool upstreamPresent = false;
+                foreach (WindowsDefaultRouteState? route in state.Ipv6DefaultRoutes)
+                {
+                    if (route is null)
+                        throw Failure("snapshot IPv6 default routes contain a null entry.");
+                    if (!IPAddress.TryParse(route.Gateway, out IPAddress? routeGateway) || routeGateway.AddressFamily != AddressFamily.InterNetworkV6)
+                        throw Failure("snapshot IPv6 default routes contain an invalid gateway.");
+                    ValidateOptionalAddressArray(route.LocalIPv4Addresses, AddressFamily.InterNetwork, "localIPv4Addresses");
+                    ValidateOptionalAddressArray(route.LocalIPv6Addresses, AddressFamily.InterNetworkV6, "localIPv6Addresses");
+                    if (route.InterfaceIndex == state.Ipv6UpstreamInterfaceIndex && routeGateway.Equals(gateway6))
+                        upstreamPresent = true;
+                }
+                if (!upstreamPresent)
+                    throw Failure("snapshot IPv6 upstream route does not match the captured IPv6 default routes.");
+            }
         }
         else if (state.Ipv6Dhcp is not null || state.Ipv6Mtu is not null || state.Ipv6Addresses is not null || state.Ipv6InterfaceRoutes is not null || state.Ipv6DnsServers is not null || state.Ipv6DefaultRoutes is not null || state.Ipv6UpstreamGateway is not null || state.Ipv6UpstreamInterfaceIndex != 0)
         {
@@ -726,6 +741,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         $upIndex = __UP_INDEX__
         $tunnelPrefix = '__TUNNEL_PREFIX__'
         $enableIpv6 = __ENABLE_IPV6__
+        $blockIpv6 = __BLOCK_IPV6__
         $address6 = Decode-B64 '__ADDRESS6_B64__'
         $prefix6 = __PREFIX6__
         $tunnelPrefix6 = '__TUNNEL_PREFIX6__'
@@ -744,17 +760,21 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv4 -NlMtuBytes $mtu -ErrorAction Stop
         if ($enableIpv6) {
             Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -Dhcp Disabled -ErrorAction Stop
-            New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address6 -PrefixLength $prefix6 -AddressFamily IPv6 -ErrorAction Stop | Out-Null
-            # The Wintun adapter also needs its connected IPv6 subnet route for the DNS peer.
-            New-NetRoute -DestinationPrefix $tunnelPrefix6 -InterfaceIndex $ifIndex -NextHop '::' -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            if (-not $blockIpv6) {
+                New-NetIPAddress -InterfaceIndex $ifIndex -IPAddress $address6 -PrefixLength $prefix6 -AddressFamily IPv6 -ErrorAction Stop | Out-Null
+                # The Wintun adapter also needs its connected IPv6 subnet route for the DNS peer.
+                New-NetRoute -DestinationPrefix $tunnelPrefix6 -InterfaceIndex $ifIndex -NextHop '::' -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            }
             Set-NetIPInterface -InterfaceIndex $ifIndex -AddressFamily IPv6 -NlMtuBytes $mtu -ErrorAction Stop
         }
         Set-DnsClientServerAddress -InterfaceIndex $ifIndex -ServerAddresses $dns -ErrorAction Stop
         foreach ($entry in $addBypass) {
             New-NetRoute -DestinationPrefix ([string]$entry + '/32') -InterfaceIndex $upIndex -NextHop $gateway -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
         }
-        foreach ($entry in $addBypass6) {
-            New-NetRoute -DestinationPrefix ([string]$entry + '/128') -InterfaceIndex $upIndex6 -NextHop $gateway6 -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+        if (-not $blockIpv6) {
+            foreach ($entry in $addBypass6) {
+                New-NetRoute -DestinationPrefix ([string]$entry + '/128') -InterfaceIndex $upIndex6 -NextHop $gateway6 -AddressFamily IPv6 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
+            }
         }
         New-NetRoute -DestinationPrefix '0.0.0.0/1' -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
         New-NetRoute -DestinationPrefix '128.0.0.0/1' -InterfaceIndex $ifIndex -NextHop '0.0.0.0' -AddressFamily IPv4 -RouteMetric 1 -PolicyStore ActiveStore -ErrorAction Stop | Out-Null
@@ -788,6 +808,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         $dhcpOriginal = Decode-B64 '__DHCP_B64__'
         $originalMtu = __ORIGINAL_MTU__
         $enableIpv6 = __ENABLE_IPV6__
+        $blockIpv6 = __BLOCK_IPV6__
         $tunnelPrefix6 = '__TUNNEL_PREFIX6__'
         $address6 = Decode-B64 '__ADDRESS6_B64__'
         $prefix6 = __PREFIX6__
@@ -841,9 +862,11 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
                     Remove-NetRoute -DestinationPrefix $destination6 -InterfaceIndex $ifIndex -AddressFamily IPv6 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
                 }
             }
-            $addresses6 = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -IPAddress $address6 -ErrorAction SilentlyContinue | Where-Object { [int]$_.PrefixLength -eq $prefix6 })
-            foreach ($entry in $addresses6) {
-                Remove-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -IPAddress $address6 -PrefixLength $prefix6 -Confirm:$false -ErrorAction Stop | Out-Null
+            if (-not $blockIpv6) {
+                $addresses6 = @(Get-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -IPAddress $address6 -ErrorAction SilentlyContinue | Where-Object { [int]$_.PrefixLength -eq $prefix6 })
+                foreach ($entry in $addresses6) {
+                    Remove-NetIPAddress -InterfaceIndex $ifIndex -AddressFamily IPv6 -IPAddress $address6 -PrefixLength $prefix6 -Confirm:$false -ErrorAction Stop | Out-Null
+                }
             }
         }
         Set-DnsClientServerAddress -InterfaceIndex $ifIndex -ResetServerAddresses -ErrorAction Stop

@@ -331,18 +331,39 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
 
             if (_packets is not null)
             {
-                // Datagram mode: the control stream carried only the handshake. Each received datagram
-                // is one complete raw IP packet; a closed channel ends the session.
-                while (true)
+                // Datagram mode: the control stream carried only the handshake and then only Bye/EOF.
+                // Observe it concurrently so a peer that closes its control stream ends the session even
+                // when the datagram transport has not observed peer closure yet. A closed channel also
+                // ends the session and stops the control observer.
+                using var observation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                Task controlObserver = ObserveDatagramControlAsync(observation);
+                try
                 {
-                    byte[]? payload = await _packets.ReceiveAsync(cancellationToken).ConfigureAwait(false);
-                    if (payload is null) break;
-                    if (payload.Length == 0 || payload.Length > maxPacketBytes)
+                    while (true)
                     {
-                        _gateway.RecordRejectedPacket();
-                        continue;
+                        byte[]? payload;
+                        try
+                        {
+                            payload = await _packets.ReceiveAsync(observation.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && observation.IsCancellationRequested)
+                        {
+                            break;
+                        }
+                        if (payload is null) break;
+                        if (payload.Length == 0 || payload.Length > maxPacketBytes)
+                        {
+                            _gateway.RecordRejectedPacket();
+                            continue;
+                        }
+                        await ProcessPacketAsync(payload, cancellationToken).ConfigureAwait(false);
                     }
-                    await ProcessPacketAsync(payload, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    observation.Cancel();
+                    try { await controlObserver.ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (observation.IsCancellationRequested) { }
                 }
             }
             else
@@ -379,6 +400,49 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
                 _gateway.UnregisterSession(this, _ipv4!, _ipv6);
                 _registered = false;
             }
+            if (_packets is not null)
+            {
+                // Closing is idempotent and wakes any pending peer receive; the caller still disposes
+                // both transports after RunSessionAsync returns.
+                try { await _packets.CloseAsync().ConfigureAwait(false); }
+                catch (Exception) { }
+            }
+        }
+    }
+
+    private async Task ObserveDatagramControlAsync(CancellationTokenSource observation)
+    {
+        try
+        {
+            while (true)
+            {
+                L3VpnFrame? next = await _reader.ReadAsync(_gateway.Options.MaxPacketBytes, observation.Token).ConfigureAwait(false);
+                if (next is null) return;
+                L3VpnFrame frame = next.Value;
+                if (frame.Type == L3VpnFrameType.Bye) return;
+                _gateway.RecordProtocolError();
+                await SendRejectBestEffortAsync(
+                    L3VpnRejectCode.ProtocolError,
+                    "Only bye frames are valid on the control stream after the datagram handshake.",
+                    observation.Token).ConfigureAwait(false);
+                return;
+            }
+        }
+        catch (OperationCanceledException) when (observation.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            // The control transport disappeared; the datagram side cannot remain authorized.
+        }
+        catch (L3VpnProtocolException ex)
+        {
+            _gateway.RecordProtocolError();
+            if (!observation.IsCancellationRequested)
+                await SendRejectBestEffortAsync(ex.Code, ex.Message, observation.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { observation.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
     }
 

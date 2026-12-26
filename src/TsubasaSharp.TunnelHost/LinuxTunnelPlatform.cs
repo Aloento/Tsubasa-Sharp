@@ -129,11 +129,19 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             (ipv6Defaults, bool hadUnsuitableDefault6) = ParseDefaults(defaults6Json, ipv6: true);
             if (ipv6Defaults.Length == 0)
             {
-                throw Failure(hadUnsuitableDefault6
-                    ? "No supported IPv6 default route: the default route must have an explicit gateway and a single non-multipath path."
-                    : "No IPv6 default route with a gateway exists; cannot construct loop-free IPv6 bypass routes.");
+                // With BlockIpv6 there may be no upstream IPv6 route at all; the platform still installs
+                // the TUN half-default routes and the client drops everything arriving on them.
+                if (!request.BlockIpv6)
+                {
+                    throw Failure(hadUnsuitableDefault6
+                        ? "No supported IPv6 default route: the default route must have an explicit gateway and a single non-multipath path."
+                        : "No IPv6 default route with a gateway exists; cannot construct loop-free IPv6 bypass routes.");
+                }
             }
-            upstream6 = ipv6Defaults.OrderBy(static r => r.Metric).First();
+            else
+            {
+                upstream6 = ipv6Defaults.OrderBy(static r => r.Metric).First();
+            }
         }
 
         var bypass = new List<LinuxBypassState>();
@@ -175,12 +183,12 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         string iface = request.InterfaceName;
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
         string upstreamInterface = ValidateUpstreamInterface(state.UpstreamInterface);
-        IPAddress? gateway6 = request.EnableIpv6 ? IPAddress.Parse(state.Ipv6UpstreamGateway!) : null;
-        string? upstreamInterface6 = request.EnableIpv6 ? ValidateUpstreamInterface(state.Ipv6UpstreamInterface) : null;
+        IPAddress? gateway6 = request.EnableIpv6 && state.Ipv6UpstreamGateway is not null ? IPAddress.Parse(state.Ipv6UpstreamGateway) : null;
+        string? upstreamInterface6 = request.EnableIpv6 && state.Ipv6UpstreamInterface is not null ? ValidateUpstreamInterface(state.Ipv6UpstreamInterface) : null;
 
         await RunRequiredAsync(IpExecutable, ["link", "set", "dev", iface, "mtu", request.Mtu.ToString(System.Globalization.CultureInfo.InvariantCulture)], "apply", cancellationToken).ConfigureAwait(false);
         await RunRequiredAsync(IpExecutable, ["-4", "address", "add", FormatAddressPrefix(request.TunnelAddress, request.PrefixLength), "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
-        if (request.EnableIpv6)
+        if (request.EnableIpv6 && !request.BlockIpv6)
             await RunRequiredAsync(IpExecutable, ["-6", "address", "add", FormatAddressPrefix(request.Ipv6TunnelAddress!, request.Ipv6PrefixLength), "dev", iface], "apply", cancellationToken).ConfigureAwait(false);
         await RunRequiredAsync(IpExecutable, ["link", "set", "dev", iface, "up"], "apply", cancellationToken).ConfigureAwait(false);
 
@@ -190,6 +198,8 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
                 continue;
             IPAddress address = IPAddress.Parse(bypass.Address);
             bool ipv6 = address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+            if (ipv6 && (request.BlockIpv6 || gateway6 is null || upstreamInterface6 is null))
+                continue;
             string family = ipv6 ? "-6" : "-4";
             string bypassGateway = (ipv6 ? gateway6! : gateway).ToString();
             string bypassInterface = ipv6 ? upstreamInterface6! : upstreamInterface;
@@ -226,8 +236,8 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         string iface = request.InterfaceName;
         IPAddress gateway = IPAddress.Parse(state.UpstreamGateway);
         string upstreamInterface = ValidateUpstreamInterface(state.UpstreamInterface);
-        IPAddress? gateway6 = request.EnableIpv6 ? IPAddress.Parse(state.Ipv6UpstreamGateway!) : null;
-        string? upstreamInterface6 = request.EnableIpv6 ? ValidateUpstreamInterface(state.Ipv6UpstreamInterface) : null;
+        IPAddress? gateway6 = request.EnableIpv6 && state.Ipv6UpstreamGateway is not null ? IPAddress.Parse(state.Ipv6UpstreamGateway) : null;
+        string? upstreamInterface6 = request.EnableIpv6 && state.Ipv6UpstreamInterface is not null ? ValidateUpstreamInterface(state.Ipv6UpstreamInterface) : null;
         bool interfaceExists = _interfaceExists(iface);
 
         if (interfaceExists)
@@ -258,7 +268,7 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
             string wanted = FormatAddressPrefix(request.TunnelAddress, request.PrefixLength);
             if (AddressListContains(currentAddresses, wanted))
                 await RunRequiredAsync(IpExecutable, ["-4", "address", "del", wanted, "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
-            if (request.EnableIpv6)
+            if (request.EnableIpv6 && !request.BlockIpv6)
             {
                 JsonElement currentAddresses6 = await RunJsonAsync(IpExecutable, ["-j", "-6", "address", "show", "dev", iface], "restore", cancellationToken).ConfigureAwait(false);
                 string wanted6 = FormatAddressPrefix(request.Ipv6TunnelAddress!, request.Ipv6PrefixLength);
@@ -282,6 +292,8 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
                 continue;
             IPAddress address = IPAddress.Parse(bypass.Address);
             bool ipv6 = address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+            if (ipv6 && (request.BlockIpv6 || gateway6 is null || upstreamInterface6 is null))
+                continue;
             string family = ipv6 ? "-6" : "-4";
             string prefix = GetBypassPrefix(address);
             string bypassGateway = (ipv6 ? gateway6! : gateway).ToString();
@@ -354,13 +366,16 @@ public sealed class LinuxTunnelPlatform : ITunnelPlatform
         ValidateUpstreamInterface(state.UpstreamInterface);
         if (request.EnableIpv6)
         {
-            if (state.Ipv6DefaultRoutes is null || state.Ipv6DefaultRoutes.Length == 0)
+            if (state.Ipv6DefaultRoutes is null || (state.Ipv6DefaultRoutes.Length == 0 && !request.BlockIpv6))
                 throw Failure("snapshot state is missing captured IPv6 default routes.");
-            if (!IPAddress.TryParse(state.Ipv6UpstreamGateway, out IPAddress? gateway6)
-                || gateway6.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6
-                || gateway6.Equals(IPAddress.IPv6Any))
-                throw Failure("snapshot IPv6 upstream gateway is not a valid IPv6 address.");
-            ValidateUpstreamInterface(state.Ipv6UpstreamInterface);
+            if (state.Ipv6UpstreamGateway is not null || state.Ipv6DefaultRoutes.Length != 0)
+            {
+                if (!IPAddress.TryParse(state.Ipv6UpstreamGateway, out IPAddress? gateway6)
+                    || gateway6.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6
+                    || gateway6.Equals(IPAddress.IPv6Any))
+                    throw Failure("snapshot IPv6 upstream gateway is not a valid IPv6 address.");
+                ValidateUpstreamInterface(state.Ipv6UpstreamInterface);
+            }
             foreach (LinuxDefaultRouteState? route in state.Ipv6DefaultRoutes)
             {
                 if (route is null || !IPAddress.TryParse(route.Gateway, out IPAddress? routeGateway)
