@@ -36,7 +36,7 @@ public class OuterFecHarqTests
     };
 
     [Fact]
-    public void Requester_EmitsNackWithObservedHave_OnlyAfterSettle_AndSchedulesCopies()
+    public void Requester_UnknownKShortfall_NacksAfterSettle_AndScalesRetriesAfterRepair()
     {
         var policy = new NackPolicy
         {
@@ -56,30 +56,32 @@ public class OuterFecHarqTests
         Assert.True(requester.Observe(source0, t0));
         Assert.True(requester.Observe(source2, t0));
         Assert.True(requester.Observe(source0, t0));
-        Assert.Equal(0, requester.ShortfallGenerations); // k unknown before any repair
+        // Unknown k is still a shortfall (the sender knows k and answers from Have),
+        // but the newest generation is held back until it has been quiet for Settle.
+        Assert.Equal(1, requester.ShortfallGenerations);
         Assert.Equal(0, requester.MissingSourceCount(7));
-        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(50)));
-        Assert.True(requester.Observe(repair, t0));
-        Assert.False(requester.Observe(repair, t0));
-        Assert.True(requester.Observe(source0, t0)); // duplicate source does not increase Have
+        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(49)));
+        NackEntry beforeK = Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(50)));
+        Assert.Equal(new NackEntry(7, 2, 0), beforeK);
+
+        Assert.True(requester.Observe(repair, TimeSpan.FromMilliseconds(50)));
+        Assert.False(requester.Observe(repair, TimeSpan.FromMilliseconds(50)));
+        Assert.True(requester.Observe(source0, TimeSpan.FromMilliseconds(50))); // duplicate source does not increase Have
         Assert.Equal(2, requester.MissingSourceCount(7));
         Assert.Equal(1, requester.ShortfallGenerations);
 
-        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(49)));
-        NackEntry first = Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(50)));
-        Assert.Equal(new NackEntry(7, 3, 0), first); // Have = 2 distinct sources + 1 accepted repair
-        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(50))); // second copy waits CopyGap
-        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(69)));
-        Assert.Equal(new NackEntry(7, 3, 0), Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(70))));
-        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(169)));
-        Assert.Equal(new NackEntry(7, 3, 1), Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(170))));
-        Assert.Equal(new NackEntry(7, 3, 1), Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(190))));
-        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(290))); // MaxTries reached
+        // The newest generation must be quiet for Settle again after new evidence.
+        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(70)));
+        Assert.Equal(new NackEntry(7, 3, 0), Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(100))));
+        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(199)));
+        Assert.Equal(new NackEntry(7, 3, 1), Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(200))));
+        Assert.Equal(new NackEntry(7, 3, 1), Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(240))));
+        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(350))); // MaxTries reached
         Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(1000))); // Deadline passed
     }
 
     [Fact]
-    public void Requester_OlderShortfallIsEligibleWhenNewerGenerationSeen_AndSolvedGenStops()
+    public void Requester_TailGenerationsWaitForSettle_ThenOlderShortfallIsEligible()
     {
         var policy = new NackPolicy { Settle = TimeSpan.FromMilliseconds(50), CopyGap = TimeSpan.FromMilliseconds(20), RetryWait = TimeSpan.FromMilliseconds(100), CopiesPerTry = 2 };
         var requester = new OuterFecHarqRequester(policy, maxGenerations: 4);
@@ -89,14 +91,19 @@ public class OuterFecHarqTests
         TunnelFrame gen2Source = ParseFrame(TunnelFrameCodec.BuildFecData(2, 0, new byte[] { 8 }));
         Assert.True(requester.Observe(gen1Source, t0));
         Assert.True(requester.Observe(gen1Repair, t0));
+        Assert.True(requester.Observe(gen2Source, t0));
+        // Both generations are among the newest two and have just shown evidence;
+        // upstream holds them back until they have been quiet for Settle.
         Assert.Empty(requester.CollectDue(t0));
-        Assert.True(requester.Observe(gen2Source, t0)); // seeing a newer generation makes gen1 eligible immediately
-        NackEntry entry = Assert.Single(requester.CollectDue(t0));
-        Assert.Equal(new NackEntry(1, 2, 0), entry);
+        IReadOnlyList<NackEntry> entries = requester.CollectDue(TimeSpan.FromMilliseconds(50));
+        Assert.Equal(2, entries.Count);
+        Assert.Contains(new NackEntry(1, 2, 0), entries);
+        Assert.Contains(new NackEntry(2, 1, 0), entries);
         requester.MarkSolved(1);
-        Assert.Equal(0, requester.ShortfallGenerations);
+        Assert.Equal(1, requester.ShortfallGenerations); // gen 2 is still open
         Assert.Equal(0, requester.MissingSourceCount(1));
-        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(20)));
+        Assert.Equal(new NackEntry(2, 1, 0), Assert.Single(requester.CollectDue(TimeSpan.FromMilliseconds(70)))); // second copy
+        Assert.Empty(requester.CollectDue(TimeSpan.FromMilliseconds(100))); // waits 2x RTT floor (60ms) after the pair
     }
 
     [Fact]
