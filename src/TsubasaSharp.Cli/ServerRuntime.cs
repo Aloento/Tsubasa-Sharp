@@ -91,7 +91,8 @@ internal static class ServerRuntime
                                 harq,
                                 reorder,
                                 obfs is null ? (spanData, destination) => SendWireFast(wire, sendGate, spanData, destination) : null,
-                                adaptive);
+                                adaptive,
+                                (ushort)((IPEndPoint)wire.LocalEndPoint!).Port);
                         }
                         catch (Exception ex)
                         {
@@ -112,7 +113,7 @@ internal static class ServerRuntime
                 else if (datagram.Length >= 4)
                 {
                     uint sid = BinaryPrimitives.ReadUInt32BigEndian(datagram);
-                    if (sessions.TryGetValue(sid, out var peer)) peer.HandleWireDatagram(datagram);
+                    if (sessions.TryGetValue(sid, out var peer)) peer.HandleWireDatagram(datagram, remote);
                 }
             }
         }

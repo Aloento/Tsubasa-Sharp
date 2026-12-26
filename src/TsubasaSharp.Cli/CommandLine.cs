@@ -13,7 +13,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, int Paths = 1, int? Carry = null);
 
 internal static class CommandLine
 {
@@ -97,6 +97,8 @@ internal static class CommandLine
         writer.WriteLine("  --reorder-depth N      Enable reorder and set ring depth, 1..1048576 (rounded up to a power of two, minimum 8; default 256).");
         writer.WriteLine("  --reorder-hold MS      Enable reorder and set the hold timer in milliseconds, 1..60000 (default 40; a trailing 'ms' is accepted).");
         writer.WriteLine("  --reorder-late MS      Enable reorder and set the late-accept window in milliseconds, 0..600000 (default 1000; 0 drops late data).");
+        writer.WriteLine("  --paths N              (client) Open N local paths (1..16, default 1) and send reports/keepalives, using one UDP socket per path.");
+        writer.WriteLine("  --carry N              (client) Declare the maximum number of paths that may carry traffic at once (0..16, 0 = unlimited).");
         writer.WriteLine("  --obfs                 Enable upstream-compatible PSK outer obfuscation on every wire datagram (all commands).");
         writer.WriteLine("  --obfs-prefix STYLE    With --obfs: none/random (default, random 5-byte prefix) or tls (17 03 03 + length).");
         writer.WriteLine("  --carrier MODE         relay and socks5 only: udp, fake-tcp or auto (default). auto starts on UDP and tries fake-TCP when");
@@ -126,6 +128,7 @@ internal static class CommandLine
         writer.WriteLine("Binds --listen for local UDP app datagrams. Each app peer gets one UDP tunnel");
         writer.WriteLine("session to --server, established with fresh handshake inits on retry");
         writer.WriteLine("(250 ms doubling to 5 s). Replies are sent back to the originating app address.");
+        writer.WriteLine("With --paths N or --carry N, opens N connected UDP sockets to the server and runs the per-path report, keepalive and address-roaming lifecycle; --carry declares how many paths may carry traffic at once. Without either option the single-socket session is unchanged.");
         writer.WriteLine("With --fec / --fec-repairs N, DATA/FRAG sources are wrapped in outer FECDATA");
         writer.WriteLine("frames and repaired with FECREPAIR frames every --fec-gen sources or 20 ms.");
         writer.WriteLine("With --harq (requires FEC), missing sources trigger authenticated NACKs and recently sealed generations are retained to answer peer NACKs with fresh repairs.");
@@ -253,6 +256,8 @@ internal static class CommandLine
         string? profilePath = null;
         bool control = false;
         CarrierSelectionMode? carrier = null;
+        int paths = 1;
+        int? carry = null;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -348,6 +353,14 @@ internal static class CommandLine
                 case "--reorder-late" when isTunnel:
                     reorderEnabled = true;
                     reorderLateMs = ParseMilliseconds(TakeValue(), "--reorder-late", 0, 600000);
+                    break;
+                case "--paths" when isTunnel:
+                    if (!isClient) throw new CommandLineException("--paths is only supported by the client");
+                    paths = ParseInteger(TakeValue(), "--paths", 1, ProtocolConstants.MaxPaths);
+                    break;
+                case "--carry" when isTunnel:
+                    if (!isClient) throw new CommandLineException("--carry is only supported by the client");
+                    carry = ParseInteger(TakeValue(), "--carry", 0, ProtocolConstants.MaxPaths);
                     break;
                 case "--obfs":
                     if (inline != null) throw new CommandLineException("--obfs takes no value; use --obfs-prefix tls|random to select the prefix style");
@@ -449,7 +462,9 @@ internal static class CommandLine
             isTunnel && !basic && !fecSpecified,
             control,
             profileWarning,
-            effectiveCarrier);
+            effectiveCarrier,
+            paths,
+            carry);
     }
 
     private static CarrierSelectionMode ParseCarrier(string text, string option) => text.ToLowerInvariant() switch

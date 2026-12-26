@@ -19,6 +19,8 @@ internal sealed class ServerPeer
     private readonly TimeSpan _reorderTick;
     private readonly TunnelMessageSink _forwardToUpstream;
     private readonly bool _fastReceive;
+    private readonly Action<byte[], IPEndPoint> _sendWire;
+    private readonly MultipathSession _multipath;
 
     public ServerPeer(
         Session session,
@@ -30,16 +32,25 @@ internal sealed class ServerPeer
         bool harq = false,
         ReorderConfig? reorder = null,
         TunnelEndpointWireSender? sendWireFast = null,
-        bool adaptive = false)
+        bool adaptive = false,
+        ushort? listenPort = null)
     {
         _session = session;
         _clientEndpoint = clientEndpoint;
+        _sendWire = sendWire;
+        _multipath = new MultipathSession(session, new MultipathOptions
+        {
+            LocalPathCount = 0,
+            ListenPorts = listenPort is ushort port ? new[] { port } : null,
+            DeclareReportIntervalMicros = 250_000,
+            Schedule = PathScheduleMode.RoundRobin,
+        });
         _upstream = UdpSupport.Connect(upstreamEndpoint);
         _harq = harq;
         _adaptive = adaptive;
         int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
         byte[] fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
-        _receiver = new TunnelDatagramReceiver(harq || adaptive, null, fields, reorder);
+        _receiver = new TunnelDatagramReceiver(harq || adaptive, null, fields, reorder, null, _multipath);
         _forwardToUpstream = ForwardOneToUpstream;
         _fastReceive = !harq && reorder is null;
         _reorderTick = reorder is null
@@ -47,26 +58,33 @@ internal sealed class ServerPeer
             : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
         _sender = new TunnelDatagramSender(
             session,
-            wire => sendWire(wire, _clientEndpoint),
+            wire => SendPathWire(wire, 0),
             fecRepairs,
             fecGeneration,
             harq,
-            sendWireFast is null ? null : wire => sendWireFast(wire, _clientEndpoint),
-            adaptive);
+            sendWireFast is null ? null : wire => sendWireFast(wire, _multipath.RemoteEndpoint(0) ?? _clientEndpoint),
+            adaptive,
+            _multipath,
+            SendPathWire);
     }
 
     public Task Completion { get; private set; } = Task.CompletedTask;
 
     public void Start(CancellationToken ct) => Completion = RunAsync(ct);
 
-    public void HandleWireDatagram(ReadOnlySpan<byte> datagram)
+    private void SendPathWire(byte[] wire, byte path)
+    {
+        _sendWire(wire, _multipath.RemoteEndpoint(path) ?? _clientEndpoint);
+    }
+
+    public void HandleWireDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote)
     {
         long recovered = _receiver.RecoveredSymbols;
         if (_fastReceive)
         {
             try
             {
-                _receiver.AcceptFast(_session, datagram, _forwardToUpstream);
+                _receiver.AcceptFast(_session, datagram, _forwardToUpstream, remote);
                 if (_adaptive)
                 {
                     IReadOnlyList<NackEntry> fastNacks = _receiver.TakeReceivedNacks();
@@ -93,7 +111,7 @@ internal sealed class ServerPeer
             IReadOnlyList<byte[]> messages;
             try
             {
-                messages = _receiver.Accept(_session, datagram);
+                messages = _receiver.Accept(_session, datagram, remote);
             }
             catch (ObjectDisposedException)
             {
@@ -141,6 +159,7 @@ internal sealed class ServerPeer
         Task releases = ReorderLoopAsync(pair.Token);
         AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(_sender, _receiver, "server") : null;
         Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
+        Task controls = ControlLoopAsync(pair.Token);
         try
         {
             var buffer = new byte[65535];
@@ -173,10 +192,36 @@ internal sealed class ServerPeer
         finally
         {
             pair.Cancel();
-            try { await Task.WhenAll(flusher, nacks, releases, probing).ConfigureAwait(false); }
+            try { await Task.WhenAll(flusher, nacks, releases, probing, controls).ConfigureAwait(false); }
             catch (OperationCanceledException) when (pair.IsCancellationRequested) { }
             catch (Exception ex) { CliLog.Error("server", $"session {_session.SessionId:x8}: fec loop: {ex.Message}"); }
         }
+    }
+
+    private async Task ControlLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
+        try
+        {
+            SendControls();
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) SendControls();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            CliLog.Error("server", $"session {_session.SessionId:x8}: path control loop: {ex.Message}");
+        }
+    }
+
+    private void SendControls()
+    {
+        foreach (SealedPathPacket packet in _multipath.CollectOutgoing())
+            SendPathWire(packet.Wire, packet.Path);
     }
 
     private async Task NackLoopAsync(CancellationToken ct)

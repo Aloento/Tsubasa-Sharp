@@ -10,7 +10,7 @@ namespace TsubasaSharp.Cli;
 
 internal static class ClientRuntime
 {
-    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
+    public static async Task<int> RunAsync(IPEndPoint listen, IPEndPoint server, byte[] psk, CancellationToken ct, int fecRepairs = 0, int fecGeneration = 16, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, int paths = 1, int? carry = null)
     {
         using var app = UdpAppSocket.Bind(listen);
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -52,7 +52,7 @@ internal static class ClientRuntime
                 if (!peers.TryGetValue(key, out var peer) || peer.Completion.IsCompleted)
                 {
                     if (peer != null) peers.Remove(key);
-                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, adaptive);
+                    peer = new TunnelPeer(server, remote, app, psk, fecRepairs, fecGeneration, harq, obfs, reorder, adaptive, paths, carry);
                     peers[key] = peer;
                     peer.Start(link.Token);
                     tasks.Add(peer.Completion);
@@ -136,18 +136,33 @@ internal sealed class TunnelPeer
     private readonly bool _adaptive;
     private readonly ObfsCodec? _obfs;
     private readonly byte[] _fields;
+    private readonly int _paths;
+    private readonly int? _carry;
+    private readonly ReorderConfig? _reorder;
     private readonly Socket _wire;
+    private readonly Socket[]? _wires;
     private readonly TunnelOutboundQueue _outbound;
-    private readonly TunnelDatagramReceiver _receiver;
+    private TunnelDatagramReceiver _receiver = null!;
+    private MultipathSession? _multipath;
     private readonly object _deliveryGate = new();
     private readonly TimeSpan _reorderTick;
     private readonly TunnelMessageSink _deliverToApp;
     private readonly bool _fastReceive;
     private TunnelDatagramSender? _directSender;
 
-    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false)
+    public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, int paths = 1, int? carry = null)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(paths, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(paths, ProtocolConstants.MaxPaths);
+        if (carry is int carryPaths)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(carryPaths);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(carryPaths, ProtocolConstants.MaxPaths);
+        }
         _serverEndpoint = serverEndpoint;
+        _paths = paths;
+        _carry = carry;
+        _reorder = reorder;
         _appPeer = appPeer;
         _appSocket = appSocket;
         _psk = psk;
@@ -158,11 +173,19 @@ internal sealed class TunnelPeer
         _obfs = obfs;
         int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
         _fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
-        _receiver = new TunnelDatagramReceiver(harq || adaptive, null, _fields, reorder);
         _reorderTick = reorder is null
             ? TimeSpan.FromMilliseconds(5)
             : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
-        _wire = UdpSupport.Connect(serverEndpoint);
+        if (paths == 1 && carry is null)
+        {
+            _wire = UdpSupport.Connect(serverEndpoint);
+        }
+        else
+        {
+            _wires = new Socket[paths];
+            for (int i = 0; i < paths; i++) _wires[i] = UdpSupport.Connect(serverEndpoint);
+            _wire = _wires[0];
+        }
         _outbound = new TunnelOutboundQueue(512);
         _deliverToApp = DeliverToApp;
         _fastReceive = obfs is null && !harq && reorder is null && fecRepairs == 0;
@@ -171,6 +194,12 @@ internal sealed class TunnelPeer
     private void DeliverToApp(ReadOnlySpan<byte> payload) => _appSocket.SendTo(payload, _appPeer);
 
     private void SendWireFast(ReadOnlySpan<byte> wire) => _wire.Send(wire, SocketFlags.None);
+
+    private void SendWireOnPath(byte[] wire, byte path)
+    {
+        Socket socket = _wires is null ? _wire : _wires[path];
+        socket.Send(_obfs is null ? wire : _obfs.Wrap(wire), SocketFlags.None);
+    }
 
     public Task Completion { get; private set; } = Task.CompletedTask;
 
@@ -209,14 +238,26 @@ internal sealed class TunnelPeer
             session = await EstablishAsync(ct).ConfigureAwait(false);
             CliLog.Info("client", $"established {_appPeer} -> {_serverEndpoint} sid={session.SessionId:x8} version={session.Version} caps=0x{session.NegotiatedCapabilities:x}");
             using var pair = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _multipath = _wires != null || _carry != null
+                ? new MultipathSession(session, new MultipathOptions
+                {
+                    LocalPathCount = _paths,
+                    CarryPaths = _carry is int carryPaths ? (byte)carryPaths : null,
+                    DeclareReportIntervalMicros = 250_000,
+                    Schedule = PathScheduleMode.RoundRobin,
+                })
+                : null;
+            _receiver = new TunnelDatagramReceiver(_harq || _adaptive, null, _fields, _reorder, null, _multipath);
             var datagramSender = new TunnelDatagramSender(
                 session,
-                wire => _wire.Send(_obfs is null ? wire : _obfs.Wrap(wire), SocketFlags.None),
+                wire => SendWireOnPath(wire, 0),
                 _fecRepairs,
                 _fecGeneration,
                 _harq,
-                _obfs is null ? SendWireFast : null,
-                _adaptive);
+                _obfs is null && _multipath is null ? SendWireFast : null,
+                _adaptive,
+                _multipath,
+                _multipath is null ? null : SendWireOnPath);
             if (_fastReceive) Volatile.Write(ref _directSender, datagramSender);
             AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(datagramSender, _receiver, "client") : null;
             Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
@@ -225,16 +266,17 @@ internal sealed class TunnelPeer
             Task receiver = ReceiveLoopAsync(session, datagramSender, pair.Token);
             Task nacks = NackLoopAsync(datagramSender, pair.Token);
             Task releases = ReleaseLoopAsync(pair.Token);
+            Task controls = ControlLoopAsync(pair.Token);
             try
             {
-                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases, probing).ConfigureAwait(false);
+                Task first = await Task.WhenAny(sender, flusher, receiver, nacks, releases, probing, controls).ConfigureAwait(false);
                 await first.ConfigureAwait(false);
             }
             finally
             {
                 Volatile.Write(ref _directSender, null);
                 pair.Cancel();
-                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases, probing).ConfigureAwait(false); }
+                try { await Task.WhenAll(sender, flusher, receiver, nacks, releases, probing, controls).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
                 catch { /* the first completed task carried the real error */ }
             }
@@ -250,7 +292,14 @@ internal sealed class TunnelPeer
         {
             _outbound.Complete();
             session?.Dispose();
-            _wire.Dispose();
+            if (_wires != null)
+            {
+                foreach (Socket socket in _wires) socket.Dispose();
+            }
+            else
+            {
+                _wire.Dispose();
+            }
         }
     }
 
@@ -324,7 +373,46 @@ internal sealed class TunnelPeer
         }
     }
 
+    private async Task ControlLoopAsync(CancellationToken ct)
+    {
+        if (_multipath == null)
+        {
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            return;
+        }
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
+        try
+        {
+            SendControls();
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) SendControls();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private void SendControls()
+    {
+        if (_multipath == null) return;
+        foreach (SealedPathPacket packet in _multipath.CollectOutgoing())
+            SendWireOnPath(packet.Wire, packet.Path);
+    }
+
     private async Task ReceiveLoopAsync(Session session, TunnelDatagramSender sender, CancellationToken ct)
+    {
+        if (_wires is null)
+        {
+            await ReceiveOnSocketAsync(_wire, session, sender, ct).ConfigureAwait(false);
+            return;
+        }
+        Task[] loops = new Task[_wires.Length];
+        for (int i = 0; i < _wires.Length; i++)
+            loops[i] = ReceiveOnSocketAsync(_wires[i], session, sender, ct);
+        await Task.WhenAll(loops).ConfigureAwait(false);
+    }
+
+    private async Task ReceiveOnSocketAsync(Socket socket, Session session, TunnelDatagramSender sender, CancellationToken ct)
     {
         var buffer = new byte[65535];
         long recovered = _receiver.RecoveredSymbols;
@@ -333,7 +421,7 @@ internal sealed class TunnelPeer
             int n;
             try
             {
-                n = await _wire.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct).ConfigureAwait(false);
+                n = await socket.ReceiveAsync(buffer.AsMemory(), SocketFlags.None, ct).ConfigureAwait(false);
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
             {
