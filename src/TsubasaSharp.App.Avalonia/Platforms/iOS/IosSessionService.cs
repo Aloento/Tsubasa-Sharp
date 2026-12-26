@@ -24,6 +24,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     private static readonly TimeSpan StopObservationTimeout = TimeSpan.FromSeconds(10);
 
     private readonly object _gate = new();
+    private readonly object _secretGate = new();
     private readonly List<ClientSessionLogEntry> _logs = new();
     private readonly Action<Action> _dispatch;
     private readonly ProfilePasswordStore _passwords;
@@ -32,10 +33,15 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     private ClientSessionSnapshot _snapshot;
     private long _revision = 1;
     private long _operation;
+    private long _inFlightOperation;
+    private long _secretSequence;
+    private readonly IosTunnelSecretLedger _secrets = new();
     private IosTunnelPhase _phase = IosTunnelPhase.Stopped;
     private ClientProfile? _profile;
     private NETunnelProviderManager? _manager;
     private NETunnelProviderSession? _session;
+    private string? _sessionSecretProfileId;
+    private long _sessionSecretGeneration;
     private NSObject? _statusObserver;
     private NSObject? _foregroundObserver;
     private DateTimeOffset? _connectedSince;
@@ -110,6 +116,14 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     throw new ObjectDisposedException(nameof(IosSessionService));
                 if (!_adoption.IsPending)
                 {
+                    if (_phase == IosTunnelPhase.Failed && _session is not null)
+                    {
+                        // A failed stop may still own a live tunnel. Never overwrite it with a new start;
+                        // the same profile can be observed/stopped again, while another profile conflicts.
+                        if (Equals(_profile, profile))
+                            return _snapshot;
+                        throw new ClientSessionConflictException(_profile!, profile);
+                    }
                     if (_phase is IosTunnelPhase.Stopped or IosTunnelPhase.Failed)
                     {
                         profileId = _passwords.FindProfileId(profile);
@@ -131,6 +145,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                             _connectedSince = null;
                             operation = ++_operation;
                             waiters = PublishLocked(profile, IosTunnelPhase.Starting, IosTunnelFailure.None);
+                            _inFlightOperation = operation;
                             notify = true;
                             schedule = true;
                         }
@@ -213,7 +228,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     throw new ObjectDisposedException(nameof(IosSessionService));
                 if (!_adoption.IsPending)
                 {
-                    if (!IsTerminal(_phase))
+                    if (!IsTerminal(_phase) || _session is not null)
                     {
                         waiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                         (_terminalWaiters ??= new List<TaskCompletionSource<bool>>()).Add(waiter);
@@ -276,6 +291,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                 return ValueTask.CompletedTask;
             _disposed = true;
             _operation++;
+            _inFlightOperation = 0;
             Changed = null;
             foreground = _foregroundObserver;
             observer = _statusObserver;
@@ -286,6 +302,8 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             _statusObserver = null;
             _session = null;
             _manager = null;
+            _sessionSecretProfileId = null;
+            _sessionSecretGeneration = 0;
             _terminalWaiters = null;
         }
 
@@ -340,6 +358,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                 notify = true;
             }
             scheduleStop = true;
+            _inFlightOperation = operation;
         }
         return new StopPlan(_snapshot, waiters, notify, scheduleStop, operation);
     }
@@ -402,30 +421,37 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     continue;
 
                 List<TaskCompletionSource<bool>>? waiters = null;
-                lock (_gate)
+                lock (_secretGate)
                 {
-                    if (_disposed || _phase != IosTunnelPhase.Stopped || _session is not null || _operation != 0)
-                        return;
-                    _manager = manager;
-                    _session = session;
-                    _profile = IosTunnelSessionMapping.CreateDisplayProfile(configuration);
-                    try
+                    lock (_gate)
                     {
-                        _statusObserver = NEVpnConnection.Notifications.ObserveStatusDidChange(session, (_, _) => OnSessionStatusChanged(session));
+                        if (!IosTunnelLifecyclePolicy.CanAdopt(_disposed, _phase, _session is not null, _inFlightOperation != 0))
+                            return;
+                        _manager = manager;
+                        _session = session;
+                        _profile = IosTunnelSessionMapping.CreateDisplayProfile(configuration);
+                        long secretGeneration = ++_secretSequence;
+                        _secrets.Record(configuration.ProfileId, secretGeneration);
+                        _sessionSecretProfileId = configuration.ProfileId;
+                        _sessionSecretGeneration = secretGeneration;
+                        try
+                        {
+                            _statusObserver = NEVpnConnection.Notifications.ObserveStatusDidChange(session, (_, _) => OnSessionStatusChanged(session));
+                        }
+                        catch (Exception)
+                        {
+                            _statusObserver = null;
+                        }
+                        _connectedSince = status == NEVpnStatus.Connected ? DateTimeOffset.UtcNow : null;
+                        IosTunnelPhase phase = status switch
+                        {
+                            NEVpnStatus.Connected => IosTunnelPhase.Connected,
+                            NEVpnStatus.Reasserting => IosTunnelPhase.Reasserting,
+                            NEVpnStatus.Disconnecting => IosTunnelPhase.Stopping,
+                            _ => IosTunnelPhase.Starting,
+                        };
+                        waiters = PublishLocked(_profile, phase, IosTunnelFailure.None);
                     }
-                    catch (Exception)
-                    {
-                        _statusObserver = null;
-                    }
-                    _connectedSince = status == NEVpnStatus.Connected ? DateTimeOffset.UtcNow : null;
-                    IosTunnelPhase phase = status switch
-                    {
-                        NEVpnStatus.Connected => IosTunnelPhase.Connected,
-                        NEVpnStatus.Reasserting => IosTunnelPhase.Reasserting,
-                        NEVpnStatus.Disconnecting => IosTunnelPhase.Stopping,
-                        _ => IosTunnelPhase.Starting,
-                    };
-                    waiters = PublishLocked(_profile, phase, IosTunnelFailure.None);
                 }
                 NotifyChanged();
                 SignalWaiters(waiters);
@@ -445,7 +471,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             if (_disposed)
                 return;
             session = _session;
-            if (session is null && _phase == IosTunnelPhase.Stopped && _operation == 0)
+            if (IosTunnelLifecyclePolicy.CanAdopt(_disposed, _phase, _session is not null, _inFlightOperation != 0))
                 BeginAdoption();
         }
 
@@ -462,6 +488,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         bool attached = false;
         bool secretSaved = false;
         bool tunnelStarted = false;
+        long secretGeneration = 0;
         try
         {
             if (!IsCurrent(operation))
@@ -469,8 +496,16 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
 
             try
             {
-                IosTunnelSecretStore.Save(profileId, password);
-                secretSaved = true;
+                lock (_secretGate)
+                {
+                    IosTunnelSecretStore.Save(profileId, password);
+                    secretSaved = true;
+                    lock (_gate)
+                    {
+                        secretGeneration = ++_secretSequence;
+                        _secrets.Record(profileId, secretGeneration);
+                    }
+                }
             }
             catch (Exception)
             {
@@ -531,6 +566,8 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     _manager = manager;
                     _session = session;
                     _statusObserver = observer;
+                    _sessionSecretProfileId = profileId;
+                    _sessionSecretGeneration = secretGeneration;
                     attached = true;
                 }
 
@@ -588,7 +625,12 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             {
                 // A failed or superseded start (including a stop before StartTunnel completed) must not leave
                 // the password behind in the App Group keychain; a later start saves it again first.
-                try { IosTunnelSecretStore.Remove(profileId); } catch (Exception) { }
+                RemoveSecretIfOwned(profileId, secretGeneration);
+            }
+            lock (_gate)
+            {
+                if (_inFlightOperation == operation)
+                    _inFlightOperation = 0;
             }
             _operations.Release();
         }
@@ -598,9 +640,11 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     {
         await _operations.WaitAsync().ConfigureAwait(false);
         NETunnelProviderSession? session = null;
-        NSObject? observer = null;
+        NSObject? toDisposeObserver = null;
         NETunnelProviderSession? toDisposeSession = null;
         NETunnelProviderManager? toDisposeManager = null;
+        string? secretProfileId = null;
+        long secretGeneration = 0;
         List<TaskCompletionSource<bool>>? waiters = null;
         bool notify = false;
         try
@@ -610,53 +654,77 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                 if (_disposed || _operation != operation || _phase != IosTunnelPhase.Stopping)
                     return;
                 session = _session;
-                observer = _statusObserver;
-                _statusObserver = null;
                 if (session is null)
                     return;
-            }
-
-            if (observer is not null)
-            {
-                try { observer.Dispose(); } catch (Exception) { }
-                observer = null;
             }
 
             try { session.StopTunnel(); } catch (Exception) { }
 
             // StopTunnel has no completion callback; observe the connection status until iOS reports it ended,
-            // bounded so a slow or unreachable system VPN daemon cannot keep the UI in Stopping.
+            // bounded so a slow or unreachable system VPN daemon cannot keep the UI in Stopping. The status
+            // observer stays attached meanwhile, so an asynchronous Disconnected event can finish the stop.
+            IosObservedVpnStatus lastStatus = IosObservedVpnStatus.Unknown;
+            bool statusQueryFailed = false;
             var elapsed = System.Diagnostics.Stopwatch.StartNew();
             while (elapsed.Elapsed < StopObservationTimeout)
             {
-                NEVpnStatus status;
-                try { status = session.Status; } catch (Exception) { break; }
-                if (status is NEVpnStatus.Disconnected or NEVpnStatus.Invalid)
+                try
+                {
+                    lastStatus = MapObservedVpnStatus(session.Status);
+                }
+                catch (Exception)
+                {
+                    statusQueryFailed = true;
+                    break;
+                }
+                if (IosTunnelLifecyclePolicy.IsVerifiedStopped(lastStatus))
                     break;
                 await Task.Delay(50).ConfigureAwait(false);
             }
 
+            IosStopResolution resolution = IosTunnelLifecyclePolicy.ResolveStop(lastStatus, statusQueryFailed);
             lock (_gate)
             {
                 if (_disposed || _operation != operation || _phase != IosTunnelPhase.Stopping)
                     return;
-                toDisposeSession = _session;
-                toDisposeManager = _manager;
-                _session = null;
-                _manager = null;
-                _statusObserver = null;
-                _connectedSince = null;
-                waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
-                notify = true;
+                if (!ReferenceEquals(_session, session))
+                    return;
+                if (resolution == IosStopResolution.VerifiedStopped)
+                {
+                    toDisposeObserver = _statusObserver;
+                    toDisposeSession = _session;
+                    toDisposeManager = _manager;
+                    secretProfileId = _sessionSecretProfileId;
+                    secretGeneration = _sessionSecretGeneration;
+                    _session = null;
+                    _manager = null;
+                    _statusObserver = null;
+                    _sessionSecretProfileId = null;
+                    _sessionSecretGeneration = 0;
+                    _connectedSince = null;
+                    waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
+                    notify = true;
+                }
+                else
+                {
+                    // The stop was not verified: the system may still be connected/connecting or status
+                    // queries may be failing. Keep session, manager, observer and keychain password owned so
+                    // a later foreground re-check or stop retry can still control the live VPN.
+                    waiters = PublishLocked(_profile, IosTunnelPhase.Failed, IosTunnelFailure.TunnelStopUnconfirmed);
+                    notify = true;
+                }
             }
         }
         finally
         {
-            if (observer is not null)
+            DisposeQuietly(toDisposeObserver, toDisposeSession, toDisposeManager, stop: false);
+            if (secretProfileId is { Length: > 0 })
+                RemoveSecretIfOwned(secretProfileId, secretGeneration);
+            lock (_gate)
             {
-                try { observer.Dispose(); } catch (Exception) { }
+                if (_inFlightOperation == operation)
+                    _inFlightOperation = 0;
             }
-            DisposeQuietly(null, toDisposeSession, toDisposeManager, stop: false);
             _operations.Release();
             if (notify)
                 NotifyChanged();
@@ -680,6 +748,8 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             _session = null;
             _statusObserver = null;
             _manager = null;
+            _sessionSecretProfileId = null;
+            _sessionSecretGeneration = 0;
             _connectedSince = null;
             waiters = PublishLocked(_profile ?? profile, IosTunnelPhase.Failed, failure);
         }
@@ -704,6 +774,8 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
         NSObject? observerToDispose = null;
         NETunnelProviderSession? sessionToDispose = null;
         NETunnelProviderManager? managerToDispose = null;
+        string? secretProfileId = null;
+        long secretGeneration = 0;
         List<TaskCompletionSource<bool>>? waiters = null;
         bool notify = false;
 
@@ -716,7 +788,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
             switch (status)
             {
                 case NEVpnStatus.Connected:
-                    if (phase is IosTunnelPhase.Starting or IosTunnelPhase.Reasserting)
+                    if (phase is IosTunnelPhase.Starting or IosTunnelPhase.Reasserting or IosTunnelPhase.Failed)
                     {
                         _connectedSince = DateTimeOffset.UtcNow;
                         waiters = PublishLocked(_profile, IosTunnelPhase.Connected, IosTunnelFailure.None);
@@ -724,7 +796,7 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     }
                     break;
                 case NEVpnStatus.Connecting:
-                    if (phase == IosTunnelPhase.Connected)
+                    if (phase is IosTunnelPhase.Connected or IosTunnelPhase.Failed)
                     {
                         _connectedSince = null;
                         waiters = PublishLocked(_profile, IosTunnelPhase.Starting, IosTunnelFailure.None);
@@ -732,14 +804,14 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                     }
                     break;
                 case NEVpnStatus.Reasserting:
-                    if (phase is IosTunnelPhase.Connected or IosTunnelPhase.Starting)
+                    if (phase is IosTunnelPhase.Connected or IosTunnelPhase.Starting or IosTunnelPhase.Failed)
                     {
                         waiters = PublishLocked(_profile, IosTunnelPhase.Reasserting, IosTunnelFailure.None);
                         notify = true;
                     }
                     break;
                 case NEVpnStatus.Disconnecting:
-                    if (phase is IosTunnelPhase.Starting or IosTunnelPhase.Connected or IosTunnelPhase.Reasserting)
+                    if (phase is IosTunnelPhase.Starting or IosTunnelPhase.Connected or IosTunnelPhase.Reasserting or IosTunnelPhase.Failed)
                     {
                         waiters = PublishLocked(_profile, IosTunnelPhase.Stopping, IosTunnelFailure.None);
                         notify = true;
@@ -753,23 +825,31 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
                         observerToDispose = _statusObserver;
                         sessionToDispose = _session;
                         managerToDispose = _manager;
+                        secretProfileId = _sessionSecretProfileId;
+                        secretGeneration = _sessionSecretGeneration;
                         _statusObserver = null;
                         _session = null;
                         _manager = null;
+                        _sessionSecretProfileId = null;
+                        _sessionSecretGeneration = 0;
                         _connectedSince = null;
                         waiters = PublishLocked(_profile, IosTunnelPhase.Failed, IosTunnelFailure.TunnelStoppedUnexpectedly);
                         notify = true;
                     }
-                    else if (phase == IosTunnelPhase.Stopping)
+                    else if (phase is IosTunnelPhase.Stopping or IosTunnelPhase.Failed)
                     {
-                        // Finish a stop that began from a status transition (for example a system disconnect):
-                        // detach everything here so the service returns to Stopped even without a StopCore poll.
+                        // Finish a stop (including a retry after an unconfirmed stop): once iOS reports
+                        // Disconnected/Invalid, detach everything and let the verified stop release the secret.
                         observerToDispose = _statusObserver;
                         sessionToDispose = _session;
                         managerToDispose = _manager;
+                        secretProfileId = _sessionSecretProfileId;
+                        secretGeneration = _sessionSecretGeneration;
                         _statusObserver = null;
                         _session = null;
                         _manager = null;
+                        _sessionSecretProfileId = null;
+                        _sessionSecretGeneration = 0;
                         _connectedSince = null;
                         waiters = PublishLocked(null, IosTunnelPhase.Stopped, IosTunnelFailure.None);
                         notify = true;
@@ -780,6 +860,8 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
 
         if (observerToDispose is not null || sessionToDispose is not null || managerToDispose is not null)
             DisposeQuietly(observerToDispose, sessionToDispose, managerToDispose, stop: false);
+        if (secretProfileId is { Length: > 0 })
+            ScheduleSecretCleanup(secretProfileId, secretGeneration);
         if (notify)
             NotifyChanged();
         SignalWaiters(waiters);
@@ -851,6 +933,59 @@ internal sealed class IosSessionService : IClientSessionService, IAsyncDisposabl
     {
         lock (_gate)
             return !_disposed && _operation == operation;
+    }
+
+    private static IosObservedVpnStatus MapObservedVpnStatus(NEVpnStatus status) => status switch
+    {
+        NEVpnStatus.Invalid => IosObservedVpnStatus.Invalid,
+        NEVpnStatus.Disconnected => IosObservedVpnStatus.Disconnected,
+        NEVpnStatus.Connecting => IosObservedVpnStatus.Connecting,
+        NEVpnStatus.Connected => IosObservedVpnStatus.Connected,
+        NEVpnStatus.Reasserting => IosObservedVpnStatus.Reasserting,
+        NEVpnStatus.Disconnecting => IosObservedVpnStatus.Disconnecting,
+        _ => IosObservedVpnStatus.Unknown,
+    };
+
+    private void ScheduleSecretCleanup(string profileId, long generation)
+    {
+        if (generation <= 0)
+            return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _operations.WaitAsync().ConfigureAwait(false);
+                try { RemoveSecretIfOwned(profileId, generation); }
+                finally { _operations.Release(); }
+            }
+            catch (Exception)
+            {
+            }
+        });
+    }
+
+    private void RemoveSecretIfOwned(string profileId, long generation)
+    {
+        if (generation <= 0)
+            return;
+        lock (_secretGate)
+        {
+            lock (_gate)
+            {
+                if (!_secrets.IsCurrent(profileId, generation))
+                    return;
+            }
+            try
+            {
+                IosTunnelSecretStore.Remove(profileId);
+                lock (_gate)
+                    _secrets.Forget(profileId, generation);
+            }
+            catch (Exception)
+            {
+                // Keep the ledger entry so a later cleanup for this exact generation can retry.
+            }
+        }
     }
 
     private void ThrowIfDisposed()

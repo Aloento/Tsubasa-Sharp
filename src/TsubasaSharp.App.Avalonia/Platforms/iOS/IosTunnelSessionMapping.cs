@@ -27,6 +27,7 @@ internal enum IosTunnelFailure
     VpnConfigurationInvalid = 7,
     VpnConfigurationDisabled = 8,
     VpnConfigurationReadWriteFailed = 9,
+    TunnelStopUnconfirmed = 10,
 }
 
 /// <summary>
@@ -121,6 +122,7 @@ internal static class IosTunnelSessionMapping
         IosTunnelFailure.VpnConfigurationInvalid => "iOS rejected the VPN configuration. Check the tunnel profile and try again.",
         IosTunnelFailure.VpnConfigurationDisabled => "The iOS VPN configuration is not permitted. Check the Network Extension entitlement and try again.",
         IosTunnelFailure.VpnConfigurationReadWriteFailed => "iOS could not save the VPN configuration. Check the Network Extension entitlement and try again.",
+        IosTunnelFailure.TunnelStopUnconfirmed => "iOS did not confirm that the tunnel stopped. The VPN may still be active. Try stopping again.",
         _ => "iOS could not start the tunnel. Check the VPN configuration and try again.",
     };
 
