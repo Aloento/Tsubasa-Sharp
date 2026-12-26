@@ -498,7 +498,7 @@ internal sealed record ServerConfigFile(ShareProfile Profile, IPAddress ListenAd
 
     private static CliOperationException Invalid(string message) => new("E_SERVER_CONFIG_INVALID", message);
 }
-/// <summary>Strict optional server-side L3 VPN configuration. Only the userspace forwarder is available.</summary>
+/// <summary>Strict optional server-side Layer 3 VPN configuration. Only the userspace forwarder is available.</summary>
 internal sealed record ServerVpnConfigFile(
     IReadOnlyList<string> ClientNetworks,
     IReadOnlyList<string> AllowedNetworks,

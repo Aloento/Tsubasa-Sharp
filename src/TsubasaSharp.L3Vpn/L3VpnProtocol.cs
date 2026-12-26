@@ -4,7 +4,7 @@ using System.Text;
 
 namespace TsubasaSharp.L3Vpn;
 
-/// <summary>Version-1 L3 VPN stream framing constants and negotiated capability.</summary>
+/// <summary>Version-1 Layer 3 VPN stream framing constants and negotiated capability.</summary>
 /// <remarks>
 /// TSLV/1 runs inside an authenticated TSMS/1 stream opened to the reserved host
 /// <see cref="StreamHost"/>. Every frame is a 12-byte big-endian header (ASCII magic, version,
@@ -14,7 +14,7 @@ public static class L3VpnProtocol
 {
     public const byte Version = 1;
 
-    /// <summary>Relay capability advertised by both peers when an L3 VPN gateway is available.</summary>
+    /// <summary>Relay capability advertised by both peers when an Layer 3 VPN gateway is available.</summary>
     public const ulong Capability = 1UL << 9;
 
     /// <summary>Reserved stream target that selects the gateway instead of an outbound TCP dial.</summary>
@@ -92,7 +92,7 @@ internal sealed class L3VpnFrameReader
         if (magic != L3VpnProtocol.Magic)
             throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The frame magic is invalid.");
         if (header[4] != L3VpnProtocol.Version)
-            throw new L3VpnProtocolException(L3VpnRejectCode.UnsupportedVersion, "The L3 VPN frame version is not supported.");
+            throw new L3VpnProtocolException(L3VpnRejectCode.UnsupportedVersion, "The Layer 3 VPN frame version is not supported.");
         byte typeByte = header[5];
         if (typeByte is < (byte)L3VpnFrameType.Hello or > (byte)L3VpnFrameType.Bye)
             throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The frame type is unknown.");
@@ -104,7 +104,7 @@ internal sealed class L3VpnFrameReader
         if (type == L3VpnFrameType.Packet)
         {
             if (length == 0)
-                throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "An L3 VPN packet frame cannot be empty.");
+                throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "An Layer 3 VPN packet frame cannot be empty.");
             if (length > (uint)maxPacketBytes)
                 throw new L3VpnProtocolException(L3VpnRejectCode.PacketTooLarge, "The packet frame exceeds the negotiated packet limit.");
         }

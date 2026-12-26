@@ -25,7 +25,7 @@ public sealed class L3VpnClientOptions
     }
 }
 
-/// <summary>Explicit server policy for the L3 VPN gateway. Every forwarded destination and client identity is allowlisted here.</summary>
+/// <summary>Explicit server policy for the Layer 3 VPN gateway. Every forwarded destination and client identity is allowlisted here.</summary>
 public sealed class L3VpnGatewayOptions
 {
     /// <summary>Networks from which a client identity may be declared. Required and non-empty.</summary>
@@ -58,7 +58,7 @@ public sealed class L3VpnGatewayOptions
     }
 }
 
-/// <summary>Bounded per-session packet delivery into an authenticated L3 VPN session.</summary>
+/// <summary>Bounded per-session packet delivery into an authenticated Layer 3 VPN session.</summary>
 public interface IL3VpnReturnPath
 {
     IPAddress IPv4Address { get; }

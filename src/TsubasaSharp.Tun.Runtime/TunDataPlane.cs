@@ -22,7 +22,7 @@ public readonly record struct TunDataPlaneSnapshot
     public L3VpnTunnelSnapshot L3Vpn { get; init; }
 }
 
-/// <summary>Point-in-time counters for the opt-in L3 relay tunnel.</summary>
+/// <summary>Point-in-time counters for the opt-in Layer 3 relay tunnel.</summary>
 public readonly record struct L3VpnTunnelSnapshot
 {
     public bool Active { get; init; }
@@ -151,7 +151,7 @@ public sealed class TunDataPlane : IAsyncDisposable
 
             if (l3Mode)
             {
-                // The L3 tunnel OWNS the relay client and raw packet path; legacy proxy and direct
+                // The Layer 3 tunnel OWNS the relay client and raw packet path; legacy proxy and direct
                 // connectors are neither created nor advertised in this mode.
             }
             else if (options.DirectTcpConnector is not null)
@@ -406,7 +406,7 @@ public sealed class TunDataPlane : IAsyncDisposable
     public Exception? LastRunError { get; private set; }
 
     /// <summary>
-    /// Opt-in L3 path: negotiate a TSLV/1 session on the reserved relay stream and exchange whole
+    /// Opt-in Layer 3 path: negotiate a TSLV/1 session on the reserved relay stream and exchange whole
     /// raw IP packets between the TUN device and the authenticated gateway stream. No TCP/UDP flow
     /// proxy, fake-IP, DNS interception or protected-destination filter is applied to these packets;
     /// address admission and network allowlists are enforced by the gateway.
@@ -500,7 +500,7 @@ public sealed class TunDataPlane : IAsyncDisposable
         }
     }
 
-    /// <summary>Flow router placeholder for L3 mode, where the raw packet path bypasses FlowRouter.</summary>
+    /// <summary>Flow router placeholder for Layer 3 mode, where the raw packet path bypasses FlowRouter.</summary>
     private sealed class RejectAllFlowRouter : IFlowRouter
     {
         public FlowDecision Decide(FlowKey flow, string? domain) => FlowDecision.Reject("l3-vpn-bypasses-flow-router");

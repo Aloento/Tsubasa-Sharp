@@ -8,7 +8,7 @@ using TsubasaSharp.L3Vpn;
 namespace TsubasaSharp.Tun.Runtime.Tests;
 
 /// <summary>
-/// In-process L3 loopback topology: FakeTunDevice -> real TunDataPlane L3 tunnel -> real relay
+/// In-process Layer 3 loopback topology: FakeTunDevice -> real TunDataPlane Layer 3 tunnel -> real relay
 /// client/mux over loopback UDP -> real L3VpnGateway session -> userspace forwarder (managed UDP
 /// NAT and TCP terminator) -> real loopback echo servers. No host TUN device or admin rights.
 /// </summary>
@@ -73,7 +73,7 @@ internal sealed class L3VpnE2EHarness : IAsyncDisposable
         await plane.StartAsync();
         await TestWait.UntilAsync(
             () => plane.GetSnapshot().L3Vpn.Active && relay.ActiveHandlers == 1,
-            "the L3 tunnel and gateway session to become active");
+            "the Layer 3 tunnel and gateway session to become active");
         return new L3VpnE2EHarness
         {
             Relay = relay,

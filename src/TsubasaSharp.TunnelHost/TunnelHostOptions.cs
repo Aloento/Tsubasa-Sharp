@@ -151,7 +151,7 @@ public sealed class TunnelHostOptions
     public TunNetstack Netstack { get; init; } = TunNetstack.Gvisor;
 
     /// <summary>
-    /// Opt in to the raw IP L3 tunnel instead of the proxy pipeline. Requires Managed netstack
+    /// Opt in to the raw IP Layer 3 tunnel instead of the proxy pipeline. Requires Managed netstack
     /// (netstack is unused), EnableFakeIp=false, RelayClientFactory and no router/rules/DNS
     /// interceptor or legacy flow transports. Packet admission is enforced by the server gateway,
     /// not by local rule or destination filters; the default remains false.
@@ -276,7 +276,7 @@ public sealed class TunnelHostOptions
 
         if (EnableL3Vpn)
         {
-            // Rules are intentionally absent in raw L3 mode; gateway allowlists govern forwarding.
+            // Rules are intentionally absent in raw Layer 3 mode; gateway allowlists govern forwarding.
         }
         else if (Router is not null)
         {

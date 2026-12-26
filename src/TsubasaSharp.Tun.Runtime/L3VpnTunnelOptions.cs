@@ -2,7 +2,7 @@ using TsubasaSharp.L3Vpn;
 
 namespace TsubasaSharp.Tun.Runtime;
 
-/// <summary>Opt-in L3 VPN tunnel settings layered on top of the authenticated relay stream.</summary>
+/// <summary>Opt-in Layer 3 VPN tunnel settings layered on top of the authenticated relay stream.</summary>
 public sealed class L3VpnTunnelOptions
 {
     /// <summary>Client identity, optional IPv6 identity and MTU offered during the TSLV/1 hello.</summary>

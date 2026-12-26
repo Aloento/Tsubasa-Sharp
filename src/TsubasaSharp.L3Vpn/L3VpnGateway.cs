@@ -4,7 +4,7 @@ using System.Net.Sockets;
 namespace TsubasaSharp.L3Vpn;
 
 /// <summary>
-/// Address-owning L3 VPN gateway over an already authenticated stream (for example the relay TSMS/1
+/// Address-owning Layer 3 VPN gateway over an already authenticated stream (for example the relay TSMS/1
 /// stream). It enforces the client identity allowlist and uniqueness, destination allowlist, TTL decay,
 /// ICMP echo replies for local addresses, and return-path ownership. It never dials or listens itself;
 /// an injected <see cref="IL3VpnPacketForwarder"/> owns forwarding and return traffic.

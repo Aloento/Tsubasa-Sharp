@@ -115,11 +115,11 @@ internal static class TunCommand
         writer.WriteLine("manifest is E_TUN_RULES_UNREADABLE; invalid,");
         writer.WriteLine("tampered or unsupported bundle data is E_TUN_RULE_DATA_INVALID. Rule data is validated before any");
         writer.WriteLine("device or OS state mutation.");
-        writer.WriteLine("--l3-vpn switches from the proxy pipeline to the raw IP L3 tunnel. It exchanges complete");
+        writer.WriteLine("--l3-vpn switches from the proxy pipeline to the raw IP Layer 3 tunnel. It exchanges complete");
         writer.WriteLine("IPv4/IPv6 packets (TCP, UDP and ICMP echo to gateway-owned addresses) over the authenticated");
         writer.WriteLine("relay stream; the server gateway's network allowlists govern forwarding. --l3-address selects");
         writer.WriteLine("the client IPv4 identity (default 10.111.222.1); --ipv6 plus --l3-ipv6-address selects the optional");
-        writer.WriteLine("IPv6 identity. L3 mode uses the managed netstack and disables fake-IP, rules and the in-process");
+        writer.WriteLine("IPv6 identity. Layer 3 mode uses the managed netstack and disables fake-IP, rules and the in-process");
         writer.WriteLine("DNS interceptor; OS DNS remains on the configured bypass unless --system-dns selects another sink.");
         writer.WriteLine("TCP and UDP are forwarded. PROXY UDP uses the authenticated, capability-negotiated relay");
         writer.WriteLine("datagram extension and fails that flow closed if the relay does not negotiate or rejects it;");
@@ -1015,7 +1015,7 @@ internal static class TunCommand
             throw new CommandLineException("--doh-url, --dot-host and --dot-port require --dns-protocol doh or dot. No tunnel was started.");
         }
         if (l3Vpn && dnsProtocol != DnsTransportProtocol.Udp)
-            throw new CommandLineException("--l3-vpn accepts only --dns-protocol udp; the in-process encrypted DNS transport is not used by the raw L3 path");
+            throw new CommandLineException("--l3-vpn accepts only --dns-protocol udp; the in-process encrypted DNS transport is not used by the raw Layer 3 path");
         if ((dnsProtocol is DnsTransportProtocol.DnsOverHttp or DnsTransportProtocol.DnsOverTls) && dnsSpecified)
             throw new CommandLineException("--dns is for plain UDP/TCP DNS and cannot be combined with --dns-protocol doh/dot; use --dns-bootstrap IP[,IP] instead. No tunnel was started.");
         if (dnsProtocol is DnsTransportProtocol.Udp or DnsTransportProtocol.Tcp)

@@ -6,7 +6,7 @@ using TsubasaSharp.TcpStack;
 
 namespace TsubasaSharp.Tun.Runtime;
 
-/// <summary>Configuration for the userspace L3 VPN forwarding adapter.</summary>
+/// <summary>Configuration for the userspace Layer 3 VPN forwarding adapter.</summary>
 public sealed class L3VpnUserspaceForwarderOptions
 {
     /// <summary>Explicit destination allowlist. Empty or null options are rejected.</summary>

@@ -5,7 +5,7 @@ namespace TsubasaSharp.L3Vpn;
 
 /// <summary>
 /// Client side of a negotiated TSLV/1 stream. The caller owns the underlying stream (for example the
-/// relay MuxStream obtained from the reserved L3 VPN target); this session reads and writes complete
+/// relay MuxStream obtained from the reserved Layer 3 VPN target); this session reads and writes complete
 /// raw IP packets and never owns the TUN device.
 /// </summary>
 public sealed class L3VpnClientSession
@@ -44,7 +44,7 @@ public sealed class L3VpnClientSession
         byte[] helloPayload = L3VpnWire.EncodeHello(options.IPv4Address, options.IPv6Address, options.Mtu);
         await writer.WriteAsync(L3VpnFrameType.Hello, helloPayload, cancellationToken).ConfigureAwait(false);
         L3VpnFrame? response = await reader.ReadAsync(L3VpnProtocol.MaxPacketBytes, cancellationToken).ConfigureAwait(false);
-        if (response is null) throw new EndOfStreamException("The L3 VPN server closed the stream during the handshake.");
+        if (response is null) throw new EndOfStreamException("The Layer 3 VPN server closed the stream during the handshake.");
         L3VpnFrame frame = response.Value;
         if (frame.Type == L3VpnFrameType.Reject)
         {

@@ -107,7 +107,7 @@ public sealed class TunDataPlaneOptions
     public IClock? Clock { get; init; }
 
     /// <summary>
-    /// When set, the data plane runs the opt-in raw-IP L3 tunnel instead of the proxy pipeline.
+    /// When set, the data plane runs the opt-in raw-IP Layer 3 tunnel instead of the proxy pipeline.
     /// Requires <see cref="RelayClientFactory"/>; the relay client is owned by this tunnel loop.
     /// The device is still owned by the data plane and disposed during shutdown.
     /// </summary>
