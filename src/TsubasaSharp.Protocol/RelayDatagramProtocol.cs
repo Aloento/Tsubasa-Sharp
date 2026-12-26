@@ -61,7 +61,7 @@ public readonly struct RelayDatagramPacket
 public static class RelayDatagramProtocol
 {
     /// <summary>Handshake capability bit value (private bit 33) advertising relay UDP datagram extension v1.</summary>
-    public const ulong Capability = 1UL << 33;
+    public const ulong Capability = TsubasaSharp.Crypto.ProtocolV2.CapRelayDatagram;
 
     /// <summary>Outer tunnel frame type carrying relay UDP extension packets (0x10, distinct from STREAM 0x0F).</summary>
     public const byte FrameType = 0x10;

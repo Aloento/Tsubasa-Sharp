@@ -13,7 +13,7 @@ namespace TsubasaSharp.Protocol;
 public static class TunnelDatagramProtocol
 {
     /// <summary>Opt-in capability bit for relay-carried resilient raw-IP datagrams (private bit 35).</summary>
-    public const ulong Capability = 1UL << 35;
+    public const ulong Capability = TsubasaSharp.Crypto.ProtocolV2.CapTunnelDatagram;
 
     /// <summary>Largest whole-IP message one call may carry: the IPv6 maximum of 65575 bytes (40-byte header + 65535-byte payload), fragmented by <see cref="TunnelDatagramSender"/>.</summary>
     public const int MaxDatagramBytes = TunnelDatagramSender.MaxMessageBytes;

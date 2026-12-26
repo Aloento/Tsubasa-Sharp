@@ -76,6 +76,13 @@ public sealed class Session : IDisposable
     public bool Has(ulong capabilities) => (_negotiatedCapabilities & capabilities) == capabilities;
     public bool PeerAnnounced(ulong capabilities) => (_peerCapabilities & capabilities) != 0;
 
+    /// <summary>True when both ends negotiated Cap312; every packet of the session then uses the 8-byte short header.</summary>
+    public bool UsesShortHeaders => Has(ProtocolV2.Cap312);
+    /// <summary>Cleartext header size for packets on this session: 8 bytes with Cap312, otherwise the legacy 12 bytes.</summary>
+    public int HeaderSize => UsesShortHeaders ? ShortPacketCodec.HeaderSize : ProtocolConstants.DataHeaderSize;
+    /// <summary>Wire overhead per packet for this session: 24 bytes with Cap312, otherwise the legacy 28 bytes.</summary>
+    public int Overhead => HeaderSize + ProtocolConstants.TagSize;
+
     public int SendPhase
     {
         get { lock (_gate) return _sendPhase; }
@@ -218,10 +225,15 @@ public sealed class Session : IDisposable
     /// </summary>
     public byte[] Send(ReadOnlySpan<byte> plaintext, byte path = 0)
     {
-        byte[] wire = new byte[ProtocolConstants.DataOverhead + plaintext.Length];
-        int written = SealInto(plaintext, wire, path);
-        if (written == wire.Length) return wire;
-        return wire.AsSpan(0, written).ToArray();
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            EnsureApplicationPhaseLocked();
+            byte[] wire = new byte[checked(Overhead + plaintext.Length)];
+            int written = SealLocked(_sendPhase, plaintext, wire, path, out _);
+            if (written == wire.Length) return wire;
+            return wire.AsSpan(0, written).ToArray();
+        }
     }
 
     /// <summary>
@@ -231,11 +243,16 @@ public sealed class Session : IDisposable
     /// </summary>
     public byte[] Send(ReadOnlySpan<byte> plaintext, byte path, out DataPacketHeader header)
     {
-        byte[] wire = new byte[ProtocolConstants.DataOverhead + plaintext.Length];
-        int written = SealInto(plaintext, wire, path);
-        if (written != wire.Length) wire = wire.AsSpan(0, written).ToArray();
-        header = DataCounter.Unpack(BinaryPrimitives.ReadUInt64BigEndian(wire.AsSpan(4, 8)));
-        return wire;
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            EnsureApplicationPhaseLocked();
+            byte[] wire = new byte[checked(Overhead + plaintext.Length)];
+            int written = SealLocked(_sendPhase, plaintext, wire, path, out ulong counter);
+            if (written != wire.Length) wire = wire.AsSpan(0, written).ToArray();
+            header = DataCounter.Unpack(counter);
+            return wire;
+        }
     }
 
     /// <summary>
@@ -249,10 +266,15 @@ public sealed class Session : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            if ((_negotiatedCapabilities & ProtocolV2.CapPq) != 0 && _sendPhase == 0)
-                throw new InvalidOperationException("application data cannot be sealed under the handshake keys of a post-quantum session");
-            return SealLocked(_sendPhase, plaintext, wire, path);
+            EnsureApplicationPhaseLocked();
+            return SealLocked(_sendPhase, plaintext, wire, path, out _);
         }
+    }
+
+    private void EnsureApplicationPhaseLocked()
+    {
+        if ((_negotiatedCapabilities & ProtocolV2.CapPq) != 0 && _sendPhase == 0)
+            throw new InvalidOperationException("application data cannot be sealed under the handshake keys of a post-quantum session");
     }
 
     /// <summary>
@@ -262,10 +284,14 @@ public sealed class Session : IDisposable
     /// </summary>
     public byte[] SendInitial(ReadOnlySpan<byte> plaintext, byte path = 0)
     {
-        byte[] wire = new byte[ProtocolConstants.DataOverhead + plaintext.Length];
-        int written = SealInitialInto(plaintext, wire, path);
-        if (written == wire.Length) return wire;
-        return wire.AsSpan(0, written).ToArray();
+        lock (_gate)
+        {
+            ThrowIfDisposed();
+            byte[] wire = new byte[checked(Overhead + plaintext.Length)];
+            int written = SealLocked(0, plaintext, wire, path, out _);
+            if (written == wire.Length) return wire;
+            return wire.AsSpan(0, written).ToArray();
+        }
     }
 
     /// <summary>Buffer-writing counterpart of <see cref="SendInitial"/>.</summary>
@@ -274,33 +300,42 @@ public sealed class Session : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            return SealLocked(0, plaintext, wire, path);
+            return SealLocked(0, plaintext, wire, path, out _);
         }
     }
 
-    private int SealLocked(int phase, ReadOnlySpan<byte> plaintext, Span<byte> wire, byte path)
+    private int SealLocked(int phase, ReadOnlySpan<byte> plaintext, Span<byte> wire, byte path, out ulong counter)
     {
         if (path >= ProtocolConstants.MaxPaths)
             throw new ArgumentOutOfRangeException(nameof(path), $"path must be below {ProtocolConstants.MaxPaths}");
-        int needed = ProtocolConstants.DataOverhead + plaintext.Length;
+        bool shortHeaders = UsesShortHeaders;
+        int headerSize = shortHeaders ? ShortPacketCodec.HeaderSize : ProtocolConstants.DataHeaderSize;
+        int needed = checked(headerSize + plaintext.Length + ProtocolConstants.TagSize);
         if (wire.Length < needed)
             throw new ArgumentException($"wire buffer must hold at least {needed} bytes", nameof(wire));
         var keys = _phaseKeys[phase] ?? throw new InvalidOperationException("send phase has no keys");
         ulong number = _sendNumbers[phase, path];
         if (number > DataCounter.NumberMask)
             throw new InvalidOperationException("packet numbers exhausted for this phase and path");
-        ulong counter = DataCounter.Pack((byte)phase, path, number);
-        Span<byte> header = wire[..ProtocolConstants.DataHeaderSize];
-        BinaryPrimitives.WriteUInt32BigEndian(header, _sessionId);
-        BinaryPrimitives.WriteUInt64BigEndian(header[4..], counter);
-        Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
-        BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
-        keys.Send.Seal(
-            nonce,
-            plaintext,
-            wire.Slice(ProtocolConstants.DataHeaderSize, plaintext.Length),
-            wire.Slice(ProtocolConstants.DataHeaderSize + plaintext.Length, ProtocolConstants.TagSize),
-            header);
+        counter = DataCounter.Pack((byte)phase, path, number);
+        if (shortHeaders)
+        {
+            ShortPacketCodec.SealInto(keys.Send, _sessionId, counter, plaintext, wire);
+        }
+        else
+        {
+            Span<byte> header = wire[..ProtocolConstants.DataHeaderSize];
+            BinaryPrimitives.WriteUInt32BigEndian(header, _sessionId);
+            BinaryPrimitives.WriteUInt64BigEndian(header[4..], counter);
+            Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
+            BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
+            keys.Send.Seal(
+                nonce,
+                plaintext,
+                wire.Slice(ProtocolConstants.DataHeaderSize, plaintext.Length),
+                wire.Slice(ProtocolConstants.DataHeaderSize + plaintext.Length, ProtocolConstants.TagSize),
+                header);
+        }
         _sendNumbers[phase, path] = number + 1;
         return needed;
     }
@@ -308,7 +343,9 @@ public sealed class Session : IDisposable
     /// <summary>
     /// Opens one packet into caller-owned plaintext memory without allocating. The
     /// status and replay semantics are the same as <see cref="Open"/>; the destination
-    /// must be at least wire.Length - 28 bytes. The span is only written on success.
+    /// must be at least wire.Length - <see cref="Overhead"/> bytes. On a Cap312 session
+    /// the 56-bit number is first reconstructed from the window's highest accepted number
+    /// and only admitted after authentication succeeds. The span is only written on success.
     /// </summary>
     public SessionOpenStatus OpenInto(ReadOnlySpan<byte> wire, Span<byte> plaintext, out int plaintextLength, out DataPacketHeader header)
     {
@@ -317,11 +354,29 @@ public sealed class Session : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            if (wire.Length < ProtocolConstants.DataHeaderSize + ProtocolConstants.TagSize)
+            bool shortHeaders = UsesShortHeaders;
+            int headerSize = shortHeaders ? ShortPacketCodec.HeaderSize : ProtocolConstants.DataHeaderSize;
+            int overhead = headerSize + ProtocolConstants.TagSize;
+            if (wire.Length < overhead)
                 return SessionOpenStatus.TooShort;
-            uint sessionId = BinaryPrimitives.ReadUInt32BigEndian(wire);
-            ulong counter = BinaryPrimitives.ReadUInt64BigEndian(wire[4..12]);
-            header = DataCounter.Unpack(counter);
+            uint sessionId;
+            ulong counter;
+            if (shortHeaders)
+            {
+                if (!ShortPacketCodec.TryReadHeader(wire, out sessionId, out byte headerPhase, out byte headerPath, out uint low24))
+                    return SessionOpenStatus.TooShort;
+                ReplayWindow? known = headerPath < ProtocolConstants.MaxPaths ? _windows[headerPhase, headerPath] : null;
+                ulong nextNumber = known is { Initialized: true } ? known.Highest + 1 : 0;
+                ulong number = ShortCounterReconstruction.ReconstructNumber(nextNumber, low24);
+                counter = ((ulong)wire[ShortPacketCodec.CounterByteOffset] << 56) | number;
+                header = DataCounter.Unpack(counter);
+            }
+            else
+            {
+                sessionId = BinaryPrimitives.ReadUInt32BigEndian(wire);
+                counter = BinaryPrimitives.ReadUInt64BigEndian(wire[4..12]);
+                header = DataCounter.Unpack(counter);
+            }
             if (sessionId != _sessionId)
                 return SessionOpenStatus.WrongSession;
             if (!header.IsValidPath)
@@ -330,25 +385,33 @@ public sealed class Session : IDisposable
             var keys = _phaseKeys[phase];
             if (keys == null)
                 return SessionOpenStatus.PhaseUnavailable;
-            int ciphertextLength = wire.Length - ProtocolConstants.DataHeaderSize - ProtocolConstants.TagSize;
+            int ciphertextLength = wire.Length - overhead;
             if (plaintext.Length < ciphertextLength)
                 throw new ArgumentException("plaintext buffer is too small", nameof(plaintext));
-            if (ciphertextLength > 0 && plaintext.Overlaps(wire.Slice(ProtocolConstants.DataHeaderSize, ciphertextLength)))
+            if (ciphertextLength > 0 && plaintext.Overlaps(wire.Slice(headerSize, ciphertextLength)))
                 throw new ArgumentException("plaintext buffer must not overlap the ciphertext", nameof(plaintext));
-            Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
-            BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
-            try
+            if (shortHeaders)
             {
-                keys.Recv.Open(
-                    nonce,
-                    wire.Slice(ProtocolConstants.DataHeaderSize, ciphertextLength),
-                    wire.Slice(wire.Length - ProtocolConstants.TagSize, ProtocolConstants.TagSize),
-                    plaintext[..ciphertextLength],
-                    wire[..ProtocolConstants.DataHeaderSize]);
+                if (!ShortPacketCodec.TryOpenInto(keys.Recv, _sessionId, counter, wire, plaintext[..ciphertextLength], out _))
+                    return SessionOpenStatus.AuthFailed;
             }
-            catch (CryptographicException)
+            else
             {
-                return SessionOpenStatus.AuthFailed;
+                Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
+                BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
+                try
+                {
+                    keys.Recv.Open(
+                        nonce,
+                        wire.Slice(headerSize, ciphertextLength),
+                        wire.Slice(wire.Length - ProtocolConstants.TagSize, ProtocolConstants.TagSize),
+                        plaintext[..ciphertextLength],
+                        wire[..headerSize]);
+                }
+                catch (CryptographicException)
+                {
+                    return SessionOpenStatus.AuthFailed;
+                }
             }
             if (!PostQuantumPhaseAllowed(phase, plaintext[..ciphertextLength]))
                 return SessionOpenStatus.PostQuantumPhaseMismatch;
@@ -374,12 +437,31 @@ public sealed class Session : IDisposable
         lock (_gate)
         {
             ThrowIfDisposed();
-            if (wire.Length < ProtocolConstants.DataHeaderSize + ProtocolConstants.TagSize)
+            bool shortHeaders = UsesShortHeaders;
+            int headerSize = shortHeaders ? ShortPacketCodec.HeaderSize : ProtocolConstants.DataHeaderSize;
+            int overhead = headerSize + ProtocolConstants.TagSize;
+            if (wire.Length < overhead)
                 return new SessionOpenResult(SessionOpenStatus.TooShort, null, default);
 
-            uint sessionId = BinaryPrimitives.ReadUInt32BigEndian(wire);
-            ulong counter = BinaryPrimitives.ReadUInt64BigEndian(wire[4..12]);
-            DataPacketHeader header = DataCounter.Unpack(counter);
+            uint sessionId;
+            ulong counter;
+            DataPacketHeader header;
+            if (shortHeaders)
+            {
+                if (!ShortPacketCodec.TryReadHeader(wire, out sessionId, out byte headerPhase, out byte headerPath, out uint low24))
+                    return new SessionOpenResult(SessionOpenStatus.TooShort, null, default);
+                ReplayWindow? known = headerPath < ProtocolConstants.MaxPaths ? _windows[headerPhase, headerPath] : null;
+                ulong nextNumber = known is { Initialized: true } ? known.Highest + 1 : 0;
+                ulong number = ShortCounterReconstruction.ReconstructNumber(nextNumber, low24);
+                counter = ((ulong)wire[ShortPacketCodec.CounterByteOffset] << 56) | number;
+                header = DataCounter.Unpack(counter);
+            }
+            else
+            {
+                sessionId = BinaryPrimitives.ReadUInt32BigEndian(wire);
+                counter = BinaryPrimitives.ReadUInt64BigEndian(wire[4..12]);
+                header = DataCounter.Unpack(counter);
+            }
             if (sessionId != _sessionId)
                 return new SessionOpenResult(SessionOpenStatus.WrongSession, null, header);
             if (!header.IsValidPath)
@@ -389,22 +471,30 @@ public sealed class Session : IDisposable
             if (keys == null)
                 return new SessionOpenResult(SessionOpenStatus.PhaseUnavailable, null, header);
 
-            int ciphertextLength = wire.Length - ProtocolConstants.DataHeaderSize - ProtocolConstants.TagSize;
+            int ciphertextLength = wire.Length - overhead;
             var plaintext = new byte[ciphertextLength];
-            Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
-            BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
-            try
+            if (shortHeaders)
             {
-                keys.Recv.Open(
-                    nonce,
-                    wire.Slice(ProtocolConstants.DataHeaderSize, ciphertextLength),
-                    wire.Slice(wire.Length - ProtocolConstants.TagSize, ProtocolConstants.TagSize),
-                    plaintext,
-                    wire[..ProtocolConstants.DataHeaderSize]);
+                if (!ShortPacketCodec.TryOpenInto(keys.Recv, _sessionId, counter, wire, plaintext, out _))
+                    return new SessionOpenResult(SessionOpenStatus.AuthFailed, null, header);
             }
-            catch (CryptographicException)
+            else
             {
-                return new SessionOpenResult(SessionOpenStatus.AuthFailed, null, header);
+                Span<byte> nonce = stackalloc byte[ProtocolConstants.NonceSize];
+                BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], counter);
+                try
+                {
+                    keys.Recv.Open(
+                        nonce,
+                        wire.Slice(headerSize, ciphertextLength),
+                        wire.Slice(wire.Length - ProtocolConstants.TagSize, ProtocolConstants.TagSize),
+                        plaintext,
+                        wire[..headerSize]);
+                }
+                catch (CryptographicException)
+                {
+                    return new SessionOpenResult(SessionOpenStatus.AuthFailed, null, header);
+                }
             }
             if (!PostQuantumPhaseAllowed(phase, plaintext))
                 return new SessionOpenResult(SessionOpenStatus.PostQuantumPhaseMismatch, null, header);
