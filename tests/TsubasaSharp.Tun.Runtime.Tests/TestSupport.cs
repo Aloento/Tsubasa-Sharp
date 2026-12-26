@@ -85,6 +85,7 @@ internal sealed class FakeDatagramTransport : IDatagramTransport
     private readonly Channel<UpstreamDatagram?> _inbox = Channel.CreateUnbounded<UpstreamDatagram?>();
     private readonly object _gate = new();
     private readonly List<SentDatagram> _sent = new();
+    private readonly List<int> _releasedPorts = new();
     private int _disposed;
 
     public Exception? SendException { get; set; }
@@ -120,6 +121,16 @@ internal sealed class FakeDatagramTransport : IDatagramTransport
         }
     }
 
+    public int[] ReleasedPorts
+    {
+        get { lock (_gate) return _releasedPorts.ToArray(); }
+    }
+
+    public void Release(int localPort)
+    {
+        lock (_gate) _releasedPorts.Add(localPort);
+    }
+
     public ValueTask<UpstreamDatagram?> ReceiveAsync(CancellationToken cancellationToken = default)
         => _inbox.Reader.ReadAsync(cancellationToken);
 
@@ -132,6 +143,12 @@ internal sealed class FakeDatagramTransport : IDatagramTransport
         _inbox.Writer.TryComplete();
         return ValueTask.CompletedTask;
     }
+}
+
+internal sealed class NullPacketWriter : IPacketWriter
+{
+    public ValueTask WritePacketAsync(ReadOnlyMemory<byte> packet, CancellationToken cancellationToken = default)
+        => ValueTask.CompletedTask;
 }
 
 internal sealed class RecordingRouter : IFlowRouter

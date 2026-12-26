@@ -108,6 +108,49 @@ public sealed class TunDataPlaneUdpTests
     }
 
     [Fact]
+    public async Task UdpNat_ExpiryAndCapacityEviction_ReleaseDirectSocketsAndReuseCapacity()
+    {
+        await using LoopbackUdpEchoServer echo = new();
+        var clock = new FakeClock();
+        var transport = new DirectUdpDatagramTransport(new DirectUdpTransportOptions { MaxSessions = 2, MaxPendingDatagrams = 8 });
+        await using var nat = new UdpNat(new UdpNatOptions
+        {
+            MaxSessions = 2,
+            IdleTimeout = TimeSpan.FromSeconds(10),
+            FirstLocalPort = 40000,
+            LastLocalPort = 40016,
+        }, new NullPacketWriter(), transport, clock: clock);
+        IpAddress remoteAddress = IpAddress.Parse("127.0.0.1");
+        var remote = new DatagramEndpoint(remoteAddress, echo.Port);
+        IpAddress clientAddress = IpAddress.Parse("192.0.2.10");
+        FlowKey Flow(int sourcePort) => new(AddressFamily.InterNetwork, IpProtocol.Udp, clientAddress, sourcePort, remoteAddress, remote.Port);
+        FlowKey a = Flow(41000), b = Flow(41001), c = Flow(41002), d = Flow(41003), e = Flow(41004);
+
+        Assert.Equal(UdpNatSendStatus.Sent, await nat.SendAsync(a, FlowAction.Direct, "a"u8.ToArray()));
+        Assert.Equal(UdpNatSendStatus.Sent, await nat.SendAsync(b, FlowAction.Direct, "b"u8.ToArray()));
+        Assert.Equal(2, transport.GetSnapshot().ActiveSessions);
+
+        // Idle expiry must close both direct sockets or the transport cap permanently rejects every new flow.
+        clock.AdvanceMs(10_001);
+        Assert.Equal(2, nat.SweepExpired());
+        Assert.Equal(0, transport.GetSnapshot().ActiveSessions);
+        Assert.Equal(2, transport.GetSnapshot().SessionsClosed);
+        Assert.Equal(UdpNatSendStatus.Sent, await nat.SendAsync(c, FlowAction.Direct, "c"u8.ToArray()));
+        Assert.Equal(1, transport.GetSnapshot().ActiveSessions);
+        Assert.Equal(UdpNatSendStatus.Sent, await nat.SendAsync(d, FlowAction.Direct, "d"u8.ToArray()));
+        Assert.Equal(2, transport.GetSnapshot().ActiveSessions);
+
+        // At the NAT cap the LRU victim's socket is released before the replacement flow binds.
+        clock.AdvanceMs(1);
+        Assert.Equal(UdpNatSendStatus.Sent, await nat.SendAsync(e, FlowAction.Direct, "e"u8.ToArray()));
+        Assert.Equal(1, nat.GetSnapshot().SessionsEvictedCapacity);
+        Assert.Equal(2, nat.GetSnapshot().ActiveSessions);
+        Assert.Equal(2, transport.GetSnapshot().ActiveSessions);
+        Assert.Equal(0, transport.GetSnapshot().SessionsRejected);
+        Assert.Equal(0, transport.GetSnapshot().SendFailures);
+    }
+
+    [Fact]
     public async Task Pipeline_UdpDirect_RoutesReplyBackThroughNat()
     {
         byte[] request = Encoding.UTF8.GetBytes("direct udp request");

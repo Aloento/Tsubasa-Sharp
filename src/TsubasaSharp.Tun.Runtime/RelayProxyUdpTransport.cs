@@ -274,6 +274,31 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
         return null;
     }
 
+    /// <summary>
+    /// Closes and removes the UDP flow bound to <paramref name="localPort"/>, if any, and permits a
+    /// later send on that port to open a fresh flow. Synchronous and idempotent: the close is local
+    /// (best-effort CLOSE to the relay) and the receive pump observes the close on its own.
+    /// </summary>
+    public void Release(int localPort)
+    {
+        Binding? binding;
+        RelayUdpFlow? flow;
+        lock (_gate)
+        {
+            if (!_bindings.TryGetValue(localPort, out binding))
+                return;
+            _bindings.Remove(localPort);
+            binding.MarkReleased();
+            flow = binding.Flow;
+        }
+
+        binding.ReleaseLease();
+        if (flow is not null)
+        {
+            try { flow.DisposeAsync().AsTask().GetAwaiter().GetResult(); } catch (Exception) { }
+        }
+    }
+
     private async Task<RelayUdpFlow> OpenBindingAsync(Binding binding)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
@@ -286,7 +311,7 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
             bool installed = false;
             lock (_gate)
             {
-                if (_disposed == 0)
+                if (_disposed == 0 && !binding.IsReleased)
                 {
                     binding.Flow = flow;
                     installed = true;
@@ -523,6 +548,10 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
         public Task<RelayUdpFlow> OpenTask { get; set; } = Task.FromException<RelayUdpFlow>(new InvalidOperationException("The flow was not opened."));
         public RelayUdpFlow? Flow { get; set; }
         public Task? PumpTask { get; set; }
+
+        private int _released;
+        public bool IsReleased => Volatile.Read(ref _released) != 0;
+        public void MarkReleased() => Interlocked.Exchange(ref _released, 1);
 
         public void ReleaseLease()
         {

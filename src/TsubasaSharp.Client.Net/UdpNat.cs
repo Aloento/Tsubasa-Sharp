@@ -580,7 +580,16 @@ public sealed class UdpNat : IAsyncDisposable
     private void RemoveSessionLocked(Session session)
     {
         if (_byFlow.TryGetValue(session.Flow, out var current) && ReferenceEquals(current, session)) _byFlow.Remove(session.Flow);
-        if (_byPort.TryGetValue(session.LocalPort, out var currentPort) && ReferenceEquals(currentPort, session)) _byPort.Remove(session.LocalPort);
+        if (_byPort.TryGetValue(session.LocalPort, out var currentPort) && ReferenceEquals(currentPort, session))
+        {
+            _byPort.Remove(session.LocalPort);
+            // Retire the transport binding before this local port can be handed to a new session.
+            // Transports must make Release synchronous and bounded (never wait for receive pumps or
+            // call back into the NAT); calling it under _gate also keeps a delayed release from
+            // closing a replacement binding that reused the same port.
+            IDatagramTransport? transport = session.Route == FlowAction.Direct ? _directTransport : _proxyTransport;
+            transport?.Release(session.LocalPort);
+        }
     }
 
     /// <summary>Cancels receive pumps, disposes both transports (taking ownership) and clears the table.</summary>

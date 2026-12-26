@@ -133,6 +133,8 @@ public class ProtectedDestinationTests
     [InlineData("ff00::", DestinationClass.Multicast)]
     [InlineData("255.255.255.255", DestinationClass.Broadcast)]
     [InlineData("0.0.0.0", DestinationClass.Unspecified)]
+    [InlineData("0.0.0.1", DestinationClass.Unspecified)]
+    [InlineData("0.255.255.255", DestinationClass.Unspecified)]
     [InlineData("::", DestinationClass.Unspecified)]
     [InlineData("::ffff:127.0.0.1", DestinationClass.Loopback)]
     [InlineData("::ffff:127.255.255.254", DestinationClass.Loopback)]
@@ -140,6 +142,7 @@ public class ProtectedDestinationTests
     [InlineData("::ffff:224.0.0.251", DestinationClass.Multicast)]
     [InlineData("::ffff:255.255.255.255", DestinationClass.Broadcast)]
     [InlineData("::ffff:0.0.0.0", DestinationClass.Unspecified)]
+    [InlineData("::ffff:0.0.0.1", DestinationClass.Unspecified)]
     public void ProtectedDestinationsAreClassified(string address, DestinationClass expected)
     {
         IpAddress ip = IpAddress.Parse(address);

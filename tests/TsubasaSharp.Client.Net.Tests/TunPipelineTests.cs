@@ -571,6 +571,42 @@ public class TunPipelineTests
     }
 
     [Fact]
+    public async Task ThisNetworkDestinationsAreDroppedBeforeDirectRoutingForUdpAndTcp()
+    {
+        await using var h = new Harness();
+        h.Router.Handler = (_, _) => FlowDecision.Direct("test would leak");
+        h.Dns.Handler = _ => ValueTask.FromResult<ReadOnlyMemory<byte>?>(DnsResponse);
+        IpAddress thisNetwork = IpAddress.Parse("0.0.0.1");
+        byte[] udp = Packets.Udp4(Packets.ClientA, 5000, thisNetwork, 9000, "must-not-leak"u8);
+        byte[] tcp = Packets.Tcp4(Packets.ClientA, 5001, thisNetwork, 443, 1000, 0, TcpFlags.Syn);
+
+        await h.Pipeline.ProcessPacketAsync(udp);
+        await h.Pipeline.ProcessPacketAsync(tcp);
+
+        Assert.Equal(0, h.Router.CallCount);
+        Assert.Equal(0, h.Dns.Calls);
+        Assert.Equal(0, h.Direct.SentCount);
+        Assert.Equal(0, h.Proxy.SentCount);
+        Assert.Equal(0, h.Tcp.Calls);
+        Assert.Equal(0, h.Device.WriteCalls);
+        Assert.Empty(h.Pipeline.Nat.GetSessions());
+        PipelineSnapshot snap = h.Pipeline.Counters.GetSnapshot();
+        Assert.Equal(2, snap.Protected);
+        Assert.Equal(2, snap.Dropped);
+        Assert.Equal(2, snap.PacketsIn);
+        Assert.Equal(0, snap.UdpForwarded);
+        Assert.Equal(0, snap.TcpDelegated);
+
+        // 0.0.0.0 itself keeps its existing protected behavior; a public destination still routes.
+        await h.Pipeline.ProcessPacketAsync(Packets.Udp4(Packets.ClientA, 5000, IpAddress.Parse("0.0.0.0"), 9000, "x"u8));
+        Assert.Equal(3, h.Pipeline.Counters.GetSnapshot().Protected);
+        await h.Pipeline.ProcessPacketAsync(Packets.Udp4(Packets.ClientA, 5000, Packets.Server, Packets.EchoPort, "public"u8));
+        Assert.Equal(1, h.Router.CallCount);
+        Assert.Equal(1, h.Direct.SentCount);
+        Assert.Equal(0, h.Proxy.SentCount);
+    }
+
+    [Fact]
     public async Task Ipv6PacketsAreDroppedByDefaultAndForwardedWhenEnabled()
     {
         byte[] v6Packet = Packets.Udp6(Packets.ClientV6, 6000, Packets.ServerV6, Packets.EchoPort, "v6 payload"u8);
