@@ -21,6 +21,21 @@ public sealed record DatagramTcpListenerOptions
     /// <summary>Clock used for idle-peer TTL and sweep timing.</summary>
     public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
 
+    /// <summary>
+    /// Optional SYN admission gate. When set, only new flows whose initial sequence
+    /// number the gate admits become peers; existing peers bypass the gate. A null gate
+    /// accepts every valid SYN.
+    /// </summary>
+    public FakeTcpSynGate? SynGate { get; init; }
+
+    /// <summary>
+    /// Optional receiver for packets belonging to a flow refused by <see cref="SynGate"/>.
+    /// The callback is given a copy of each IP/TCP packet after a SYN is refused and for
+    /// later packets from the same remote endpoint, allowing a site TCP stack to answer
+    /// unauthenticated probes. There is no callback when it is null.
+    /// </summary>
+    public Action<byte[]>? UnadmittedPacket { get; init; }
+
     internal void Validate()
     {
         if (MaxPeers <= 0)
@@ -50,6 +65,7 @@ public sealed class DatagramTcpListener : IDisposable
     private readonly object _gate = new();
     private readonly object _receiveGate = new();
     private readonly Dictionary<TcpFlowEndPoint, Peer> _peers = new();
+    private readonly Dictionary<TcpFlowEndPoint, long> _strangers = new();
     private readonly Queue<DatagramTcpDatagram> _received;
     private readonly TcpPacketSendHandler _send;
     private readonly IRawTcpSocket? _rawSocket;
@@ -61,6 +77,8 @@ public sealed class DatagramTcpListener : IDisposable
     private readonly TimeSpan _sweepInterval;
     private readonly int _receiveQueueCapacity;
     private readonly TimeProvider _timeProvider;
+    private readonly FakeTcpSynGate? _synGate;
+    private readonly Action<byte[]>? _unadmittedPacket;
 
     private TaskCompletionSource<bool> _signal = NewSignal();
     private long _lastSweepTimestamp;
@@ -97,6 +115,8 @@ public sealed class DatagramTcpListener : IDisposable
         _sweepInterval = options.SweepInterval;
         _receiveQueueCapacity = options.ReceiveQueueCapacity;
         _timeProvider = options.TimeProvider;
+        _synGate = options.SynGate;
+        _unadmittedPacket = options.UnadmittedPacket;
         _send = send;
         _family = family;
         _rawSocket = rawSocket;
@@ -245,6 +265,16 @@ public sealed class DatagramTcpListener : IDisposable
         }
     }
 
+    /// <summary>Number of refused-flow remote endpoints currently routed to <see cref="DatagramTcpListenerOptions.UnadmittedPacket"/>.</summary>
+    public int StrangerCount
+    {
+        get
+        {
+            lock (_gate)
+                return _strangers.Count;
+        }
+    }
+
     public int QueuedDatagrams
     {
         get
@@ -270,20 +300,37 @@ public sealed class DatagramTcpListener : IDisposable
 
     /// <summary>
     /// Sends one datagram to the established peer identified by its remote IPv4 endpoint.
-    /// Wraps the payload as one PSH+ACK segment with no ACK wait, window, queue or
+    /// Wraps the payload as the final segment of its push run with no ACK wait, window, queue or
     /// retransmission. Returns false when the peer is unknown or not established (the
     /// upstream "peer not established" / "no such peer" errors), throws for invalid
     /// payload sizes or after disposal, and lets raw send failures propagate.
     /// </summary>
     public bool SendTo(Ipv4EndPoint peer, ReadOnlySpan<byte> datagram) =>
-        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram);
+        SendTo(peer, datagram, lastInRun: true);
+
+    /// <summary>
+    /// IPv4 form that marks whether this datagram ends a push run. With peer Cap312
+    /// enabled, a complete TLS application-data record and <paramref name="lastInRun"/>
+    /// false is sent ACK-only so adjacent records share one PSH-delimited run; other
+    /// data and the final segment retain PSH+ACK.
+    /// </summary>
+    public bool SendTo(Ipv4EndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun) =>
+        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram, lastInRun);
 
     /// <summary>IPv6 form of <see cref="SendTo(Ipv4EndPoint, ReadOnlySpan{byte})"/>; up to <see cref="Ipv6Tcp.MaxPayload"/> bytes.</summary>
     public bool SendTo(Ipv6EndPoint peer, ReadOnlySpan<byte> datagram) =>
-        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram);
+        SendTo(peer, datagram, lastInRun: true);
+
+    /// <summary>IPv6 form of <see cref="SendTo(Ipv4EndPoint, ReadOnlySpan{byte}, bool)"/>.</summary>
+    public bool SendTo(Ipv6EndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun) =>
+        SendTo(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), datagram, lastInRun);
 
     /// <summary>Family-neutral form of <see cref="SendTo(Ipv4EndPoint, ReadOnlySpan{byte})"/> using a received <see cref="DatagramTcpDatagram.RemoteIPEndPoint"/>.</summary>
-    public bool SendTo(IPEndPoint peer, ReadOnlySpan<byte> datagram)
+    public bool SendTo(IPEndPoint peer, ReadOnlySpan<byte> datagram) =>
+        SendTo(peer, datagram, lastInRun: true);
+
+    /// <summary>Family-neutral form that marks whether this datagram ends a push run.</summary>
+    public bool SendTo(IPEndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun)
     {
         ArgumentNullException.ThrowIfNull(peer);
         TcpAddress address = peer.AddressFamily switch
@@ -292,10 +339,51 @@ public sealed class DatagramTcpListener : IDisposable
             AddressFamily.InterNetworkV6 => TcpAddress.From(Ipv6Address.FromIPAddress(peer.Address)),
             _ => throw new ArgumentException("the peer endpoint must be IPv4 or IPv6", nameof(peer)),
         };
-        return SendTo(new TcpFlowEndPoint(address, (ushort)peer.Port), datagram);
+        return SendTo(new TcpFlowEndPoint(address, (ushort)peer.Port), datagram, lastInRun);
     }
 
-    private bool SendTo(TcpFlowEndPoint peer, ReadOnlySpan<byte> datagram)
+    /// <summary>
+    /// Records whether an established peer negotiated Cap312. It defaults to false;
+    /// call after session negotiation. Returns false when the peer is unknown or has a
+    /// different address family.
+    /// </summary>
+    public bool SetPeerUsesCap312(Ipv4EndPoint peer, bool usesCap312) =>
+        SetPeerUsesCap312(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), usesCap312);
+
+    /// <summary>IPv6 form of <see cref="SetPeerUsesCap312(Ipv4EndPoint, bool)"/>.</summary>
+    public bool SetPeerUsesCap312(Ipv6EndPoint peer, bool usesCap312) =>
+        SetPeerUsesCap312(new TcpFlowEndPoint(TcpAddress.From(peer.Address), peer.Port), usesCap312);
+
+    /// <summary>Family-neutral form of <see cref="SetPeerUsesCap312(Ipv4EndPoint, bool)"/>.</summary>
+    public bool SetPeerUsesCap312(IPEndPoint peer, bool usesCap312)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        TcpAddress address = peer.AddressFamily switch
+        {
+            AddressFamily.InterNetwork => TcpAddress.From(Ipv4Address.FromIPAddress(peer.Address)),
+            AddressFamily.InterNetworkV6 => TcpAddress.From(Ipv6Address.FromIPAddress(peer.Address)),
+            _ => throw new ArgumentException("the peer endpoint must be IPv4 or IPv6", nameof(peer)),
+        };
+        return SetPeerUsesCap312(new TcpFlowEndPoint(address, (ushort)peer.Port), usesCap312);
+    }
+
+    private bool SetPeerUsesCap312(TcpFlowEndPoint peer, bool usesCap312)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            throw ListenerClosedException();
+        if (peer.Address.AddressFamily != _family)
+            return false;
+        Peer? entry;
+        lock (_gate)
+        {
+            if (!_peers.TryGetValue(peer, out entry))
+                return false;
+        }
+        entry.Endpoint.UsesCap312 = usesCap312;
+        return true;
+    }
+
+    private bool SendTo(TcpFlowEndPoint peer, ReadOnlySpan<byte> datagram, bool lastInRun)
     {
         if (datagram.Length == 0)
             throw new ArgumentException("a fake-TCP datagram must contain at least one byte", nameof(datagram));
@@ -318,7 +406,7 @@ public sealed class DatagramTcpListener : IDisposable
 
         int headerOverhead = peer.Address.IsIpv6 ? Ipv6Tcp.HeaderOverhead : Ipv4Tcp.HeaderOverhead;
         byte[] scratch = DatagramTcpSendScratch.Get(headerOverhead + datagram.Length);
-        if (!entry.Endpoint.TrySend(datagram, scratch, out int written))
+        if (!entry.Endpoint.TrySend(datagram, lastInRun, scratch, out int written))
             return false;
         if (Volatile.Read(ref _disposed) != 0)
             return false;
@@ -413,7 +501,10 @@ public sealed class DatagramTcpListener : IDisposable
         _rawSocket?.Dispose();
         _rawSocket6?.Dispose();
         lock (_gate)
+        {
             _peers.Clear();
+            _strangers.Clear();
+        }
         if (_rawSocket is not null)
             Volatile.Write(ref _cleanupError, _rawSocket.CleanupError);
         else if (_rawSocket6 is not null)
@@ -447,50 +538,87 @@ public sealed class DatagramTcpListener : IDisposable
         TcpFlowEndPoint remote = new(segment.SourceAddress, segment.SourcePort);
         bool syn = (segment.Flags & TcpFlags.Syn) != 0;
         bool retransmittedSyn = false;
-        Peer peer;
+        bool strangerRoute = false;
+        Peer? peer = null;
         long now = _timeProvider.GetTimestamp();
         lock (_gate)
         {
             if (Volatile.Read(ref _disposed) != 0)
                 return;
-            if (!_peers.TryGetValue(remote, out Peer? existing))
-            {
-                // Only a SYN creates per-peer state; anything else from an unknown peer is ignored.
-                if (!syn)
-                    return;
-                if (_timeProvider.GetElapsedTime(_lastSweepTimestamp, now) > _sweepInterval)
-                {
-                    SweepLocked(now);
-                    _lastSweepTimestamp = now;
-                }
-                if (_peers.Count >= _maxPeers)
-                    return;
-                _nextInitialSequenceNumber = unchecked(_nextInitialSequenceNumber + 0x01000000);
-                DatagramTcpEndpoint endpoint = _family == AddressFamily.InterNetworkV6
-                    ? new DatagramTcpEndpoint(
-                        segment.DestinationAddress.AsIpv6,
-                        segment.DestinationPort,
-                        segment.SourceAddress.AsIpv6,
-                        segment.SourcePort,
-                        _nextInitialSequenceNumber,
-                        isServer: true)
-                    : new DatagramTcpEndpoint(
-                        segment.DestinationAddress.AsIpv4,
-                        segment.DestinationPort,
-                        segment.SourceAddress.AsIpv4,
-                        segment.SourcePort,
-                        _nextInitialSequenceNumber,
-                        isServer: true);
-                peer = new Peer(endpoint);
-                _peers.Add(remote, peer);
-            }
-            else
+            if (_peers.TryGetValue(remote, out Peer? existing))
             {
                 peer = existing;
                 retransmittedSyn = syn;
+                existing.LastSeenTimestamp = now;
             }
-            peer.LastSeenTimestamp = now;
+            else
+            {
+                if (_strangers.TryGetValue(remote, out long strangerSince))
+                {
+                    if (_timeProvider.GetElapsedTime(strangerSince, now) <= _peerTtl)
+                    {
+                        _strangers[remote] = now;
+                        strangerRoute = true;
+                    }
+                    else
+                    {
+                        _strangers.Remove(remote);
+                    }
+                }
+                if (!strangerRoute)
+                {
+                    // Only an admitted SYN may create per-peer state.
+                    if (!syn)
+                        return;
+                    if (_timeProvider.GetElapsedTime(_lastSweepTimestamp, now) > _sweepInterval)
+                    {
+                        SweepLocked(now);
+                        _lastSweepTimestamp = now;
+                    }
+                    if (_synGate is not null &&
+                        !_synGate.Admit(segment.SequenceNumber, remote.ToIPEndPoint(), _timeProvider.GetUtcNow()))
+                    {
+                        if (_strangers.Count < _maxPeers)
+                            _strangers[remote] = now;
+                        strangerRoute = true;
+                    }
+                    else if (_peers.Count < _maxPeers)
+                    {
+                        _nextInitialSequenceNumber = unchecked(_nextInitialSequenceNumber + 0x01000000);
+                        DatagramTcpEndpoint endpoint = _family == AddressFamily.InterNetworkV6
+                            ? new DatagramTcpEndpoint(
+                                segment.DestinationAddress.AsIpv6,
+                                segment.DestinationPort,
+                                segment.SourceAddress.AsIpv6,
+                                segment.SourcePort,
+                                _nextInitialSequenceNumber,
+                                isServer: true)
+                            : new DatagramTcpEndpoint(
+                                segment.DestinationAddress.AsIpv4,
+                                segment.DestinationPort,
+                                segment.SourceAddress.AsIpv4,
+                                segment.SourcePort,
+                                _nextInitialSequenceNumber,
+                                isServer: true);
+                        peer = new Peer(endpoint);
+                        _peers.Add(remote, peer);
+                        peer.LastSeenTimestamp = now;
+                    }
+                    else
+                    {
+                        return;
+                    }
+                }
+            }
         }
+
+        if (strangerRoute)
+        {
+            _unadmittedPacket?.Invoke(raw.ToArray());
+            return;
+        }
+        if (peer is null)
+            return;
 
         peer.Endpoint.ProcessParsed(segment, out byte[]? reply, out byte[]? datagram);
         if (reply is not null)
@@ -500,7 +628,7 @@ public sealed class DatagramTcpListener : IDisposable
                 Interlocked.Increment(ref _handshakeRetransmissions);
         }
         if (datagram is not null)
-            Enqueue(remote, datagram);
+            Enqueue(remote, datagram, (segment.Flags & TcpFlags.Psh) != 0);
         if (peer.Endpoint.State == DatagramTcpState.Closed)
             RemovePeer(remote, peer);
     }
@@ -514,7 +642,7 @@ public sealed class DatagramTcpListener : IDisposable
         }
     }
 
-    private void Enqueue(TcpFlowEndPoint remote, byte[] payload)
+    private void Enqueue(TcpFlowEndPoint remote, byte[] payload, bool push)
     {
         lock (_receiveGate)
         {
@@ -525,7 +653,7 @@ public sealed class DatagramTcpListener : IDisposable
                 Interlocked.Increment(ref _receiveDrops);
                 return;
             }
-            _received.Enqueue(new DatagramTcpDatagram(remote.Address, remote.Port, payload));
+            _received.Enqueue(new DatagramTcpDatagram(remote.Address, remote.Port, payload, push));
             Interlocked.Increment(ref _datagramsReceived);
             Interlocked.Add(ref _bytesReceived, payload.Length);
             SignalLocked();
@@ -544,6 +672,17 @@ public sealed class DatagramTcpListener : IDisposable
     private void SweepLocked(long now)
     {
         List<TcpFlowEndPoint>? expired = null;
+        List<TcpFlowEndPoint>? oldStrangers = null;
+        foreach (KeyValuePair<TcpFlowEndPoint, long> pair in _strangers)
+        {
+            if (_timeProvider.GetElapsedTime(pair.Value, now) > _peerTtl)
+                (oldStrangers ??= new List<TcpFlowEndPoint>()).Add(pair.Key);
+        }
+        if (oldStrangers is not null)
+        {
+            foreach (TcpFlowEndPoint key in oldStrangers)
+                _strangers.Remove(key);
+        }
         foreach (KeyValuePair<TcpFlowEndPoint, Peer> pair in _peers)
         {
             if (_timeProvider.GetElapsedTime(pair.Value.LastSeenTimestamp, now) > _peerTtl)

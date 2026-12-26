@@ -68,7 +68,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     private readonly Func<TimeSpan> _clock;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _handshakeRetryInterval;
-    private readonly Queue<byte[]> _received;
+    private readonly Queue<DatagramTcpFrame> _received;
     private readonly int _receiveQueueCapacity;
 
     private TaskCompletionSource<bool> _signal = NewSignal();
@@ -194,7 +194,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         _rawSocket = rawSocket;
         _rawSocket6 = rawSocket6;
         _isIpv6 = localAddress.IsIpv6;
-        _received = new Queue<byte[]>(Math.Min(receiveQueueCapacity, 16));
+        _received = new Queue<DatagramTcpFrame>(Math.Min(receiveQueueCapacity, 16));
     }
 
     public Ipv4EndPoint LocalEndPoint => _endpoint.LocalEndPoint;
@@ -206,6 +206,17 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     public AddressFamily AddressFamily => _endpoint.AddressFamily;
     public uint InitialSequenceNumber => _endpoint.InitialSequenceNumber;
     public DatagramTcpState State => _endpoint.State;
+
+    /// <summary>
+    /// Whether the established peer negotiated Cap312. Set this after the session
+    /// handshake; it defaults to false. A complete TLS application-data record sent
+    /// with <c>lastInRun: false</c> omits PSH only while this is true.
+    /// </summary>
+    public bool UsesCap312
+    {
+        get => _endpoint.UsesCap312;
+        set => _endpoint.UsesCap312 = value;
+    }
 
     /// <summary>The next sequence number this end will emit.</summary>
     public uint SendSequence => _endpoint.SendSequence;
@@ -468,7 +479,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     }
 
     /// <summary>
-    /// Sends one datagram as a single PSH+ACK segment (at most the family's maximum
+    /// Sends one datagram as the final segment of its push run (at most the family's maximum
     /// payload: <see cref="Ipv6Tcp.MaxPayload"/> for IPv6, <see cref="Ipv4Tcp.MaxPayload"/> for
     /// IPv4) and advances the sequence number. Never
     /// waits for an ACK, a window or a timer, never queues and never retransmits.
@@ -477,7 +488,16 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     /// <see cref="ArgumentException"/>/<see cref="ArgumentOutOfRangeException"/> for an
     /// empty or oversized datagram. A raw transport failure propagates as-is.
     /// </summary>
-    public int Send(ReadOnlySpan<byte> datagram)
+    public int Send(ReadOnlySpan<byte> datagram) => Send(datagram, lastInRun: true);
+
+    /// <summary>
+    /// Sends one datagram and advances the sequence number. With <see cref="UsesCap312"/>
+    /// set, a non-final complete TLS application-data record is sent ACK-only so adjacent
+    /// records form one PSH-delimited push run; other data and every final segment retain
+    /// PSH+ACK. Nothing is acknowledged, queued or retransmitted. The return value is the
+    /// payload length written; the exception contract matches <see cref="Send(ReadOnlySpan{byte})"/>.
+    /// </summary>
+    public int Send(ReadOnlySpan<byte> datagram, bool lastInRun)
     {
         if (datagram.Length == 0)
             throw new ArgumentException("a fake-TCP datagram must contain at least one byte", nameof(datagram));
@@ -489,7 +509,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
 
         int required = (_isIpv6 ? Ipv6Tcp.HeaderOverhead : Ipv4Tcp.HeaderOverhead) + datagram.Length;
         byte[] scratch = DatagramTcpSendScratch.Get(required);
-        if (!_endpoint.TrySend(datagram, scratch, out int written))
+        if (!_endpoint.TrySend(datagram, lastInRun, scratch, out int written))
             throw ClosedOrNotEstablishedException();
 
         if (Volatile.Read(ref _disposed) != 0)
@@ -513,8 +533,8 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
             Task signal;
             lock (_gate)
             {
-                if (_received.TryDequeue(out byte[]? datagram))
-                    return datagram;
+                if (_received.TryDequeue(out DatagramTcpFrame? frame))
+                    return frame.Payload;
                 if (Volatile.Read(ref _disposed) != 0)
                     throw ClosedException();
                 if (_receiveClosed)
@@ -528,7 +548,41 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     public bool TryReceive(out byte[]? datagram)
     {
         lock (_gate)
-            return _received.TryDequeue(out datagram);
+        {
+            if (_received.TryDequeue(out DatagramTcpFrame? frame))
+            {
+                datagram = frame.Payload;
+                return true;
+            }
+            datagram = null;
+            return false;
+        }
+    }
+
+    /// <summary>Receives the next frame, including the PSH bit needed to delimit Cap312 push runs.</summary>
+    public async ValueTask<DatagramTcpFrame> ReceiveFrameAsync(CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            Task signal;
+            lock (_gate)
+            {
+                if (_received.TryDequeue(out DatagramTcpFrame? frame))
+                    return frame;
+                if (Volatile.Read(ref _disposed) != 0)
+                    throw ClosedException();
+                if (_receiveClosed)
+                    throw ReceiveClosedExceptionLocked();
+                signal = _signal.Task;
+            }
+            await signal.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public bool TryReceiveFrame(out DatagramTcpFrame? frame)
+    {
+        lock (_gate)
+            return _received.TryDequeue(out frame);
     }
 
     /// <summary>
@@ -610,7 +664,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         if (reply is not null)
             SendPacketBestEffort(reply, remote);
         if (datagram is not null)
-            EnqueueReceived(datagram);
+            EnqueueReceived(datagram, (segment.Flags & TcpFlags.Psh) != 0);
         if (after == before)
             return;
         if (after == DatagramTcpState.Closed)
@@ -633,7 +687,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         }
     }
 
-    private void EnqueueReceived(byte[] datagram)
+    private void EnqueueReceived(byte[] datagram, bool push)
     {
         lock (_gate)
         {
@@ -644,7 +698,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
                 Interlocked.Increment(ref _receiveDrops);
                 return;
             }
-            _received.Enqueue(datagram);
+            _received.Enqueue(new DatagramTcpFrame(datagram, push));
             Interlocked.Increment(ref _datagramsReceived);
             Interlocked.Add(ref _bytesReceived, datagram.Length);
             SignalLocked();
