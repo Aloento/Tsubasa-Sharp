@@ -4,10 +4,12 @@ using System.Net.Sockets;
 namespace TsubasaSharp.L3Vpn;
 
 /// <summary>
-/// Address-owning Layer 3 VPN gateway over an already authenticated stream (for example the relay TSMS/1
-/// stream). It enforces the client identity allowlist and uniqueness, destination allowlist, TTL decay,
-/// ICMP echo replies for local addresses, and return-path ownership. It never dials or listens itself;
-/// an injected <see cref="IL3VpnPacketForwarder"/> owns forwarding and return traffic.
+/// Address-owning Layer 3 VPN gateway over an already authenticated transport. A session performs its
+/// TSLV/1 hello/ack on a control stream and exchanges raw IP packets either as stream frames (legacy,
+/// test-only binding) or as whole datagrams through an <see cref="IL3VpnDatagramChannel"/>. It enforces
+/// the client identity allowlist and uniqueness, destination allowlist, TTL decay, ICMP echo replies for
+/// local addresses, and return-path ownership. It never dials or listens itself; an injected
+/// <see cref="IL3VpnPacketForwarder"/> owns forwarding and return traffic.
 /// </summary>
 public sealed class L3VpnGateway : IAsyncDisposable
 {
@@ -60,16 +62,34 @@ public sealed class L3VpnGateway : IAsyncDisposable
     /// Cancellation and clean EOF, bye, or protocol rejection end this task normally; transport exceptions
     /// from the stream propagate after cleanup.
     /// </summary>
-    public async Task RunSessionAsync(Stream stream, CancellationToken cancellationToken = default)
+    public Task RunSessionAsync(Stream stream, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
+        return RunSessionCoreAsync(stream, null, cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs one session whose hello/ack control handshake stays on <paramref name="controlStream"/> and
+    /// whose raw IP packets are exchanged as whole datagrams through <paramref name="packets"/>. The
+    /// caller owns and disposes both transports. Cancellation, channel closure, clean control-stream EOF,
+    /// bye, or protocol rejection end this task normally; transport exceptions propagate after cleanup.
+    /// </summary>
+    public Task RunSessionAsync(Stream controlStream, IL3VpnDatagramChannel packets, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(controlStream);
+        ArgumentNullException.ThrowIfNull(packets);
+        return RunSessionCoreAsync(controlStream, packets, cancellationToken);
+    }
+
+    private async Task RunSessionCoreAsync(Stream stream, IL3VpnDatagramChannel? packets, CancellationToken cancellationToken)
+    {
         L3VpnServerSession? session = null;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
             if (_sessions.Count < _options.MaxSessions)
             {
-                session = new L3VpnServerSession(this, stream);
+                session = new L3VpnServerSession(this, stream, packets);
                 _sessions.Add(session);
                 Interlocked.Increment(ref _totalSessions);
             }
@@ -225,16 +245,18 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
     private readonly L3VpnGateway _gateway;
     private readonly L3VpnFrameReader _reader;
     private readonly L3VpnFrameWriter _writer;
+    private readonly IL3VpnDatagramChannel? _packets;
     private IPAddress? _ipv4;
     private IPAddress? _ipv6;
     private bool _registered;
     private int _accepting = 1;
 
-    public L3VpnServerSession(L3VpnGateway gateway, Stream stream)
+    public L3VpnServerSession(L3VpnGateway gateway, Stream stream, IL3VpnDatagramChannel? packets = null)
     {
         _gateway = gateway;
         _reader = new L3VpnFrameReader(stream);
         _writer = new L3VpnFrameWriter(stream);
+        _packets = packets;
     }
 
     public TaskCompletionSource<bool> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -307,19 +329,38 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
             await _writer.WriteAsync(L3VpnFrameType.HelloAck, ack, cancellationToken).ConfigureAwait(false);
             handshakeCompleted = true;
 
-            while (true)
+            if (_packets is not null)
             {
-                L3VpnFrame? next = await _reader.ReadAsync(maxPacketBytes, cancellationToken).ConfigureAwait(false);
-                if (next is null) break;
-                L3VpnFrame frame = next.Value;
-                if (frame.Type == L3VpnFrameType.Bye) break;
-                if (frame.Type != L3VpnFrameType.Packet)
+                // Datagram mode: the control stream carried only the handshake. Each received datagram
+                // is one complete raw IP packet; a closed channel ends the session.
+                while (true)
                 {
-                    _gateway.RecordProtocolError();
-                    await SendRejectBestEffortAsync(L3VpnRejectCode.ProtocolError, "Only packet and bye frames are valid after the handshake.", cancellationToken).ConfigureAwait(false);
-                    break;
+                    byte[]? payload = await _packets.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+                    if (payload is null) break;
+                    if (payload.Length == 0 || payload.Length > maxPacketBytes)
+                    {
+                        _gateway.RecordRejectedPacket();
+                        continue;
+                    }
+                    await ProcessPacketAsync(payload, cancellationToken).ConfigureAwait(false);
                 }
-                await ProcessPacketAsync(frame.Payload, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                while (true)
+                {
+                    L3VpnFrame? next = await _reader.ReadAsync(maxPacketBytes, cancellationToken).ConfigureAwait(false);
+                    if (next is null) break;
+                    L3VpnFrame frame = next.Value;
+                    if (frame.Type == L3VpnFrameType.Bye) break;
+                    if (frame.Type != L3VpnFrameType.Packet)
+                    {
+                        _gateway.RecordProtocolError();
+                        await SendRejectBestEffortAsync(L3VpnRejectCode.ProtocolError, "Only packet and bye frames are valid after the handshake.", cancellationToken).ConfigureAwait(false);
+                        break;
+                    }
+                    await ProcessPacketAsync(frame.Payload, cancellationToken).ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
@@ -363,7 +404,18 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
         }
         try
         {
-            await _writer.WriteAsync(L3VpnFrameType.Packet, packet, cancellationToken).ConfigureAwait(false);
+            if (_packets is not null)
+            {
+                if (!await _packets.TrySendAsync(packet, cancellationToken).ConfigureAwait(false))
+                {
+                    _gateway.RecordReturnDrop();
+                    return false;
+                }
+            }
+            else
+            {
+                await _writer.WriteAsync(L3VpnFrameType.Packet, packet, cancellationToken).ConfigureAwait(false);
+            }
             _gateway.RecordPacketOut(packet.Length);
             return true;
         }
@@ -419,6 +471,7 @@ internal sealed class L3VpnServerSession : IL3VpnReturnPath
             if (L3VpnPacketCodec.TryCreateIcmpError(packet, L3VpnIcmpErrorKind.TimeExceeded, out byte[] timeExceeded))
             {
                 _gateway.RecordIcmpError();
+                _gateway.RecordDroppedPacket();
                 await TrySendPacketAsync(timeExceeded, cancellationToken).ConfigureAwait(false);
             }
             else

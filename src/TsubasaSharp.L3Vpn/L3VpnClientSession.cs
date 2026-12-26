@@ -4,23 +4,26 @@ using System.Net.Sockets;
 namespace TsubasaSharp.L3Vpn;
 
 /// <summary>
-/// Client side of a negotiated TSLV/1 stream. The caller owns the underlying stream (for example the
+/// Client side of a negotiated TSLV/1 session. The caller owns the underlying transport (for example the
 /// relay MuxStream obtained from the reserved Layer 3 VPN target); this session reads and writes complete
-/// raw IP packets and never owns the TUN device.
+/// raw IP packets and never owns the TUN device. In datagram mode the hello/ack control handshake stays
+/// on the reliable stream while every raw IP packet uses an <see cref="IL3VpnDatagramChannel"/>.
 /// </summary>
 public sealed class L3VpnClientSession
 {
     private readonly L3VpnFrameReader _reader;
     private readonly L3VpnFrameWriter _writer;
+    private readonly IL3VpnDatagramChannel? _packets;
     private readonly SemaphoreSlim _sendGate = new(1, 1);
     private readonly IPAddress _ipv4;
     private readonly IPAddress? _ipv6;
     private int _closed;
 
-    private L3VpnClientSession(L3VpnFrameReader reader, L3VpnFrameWriter writer, L3VpnHelloAck ack)
+    private L3VpnClientSession(L3VpnFrameReader reader, L3VpnFrameWriter writer, L3VpnHelloAck ack, IL3VpnDatagramChannel? packets)
     {
         _reader = reader;
         _writer = writer;
+        _packets = packets;
         _ipv4 = ack.IPv4;
         _ipv6 = ack.IPv6;
         Mtu = ack.Mtu;
@@ -39,9 +42,28 @@ public sealed class L3VpnClientSession
     /// In <see cref="L3VpnIpv6Mode.Auto"/> the IPv6 identity is offered as optional and the server
     /// may acknowledge without it; <see cref="L3VpnIpv6Mode.Require"/> fails when IPv6 is denied.
     /// </summary>
-    public static async ValueTask<L3VpnClientSession> ConnectAsync(Stream stream, L3VpnClientOptions options, CancellationToken cancellationToken = default)
+    public static ValueTask<L3VpnClientSession> ConnectAsync(Stream stream, L3VpnClientOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(stream);
+        return ConnectCoreAsync(stream, null, options, cancellationToken);
+    }
+
+    /// <summary>
+    /// Performs the hello/ack handshake on <paramref name="controlStream"/> and then exchanges every raw
+    /// IP packet as a whole datagram through <paramref name="packets"/>. The reliable control stream is
+    /// used only for the handshake and the best-effort bye, never for packet payloads.
+    /// A refusal throws <see cref="L3VpnRejectedException"/>; IPv6 auto/require semantics match the
+    /// stream overload.
+    /// </summary>
+    public static ValueTask<L3VpnClientSession> ConnectAsync(Stream controlStream, IL3VpnDatagramChannel packets, L3VpnClientOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(controlStream);
+        ArgumentNullException.ThrowIfNull(packets);
+        return ConnectCoreAsync(controlStream, packets, options, cancellationToken);
+    }
+
+    private static async ValueTask<L3VpnClientSession> ConnectCoreAsync(Stream stream, IL3VpnDatagramChannel? packets, L3VpnClientOptions options, CancellationToken cancellationToken)
+    {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         cancellationToken.ThrowIfCancellationRequested();
@@ -78,7 +100,7 @@ public sealed class L3VpnClientSession
             throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The negotiated MTU is invalid for this client.");
         if (ack.MaxPacketBytes is < L3VpnProtocol.MinPacketBytes or > L3VpnProtocol.MaxPacketBytes)
             throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The negotiated packet limit is invalid.");
-        return new L3VpnClientSession(reader, writer, ack);
+        return new L3VpnClientSession(reader, writer, ack, packets);
     }
 
     /// <summary>
@@ -98,6 +120,8 @@ public sealed class L3VpnClientSession
         try
         {
             if (Volatile.Read(ref _closed) != 0) return false;
+            if (_packets is not null)
+                return await _packets.TrySendAsync(packet, cancellationToken).ConfigureAwait(false);
             await _writer.WriteAsync(L3VpnFrameType.Packet, packet, cancellationToken).ConfigureAwait(false);
             return true;
         }
@@ -115,6 +139,26 @@ public sealed class L3VpnClientSession
     public async ValueTask<byte[]?> ReadPacketAsync(CancellationToken cancellationToken = default)
     {
         if (Volatile.Read(ref _closed) != 0) return null;
+        if (_packets is not null)
+        {
+            while (true)
+            {
+                byte[]? payload = await _packets.ReceiveAsync(cancellationToken).ConfigureAwait(false);
+                if (payload is null)
+                {
+                    Volatile.Write(ref _closed, 1);
+                    return null;
+                }
+                if (payload.Length == 0 || payload.Length > MaxPacketBytes)
+                    throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The server sent a packet with an invalid length.");
+                if (!L3VpnPacketCodec.TryParse(payload, out L3VpnPacket datagramPacket, out string? datagramError))
+                    throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, datagramError ?? "The server sent a malformed IP packet.");
+                bool datagramOwned = datagramPacket.Destination.Equals(_ipv4) || (_ipv6 is not null && datagramPacket.Destination.Equals(_ipv6));
+                if (!datagramOwned || !L3VpnPacketCodec.IsUnicast(datagramPacket.Source))
+                    throw new L3VpnProtocolException(L3VpnRejectCode.ProtocolError, "The server sent a packet that does not match the client identity.");
+                return payload;
+            }
+        }
         while (true)
         {
             L3VpnFrame? next = await _reader.ReadAsync(MaxPacketBytes, cancellationToken).ConfigureAwait(false);
@@ -167,6 +211,13 @@ public sealed class L3VpnClientSession
         catch (Exception)
         {
             // The peer may already have closed; closing is best effort and the caller still owns the stream.
+        }
+        finally
+        {
+            if (_packets is not null)
+            {
+                try { await _packets.CloseAsync().ConfigureAwait(false); } catch (Exception) { }
+            }
         }
     }
 }

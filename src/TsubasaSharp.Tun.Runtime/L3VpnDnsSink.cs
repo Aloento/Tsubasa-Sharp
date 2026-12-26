@@ -17,6 +17,9 @@ public sealed class L3VpnDnsSinkOptions
     /// <summary>Maximum concurrent UDP/TCP questions processed by the sink.</summary>
     public int MaxConcurrentQueries { get; init; } = 256;
 
+    /// <summary>UDP port used when contacting upstream servers. Normally 53; configurable for tests and custom local resolvers.</summary>
+    public int UpstreamPort { get; init; } = 53;
+
     public void Validate()
     {
         if (UpstreamServers is null || UpstreamServers.Count == 0)
@@ -34,6 +37,8 @@ public sealed class L3VpnDnsSinkOptions
             throw new ArgumentOutOfRangeException(nameof(Timeout));
         if (MaxConcurrentQueries < 1 || MaxConcurrentQueries > 4096)
             throw new ArgumentOutOfRangeException(nameof(MaxConcurrentQueries));
+        if (UpstreamPort is < 1 or > 65535)
+            throw new ArgumentOutOfRangeException(nameof(UpstreamPort));
     }
 }
 
@@ -169,7 +174,7 @@ public sealed class L3VpnDnsSink : IDnsInterceptor, IAsyncDisposable
     private async Task<byte[]?> ExchangeUdpAsync(ReadOnlyMemory<byte> payload, DnsMessage query, IPAddress upstream, CancellationToken cancellationToken)
     {
         using var socket = new Socket(upstream.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-        socket.Connect(new IPEndPoint(upstream, 53));
+        socket.Connect(new IPEndPoint(upstream, _options.UpstreamPort));
         await socket.SendAsync(payload, SocketFlags.None, cancellationToken).ConfigureAwait(false);
         byte[] buffer = new byte[65535];
         while (true)

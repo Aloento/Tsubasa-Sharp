@@ -323,10 +323,25 @@ public sealed class L3VpnUserspaceForwarder : IL3VpnPacketForwarder, IAsyncDispo
 
     private bool IsBlockedDestination(IPAddress destination)
     {
-        foreach (L3VpnCidr cidr in AlwaysBlocked)
-            if (cidr.Contains(destination)) return true;
         foreach (L3VpnCidr cidr in _clientNetworks)
             if (cidr.Contains(destination)) return true;
+        // Broad allowlists such as 0.0.0.0/0 or ::/0 (the gateway defaults) must never expose
+        // server-local, link-local or overlay destinations. An explicitly narrow allowlist entry
+        // for the destination network is treated as administrator intent and is honoured.
+        foreach (L3VpnCidr blocked in AlwaysBlocked)
+        {
+            if (!blocked.Contains(destination)) continue;
+            bool explicitlyAllowed = false;
+            foreach (L3VpnCidr allowed in _allowed)
+            {
+                if (allowed.PrefixLength > 0 && allowed.Contains(destination))
+                {
+                    explicitlyAllowed = true;
+                    break;
+                }
+            }
+            if (!explicitlyAllowed) return true;
+        }
         return false;
     }
 
