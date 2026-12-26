@@ -1,6 +1,9 @@
 using System.Text.Json;
+using AddressFamily = System.Net.Sockets.AddressFamily;
+using IPAddress = System.Net.IPAddress;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Dns;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Rules;
 using TsubasaSharp.Tun;
 using TsubasaSharp.Tun.Runtime;
@@ -47,6 +50,9 @@ public sealed class TunnelHost : IAsyncDisposable
     private ITunDevice? _sessionDevice;
     private TunDataPlane? _sessionPlane;
     private TunnelHostDnsSession? _sessionDns;
+    private L3VpnClientConnection? _sessionL3Connection;
+    private bool _sessionL3Active;
+    private bool _sessionFallback;
     private CancellationTokenSource? _sessionRunCts;
     private TaskCompletionSource<bool> _sessionEnded = CompletedSession();
 
@@ -382,10 +388,12 @@ public sealed class TunnelHost : IAsyncDisposable
     public TunnelHostSnapshot GetSnapshot()
     {
         TunDataPlane? plane;
+        L3VpnClientConnection? l3Connection;
         TunnelHostSnapshot snapshot;
         lock (_sync)
         {
             plane = _sessionPlane;
+            l3Connection = _sessionL3Connection;
             bool journalPresent;
             try
             {
@@ -413,8 +421,17 @@ public sealed class TunnelHost : IAsyncDisposable
                 RecoveryCount = _recoveryCount,
                 RollbackCount = _rollbackCount,
                 TransitionedAtUtc = _transitionedAtUtc,
+                IsLayer3 = _sessionL3Active,
+                L3Backend = _sessionL3Active
+                    ? (_options.L3VpnTransportFactory is not null ? "l3-datagram" : "legacy-l3-stream")
+                    : _sessionFallback ? "local-termination" : null,
+                Ipv6Mode = _options.EnableL3Vpn ? _options.L3VpnIpv6Mode : null,
+                Ipv6Negotiated = _sessionFallback ? false : l3Connection?.Ipv6Negotiated,
+                NegotiatedMtu = _sessionFallback ? _options.Mtu : l3Connection?.NegotiatedMtu,
             };
         }
+        if (l3Connection is not null)
+            snapshot = snapshot with { Ipv6Negotiated = l3Connection.Ipv6Negotiated, NegotiatedMtu = l3Connection.NegotiatedMtu };
         if (plane is not null)
         {
             TunDataPlaneSnapshot dataPlane;
@@ -427,6 +444,8 @@ public sealed class TunnelHost : IAsyncDisposable
                 dataPlane = default;
             }
             snapshot = snapshot with { DataPlane = dataPlane };
+            if (dataPlane.L3Vpn.Active && snapshot.IsLayer3)
+                snapshot = snapshot with { Ipv6Negotiated = dataPlane.L3Vpn.Ipv6Negotiated, NegotiatedMtu = dataPlane.L3Vpn.NegotiatedMtu };
         }
         return snapshot;
     }
@@ -521,6 +540,9 @@ public sealed class TunnelHost : IAsyncDisposable
             _sessionDevice = null;
             _sessionPlane = null;
             _sessionDns = null;
+            _sessionL3Connection = null;
+            _sessionL3Active = false;
+            _sessionFallback = false;
             _sessionRunCts = null;
             _sessionEnded = NewSessionEnded();
         }
@@ -530,16 +552,48 @@ public sealed class TunnelHost : IAsyncDisposable
         TunnelPlatformSnapshot? snapshot = null;
         TunDataPlane? plane = null;
         TunnelHostDnsSession? dnsSession = null;
+        L3VpnClientConnection? l3Connection = null;
         CancellationTokenSource? runCts = null;
         bool journalWritten = false;
         TunnelHostErrorCode stage = TunnelHostErrorCode.DeviceOpenFailed;
         try
         {
+            bool layer3 = _options.EnableL3Vpn;
+            bool l3Active = false;
+            if (layer3)
+            {
+                stage = TunnelHostErrorCode.L3VpnNegotiationFailed;
+                l3Connection = await ConnectL3VpnAsync(cancellationToken).ConfigureAwait(false);
+                if (l3Connection is not null)
+                {
+                    l3Active = true;
+                    lock (_sync)
+                    {
+                        _sessionL3Connection = l3Connection;
+                        _sessionL3Active = true;
+                    }
+                    AddLog(TunnelHostLogLevel.Info, "L3VpnNegotiated",
+                        l3Connection.Ipv6Negotiated
+                            ? "The Layer 3 VPN session was negotiated with IPv6 enabled."
+                            : "The Layer 3 VPN session was negotiated without IPv6.");
+                }
+                else
+                {
+                    if (_options.RequireL3Vpn)
+                        throw new InvalidOperationException("The relay server does not offer the Layer 3 VPN gateway and the session requires Layer 3 routing.");
+                    lock (_sync)
+                        _sessionFallback = true;
+                    AddLog(TunnelHostLogLevel.Warning, "L3VpnFallback",
+                        "The relay server does not offer the Layer 3 VPN gateway; the session uses client-local termination with IPv6 blocked.");
+                }
+            }
             stage = TunnelHostErrorCode.DeviceOpenFailed;
             device = (_options.DeviceFactory ?? TunDeviceFactory.Create)(_deviceOptions);
             if (device is null)
                 throw new InvalidOperationException("The device factory returned null.");
-            TunnelPlatformRequest sessionRequest = _request;
+            TunnelPlatformRequest sessionRequest = l3Active
+                ? BuildL3PlatformRequest(l3Connection!)
+                : layer3 ? BuildFallbackPlatformRequest() : _request;
             if (device.InterfaceName is not null)
             {
                 TunnelHostValidation.ValidateInterfaceName(device.InterfaceName, nameof(device.InterfaceName));
@@ -563,41 +617,48 @@ public sealed class TunnelHost : IAsyncDisposable
             }
             AddLog(TunnelHostLogLevel.Debug, "PlatformCaptured", "The prior OS network state was captured.");
 
-            stage = TunnelHostErrorCode.SocketProtectionUnavailable;
-            cancellationToken.ThrowIfCancellationRequested();
-            ISocketProtector? protector;
-            try
+            ISocketProtector? protector = null;
+            if (!layer3 || !l3Active)
             {
-                protector = ResolveSocketProtector(platform, snapshot, sessionRequest);
+                stage = TunnelHostErrorCode.SocketProtectionUnavailable;
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    protector = ResolveSocketProtector(platform, snapshot, sessionRequest);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    throw new TunnelPlatformException(
+                        SafePlatformId(platform),
+                        "Socket protection could not be constructed from the captured upstream state: " + ex.Message,
+                        ex);
+                }
+                if (protector is null && RequiresSocketProtection(_options))
+                {
+                    throw new TunnelPlatformException(
+                        SafePlatformId(platform),
+                        "DIRECT rules require an active socket protector, but none could be constructed from the captured upstream state; no tunnel was started.");
+                }
+                lock (_sync)
+                    _socketProtectionActive = protector is not null;
+                AddLog(
+                    protector is not null ? TunnelHostLogLevel.Debug : TunnelHostLogLevel.Warning,
+                    protector is not null ? "SocketProtectionResolved" : "SocketProtectionUnavailable",
+                    protector is not null
+                        ? "Direct sockets will be pinned to the captured upstream path."
+                        : "No socket protector is active; built-in DIRECT paths are disabled and DIRECT flows fail closed.");
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            else
             {
-                throw;
+                AddLog(TunnelHostLogLevel.Debug, "SocketProtectionDisabled", "Layer 3 traffic is forwarded by the gateway through the relay datagram rail; protected direct sockets are not used.");
             }
-            catch (Exception ex)
-            {
-                throw new TunnelPlatformException(
-                    SafePlatformId(platform),
-                    "Socket protection could not be constructed from the captured upstream state: " + ex.Message,
-                    ex);
-            }
-            if (protector is null && RequiresSocketProtection(_options))
-            {
-                throw new TunnelPlatformException(
-                    SafePlatformId(platform),
-                    "DIRECT rules require an active socket protector, but none could be constructed from the captured upstream state; no tunnel was started.");
-            }
-            lock (_sync)
-                _socketProtectionActive = protector is not null;
-            AddLog(
-                protector is not null ? TunnelHostLogLevel.Debug : TunnelHostLogLevel.Warning,
-                protector is not null ? "SocketProtectionResolved" : "SocketProtectionUnavailable",
-                protector is not null
-                    ? "Direct sockets will be pinned to the captured upstream path."
-                    : "No socket protector is active; built-in DIRECT paths are disabled and DIRECT flows fail closed.");
 
             stage = TunnelHostErrorCode.DnsTransportInitFailed;
-            if (_options.DnsTransportConfig is not null)
+            if ((!layer3 || !l3Active) && _options.DnsTransportConfig is not null)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 dnsSession = CreateDnsSession();
@@ -626,13 +687,15 @@ public sealed class TunnelHost : IAsyncDisposable
 
             stage = TunnelHostErrorCode.DataPlaneStartFailed;
             cancellationToken.ThrowIfCancellationRequested();
-            TunDataPlaneOptions dataPlaneOptions = TunnelDataPlaneComposer.CreateOptions(_options, device, protector, dnsSession?.Resolver);
+            TunDataPlaneOptions dataPlaneOptions = TunnelDataPlaneComposer.CreateOptions(_options, device, protector, dnsSession?.Resolver, l3Connection, layer3 && !l3Active);
             plane = new TunDataPlane(dataPlaneOptions);
             runCts = new CancellationTokenSource();
             lock (_sync)
             {
                 _sessionPlane = plane;
                 _sessionRunCts = runCts;
+                // The data plane owns the already negotiated connection from this point on.
+                _sessionL3Connection = null;
             }
             await plane.StartAsync(runCts.Token).ConfigureAwait(false);
             lock (_sync)
@@ -760,10 +823,13 @@ public sealed class TunnelHost : IAsyncDisposable
     private async Task ClearPreJournalFailureLockedAsync(ITunDevice? device)
     {
         TunnelHostDnsSession? dnsSession;
+        L3VpnClientConnection? l3Connection;
         lock (_sync)
         {
             dnsSession = _sessionDns;
             _sessionDns = null;
+            l3Connection = _sessionL3Connection;
+            _sessionL3Connection = null;
             _sessionDevice = null;
             _sessionSnapshot = null;
             _sessionRequest = null;
@@ -784,6 +850,8 @@ public sealed class TunnelHost : IAsyncDisposable
         }
         if (dnsSession is not null)
             DisposeDnsSessionBestEffort(dnsSession);
+        if (l3Connection is not null)
+            await DisposeL3ConnectionBestEffortAsync(l3Connection).ConfigureAwait(false);
         if (device is not null)
         {
             try
@@ -797,6 +865,18 @@ public sealed class TunnelHost : IAsyncDisposable
         }
     }
 
+    private async Task DisposeL3ConnectionBestEffortAsync(L3VpnClientConnection connection)
+    {
+        try
+        {
+            await connection.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            AddLog(TunnelHostLogLevel.Warning, "L3VpnDisposeFailed", "The Layer 3 connection reported a dispose failure.");
+        }
+    }
+
     private async Task<bool> CleanupSessionLockedAsync(bool unexpected)
     {
         ITunnelPlatform? platform;
@@ -805,6 +885,7 @@ public sealed class TunnelHost : IAsyncDisposable
         ITunDevice? device;
         TunDataPlane? plane;
         TunnelHostDnsSession? dnsSession;
+        L3VpnClientConnection? l3Connection;
         CancellationTokenSource? runCts;
         lock (_sync)
         {
@@ -815,6 +896,8 @@ public sealed class TunnelHost : IAsyncDisposable
             plane = _sessionPlane;
             dnsSession = _sessionDns;
             _sessionDns = null;
+            l3Connection = _sessionL3Connection;
+            _sessionL3Connection = null;
             runCts = _sessionRunCts;
             if (platform is null && snapshot is null && device is null && plane is null && dnsSession is null)
                 return !_pendingRestore;
@@ -873,6 +956,8 @@ public sealed class TunnelHost : IAsyncDisposable
         }
         if (dnsSession is not null)
             DisposeDnsSessionBestEffort(dnsSession);
+        if (l3Connection is not null)
+            await DisposeL3ConnectionBestEffortAsync(l3Connection).ConfigureAwait(false);
 
         Exception? restoreFailure = null;
         if (snapshot is not null)
@@ -965,6 +1050,7 @@ public sealed class TunnelHost : IAsyncDisposable
             _sessionRequest = null;
             _sessionDevice = null;
             _sessionPlane = null;
+            _sessionL3Connection = null;
             _sessionRunCts = null;
             if (unexpected)
             {
@@ -1071,16 +1157,19 @@ public sealed class TunnelHost : IAsyncDisposable
         TunDataPlane? plane;
         ITunDevice? device;
         TunnelHostDnsSession? dnsSession;
+        L3VpnClientConnection? l3Connection;
         CancellationTokenSource? runCts;
         lock (_sync)
         {
             plane = _sessionPlane;
             device = _sessionDevice;
             dnsSession = _sessionDns;
+            l3Connection = _sessionL3Connection;
             runCts = _sessionRunCts;
             _sessionPlane = null;
             _sessionDevice = null;
             _sessionDns = null;
+            _sessionL3Connection = null;
             _sessionRunCts = null;
             _sessionSnapshot = null;
             _sessionRequest = null;
@@ -1119,6 +1208,8 @@ public sealed class TunnelHost : IAsyncDisposable
         }
         if (dnsSession is not null)
             DisposeDnsSessionBestEffort(dnsSession);
+        if (l3Connection is not null)
+            await DisposeL3ConnectionBestEffortAsync(l3Connection).ConfigureAwait(false);
         if (runCts is not null)
         {
             try
@@ -1189,7 +1280,7 @@ public sealed class TunnelHost : IAsyncDisposable
     private bool HasSessionResourcesLocked()
     {
         lock (_sync)
-            return _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null || _sessionDns is not null;
+            return _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null || _sessionDns is not null || _sessionL3Connection is not null;
     }
 
     private bool ShouldHoldJournalLockLocked()
@@ -1198,7 +1289,7 @@ public sealed class TunnelHost : IAsyncDisposable
         {
             if (_state is TunnelHostState.Starting or TunnelHostState.Running or TunnelHostState.Stopping)
                 return true;
-            if (_pendingRestore || _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null || _sessionDns is not null)
+            if (_pendingRestore || _sessionPlatform is not null || _sessionSnapshot is not null || _sessionDevice is not null || _sessionPlane is not null || _sessionDns is not null || _sessionL3Connection is not null)
                 return true;
         }
         return SafeJournalExists();
@@ -1305,6 +1396,74 @@ public sealed class TunnelHost : IAsyncDisposable
         TunnelHostErrorCode.DataPlaneExited => "The TUN data plane exited unexpectedly.",
         TunnelHostErrorCode.SocketProtectionUnavailable => "DIRECT traffic needs an active socket protector, but the platform could not construct one from the captured upstream state.",
         TunnelHostErrorCode.DnsTransportInitFailed => "The host-owned DNS transport stack or resolver could not be initialized.",
+        TunnelHostErrorCode.L3VpnNegotiationFailed => "The Layer 3 VPN session could not be negotiated before OS tunnel state was applied.",
         _ => "The tunnel host operation failed.",
     };
+
+    private async ValueTask<L3VpnClientConnection?> ConnectL3VpnAsync(CancellationToken cancellationToken)
+    {
+        L3VpnIpv6Mode mode = _options.L3VpnIpv6Mode;
+        var client = new L3VpnClientOptions
+        {
+            IPv4Address = _options.TunnelAddress,
+            IPv6Address = mode == L3VpnIpv6Mode.Disabled ? null : _options.L3VpnIpv6Address,
+            Ipv6Mode = mode,
+            Mtu = _options.Mtu,
+        };
+        var tunnel = new L3VpnTunnelOptions { Client = client };
+        if (_options.L3VpnTransportFactory is not null)
+        {
+            L3VpnDatagramSessionTransport? transport = await _options.L3VpnTransportFactory(cancellationToken).ConfigureAwait(false);
+            if (transport is null)
+                return null;
+            return await L3VpnClientConnection.ConnectAsync(
+                _ => ValueTask.FromResult(transport), tunnel, cancellationToken).ConfigureAwait(false);
+        }
+        if (_options.AllowLegacyL3VpnStream && _options.RelayClientFactory is not null)
+            return await L3VpnClientConnection.ConnectAsync(_options.RelayClientFactory, tunnel, cancellationToken).ConfigureAwait(false);
+        throw new InvalidOperationException("No Layer 3 transport is configured. Supply L3VpnTransportFactory, or enable AllowLegacyL3VpnStream with RelayClientFactory for the legacy reliable-stream binding.");
+    }
+
+    private TunnelPlatformRequest BuildFallbackPlatformRequest()
+    {
+        IPAddress[] dns = _request.DnsServers.Where(static a => a.AddressFamily == AddressFamily.InterNetwork).ToArray();
+        IPAddress[] bypass = _options.RelayBypassAddresses
+            .Where(static a => a.AddressFamily == AddressFamily.InterNetwork)
+            .ToArray();
+        TunnelPlatformRequest request = _request with
+        {
+            EnableIpv6 = true,
+            BlockIpv6 = true,
+            Ipv6TunnelAddress = _options.L3VpnIpv6Address,
+            Ipv6PrefixLength = _options.L3VpnIpv6PrefixLength,
+            DnsServers = dns,
+            BypassAddresses = bypass,
+        };
+        TunnelHostValidation.ValidatePlatformRequest(request);
+        return request;
+    }
+
+    private TunnelPlatformRequest BuildL3PlatformRequest(L3VpnClientConnection connection)
+    {
+        bool ipv6 = connection.Ipv6Negotiated;
+        bool block = connection.Ipv6Denied;
+        IPAddress[] dns = ipv6 && connection.DnsServerIPv6 is not null
+            ? new[] { connection.DnsServerIPv4, connection.DnsServerIPv6 }
+            : new[] { connection.DnsServerIPv4 };
+        IPAddress[] bypass = _options.RelayBypassAddresses
+            .Where(a => a.AddressFamily == AddressFamily.InterNetwork || ipv6)
+            .ToArray();
+        TunnelPlatformRequest request = _request with
+        {
+            Mtu = connection.NegotiatedMtu,
+            EnableIpv6 = ipv6 || block,
+            BlockIpv6 = block,
+            Ipv6TunnelAddress = ipv6 ? connection.IPv6Address : block ? _options.L3VpnIpv6Address : null,
+            Ipv6PrefixLength = ipv6 || block ? _options.L3VpnIpv6PrefixLength : 0,
+            DnsServers = dns,
+            BypassAddresses = bypass,
+        };
+        TunnelHostValidation.ValidatePlatformRequest(request);
+        return request;
+    }
 }

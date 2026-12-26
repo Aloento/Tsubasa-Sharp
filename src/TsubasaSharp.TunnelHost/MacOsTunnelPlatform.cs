@@ -93,18 +93,27 @@ public sealed class MacOsTunnelPlatform : ITunnelPlatform
         MacOsRouteNextHopState? upstreamIpv6 = null;
         if (request.EnableIpv6)
         {
-            RouteEntry ipv6Default = await GetRouteAsync(AddressFamily.InterNetworkV6, "default", "capture", cancellationToken).ConfigureAwait(false)
-                ?? throw Failure("capture failed: EnableIpv6 requires an IPv6 default route to carry upstream traffic.");
-            if (ipv6Default.PrefixLength != 0 || !ipv6Default.Network.Equals(IPAddress.IPv6Any))
-                throw Failure("capture failed: the IPv6 default route query did not return a default prefix.");
-            upstreamIpv6 = new MacOsRouteNextHopState
+            RouteEntry? ipv6Default = await GetRouteAsync(AddressFamily.InterNetworkV6, "default", "capture", cancellationToken).ConfigureAwait(false);
+            if (ipv6Default is null)
             {
-                Gateway = ipv6Default.Gateway ?? throw Failure("capture failed: the IPv6 default route has no gateway or interface next hop."),
-                Interface = ValidateUpstreamInterface(ipv6Default.Interface),
-            };
-            if (string.Equals(upstreamIpv6.Interface, iface, StringComparison.Ordinal))
-                throw Failure("capture failed: the IPv6 default route already points at the target utun interface.");
-            _ = BuildNextHopArguments(upstreamIpv6, AddressFamily.InterNetworkV6);
+                // Leak-block capture is valid without an upstream IPv6 route: the platform still
+                // installs the IPv6 tunnel routes and the client drops every packet they carry.
+                if (!request.BlockIpv6)
+                    throw Failure("capture failed: EnableIpv6 requires an IPv6 default route to carry upstream traffic.");
+            }
+            else
+            {
+                if (ipv6Default.PrefixLength != 0 || !ipv6Default.Network.Equals(IPAddress.IPv6Any))
+                    throw Failure("capture failed: the IPv6 default route query did not return a default prefix.");
+                upstreamIpv6 = new MacOsRouteNextHopState
+                {
+                    Gateway = ipv6Default.Gateway ?? throw Failure("capture failed: the IPv6 default route has no gateway or interface next hop."),
+                    Interface = ValidateUpstreamInterface(ipv6Default.Interface),
+                };
+                if (string.Equals(upstreamIpv6.Interface, iface, StringComparison.Ordinal))
+                    throw Failure("capture failed: the IPv6 default route already points at the target utun interface.");
+                _ = BuildNextHopArguments(upstreamIpv6, AddressFamily.InterNetworkV6);
+            }
         }
 
         foreach (PlannedRoute planned in PlannedRoutes)
@@ -130,7 +139,9 @@ public sealed class MacOsTunnelPlatform : ITunnelPlatform
             {
                 MacOsRouteNextHopState hop = address.AddressFamily == AddressFamily.InterNetwork
                     ? upstreamIpv4
-                    : upstreamIpv6 ?? throw Failure($"capture failed: IPv6 bypass address {address} requires EnableIpv6=true.");
+                    : upstreamIpv6 ?? (request.BlockIpv6
+                        ? throw Failure($"capture failed: IPv6 bypass address {address} cannot be pinned while IPv6 is denied.")
+                        : throw Failure($"capture failed: IPv6 bypass address {address} requires EnableIpv6=true."));
                 _ = BuildNextHopArguments(hop, address.AddressFamily);
             }
             bypasses.Add(new MacOsBypassRouteState { Address = address.ToString(), NeedsPinnedRoute = needsPin });
@@ -180,7 +191,7 @@ public sealed class MacOsTunnelPlatform : ITunnelPlatform
             [iface, "inet", request.TunnelAddress.ToString(), request.TunnelAddress.ToString(), "netmask", netmask, "up"],
             "apply",
             cancellationToken).ConfigureAwait(false);
-        if (request.EnableIpv6)
+        if (request.EnableIpv6 && !request.BlockIpv6)
         {
             await RunCheckedAsync(
                 IfconfigExecutable,
@@ -799,8 +810,14 @@ public sealed class MacOsTunnelPlatform : ITunnelPlatform
         if (request.EnableIpv6)
         {
             if (state.UpstreamIpv6 is null)
-                throw Failure("snapshot state is missing the captured IPv6 upstream path.");
-            ValidateNextHop(state.UpstreamIpv6, AddressFamily.InterNetworkV6, state.InterfaceName);
+            {
+                if (!request.BlockIpv6)
+                    throw Failure("snapshot state is missing the captured IPv6 upstream path.");
+            }
+            else
+            {
+                ValidateNextHop(state.UpstreamIpv6, AddressFamily.InterNetworkV6, state.InterfaceName);
+            }
         }
         else if (state.UpstreamIpv6 is not null)
         {

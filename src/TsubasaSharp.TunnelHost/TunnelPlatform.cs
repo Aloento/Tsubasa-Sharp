@@ -10,8 +10,14 @@ public sealed record TunnelPlatformRequest
     public required string InterfaceName { get; init; }
     public required IPAddress TunnelAddress { get; init; }
     public required int PrefixLength { get; init; }
-    /// <summary>When true, the platform also owns an IPv6 tunnel address, routes and IPv6 bypass endpoints.</summary>
+    /// <summary>When true, the platform also owns IPv6 routes, and (unless <see cref="BlockIpv6"/> is set) an IPv6 tunnel address, IPv6 DNS and IPv6 bypass endpoints.</summary>
     public bool EnableIpv6 { get; init; }
+    /// <summary>
+    /// True when the peer denied IPv6: the platform captures and restores existing IPv6 state, installs
+    /// the IPv6 half-default routes toward the TUN device but assigns no IPv6 identity or DNS, so the OS
+    /// sends IPv6 traffic into the tunnel where the client drops it locally. Requires <see cref="EnableIpv6"/>.
+    /// </summary>
+    public bool BlockIpv6 { get; init; }
     /// <summary>Local IPv6 tunnel address when <see cref="EnableIpv6"/> is true; null while IPv6 is disabled.</summary>
     public IPAddress? Ipv6TunnelAddress { get; init; }
     /// <summary>Prefix length for <see cref="Ipv6TunnelAddress"/>; zero while IPv6 is disabled.</summary>

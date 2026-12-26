@@ -307,7 +307,7 @@ internal static class TunnelHostValidation
         ValidateDnsServers(options.DnsServers, nameof(options.DnsServers));
         ValidateDnsTransportConfig(options);
         ValidateBypassAddresses(options.RelayBypassAddresses, nameof(options.RelayBypassAddresses));
-        if (!options.EnableIpv6 && (options.DnsServers.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)
+        if (!options.EnableIpv6 && !options.EnableL3Vpn && (options.DnsServers.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)
             || options.RelayBypassAddresses.Any(static a => a.AddressFamily == AddressFamily.InterNetworkV6)))
             throw new ArgumentException("IPv6 DNS servers and IPv6 relay bypass addresses require EnableIpv6=true.", nameof(options.EnableIpv6));
         ValidateSystemDnsServers(options);
@@ -345,6 +345,8 @@ internal static class TunnelHostValidation
         {
             throw new ArgumentException("Ipv6TunnelAddress and Ipv6PrefixLength must be unset when EnableIpv6 is false.", nameof(request));
         }
+        if (request.BlockIpv6 && !request.EnableIpv6)
+            throw new ArgumentException("BlockIpv6 requires EnableIpv6=true so existing IPv6 state is captured and restored.", nameof(request));
         if (request.Mtu is < TunnelHostOptions.MinimumMtu or > TunnelHostOptions.MaximumMtu)
             throw new ArgumentOutOfRangeException(nameof(request.Mtu), "Mtu is out of range.");
         ValidateDnsServers(request.DnsServers, nameof(request.DnsServers));

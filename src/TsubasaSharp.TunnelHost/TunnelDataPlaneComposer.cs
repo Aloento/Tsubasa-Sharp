@@ -39,21 +39,25 @@ internal static class TunnelDataPlaneComposer
         TunnelHostOptions options,
         ITunDevice device,
         ISocketProtector? resolvedProtector,
-        DnsResolver? resolvedResolver) =>
-        CreateOptionsCore(options, device, resolvedProtector, gateDirectOnProtector: true, resolvedResolver);
+        DnsResolver? resolvedResolver,
+        L3VpnClientConnection? l3Connection = null,
+        bool fallbackPipeline = false) =>
+        CreateOptionsCore(options, device, resolvedProtector, gateDirectOnProtector: true, resolvedResolver, l3Connection, fallbackPipeline);
 
     private static TunDataPlaneOptions CreateOptionsCore(
         TunnelHostOptions options,
         ITunDevice device,
         ISocketProtector? resolvedProtector,
         bool gateDirectOnProtector,
-        DnsResolver? resolvedResolver)
+        DnsResolver? resolvedResolver,
+        L3VpnClientConnection? l3Connection = null,
+        bool fallbackPipeline = false)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(device);
 
         ITunDevice dataPlaneDevice = device as NonOwningTunDevice ?? new NonOwningTunDevice(device);
-        bool l3Mode = options.EnableL3Vpn;
+        bool l3Mode = options.EnableL3Vpn && !fallbackPipeline;
         IFlowRouter? router = options.Router;
         RuleEngine? ruleEngine = options.RuleEngine;
         if (router is null && ruleEngine is null && options.RuleText is not null)
@@ -77,14 +81,15 @@ internal static class TunnelDataPlaneComposer
         }
 
         TunPipelineOptions pipelineOptions = options.PipelineOptions ?? new TunPipelineOptions();
-        if (pipelineOptions.AllowIpv6 != options.EnableIpv6)
+        bool pipelineIpv6 = options.EnableIpv6 && !options.EnableL3Vpn;
+        if (pipelineOptions.AllowIpv6 != pipelineIpv6)
         {
             pipelineOptions = new TunPipelineOptions
             {
                 MaxPacketLength = pipelineOptions.MaxPacketLength,
                 VerifyIpv4HeaderChecksum = pipelineOptions.VerifyIpv4HeaderChecksum,
                 VerifyTransportChecksums = pipelineOptions.VerifyTransportChecksums,
-                AllowIpv6 = options.EnableIpv6,
+                AllowIpv6 = pipelineIpv6,
                 InterceptDns = pipelineOptions.InterceptDns,
                 ReplyHopLimit = pipelineOptions.ReplyHopLimit,
                 Nat = pipelineOptions.Nat,
@@ -98,7 +103,8 @@ internal static class TunnelDataPlaneComposer
                 Client = new L3VpnClientOptions
                 {
                     IPv4Address = options.TunnelAddress,
-                    IPv6Address = options.EnableIpv6 ? options.Ipv6TunnelAddress : null,
+                    IPv6Address = options.L3VpnIpv6Mode == L3VpnIpv6Mode.Disabled ? null : options.L3VpnIpv6Address,
+                    Ipv6Mode = options.L3VpnIpv6Mode,
                     Mtu = options.Mtu,
                 },
             }
@@ -129,7 +135,8 @@ internal static class TunnelDataPlaneComposer
             EnableDirectUdpTransport = !l3Mode && options.EnableDirectUdpTransport
                 && (!gateDirectOnProtector || resolvedProtector is not null || options.DirectUdpTransport is not null),
             Clock = options.Clock,
-            L3Vpn = l3Vpn,
+            L3Vpn = l3Connection is null ? l3Vpn : null,
+            L3VpnConnection = l3Connection,
         };
     }
 

@@ -9,6 +9,7 @@ internal sealed record TunnelPlatformRequestDocument
     public required string TunnelAddress { get; init; }
     public required int PrefixLength { get; init; }
     public bool EnableIpv6 { get; init; }
+    public bool BlockIpv6 { get; init; }
     public string? Ipv6TunnelAddress { get; init; }
     public int Ipv6PrefixLength { get; init; }
     public required int Mtu { get; init; }
