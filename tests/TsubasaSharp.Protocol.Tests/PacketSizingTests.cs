@@ -144,4 +144,90 @@ public class PacketSizingTests
         Assert.Throws<ArgumentException>(() => new SizingParams(28, 3, 9, 1452, new SizeWindow(10, 1452)).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => Canonical().Plan(-1));
     }
+
+    [Fact]
+    public void AddressFamilyConversions_UseTheIPv4AndIPv6Headers()
+    {
+        Assert.Equal(28, PacketSizing.Ipv4HeaderOverhead);
+        Assert.Equal(48, PacketSizing.Ipv6HeaderOverhead);
+        Assert.Equal(20, PacketSizing.Ipv6PathReduction);
+        Assert.Equal(340, PacketSizing.IpTotal(312));
+        Assert.Equal(560, PacketSizing.IpTotal(532));
+        Assert.Equal(340, PacketSizing.IpTotal(292, ipv6: true));
+        Assert.Equal(312, PacketSizing.WireFromIpTotal(340));
+        Assert.Equal(292, PacketSizing.WireFromIpTotal(340, ipv6: true));
+        Assert.Equal(0, PacketSizing.WireFromIpTotal(28));
+        Assert.Equal(0, PacketSizing.WireFromIpTotal(48, ipv6: true));
+        Assert.Equal(1452, PacketSizing.MaxWireForFamily());
+        Assert.Equal(1452, PacketSizing.MaxWireForFamily(1452, ipv6: false));
+        Assert.Equal(1432, PacketSizing.MaxWireForFamily(1452, ipv6: true));
+        Assert.Equal(PacketSizing.MaxUdpPayload, PacketSizing.MaxWireForFamily(PacketSizing.MaxUdpPayload));
+        Assert.Equal(PacketSizing.MaxUdpPayload - 20, PacketSizing.MaxWireForFamily(PacketSizing.MaxUdpPayload, ipv6: true));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => PacketSizing.MaxWireForFamily(20, ipv6: true));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PacketSizing.MaxWireForFamily(PacketSizing.MaxUdpPayload + 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PacketSizing.MaxWireForFamily(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PacketSizing.IpTotal(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PacketSizing.WireFromIpTotal(27));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PacketSizing.WireFromIpTotal(47, ipv6: true));
+    }
+
+    [Fact]
+    public void Recompose_RebuildsThePayload_RegardlessOfChunkOrder()
+    {
+        var p = Canonical();
+        byte[] payload = Enumerable.Range(0, 2000).Select(i => (byte)(i * 31 + 7)).ToArray();
+        var chunks = p.Plan(payload.Length);
+        Assert.Equal(2, chunks.Count);
+        var parts = chunks.Select(c => new ReadOnlyMemory<byte>(payload, c.Off, c.Len)).ToArray();
+
+        Assert.True(PacketSizing.TryRecompose(chunks, parts, out byte[] rebuilt));
+        Assert.Equal(payload, rebuilt);
+
+        var reversedChunks = chunks.Reverse().ToArray();
+        var reversedParts = parts.Reverse().ToArray();
+        Assert.True(PacketSizing.TryRecompose(reversedChunks, reversedParts, out byte[] reversed));
+        Assert.Equal(payload, reversed);
+    }
+
+    [Fact]
+    public void Recompose_RejectsGapsOverlapsBadLengthsAndImpossibleChunks()
+    {
+        var p = Canonical();
+        byte[] payload = Enumerable.Range(0, 2000).Select(i => (byte)(i * 17 + 3)).ToArray();
+        var chunks = p.Plan(payload.Length).ToArray();
+        var parts = chunks.Select(c => new ReadOnlyMemory<byte>(payload, c.Off, c.Len)).ToArray();
+
+        var gap = chunks.ToArray();
+        gap[1] = gap[1] with { Off = gap[1].Off + 1 };
+        Assert.False(PacketSizing.TryRecompose(gap, parts, out _));
+
+        var overlap = chunks.ToArray();
+        overlap[1] = overlap[1] with { Off = overlap[1].Off - 1 };
+        Assert.False(PacketSizing.TryRecompose(overlap, parts, out _));
+
+        var wrongLength = parts.ToArray();
+        wrongLength[0] = wrongLength[0].Slice(1);
+        Assert.False(PacketSizing.TryRecompose(chunks, wrongLength, out _));
+
+        Assert.False(PacketSizing.TryRecompose(chunks, parts.Take(1).ToArray(), out _));
+        Assert.False(PacketSizing.TryRecompose(Array.Empty<SizingChunk>(), Array.Empty<ReadOnlyMemory<byte>>(), out _));
+
+        var negativeOffset = new[] { new SizingChunk(-1, 1, false, 1) };
+        Assert.False(PacketSizing.TryRecompose(negativeOffset, new[] { new ReadOnlyMemory<byte>(new byte[1]) }, out _));
+        var negativeLength = new[] { new SizingChunk(0, -1, false, 1) };
+        Assert.False(PacketSizing.TryRecompose(negativeLength, new[] { ReadOnlyMemory<byte>.Empty }, out _));
+        var duplicated = new[] { new SizingChunk(0, 1, false, 1), new SizingChunk(0, 1, false, 1) };
+        Assert.False(PacketSizing.TryRecompose(duplicated, new[] { new ReadOnlyMemory<byte>(new byte[] { 1 }), new ReadOnlyMemory<byte>(new byte[] { 2 }) }, out _));
+    }
+
+    [Fact]
+    public void Validate_RejectsNegativeOverheadAndEmptyHeadersAndUnknownPolicy()
+    {
+        Assert.Throws<ArgumentException>(() => new SizingParams(-1, 3, 9, 1452, default).Validate());
+        Assert.Throws<ArgumentException>(() => new SizingParams(28, 0, 9, 1452, default).Validate());
+        Assert.Throws<ArgumentException>(() => new SizingParams(28, 3, 0, 1452, default).Validate());
+        Assert.Throws<ArgumentException>(() => new SizingParams(28, 3, 9, 1452, default, (SizePolicy)99).Validate());
+        Assert.Throws<ArgumentException>(() => new SizingParams(28, 3, 9, 1452, new SizeWindow(-1, 10)).Validate());
+    }
 }

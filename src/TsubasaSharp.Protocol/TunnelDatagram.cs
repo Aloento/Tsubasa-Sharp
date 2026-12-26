@@ -33,7 +33,6 @@ public sealed class TunnelDatagramSender
     private readonly TaskCompletionSource<bool> _fecEnabled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _harq;
     private byte[] _fields;
-    private readonly bool _adaptive;
     private readonly object _gate = new();
     private uint _sequence;
     private ushort _nextMessageId;
@@ -45,7 +44,6 @@ public sealed class TunnelDatagramSender
         int fecGeneration = 16,
         bool harq = false,
         TunnelWireSink? sendWireFast = null,
-        bool adaptive = false,
         MultipathSession? multipath = null,
         Action<byte[], byte>? sendWireWithPath = null)
     {
@@ -65,7 +63,6 @@ public sealed class TunnelDatagramSender
         _multipath = multipath;
         _sendWireWithPath = sendWireWithPath;
         _harq = harq;
-        _adaptive = adaptive;
         _fields = Array.Empty<byte>();
         if (fecRepairs > 0)
         {
@@ -91,37 +88,11 @@ public sealed class TunnelDatagramSender
 
     public bool FecEnabled => Volatile.Read(ref _fec) != null;
     public bool HarqEnabled => _harq;
-    public bool AdaptiveEnabled => _adaptive;
     /// <summary>True once continuous (FieldFEC-declared) adaptation was enabled on this sender.</summary>
     public bool ContinuousAdaptiveFecEnabled => Volatile.Read(ref _adaptiveController) != null;
     /// <summary>The continuous adaptation controller, or null while fixed/off FEC is in use.</summary>
     public AdaptiveFecController? AdaptiveFecController => Volatile.Read(ref _adaptiveController);
     public TimeSpan FlushInterval { get; init; } = TimeSpan.FromMilliseconds(20);
-
-    /// <summary>Switches an adaptive basic tunnel to FEC+HARQ without renegotiating the session.</summary>
-    public bool EnableAdaptiveFec(int repairs = AdaptivePathMonitor.DefaultRepairs, int generation = AdaptivePathMonitor.DefaultGeneration)
-    {
-        if (!_adaptive) throw new InvalidOperationException("sender was not created in adaptive mode");
-        ArgumentOutOfRangeException.ThrowIfLessThan(repairs, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(repairs, 256);
-        ArgumentOutOfRangeException.ThrowIfLessThan(generation, 1);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(generation, 256);
-        lock (_gate)
-        {
-            if (_fec != null) return false;
-            byte[] fields = FecFieldConfig.Build(repairs, harq: true, keep: true);
-            _fields = fields;
-            _fec = new OuterFecSender(
-                generation,
-                repairs,
-                OuterFecSender.MaxInnerFrameBytesForMtu(MaxWireDatagram - FecFieldConfig.WireOverhead),
-                OuterFecHarqOptions.Default,
-                fields);
-            _harq = true;
-            _fecEnabled.TrySetResult(true);
-            return true;
-        }
-    }
 
     /// <summary>
     /// Opts this sender into continuous adaptive FEC: FieldFEC declarations drive
@@ -389,13 +360,13 @@ public sealed class TunnelDatagramSender
     /// <summary>Periodic timer for partial generations; completes only on cancellation.</summary>
     public async Task FlushLoopAsync(CancellationToken ct)
     {
-        if (_fec == null && !_adaptive)
+        if (_fec == null)
         {
             // Must not complete while FEC is off: callers include this task in a
             // WhenAny that governs the session lifetime. Completing here used to
             // tear down every non-FEC tunnel immediately after the handshake.
-            // A later EnableAdaptiveFec/EnableContinuousAdaptiveFec wakes this loop
-            // so the timer (and adaptation) really starts once FEC is turned on.
+            // EnableContinuousAdaptiveFec wakes this loop so the timer (and
+            // adaptation) really starts once FEC is turned on.
             try { await _fecEnabled.Task.WaitAsync(ct).ConfigureAwait(false); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             if (ct.IsCancellationRequested) return;
@@ -432,12 +403,9 @@ public sealed class TunnelDatagramReceiver
     private readonly byte[] _nackFields;
     private readonly List<NackEntry> _receivedNacks = new();
     private readonly ReorderBuffer? _reorder;
-    private readonly List<SizeProbeRequest> _probeRequests = new();
-    private readonly List<SizeProbeFrame> _probeReplies = new();
     private readonly Func<TimeSpan> _clock;
     private readonly MultipathSession? _multipath;
     private int _receivedFec;
-    private int _peerRequestedFec;
     private FecDeclaration? _peerFecDeclaration;
 
     public TunnelDatagramReceiver(bool harq = false, NackPolicy? policy = null, ReadOnlyMemory<byte> nackFields = default, ReorderConfig? reorder = null, Func<TimeSpan>? clock = null, MultipathSession? multipath = null, Func<TimeSpan>? rttProvider = null)
@@ -488,8 +456,6 @@ public sealed class TunnelDatagramReceiver
     }
     /// <summary>True after any authenticated outer-FEC frame arrived on this session.</summary>
     public bool ReceivedFec => Volatile.Read(ref _receivedFec) != 0;
-    /// <summary>True after the peer explicitly reported loss on its incoming direction and asked this sender for FEC.</summary>
-    public bool PeerRequestedFec => Volatile.Read(ref _peerRequestedFec) != 0;
     public bool ReorderEnabled => _reorder != null;
     public int ReorderPending
     {
@@ -578,28 +544,6 @@ public sealed class TunnelDatagramReceiver
         // only and never change the message delivered for the frame.
         if (parsed.Split != null && parsed.Split.FieldsBytes.Length != 0)
             ApplyFieldsLocked(parsed.Split.FieldsBytes);
-
-        if (frame.Type == (byte)TunnelFrameType.ProbeRequest)
-        {
-            if (parsed.Split != null && SizeProbeCodec.TryParseProbeRequest(parsed.Split.FrameBytes, out SizeProbeRequest? request) && request != null)
-                _probeRequests.Add(request);
-            return Array.Empty<byte[]>();
-        }
-        if (frame.Type == (byte)TunnelFrameType.Probe)
-        {
-            if (parsed.Split != null && SizeProbeCodec.TryParseProbe(parsed.Split.FrameBytes, out SizeProbeFrame? probe) && probe.HasValue)
-                _probeReplies.Add(probe.Value);
-            return Array.Empty<byte[]>();
-        }
-
-        if (frame.Type == (byte)TunnelFrameType.AdaptiveFecSignal)
-        {
-            // Directional activation request from a Tsubasa-Sharp adaptive peer:
-            // it measured incoming loss from this sender and asks THIS sender to
-            // protect its egress. Do not feed this private control to the decoder.
-            Volatile.Write(ref _peerRequestedFec, 1);
-            return Array.Empty<byte[]>();
-        }
 
         if (frame.Type == (byte)TunnelFrameType.Nack)
         {
@@ -692,30 +636,6 @@ public sealed class TunnelDatagramReceiver
     }
 
     public IReadOnlyList<byte[]> ReleaseDue() => ReleaseDue(_clock());
-
-    /// <summary>Returns and clears authenticated peer probe requests for the adaptive controller.</summary>
-    public IReadOnlyList<SizeProbeRequest> TakeProbeRequests()
-    {
-        lock (_gate)
-        {
-            if (_probeRequests.Count == 0) return Array.Empty<SizeProbeRequest>();
-            SizeProbeRequest[] result = _probeRequests.ToArray();
-            _probeRequests.Clear();
-            return result;
-        }
-    }
-
-    /// <summary>Returns and clears authenticated PROBE replies received since the last call.</summary>
-    public IReadOnlyList<SizeProbeFrame> TakeProbeReplies()
-    {
-        lock (_gate)
-        {
-            if (_probeReplies.Count == 0) return Array.Empty<SizeProbeFrame>();
-            SizeProbeFrame[] result = _probeReplies.ToArray();
-            _probeReplies.Clear();
-            return result;
-        }
-    }
 
     /// <summary>Returns and clears authenticated NACK entries observed since the last call.</summary>
     public IReadOnlyList<NackEntry> TakeReceivedNacks()

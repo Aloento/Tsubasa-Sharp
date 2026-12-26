@@ -62,7 +62,6 @@ public sealed class TunnelDatagramChannelTests
         private long _s2cFrames;
         private long _c2sDropped;
         private long _s2cDropped;
-        private int _probeReplyOrdinal;
 
         public RailHarness(TunnelDatagramRailOptions clientOptions, TunnelDatagramRailOptions serverOptions)
         {
@@ -87,13 +86,6 @@ public sealed class TunnelDatagramChannelTests
 
         public long Seen(bool clientToServer, TunnelFrameType type) =>
             Interlocked.Read(ref _counts[(clientToServer ? 0 : 64) + ((int)type & 0x3F)]);
-
-        public bool DropEverySecondServerProbe(byte[] plaintext, TunnelFrame? frame)
-        {
-            if (frame is null || frame.Type != (byte)TunnelFrameType.Probe) return false;
-            int ordinal = Interlocked.Increment(ref _probeReplyOrdinal);
-            return (ordinal & 1) == 0;
-        }
 
         public void DeliverDeferredClientToServer(int index)
         {
@@ -174,10 +166,8 @@ public sealed class TunnelDatagramChannelTests
         Assert.Equal(0, options.FecRepairs);
         Assert.Equal(16, options.FecGeneration);
         Assert.False(options.Harq);
-        Assert.False(options.Adaptive);
         Assert.False(options.ContinuousAdaptive);
         Assert.Null(options.Reorder);
-        Assert.Throws<ArgumentException>(() => (options with { ContinuousAdaptive = true, Adaptive = true }).Validate());
         Assert.Throws<ArgumentException>(() => (options with { ContinuousAdaptive = true, FecRepairs = 1 }).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => (options with { ContinuousAdaptive = true, Harq = true }).Validate());
         (options with { ContinuousAdaptive = true }).Validate();
@@ -189,8 +179,6 @@ public sealed class TunnelDatagramChannelTests
         Assert.Throws<ArgumentOutOfRangeException>(() => (options with { InboundQueueCapacity = 0 }).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => (options with { OutboundQueueCapacity = 0 }).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => (options with { FlushInterval = TimeSpan.Zero }).Validate());
-        Assert.Throws<ArgumentOutOfRangeException>(() => (options with { AdaptiveProbeInterval = TimeSpan.Zero }).Validate());
-        Assert.Throws<ArgumentOutOfRangeException>(() => (options with { AdaptiveResponseSpacing = TimeSpan.FromMilliseconds(-1) }).Validate());
         Assert.Throws<ArgumentOutOfRangeException>(() => (options with { Reorder = new ReorderConfig(0, TimeSpan.Zero, TimeSpan.Zero) }).Validate());
         (options with { Harq = true, FecRepairs = 1 }).Validate();
     }
@@ -369,7 +357,6 @@ public sealed class TunnelDatagramChannelTests
         await using var harness = new RailHarness(options, options);
         Assert.True(harness.ClientChannel.Sender.ContinuousAdaptiveFecEnabled);
         Assert.True(harness.ServerChannel.Sender.ContinuousAdaptiveFecEnabled);
-        Assert.Null(harness.ClientChannel.AdaptiveMonitor);
         Assert.True(harness.ClientChannel.Receiver.HarqEnabled);
         Assert.True(harness.ServerChannel.Receiver.HarqEnabled);
         Assert.NotNull(harness.ClientChannel.Sender.AdaptiveFecController);
@@ -425,44 +412,6 @@ public sealed class TunnelDatagramChannelTests
         Assert.Equal(sent, received.ToArray());
         Assert.Equal(0, harness.ServerChannel.Receiver.ReorderPending);
         Assert.True(harness.ServerChannel.Receiver.ReorderEnabled);
-    }
-
-    [Fact]
-    public async Task Adaptive_ProbeReplyLoss_RequestsPeerFecOnTheSameChannels()
-    {
-        var options = new TunnelDatagramRailOptions
-        {
-            Adaptive = true,
-            AdaptiveProbeInterval = TimeSpan.FromMilliseconds(150),
-            // The monitor paces one response probe per 50 ms tick, so a 400 ms timeout
-            // cut both rounds short and made both directions look severe. 1500 ms is the
-            // production response timeout and lets the server's own round finish cleanly.
-            AdaptiveResponseTimeout = TimeSpan.FromMilliseconds(1500),
-            AdaptiveResponseSpacing = TimeSpan.FromMilliseconds(5),
-        };
-        await using var harness = new RailHarness(options, options);
-        harness.DropServerToClient = harness.DropEverySecondServerProbe;
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-        await UntilAsync(() => harness.ClientChannel.AdaptiveMonitor!.Triggers >= 1, "client adaptive loss trigger");
-        await UntilAsync(() => harness.ServerChannel.Sender.FecEnabled, "server adaptive FEC enablement");
-
-        Assert.NotNull(harness.ClientChannel.AdaptiveMonitor);
-        Assert.NotNull(harness.ServerChannel.AdaptiveMonitor);
-        Assert.True(harness.ClientChannel.AdaptiveMonitor!.FecTriggered);
-        Assert.True(harness.ServerChannel.Receiver.PeerRequestedFec);
-        Assert.False(harness.ClientChannel.Receiver.PeerRequestedFec);
-        Assert.True(harness.ServerChannel.Sender.FecEnabled);
-        Assert.True(harness.ServerChannel.Sender.HarqEnabled);
-        Assert.True(harness.ServerChannel.AdaptiveMonitor!.Triggers >= 1);
-        Assert.False(harness.ClientChannel.Sender.FecEnabled);
-        Assert.True(harness.Seen(false, TunnelFrameType.Probe) >= 16);
-        Assert.True(harness.ServerToClientDropped >= 8);
-
-        byte[] reply = Payload(31, 500);
-        Assert.True(await harness.ServerChannel.TrySendAsync(reply, cts.Token));
-        byte[]? got = await harness.ClientChannel.ReceiveAsync(cts.Token);
-        Assert.Equal(reply, got);
-        await UntilAsync(() => !harness.ClientChannel.AdaptiveMonitor!.SignalPending, "adaptive signal confirmation");
     }
 
     [Fact]
@@ -571,7 +520,7 @@ public sealed class TunnelDatagramChannelTests
         await using TunnelDatagramChannel second = TunnelDatagramChannel.Create(
             client2,
             _ => { },
-            new TunnelDatagramRailOptions { FecRepairs = 1, Adaptive = true });
+            new TunnelDatagramRailOptions { FecRepairs = 1 });
         using var cts = new CancellationTokenSource();
         Task first = second.Start(cts.Token);
         Assert.Same(first, second.Start());

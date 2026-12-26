@@ -58,35 +58,47 @@ public class SizeProbeCodecTests
     }
 
     [Fact]
-    public void ShapeField_KnownVector_IncludesVersionAndIsBigEndian()
+    public void ShapeField_KnownVector_IsSixValueBytesBigEndian()
     {
-        byte[] bytes = SizeProbeCodec.EncodeShapeField(new SizeShapeField(1, new SizeWindow(312, 532), 1452));
-        byte[] expected = [0x11, 0x08, 0x00, 0x01, 0x01, 0x38, 0x02, 0x14, 0x05, 0xAC];
+        var shape = new SizeShapeField(new SizeWindow(312, 532), 1452);
+        byte[] bytes = SizeProbeCodec.EncodeShapeField(shape);
+        byte[] expected = [0x11, 0x06, 0x01, 0x38, 0x02, 0x14, 0x05, 0xAC];
         Assert.Equal(expected, bytes);
+        Assert.Equal(SizeProbeCodec.ShapeFieldSize, bytes.Length);
         Assert.True(SizeProbeCodec.TryDecodeShapeField(bytes, out var field, out int consumed));
-        Assert.Equal(10, consumed);
-        Assert.Equal(new SizeShapeField(1, new SizeWindow(312, 532), 1452), field);
+        Assert.Equal(8, consumed);
+        Assert.Equal(shape, field);
+        Assert.Equal(new byte[] { 0x01, 0x38, 0x02, 0x14, 0x05, 0xAC }, SizeProbeCodec.EncodeShapeFieldValue(shape));
+        Assert.True(SizeProbeCodec.TryDecodeShapeFieldValue(SizeProbeCodec.EncodeShapeFieldValue(shape), out var valueField));
+        Assert.Equal(shape, valueField);
+        TunnelField tf = SizeProbeCodec.EncodeShapeTunnelField(shape);
+        Assert.Equal(LinkFieldTags.SizesDeclaration, tf.Tag);
+        Assert.Equal(6, tf.Value.Length);
+        Assert.True(SizeProbeCodec.TryDecodeShapeField(tf, out var tunnelField));
+        Assert.Equal(shape, tunnelField);
+        Assert.False(SizeProbeCodec.TryDecodeShapeField(new TunnelField(LinkFieldTags.FecDeclaration, tf.Value), out _));
     }
 
     [Fact]
     public void ShapeField_ClampsToU16_AndDecodesPrefixOfLaterFields()
     {
-        byte[] fieldBytes = SizeProbeCodec.EncodeShapeField(new SizeShapeField(0x1234, new SizeWindow(-5, 70000), 0));
-        Assert.Equal(new byte[] { 0x11, 0x08, 0x12, 0x34, 0, 0, 0xFF, 0xFF, 0, 0 }, fieldBytes);
+        byte[] fieldBytes = SizeProbeCodec.EncodeShapeField(new SizeShapeField(new SizeWindow(-5, 70000), 0));
+        Assert.Equal(new byte[] { 0x11, 0x06, 0, 0, 0xFF, 0xFF, 0, 0 }, fieldBytes);
         byte[] withNext = [.. fieldBytes, 0x12, 0x01, 0x02];
         Assert.True(SizeProbeCodec.TryDecodeShapeField(withNext, out var parsed, out int consumed));
-        Assert.Equal(10, consumed);
-        Assert.Equal(new SizeShapeField(0x1234, new SizeWindow(0, 65535), 0), parsed);
+        Assert.Equal(8, consumed);
+        Assert.Equal(new SizeShapeField(new SizeWindow(0, 65535), 0), parsed);
     }
 
     [Fact]
     public void ShapeField_RejectsCutShortOrWrongTagOrLength()
     {
-        byte[] valid = SizeProbeCodec.EncodeShapeField(new SizeShapeField(1, new SizeWindow(312, 532), 1452));
-        Assert.False(SizeProbeCodec.TryDecodeShapeField(valid.AsSpan(0, 9), out _, out _));
+        byte[] valid = SizeProbeCodec.EncodeShapeField(new SizeShapeField(new SizeWindow(312, 532), 1452));
+        Assert.False(SizeProbeCodec.TryDecodeShapeField(valid.AsSpan(0, 7), out _, out _));
         byte[] wrongTag = (byte[])valid.Clone(); wrongTag[0] = 0x12;
         Assert.False(SizeProbeCodec.TryDecodeShapeField(wrongTag, out _, out _));
-        byte[] wrongLen = (byte[])valid.Clone(); wrongLen[1] = 6;
+        byte[] wrongLen = (byte[])valid.Clone(); wrongLen[1] = 8;
         Assert.False(SizeProbeCodec.TryDecodeShapeField(wrongLen, out _, out _));
+        Assert.False(SizeProbeCodec.TryDecodeShapeFieldValue(valid.AsSpan(0, 4), out _));
     }
 }
