@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using Xunit;
 
 namespace TsubasaSharp.L3Vpn.Tests;
@@ -139,5 +140,50 @@ public sealed class L3VpnDatagramChannelTests
         await server.WaitAsync(TimeSpan.FromSeconds(5));
         await L3VpnTestWait.UntilAsync(() => gateway.GetSnapshot().RejectedSessions == 1, "required IPv6 refusal counted");
         Assert.Equal(0, gateway.GetSnapshot().ActiveSessions);
+    }
+
+    [Fact]
+    public async Task DatagramSession_CompletesPromptly_WhenControlByeArrives_WithoutPeerClosingDatagramChannel()
+    {
+        var forwarder = new RecordingL3VpnForwarder();
+        await using var gateway = new L3VpnGateway(CreateOptions(), forwarder);
+        await using TestStreamPair control = await TestStreamPair.CreateAsync();
+        var (clientPackets, serverPackets) = L3VpnInMemoryDatagramChannel.CreatePair();
+        Task server = gateway.RunSessionAsync(control.Server, serverPackets);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        L3VpnClientSession client = await L3VpnClientSession.ConnectAsync(control.Client, clientPackets, DefaultClient, cts.Token);
+        byte[] request = L3VpnTestPackets.Udp(L3VpnTestPackets.ClientV4, 5000, L3VpnTestPackets.ServerV4, 5353, "hello"u8);
+        Assert.True(await client.SendPacketAsync(request, cts.Token));
+        await L3VpnTestWait.UntilAsync(() => forwarder.Packets.Length == 1, "datagram request forwarded before bye");
+
+        // Send only the control Bye: the datagram channel on the client side stays open here.
+        await new L3VpnFrameWriter(control.Client).WriteAsync(L3VpnFrameType.Bye, ReadOnlyMemory<byte>.Empty, cts.Token);
+
+        await server.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(serverPackets.IsClosed);
+        Assert.False(await clientPackets.TrySendAsync(new byte[] { 1, 2, 3 }));
+        await L3VpnTestWait.UntilAsync(() => gateway.GetSnapshot().ActiveSessions == 0, "gateway session released after control bye");
+        Assert.Equal(1, gateway.GetSnapshot().Forwarded);
+        Assert.False(gateway.TryGetReturnPath(L3VpnTestPackets.ClientV4, out _));
+    }
+
+    [Fact]
+    public async Task DatagramSession_CompletesPromptly_WhenControlStreamReachesEof_WithoutPeerClosingDatagramChannel()
+    {
+        var forwarder = new RecordingL3VpnForwarder();
+        await using var gateway = new L3VpnGateway(CreateOptions(), forwarder);
+        await using TestStreamPair control = await TestStreamPair.CreateAsync();
+        var (clientPackets, serverPackets) = L3VpnInMemoryDatagramChannel.CreatePair();
+        Task server = gateway.RunSessionAsync(control.Server, serverPackets);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        _ = await L3VpnClientSession.ConnectAsync(control.Client, clientPackets, DefaultClient, cts.Token);
+        ((NetworkStream)control.Client).Socket.Shutdown(SocketShutdown.Send);
+
+        await server.WaitAsync(TimeSpan.FromSeconds(2));
+        Assert.True(serverPackets.IsClosed);
+        await L3VpnTestWait.UntilAsync(() => gateway.GetSnapshot().ActiveSessions == 0, "gateway session released after control eof");
+        Assert.False(await clientPackets.TrySendAsync(new byte[] { 1, 2, 3 }));
     }
 }
