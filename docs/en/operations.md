@@ -10,10 +10,11 @@ Use the service manager for process lifecycle, `status` for local heartbeat evid
 tsubasa-sharp version --json
 tsubasa-sharp doctor --json
 tsubasa-sharp doctor --profile /path/to/profile.json --json
+tsubasa-sharp doctor --recovery --json
 tsubasa-sharp status --json
 ```
 
-`doctor` performs offline runtime/executable checks and embedded Argon2id, X25519 and AES-256-GCM self-tests. Optional profile and listener checks are opt-in. It does not read a profile's password variable, contact the remote server, inspect systemd, modify routes, or perform privileged TUN checks. Its `NotRun` list is important: not-run checks are not passes and `complete` is always false. A successful `--listen` bind only shows availability at that moment.
+`doctor` performs offline runtime/executable checks and embedded Argon2id, X25519 and AES-256-GCM self-tests. Optional profile, listener and recovery-artifact checks are opt-in. It does not read a profile's password variable, contact the remote server, inspect systemd, modify routes, or perform privileged TUN checks. `--recovery` adds a read-only check of a local tunnel journal and system-proxy ledger, described under [TUN recovery](#tun-recovery). Its `NotRun` list is important: not-run checks are not passes and `complete` is always false. A successful `--listen` bind only shows availability at that moment.
 
 For a relay, check configuration syntax and that the advertised host/port is reachable from the client. For a client, check the target endpoint, whether UDP or TCP-looking fake-TCP traffic is admitted along the path, and whether the client and relay share the same password and applicable tuning. `serve` requires baseline tuning `16/0/false/false`; relay sessions do not use outer FEC/HARQ/reorder. `socks5` ignores profile FEC fields with a warning. Direct `client`/`server` sessions must match each other's FEC/HARQ/reorder and obfuscation. A mismatched carrier policy or a blocked carrier normally appears as handshake timeout.
 
@@ -31,6 +32,8 @@ If `status` is `unknown`, check whether the process or service is alive and whet
 
 ## TUN recovery
 
+To inspect local recovery artifacts without changing them, run `tsubasa-sharp doctor --recovery [--data-dir PATH] [--json]`. `--data-dir` implies `--recovery` and checks that directory instead of the default resolved from the user data directory (honoring `TSUBASA_ELEVATION_DATA_DIR` when present, unless `--data-dir` is explicit). The added check has ID `recovery`; its data reports `dataDirectory` and the states of `tunnelJournal` and `systemProxyLedger` as `absent`, `present`, `corrupt` or `unreadable`. It never returns file contents. Neither file present passes. A valid pending journal or ledger returns `E_DOCTOR_RECOVERY_PENDING`; this can be normal during live capture, so stop capture and run the check again. Corrupt files return `E_DOCTOR_RECOVERY_CORRUPT`, unreadable files `E_DOCTOR_RECOVERY_UNREADABLE`, and a directory that cannot be resolved `E_DOCTOR_RECOVERY_DATA_DIRECTORY`. The check creates no directories or locks, never restores or deletes anything, and does not inspect live OS routes, DNS, proxy settings or file ownership. It is preflight evidence only; use the restoration steps below when a pending artifact remains after a clean stop. Without `--recovery`, the doctor report is unchanged.
+
 `tun` owns a virtual interface, routes, resolver configuration and, on Linux, optional `/etc/resolv.conf` changes. Before mutating networking it writes a recovery journal; clean shutdown restores the previous state and removes it. Default journal: `<LocalApplicationData>/TsubasaSharp/tunnel-host.journal.json` (`%LOCALAPPDATA%\TsubasaSharp` on Windows, typical `~/.local/share/TsubasaSharp` on Linux; the elevated desktop child gets the invoking user directory through `TSUBASA_ELEVATION_DATA_DIR`). `--journal PATH` overrides it. The journal is schema `tsubasa.tunnel-host.journal` version 2, accepts version 1 as IPv6-disabled, is at most 1 MiB, and includes IPv4 plus optional IPv6 restore state.
 
 If a session ends badly, `tun` may report `E_TUN_RESTORE_PENDING` or an incomplete stop (`E_TUN_STOP_FAILED`). The journal remains the source of truth. Preserve it and the same interface name; do not start a second capture or delete the journal before restoration succeeds.
@@ -46,7 +49,7 @@ Common TUN errors:
 | Code | Meaning and next check |
 | --- | --- |
 | `E_TUN_GVISOR_HELPER` | Default TCP helper not found/unstartable. Keep packaged helper next to the app or use managed explicitly. |
-| `E_TUN_RULES_UNREADABLE`, `E_TUN_RULES_INVALID`, `E_TUN_RULES_UNSUPPORTED` | Rules file missing/unreadable, malformed, or uses unsupported DIRECT/IP/port/process/regex forms. Reduce the rule file to the documented subset. |
+| `E_TUN_RULES_UNREADABLE`, `E_TUN_RULES_INVALID`, `E_TUN_RULES_UNSUPPORTED` | Rules file missing/unreadable, malformed, or uses unsupported forms such as DIRECT/IP/port/process/regex. In `--ipv6` mode, non-MATCH domain rules with action `PROXY` are also refused. Reduce the rule file to the documented subset. |
 | `E_TUN_RULE_DATA_INVALID` | Rule manifest/data failed validation or hash checks. Restore bundled data rather than editing counts/hashes. |
 | `E_TUN_RELAY_ADDRESS`, `E_TUN_OPTIONS_INVALID` | Relay address could not be resolved/used or option combination invalid (for example IPv6 requirements or invalid DNS endpoint/MTU). |
 | `E_TUN_RESTORE_PENDING`, `E_TUN_STOP_FAILED` | Previous network state is still pending restoration or stop failed. Follow the recovery steps above. |
@@ -101,7 +104,7 @@ To rotate a relay password, stop the service, generate a new owner-only `server.
 | Fake-TCP bind/probe failure | Linux raw socket capabilities and iptables/nftables RST suppression; Windows x64 Administrator and WinDivert files beside executable. Auto mode should still retain UDP. |
 | Look fails | Must be UDP, no obfs/fake-TCP, valid reachable `lookSite`, valid shape file; no TCP/TLS fallback. Check non-Look traffic forwarding separately. |
 | TUN helper failure | Missing `gvisor-helper` or invalid helper path; verify architecture/RID, executable permission and adjacent files. Managed is opt-in. |
-| TUN IPv6 fails | Host must support IPv6 setup; default address/prefix/DNS must be valid; layer 3 requires its own IPv6 client flag; fake-IP must be off. |
+| TUN IPv6 fails | Host must support IPv6 setup; default address/prefix/DNS must be valid; layer 3 requires its own IPv6 client flag; fake-IP must be off. In normal `--ipv6` TUN, remove non-MATCH domain rules whose action is `PROXY`; non-MATCH `REJECT` affects only DNS answers. |
 | Mobile tunnel unavailable | Android needs VPN consent and is not hardware-validated here. iOS release IPA lacks usable extension signing on a stock device; re-sign both targets with paid-team profiles. |
 | Upstream stream/relay mismatch | Upstream interoperability is only established for base v2 UDP datagrams with matching settings. Local TSMS/1, Look, L3, relay extension and multipath are not upstream protocols. |
 

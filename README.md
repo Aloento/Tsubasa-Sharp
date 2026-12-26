@@ -47,6 +47,8 @@ In **Settings**, choose the capture mode:
 - **System proxy** updates the proxy settings your platform exposes and restores them through a journal. It covers only applications that honor those settings and does not carry UDP.
 - **None** starts the local engine without changing routing or system proxy state.
 
+If an existing `capture.json` is empty, oversized, unreadable, malformed or contains invalid values, the app warns and refuses Start/Restart until you save valid options or select a capture mode. It does not silently fall back to defaults, plaintext UDP or system proxy capture. Capture transitions are serialized: changing modes during a start or retrying after a readiness timeout waits for the previous helper to exit and clean up before another backend starts.
+
 The default TCP terminator for desktop TUN is the bundled `gvisor-helper`. The app locates it next to the executable, in a native runtime directory, through `TSUBASA_GVISOR_HELPER`, or on `PATH`. A missing helper is an error; TUN does not silently switch to the managed stack. Choose managed explicitly in Settings or with `--netstack managed`. The helper is not used by the Layer 3 VPN mode.
 
 The profile editor exposes carrier, upstream stream mode and Look name. Settings expose TUN fields including netstack, IPv6, rules and rule manifests, DNS transports, MTU, interface, relay address, system DNS servers, journal path, Linux DNS backend and Wintun options. Advanced CLI-only controls include an explicit helper path, password override, run duration, control events, and some rule and socket-protection tuning. TUN is not a kill switch. The desktop app does not expose the Layer 3 VPN mode.
@@ -71,7 +73,9 @@ tsubasa-sharp profile use office
 tsubasa-sharp socks5 --profile /path/to/TsubasaSharp/profiles/office.profile.json --listen 127.0.0.1:1080
 ```
 
-`socks5` accepts SOCKS5 CONNECT and limited HTTP proxy requests. Its listener has no authentication of its own, so keep it on loopback. `tun --profile office` creates the local interface and uses the gVisor helper by default. Use `--carrier auto|udp|fake-tcp`, `--pq off|auto|require`, and `--look quic --look-name NAME` where applicable. `client` and `server` provide a direct UDP tunnel with optional multipath (`--paths`, `--carry`). Commands, flags and JSON contracts are in the [CLI Reference](docs/en/cli.md).
+`socks5` accepts SOCKS5 CONNECT and limited HTTP proxy requests. Its listener has no authentication of its own, so keep it on loopback. `profile use` only updates the active pointer; commands that take `--profile` need the profile JSON file path. For example, after the `profile use office` above, run `tsubasa-sharp tun --profile /path/to/TsubasaSharp/profiles/office.profile.json` to create the local interface with the gVisor helper by default. Use `--carrier auto|udp|fake-tcp`, `--pq off|auto|require`, and `--look quic --look-name NAME` where applicable. `client` and `server` provide a direct UDP tunnel with optional multipath (`--paths`, `--carry`). `doctor --recovery` adds a read-only check for a pending tunnel journal or system-proxy ledger. Commands, flags and JSON contracts are in the [CLI Reference](docs/en/cli.md).
+
+On macOS the installer's default prefix is `~/.local`, with the CLI command at `~/.local/bin/tsubasa-sharp`. The installed app finds that default CLI outside its bundle. If you install with a custom `--prefix`, start the app with `TSUBASA_CLI_PATH` pointing to the installed CLI executable. See [Environment variables](docs/en/configuration.md#environment-variables).
 
 ## Platform support and limits
 
