@@ -60,7 +60,11 @@ public sealed class RelayStreamClientOptions
     /// carries FECDATA/FECREPAIR/NACK/DATA/FRAG on the same encrypted Session and selected carrier
     /// (UDP or fake-TCP) using these FEC, HARQ, reorder, adaptive-probe and bounded-queue settings.
     /// The same settings apply on both carriers. This option requires the TSMS/1 control mux, so it
-    /// cannot be combined with <see cref="UseUpstreamStreams"/>.
+    /// cannot be combined with <see cref="UseUpstreamStreams"/>. On fake-TCP this opt-in is also the
+    /// only mode that offers TSMS/1: the relay accepts it only when its gateway and L3 datagram
+    /// handler are configured and the private capability bit is negotiated. Without that negotiated
+    /// bit <see cref="RelayStreamClient.SupportsL3Datagrams"/> is false; raw IP is not moved onto a
+    /// reliable TSMS stream, and the higher layer may choose its managed fallback.
     /// </summary>
     public TunnelDatagramRailOptions? L3Datagrams { get; init; }
 
@@ -78,7 +82,9 @@ public sealed class RelayStreamClientOptions
     /// Negotiates the upstream Tsubasa reliable stream layer (<see cref="ProtocolV2.CapStream"/>) instead of the
     /// TsubasaSharp TSMS/1 multiplexer (<see cref="ProtocolV2.CapTsm"/>). Defaults to false. In this mode the client
     /// offers CapStream and requires the relay to negotiate it; <see cref="RelayStreamClient.OpenStreamAsync"/> returns
-    /// upstream stream channels presented as <see cref="System.IO.Stream"/>.
+    /// upstream stream channels presented as <see cref="System.IO.Stream"/>. On the unreliable fake-TCP carrier
+    /// ordinary (non-<see cref="L3Datagrams"/>) mode always selects CapStream, regardless of this flag: TSMS/1
+    /// is not carried as the default stream layer over an unreliable wire. UDP keeps its existing selection.
     /// </summary>
     public bool UseUpstreamStreams { get; init; }
 

@@ -410,7 +410,7 @@ internal static class StreamRelayRuntime
         var loops = new List<Task>();
         var sendGate = new object();
         Socket? wire = null;
-        FakeTcpListener? fake = null;
+        DatagramTcpListener? fake = null;
         bool useUdp = transport is CarrierSelectionMode.Udp or CarrierSelectionMode.Auto;
         bool useFake = transport is CarrierSelectionMode.FakeTcp or CarrierSelectionMode.Auto;
         // QUIC look is defined over UDP only; auto keeps its UDP listener and never probes fake-TCP in this mode.
@@ -460,7 +460,7 @@ internal static class StreamRelayRuntime
                     : listen.Port != 0 ? checked((ushort)listen.Port) : ResolveFreeTcpPort();
                 try
                 {
-                    fake = FakeTcpListener.Bind(port, CreateInitialSequenceNumber(), localAddress: listen.Address);
+                    fake = DatagramTcpListener.Bind(port, CreateInitialSequenceNumber(), new DatagramTcpListenerOptions { MaxPeers = maxPeers }, localAddress: listen.Address);
                 }
                 catch (Exception ex)
                 {
@@ -565,7 +565,7 @@ internal static class StreamRelayRuntime
                 if (siteRelay.HasFlow(remote)) siteRelay.Forward(remote, datagram);
             }
 
-            void HandleDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote, Action<byte[], IPEndPoint> send)
+            void HandleDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote, Action<byte[], IPEndPoint> send, bool fakeTcp)
             {
                 if (obfs is not null)
                 {
@@ -575,6 +575,17 @@ internal static class StreamRelayRuntime
 
                 if (datagram.Length >= 4 && BinaryPrimitives.ReadUInt32BigEndian(datagram) == 0)
                 {
+                    if (fakeTcp &&
+                        HandshakeCodec.TryParseInit(datagram, psk.Span, out HandshakeInitMessage? init) == HandshakeError.None &&
+                        init is not null &&
+                        !IsFakeTcpHandshakeAllowed(init.Capabilities, l3DatagramEnabled))
+                    {
+                        // Unreliable fake-TCP must not carry TSMS/1 proxy streams. The only accepted
+                        // fake-TCP TSMS/1 use is the explicit private L3 datagram opt-in, which also
+                        // needs a configured gateway and handler so the peer has a datagram rail.
+                        CliLog.Info("relay", $"rejected fake-TCP handshake from {remote}: TSMS/1 requires explicit L3 datagram opt-in");
+                        return;
+                    }
                     HandshakeAcceptResult accepted;
                     try
                     {
@@ -682,19 +693,19 @@ internal static class StreamRelayRuntime
                         }
                         var remote = (IPEndPoint)received.RemoteEndPoint;
                         if (lookFront is not null) HandleLookDatagram(buffer.AsSpan(0, received.ReceivedBytes), remote, send);
-                        else HandleDatagram(buffer.AsSpan(0, received.ReceivedBytes), remote, send);
+                        else HandleDatagram(buffer.AsSpan(0, received.ReceivedBytes), remote, send, fakeTcp: false);
                     }
                 }, CancellationToken.None));
             }
             if (fake is not null)
             {
-                FakeTcpListener listener = fake;
+                DatagramTcpListener listener = fake;
                 Action<byte[], IPEndPoint> send = fakeSend!;
                 loops.Add(Task.Run(async () =>
                 {
                     while (!link.IsCancellationRequested)
                     {
-                        FakeTcpDatagram received;
+                        DatagramTcpDatagram received;
                         try
                         {
                             received = await listener.ReceiveAsync(link.Token).ConfigureAwait(false);
@@ -707,7 +718,7 @@ internal static class StreamRelayRuntime
                             break;
                         }
                         if (received.Payload.Length == 0) continue;
-                        HandleDatagram(received.Payload, received.RemoteEndPoint.ToIPEndPoint(), send);
+                        HandleDatagram(received.Payload, received.RemoteEndPoint.ToIPEndPoint(), send, fakeTcp: true);
                     }
                 }, CancellationToken.None));
             }
@@ -736,7 +747,21 @@ internal static class StreamRelayRuntime
         }
     }
 
-    private static void SendFakeTcp(FakeTcpListener listener, object gate, byte[] data, IPEndPoint destination, string what, ObfsCodec? obfs = null)
+    /// <summary>
+    /// Fake-TCP is an unreliable datagram carrier. Ordinary proxy streams must use the upstream
+    /// reliable stream protocol, never TSMS/1, so a fake-TCP handshake offering TSMS/1 is accepted
+    /// only for the explicit private L3 datagram opt-in (both the L3 stream capability and the
+    /// datagram capability offered, with a gateway and L3 handler configured on this relay).
+    /// </summary>
+    internal static bool IsFakeTcpHandshakeAllowed(ulong offeredCapabilities, bool l3DatagramEnabled)
+    {
+        if ((offeredCapabilities & ProtocolV2.CapTsm) == 0) return true;
+        return l3DatagramEnabled &&
+            (offeredCapabilities & TunnelDatagramProtocol.Capability) == TunnelDatagramProtocol.Capability &&
+            (offeredCapabilities & L3VpnProtocol.Capability) == L3VpnProtocol.Capability;
+    }
+
+    private static void SendFakeTcp(DatagramTcpListener listener, object gate, byte[] data, IPEndPoint destination, string what, ObfsCodec? obfs = null)
     {
         try
         {
@@ -746,7 +771,7 @@ internal static class StreamRelayRuntime
             var peer = new Ipv4EndPoint(Ipv4Address.FromIPAddress(destination.Address), checked((ushort)destination.Port));
             lock (gate) listener.SendTo(peer, wireData);
         }
-        catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is SocketException or ObjectDisposedException or IOException or InvalidOperationException or ArgumentException)
         {
             CliLog.Error("relay", $"send {what} to {destination} failed: {ex.Message}");
         }

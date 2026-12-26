@@ -30,16 +30,26 @@ internal sealed class UdpRelayWire : IRelayWireTransport
 
 internal sealed class FakeTcpRelayWire : IRelayWireTransport
 {
-    private readonly FakeTcpConnection _connection;
+    private readonly DatagramTcpConnection _connection;
 
-    public FakeTcpRelayWire(FakeTcpConnection connection) => _connection = connection;
+    public FakeTcpRelayWire(DatagramTcpConnection connection) => _connection = connection;
 
     public CarrierKind Carrier => CarrierKind.FakeTcp;
 
+    // The unreliable fake-TCP wire carries one relay datagram per TCP payload segment.
+    // Packet loss, duplication and reordering are handled by the layer above this wire:
+    // the shared FEC/HARQ/reorder rail for L3 raw IP datagrams, or the upstream reliable
+    // stream protocol for ordinary proxy streams. This class never adds reliability.
     public void Send(ReadOnlySpan<byte> data) => _connection.Send(data);
 
-    public ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken ct) =>
-        _connection.ReceiveAsync(buffer, ct);
+    public async ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken ct)
+    {
+        byte[] datagram = await _connection.ReceiveAsync(ct).ConfigureAwait(false);
+        if (datagram.Length > buffer.Length)
+            throw new InvalidDataException($"fake-TCP relay datagram of {datagram.Length} bytes exceeds receive buffer {buffer.Length}.");
+        datagram.AsSpan().CopyTo(buffer.Span);
+        return datagram.Length;
+    }
 
     public void Dispose() => _connection.Dispose();
 }
