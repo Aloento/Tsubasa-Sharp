@@ -161,7 +161,7 @@ public sealed partial class CliServerProductTests
         string[] removedValueFlags =
         [
             "--rules", "--rule-manifest", "--dns", "--dns-protocol", "--doh-url", "--dot-host", "--dot-port",
-            "--dns-bootstrap", "--dns-server-name", "--system-dns", "--netstack", "--gvisor-helper",
+            "--dns-bootstrap", "--dns-server-name", "--system-dns",
         ];
         foreach (string flag in removedValueFlags)
         {

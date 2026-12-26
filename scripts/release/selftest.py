@@ -647,8 +647,6 @@ def package_desktop_builds_archives_and_plist():
         archive_utils.extract_archive(win_archive, win_extracted)
         assert (win_extracted / "app" / "TsubasaSharp.App.Avalonia.exe").is_file()
         assert (win_extracted / "cli" / "tsubasa-sharp.exe").is_file()
-        assert not (win_extracted / "app" / "gvisor-helper.exe").exists()
-        assert not (win_extracted / "cli" / "gvisor-helper.exe").exists()
         for name in package_cli.WINDIVERT_RUNTIME_FILES:
             assert (win_extracted / "app" / name).read_bytes() == (win_publish / name).read_bytes(), name
             assert (win_extracted / "cli" / name).read_bytes() == (win_cli_publish / name).read_bytes(), name
@@ -707,8 +705,6 @@ def package_desktop_builds_archives_and_plist():
         archive_utils.extract_archive(linux_archive, linux_extracted)
         assert (linux_extracted / "TsubasaSharp.App.Avalonia").is_file()
         assert (linux_extracted / "cli" / "tsubasa-sharp").is_file()
-        assert not (linux_extracted / "gvisor-helper").exists()
-        assert not (linux_extracted / "cli" / "gvisor-helper").exists()
         if sys.platform != "win32":
             with tarfile.open(linux_archive) as bundle:
                 for entry in ("TsubasaSharp.App.Avalonia", "cli/tsubasa-sharp"):
@@ -1876,10 +1872,8 @@ def release_installer_layout_and_payload_static_checks():
 
     linux_install = (packaging / "linux" / "install.sh").read_text(encoding="utf-8")
     assert "HELPER_NAME" not in linux_install
-    assert "gvisor-helper" not in linux_install
     linux_uninstall = (packaging / "linux" / "uninstall.sh").read_text(encoding="utf-8")
     assert "HELPER_NAME" not in linux_uninstall
-    assert "gvisor-helper" not in linux_uninstall
     windows_uninstall = (packaging / "windows" / "uninstall.ps1").read_text(encoding="utf-8")
     assert "Remove-Item -LiteralPath $target -Recurse -Force" not in windows_uninstall
     assert "other files were left untouched" in windows_uninstall
@@ -2065,7 +2059,6 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
         server_lib = server_root / "usr" / "local" / "lib" / "tsubasa-sharp"
         server_payload = server_lib / "releases" / VERSION
         assert (server_payload / "tsubasa-sharp").is_file()
-        assert not (server_payload / "gvisor-helper").exists()
         assert (server_lib / "current" / "tsubasa-sharp").resolve() == (server_payload / "tsubasa-sharp").resolve()
         assert "SHA-256 verified: tsubasa-sharp" in server_install.stdout
 

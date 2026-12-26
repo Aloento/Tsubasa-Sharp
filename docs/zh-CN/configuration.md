@@ -109,7 +109,6 @@
 | 字段 | 默认值与含义 |
 | --- | --- |
 | `mode` | `tun`（Windows、Linux、macOS 均默认 TUN）、`systemProxy` 或 `none` |
-| `useManagedNetstack`、`netstack` | 已移除的旧字段；读取时接受并忽略，归一化时丢弃。TUN 始终使用进程内托管 netstack |
 | `enableIpv6` | `false`：TUN 是否处理 IPv6 |
 | `createWintunAdapter` | 仅 Windows，默认 `true`：创建自己的 Wintun 适配器并在退出时移除；关闭后附着已有适配器。其他平台保存时清除 |
 | `dnsProtocol` | `udp`（默认）、`tcp`、`doh`、`dot` |
@@ -127,7 +126,7 @@
 | `journalPath` | 可选的自定义恢复日志路径 |
 | `wintunDllPath` | 可选的 `wintun.dll` 路径，仅 Windows 使用 |
 
-应用启动 TUN 子进程时把这些字段转换为 `tun` 的参数：`--ipv6`、`--rules`、`--rule-manifest`、`--dns`/`--dns-protocol`/`--doh-url`/`--dot-host`/`--dot-port`、`--dns-bootstrap`、`--dns-server-name`、`--relay-ip`、`--mtu`、`--interface`、`--system-dns`、`--linux-dns-backend`、`--journal`、`--wintun-dll`（Windows）、`--create-adapter`（Windows 且开启该选项）以及 `--control` 与 `--stop-on-stdin-eof`。TUN 始终使用内置的进程内托管 netstack，不定位或启动外部辅助程序。停止时关闭 TUN 子进程 stdin 请求清理；仅退出码 0 显示已停止并恢复，非零、未知退出或超时会显示恢复未确认的错误。设置页不提供原始 IP 三层 VPN、`--pq` 开关、限时运行或明文密码字段，这些只通过 CLI 或环境提供。平台归一化会清除不适用于当前系统的字段：非 Windows 清除 Wintun 相关值，非 Linux 清除 Linux DNS 后端。
+应用启动 TUN 子进程时把这些字段转换为 `tun` 的参数：`--ipv6`、`--rules`、`--rule-manifest`、`--dns`/`--dns-protocol`/`--doh-url`/`--dot-host`/`--dot-port`、`--dns-bootstrap`、`--dns-server-name`、`--relay-ip`、`--mtu`、`--interface`、`--system-dns`、`--linux-dns-backend`、`--journal`、`--wintun-dll`（Windows）、`--create-adapter`（Windows 且开启该选项）以及 `--control` 与 `--stop-on-stdin-eof`。TUN 始终使用内置的进程内托管 netstack。停止时关闭 TUN 子进程 stdin 请求清理；仅退出码 0 显示已停止并恢复，非零、未知退出或超时会显示恢复未确认的错误。设置页不提供原始 IP 三层 VPN、`--pq` 开关、限时运行或明文密码字段，这些只通过 CLI 或环境提供。平台归一化会清除不适用于当前系统的字段：非 Windows 清除 Wintun 相关值，非 Linux 清除 Linux DNS 后端。
 
 ## TUN 规则、DNS 与恢复日志
 

@@ -132,7 +132,6 @@ The desktop app persists normalized `CapturePreferences` in `capture.json` under
 | --- | --- |
 | `version` | `1`. |
 | `mode` | `tun` (default fresh installation on Windows/Linux/macOS), `systemProxy`, or `none`. Valid values are normalized for the current platform; an invalid stored value makes the file Invalid. |
-| `useManagedNetstack`, `netstack` | Removed legacy fields. Accepted on read and ignored; normalization drops them. TUN always uses the in-process managed netstack. |
 | `enableIpv6` | `false` by default; true passes `--ipv6` for normal TUN. |
 | `createWintunAdapter` | `true` by default on Windows; normalized to false and cleared on other platforms. |
 | `rulesPath`, `ruleManifestPath` | Optional rules file path / local rule-data bundle manifest path. |

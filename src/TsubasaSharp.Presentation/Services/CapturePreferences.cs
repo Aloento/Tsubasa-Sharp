@@ -298,8 +298,7 @@ public static class CapturePreferencesJson
 
     /// <summary>
     /// Parses and validates a stored document; returns null when the document must be ignored.
-    /// Unknown properties are ignored, so documents written by older builds (which also stored netstack,
-    /// DNS, rules and relay options) still load their capture mode and the surviving TUN interface options.
+    /// Unknown properties are ignored; only the current capture, routing and interface fields are read.
     /// </summary>
     public static CapturePreferences? TryDeserialize(string json)
     {

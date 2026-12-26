@@ -28,7 +28,7 @@ Packaging and supply-chain details are in [packaging/README.md](../../packaging/
 - **Desktop app.** An Avalonia GUI on Windows x64/arm64, Linux x64/arm64 and macOS arm64. It launches the bundled CLI for the session, stores profiles and capture preferences, requests elevation for TUN capture, and stages verified update archives on request.
 - **Android app.** A universal arm64-v8a + x86_64 APK with a real `VpnService` engine, the shared managed tunnel pipeline, DNS/rule handling and relay client. Fresh profiles default to dual-stack IPv4/IPv6 TUN settings; the runtime is not validated on physical devices here.
 - **iOS app and extension.** Profile management plus an embedded Network Extension packet-tunnel provider. The release IPA is ad-hoc signed unless configured with paid Apple signing material. A stock device cannot activate the extension without suitable re-signing; runtime validation is not part of the repository checks.
-- **In-process TUN netstack.** Normal TUN and Layer 3 VPN use the built-in .NET managed netstack in the native host process. There is no separate data-plane helper binary, toolchain or runtime selection.
+- **In-process TUN netstack.** Normal TUN and Layer 3 VPN use the built-in .NET managed netstack in the native host process.
 
 ## Platform and capability matrix
 

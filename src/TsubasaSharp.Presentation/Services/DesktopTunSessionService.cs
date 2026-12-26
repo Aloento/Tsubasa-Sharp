@@ -273,7 +273,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, ITunSessio
         arguments.Add("--stop-on-stdin-eof");
         // TUN is always the single Layer 3 VPN. IPv6 is negotiated automatically, so no --ipv6 flag is
         // sent (the CLI never sees an explicit off or require). DNS policy also comes from the server
-        // handshake; there are no --rules, --dns or netstack options to forward.
+        // handshake; no capture DNS or routing options are forwarded.
         if (targetPlatform == OSPlatform.Windows && normalized.CreateWintunAdapter) arguments.Add("--create-adapter");
         if (normalized.Mtu != TunOptionValidation.DefaultMtu)
         {

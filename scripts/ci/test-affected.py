@@ -76,13 +76,6 @@ class AffectedComponentsTests(unittest.TestCase):
         self.assertComponents(("native/linux-x64/libtsubasa_awslc.so",), {"core", "android", "ios", "checks"})
         self.assertComponents(("data/rule-data/manifest.json",), {"core", "android", "ios", "docs", "checks"})
 
-    def test_gvisor_component_is_absent_from_affected_outputs(self) -> None:
-        self.assertNotIn("gvisor", affected.COMPONENTS)
-        result = affected.compute(["docs/en/development.md"])
-        self.assertNotIn("gvisor", result["components"])
-        full = affected.full_result()
-        self.assertNotIn("gvisor", full["components"])
-
     def test_wintun_windows_payload_triggers_cli_and_desktop_only(self) -> None:
         for path in (
             "native/win-x64/wintun/wintun.dll",
@@ -182,7 +175,6 @@ class AffectedComponentsTests(unittest.TestCase):
             self.assertEqual(values["desktop"], "false")
             self.assertEqual(values["android"], "false")
             self.assertEqual(values["ios"], "false")
-            self.assertNotIn("gvisor", values)
             self.assertEqual(values["mode"], "diff")
             self.assertIn("CI affected components", summary.read_text(encoding="utf-8"))
 

@@ -100,7 +100,7 @@ SOCKS5 在本地无认证监听端口接受 RFC 1928 无认证 CONNECT。受限 
 
 普通 TUN 是 Windows、Linux、macOS 的本地捕获引擎，组合 TUN 设备、TCP 终结器、DNS 策略解析器、fake-IP（IPv4 模式）、中继流客户端、认证的 UDP 数据报扩展、操作系统路由/DNS 所有权和恢复日志。它不是上游 VPN 或透明网关。设置与操作见[客户端](client.md)和 [TUN 捕获](client.md)。
 
-- **TCP 终结器。** 普通 TUN 在内置的进程内托管 netstack 中终结 TCP，支持原始 IPv4/IPv6 TCP。`--netstack` 与 `--gvisor-helper` 已被移除；没有辅助程序二进制或进程、查找路径、环境变量覆盖或运行时选择。宿主仍负责设备输入输出、路由、DNS 与策略。
+- **TCP 终结器。** 普通 TUN 在内置的进程内托管 netstack 中终结 TCP，支持原始 IPv4/IPv6 TCP。宿主仍负责设备输入输出、路由、DNS 与策略。
 - **地址。** 普通 TUN 默认启用 IPv4 与隧道子网。`--ipv6` 在 Windows/Linux 增加 IPv6，默认地址 `fd00:111:222::1/126`，同时添加 IPv6 路由与 DNS，并关闭 fake-IP、改为返回真实 A/AAAA 应答。直连与代理两个 DNS 层都服务真实的 IPv4/IPv6 答案。此模式下非 `MATCH` 且动作为 `PROXY` 的域名规则会被拒绝，因为真实 IP 流无法映射回域名；非 `MATCH` 的 `REJECT` 只在 DNS 应答阶段执行，不约束之后直接使用真实 IP 的流。三层 VPN 使用同一套托管 netstack。`--relay-ip` 仍是 IPv4 覆盖地址，在修改路由前解析一次。
 - **TCP 路由。** TCP 流进入选定的流层（默认 TSMS/1；配置档案请求时使用 CapStream）。只有[配置](configuration.md)中受限的套接字保护路径才能直连。
 - **ICMP。** 普通 TUN 丢弃 ICMP，不代发；三层 VPN 只允许发往网关本机地址的 ICMP echo。

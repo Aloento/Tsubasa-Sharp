@@ -42,7 +42,7 @@ If a session ends badly, `tun` may report `E_TUN_RESTORE_PENDING` or an incomple
 2. Rerun the elevated `tun` command with the **same journal and interface** (`--journal PATH --interface NAME`) using the appropriate profile (or let the desktop GUI start the same capture and perform recovery). Recovery needs the platform tools that made the original changes: `iproute2`/`resolvectl` or `resolvconf` on Linux, Wintun/Windows networking on Windows, `ifconfig`/`route`/`networksetup` on macOS.
 3. After restore succeeds, verify routes and DNS with OS tools before removing anything. Only then delete a leftover journal if the tool does not remove it. If recovery cannot run, preserve the journal and use console access to restore networking or reboot into a safe environment; do not edit its JSON.
 
-On a normal stop, confirm virtual routes are gone before assuming traffic bypasses the tunnel. There is no kill switch; if cleanup fails, packets may follow broken routes or leak through other interfaces depending on OS policy. TUN always uses the built-in in-process managed netstack; no external helper binary or path is involved.
+On a normal stop, confirm virtual routes are gone before assuming traffic bypasses the tunnel. There is no kill switch; if cleanup fails, packets may follow broken routes or leak through other interfaces depending on OS policy. TUN always uses the built-in in-process managed netstack.
 
 Common TUN errors:
 

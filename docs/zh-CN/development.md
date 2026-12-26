@@ -8,7 +8,7 @@
 
 - .NET：由根目录 `global.json` 固定的 .NET SDK **11.0.101**、.NET 11 运行时与 **C# 15**；构建脚本还使用 Python 3，CI 的工作流校验使用 PyYAML。
 - 移动端：Android 与 iOS 目标需要 .NET 移动工作负载；发布 iOS 还要求 macOS 与 Xcode。Android 发布任务使用 JDK 21 与 Android SDK。
-- **托管 TUN netstack**：普通 TUN 与原始 IP 三层 VPN 都使用进程内的 .NET netstack；不需要单独的辅助程序工具链、二进制或数据面构建步骤。
+- **托管 TUN netstack**：普通 TUN 与原始 IP 三层 VPN 都使用进程内的 .NET netstack。
 - 发布、安装与更新工具：`scripts/release/`、`packaging/` 与 `.github/workflows/release.yml`。
 
 主要源码目录：
@@ -109,7 +109,7 @@ python scripts/release/selftest.py --require-complete
 
 更新源格式为 `tsubasa.update-feed` 版本 1，由 ECDSA P-256 签名。默认汇总使用临时演示密钥，只有同时配置 `RELEASE_SIGNING_KEY_PEM` 与 `RELEASE_SIGNING_KEY_ID` 才使用提供的工作流密钥；只设置其中一个会使构建失败，不会为密钥自行编造 ID。`update download` 与桌面“下载并暂存”只暂存完成签名与哈希校验的资产，不安装也不执行；每次尝试使用唯一资产文件名，以原子替换 `state.json` 为提交点，提交前失败保留原有条目，提交后删除旧资产是尽力而为，同一暂存条目的并发下载没有串行化。资产相对路径始终相对配置的逻辑更新源目录解析，不取更新源重定向后的目标；`assets[].file` 不接受查询串、片段或百分号转义，`version` 与 `minVersion` 不接受 SemVer 构建元数据。仓库不分发生产签名私钥，CLI 默认只信任演示密钥 `tsubasa-demo-2026`，可用成对的 `--public-key FILE` 与 `--key-id ID`（或对应环境变量）配置自己的信任锚；桌面设置页不接受自定义信任密钥。
 
-移动端注意事项：Android 应用通过 `VpnService` 运行数据面，iOS 通过 Network Extension 数据包隧道扩展运行同一套进程内数据面。两者都在进程内使用托管 netstack，不启动外部辅助程序；iOS 的隧道需要 Apple 签发的能力、App Groups 与匹配的 provisioning profile，当前的 ad-hoc 发布 IPA 只用于演示安装，项目不宣称已在实体设备上验证移动数据面。
+移动端注意事项：Android 应用通过 `VpnService` 运行数据面，iOS 通过 Network Extension 数据包隧道扩展运行同一套进程内数据面。两者都在进程内使用托管 netstack；iOS 的隧道需要 Apple 签发的能力、App Groups 与匹配的 provisioning profile，当前的 ad-hoc 发布 IPA 只用于演示安装，项目不宣称已在实体设备上验证移动数据面。
 
 ## 文档与贡献检查
 

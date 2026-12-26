@@ -173,10 +173,7 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
 
 `--stop-on-stdin-eof` 选择在标准输入到达 EOF 时请求正常取消。桌面 TUN 子进程会传入该开关，关闭它传给子进程的 stdin 即触发清理。未带该开关时，关闭或重定向的 stdin 会被忽略，自动化会继续运行直到收到取消信号或 `--run-seconds` 到期。
 
-`--netstack` 与 `--gvisor-helper` 以及环境变量 `TSUBASA_GVISOR_HELPER` 已被移除。传入任一选项都会产生用法错误，说明 TUN 数据面始终是内置的进程内托管 netstack，且未启动隧道；`gvisor` 与 `managed` 不再作为 `--netstack` 的值被接受。
-
-
-- TUN 始终使用内置的进程内托管 netstack 终止本地 TCP，处理 IPv4 TCP，并在 `--ipv6` 下处理 IPv6 TCP；它不依赖外部辅助程序，也没有 netstack 选项。UDP、DNS、TUN 设备、路由、策略与恢复均由宿主进程内的数据面处理。
+- TUN 始终使用内置的进程内托管 netstack 终止本地 TCP，处理 IPv4 与 IPv6 TCP。UDP、DNS、TUN 设备、路由、策略与恢复均由宿主进程内的数据面处理。
 - `--ipv6` 开启 IPv6 数据包处理（托管栈处理 TCP、UDP NAT 与 DNS）并返回 IPv6 DNS 应答；它依赖平台提供的系统 IPv6 路由。默认关闭。Android 与 iOS 的 VPN 宿主默认开启 IPv6。关闭 fake-IP 而使用真实地址解析时，CLI 同时为直连与代理两个 DNS 层解析真实的 A/AAAA；该模式拒绝非 `MATCH` 的 `PROXY` 域名规则，非 `MATCH` 的 `REJECT` 只在 DNS 应答阶段生效，不拦截之后直接发往原始 IP 的连接。
 - UDP 与 DNS 也由进程内托管数据面处理；DNS 由宿主的解析器处理，代理策略的 UDP 经认证的中继数据报扩展转发。
 

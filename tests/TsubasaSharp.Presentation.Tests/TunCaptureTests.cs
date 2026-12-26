@@ -50,7 +50,6 @@ public sealed class CapturePreferencesTests : IDisposable
         Assert.Contains("\"interfaceName\":\"tsubasa7\"", json);
         Assert.Contains("\"wintunDllPath\":\"C:/Apps/wintun.dll\"", json);
         Assert.DoesNotContain("dns", json, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("netstack", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("rules", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ipv6", json, StringComparison.OrdinalIgnoreCase);
     }
@@ -101,54 +100,6 @@ public sealed class CapturePreferencesTests : IDisposable
 
         File.WriteAllText(Store.FilePath, new string('x', FileCapturePreferencesStore.MaximumBytes + 1));
         Assert.Equal(ClientCaptureMode.Tun, Store.Load().Mode);
-    }
-
-    [Fact]
-    public void LegacyNormalTunFields_AreIgnoredWhileSurvivingOptionsAreKept()
-    {
-        const string json = "{\"version\":1,\"mode\":\"tun\",\"createWintunAdapter\":false,\"useManagedNetstack\":true,\"enableIpv6\":true,\"rulesPath\":\"/etc/rules.json\",\"ruleManifestPath\":\"/etc/manifest.json\",\"dnsProtocol\":\"doh\",\"dnsTransport\":\"dot\",\"dnsServers\":\"1.1.1.1\",\"dohUrl\":\"https://dns.example/dns-query\",\"dotHost\":\"dns.example\",\"dotPort\":853,\"dnsBootstrap\":\"1.1.1.1\",\"dnsServerName\":\"tls.dns.example\",\"relayIp\":\"198.51.100.7\",\"systemDnsServers\":\"10.111.222.2\",\"linuxDnsBackend\":\"resolvconf\",\"journalPath\":\"/var/lib/journal.json\",\"mtu\":1380,\"interfaceName\":\" tsubasa7 \",\"wintunDllPath\":\" C:/Apps/wintun.dll \"}";
-        CapturePreferences? loaded = CapturePreferencesJson.TryDeserialize(json);
-        Assert.NotNull(loaded);
-        Assert.Equal(ClientCaptureMode.Tun, loaded!.Mode);
-        Assert.False(loaded.CreateWintunAdapter);
-        Assert.Equal(1380, loaded.Mtu);
-        Assert.Equal("tsubasa7", loaded.InterfaceName);
-        Assert.Equal("C:/Apps/wintun.dll", loaded.WintunDllPath);
-
-        string reserialized = CapturePreferencesJson.Serialize(loaded);
-        Assert.Contains("\"version\":1", reserialized);
-        Assert.Contains("\"mtu\":1380", reserialized);
-        Assert.Contains("\"interfaceName\":\"tsubasa7\"", reserialized);
-        Assert.DoesNotContain("dns", reserialized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("netstack", reserialized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("rules", reserialized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("ipv6", reserialized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("relay", reserialized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("journal", reserialized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("linux", reserialized, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public void LegacyNormalTunFields_WithInvalidOldTypes_DoNotInvalidateL3Preferences()
-    {
-        const string json = "{\"version\":1,\"mode\":\"tun\",\"mtu\":1380,\"interfaceName\":\"tsubasa7\",\"useManagedNetstack\":\"yes\",\"enableIpv6\":\"maybe\",\"dnsProtocol\":7,\"dotPort\":\"bad\",\"rulesPath\":42,\"relayIp\":false}";
-        CapturePreferences? loaded = CapturePreferencesJson.TryDeserialize(json);
-        Assert.NotNull(loaded);
-        Assert.Equal(ClientCaptureMode.Tun, loaded!.Mode);
-        Assert.Equal(1380, loaded.Mtu);
-        Assert.Equal("tsubasa7", loaded.InterfaceName);
-    }
-
-    [Fact]
-    public void MissingLegacyFields_LoadL3Defaults()
-    {
-        const string json = "{\"version\":1,\"mode\":\"tun\",\"useManagedNetstack\":false,\"enableIpv6\":false,\"dnsServers\":\"9.9.9.9\"}";
-        CapturePreferences? loaded = CapturePreferencesJson.TryDeserialize(json);
-        Assert.NotNull(loaded);
-        Assert.Equal(1400, loaded!.Mtu);
-        Assert.Equal(TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform), loaded.InterfaceName);
-        Assert.Equal(string.Empty, loaded.WintunDllPath);
-        Assert.Equal(CapturePreferences.DefaultForPlatform(CapturePreferences.CurrentPlatform).CreateWintunAdapter, loaded.CreateWintunAdapter);
     }
 
     [Theory]
@@ -875,7 +826,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
 
     private static readonly string[] RemovedNormalTunArguments =
     [
-        "--netstack", "--ipv6", "--rules", "--rule-manifest", "--dns", "--dns-protocol", "--doh-url",
+        "--ipv6", "--rules", "--rule-manifest", "--dns", "--dns-protocol", "--doh-url",
         "--dot-host", "--dot-port", "--dns-bootstrap", "--dns-server-name", "--relay-ip", "--journal",
         "--linux-dns-backend", "--system-dns",
     ];
@@ -930,7 +881,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.True(condition(), "Timed out waiting for: " + what);
     }
 
-    private const string ReadyEvent = "{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"tsubasa0\",\"netstack\":\"managed\",\"ipv6\":true,\"ipv6Mode\":\"auto\",\"mtu\":1420,\"l3\":true,\"server\":\"127.0.0.1:443\"}";
+    private const string ReadyEvent = "{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"tsubasa0\",\"ipv6\":true,\"ipv6Mode\":\"auto\",\"mtu\":1420,\"l3\":true,\"server\":\"127.0.0.1:443\"}";
 
     private static async Task EmitReadyAsync(RecordingEngineHost host)
     {
@@ -1075,7 +1026,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         var (service, host) = Create();
         await service.StartAsync(Profile);
         await WaitUntilAsync(() => host.Process is not null, "engine process launch");
-        host.Process!.Emit("{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"tsubasa0\",\"netstack\":\"managed\",\"ipv6\":false,\"ipv6Mode\":\"auto\",\"mtu\":1380,\"l3\":true,\"server\":\"127.0.0.1:443\"}");
+        host.Process!.Emit("{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"tsubasa0\",\"ipv6\":false,\"ipv6Mode\":\"auto\",\"mtu\":1380,\"l3\":true,\"server\":\"127.0.0.1:443\"}");
         await WaitUntilAsync(() => service.Snapshot.State == ClientConnectionState.Connected, "ready event mapping");
 
         TunSessionStatus? status = service.TunStatus;

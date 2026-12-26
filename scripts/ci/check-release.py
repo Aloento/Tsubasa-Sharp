@@ -312,7 +312,6 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     jobs = wf.get("jobs") if isinstance(wf.get("jobs"), dict) else {}
     wanted = ("meta", "cli", "desktop", "android", "ios", "assemble")
     report.check(all(name in jobs for name in wanted), "release defines meta/cli/desktop/android/ios/assemble jobs", "found: " + ", ".join(sorted(jobs)))
-    report.check("gvisor" not in json.dumps(wf).lower(), "release workflow has no gVisor helper job, steps or artifacts")
     meta = job(jobs, "meta")
     cli = job(jobs, "cli")
     desktop = job(jobs, "desktop")
@@ -340,7 +339,6 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     cli_runs = run_text(cli)
     cli_needs = needs_list(cli)
     report.check(set(cli_needs) == {"meta"}, "CLI job waits only for release metadata", "needs=%r" % (cli_needs,))
-    report.check("gvisor" not in json.dumps(cli).lower(), "CLI job has no gVisor helper download, permission fix or validation")
     report.check(0 <= step_index(cli, "dotnet publish"), "CLI job publishes the server binary")
     report.check("src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" in cli_runs, "CLI job publishes the real TsubasaSharp.Cli project")
     report.check("PublishAot=true" in cli_runs and "SelfContained=true" in cli_runs, "CLI job publishes a self-contained NativeAOT binary for every RID")
@@ -353,7 +351,6 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     desktop_runs = run_text(desktop)
     desktop_needs = needs_list(desktop)
     report.check(set(desktop_needs) == {"meta", "cli"}, "desktop job waits only for metadata and the server archive", "needs=%r" % (desktop_needs,))
-    report.check("gvisor" not in json.dumps(desktop).lower(), "desktop job has no gVisor helper download, permission fix or validation")
     report.check(0 <= step_index(desktop, "dotnet publish"), "desktop job publishes the client")
     report.check("src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj" in desktop_runs, "desktop job publishes the real Avalonia app project")
     report.check("dotnet publish" in desktop_runs and "--self-contained true" in desktop_runs, "desktop job publishes a self-contained Avalonia app")
@@ -593,7 +590,6 @@ def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
     expected_jobs = ("changes", "checks", "build-test", "desktop-sanity", "android-sanity", "ios-sanity", "docs", "ci")
     for name in expected_jobs:
         report.check(name in jobs, "CI defines job " + name)
-    report.check("gvisor" not in json.dumps(ci).lower(), "CI workflow has no Go/gVisor helper job, gate or artifact wiring")
     steps: List[Dict[str, Any]] = []
     for value in jobs.values():
         if isinstance(value, dict):
@@ -619,7 +615,6 @@ def check_ci_workflow(report: Report, ci: Dict[str, Any]) -> None:
     for component in ("core", "desktop", "android", "ios", "docs", "checks"):
         report.check("steps.affected.outputs." + component in str(outputs.get(component, "")),
                      "CI changes job exports affected component " + component, "outputs=%r" % (outputs,))
-    report.check("gvisor" not in outputs, "CI changes job does not export a removed gVisor component")
     report.check("fetch-depth\": 0" in job_text(changes), "CI change detection checks out full git history")
     report.check("scripts/ci/affected.py" in changes_runs and "--github-output" in changes_runs and "--github-summary" in changes_runs,
                  "CI change detection runs affected.py and publishes outputs and a summary")
@@ -760,7 +755,6 @@ def check_ci_change_detection(report: Report, root: Path) -> None:
                      "expected %r, got %r" % (sorted(expected), sorted(actual)))
     full = module.full_result(mode="full")
     report.check(all(full["components"].values()), "affected components: full mode enables every component")
-    report.check("gvisor" not in full["components"], "affected components: full mode does not reintroduce a gVisor component")
 
 
 def check_workflow_bash_syntax(report: Report, root: Path) -> None:

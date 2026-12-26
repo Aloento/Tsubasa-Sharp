@@ -107,7 +107,7 @@ internal static class TunCommand
         writer.WriteLine("means auto. --l3-address selects the IPv4 identity (default 10.111.222.1); --l3-ipv6-address selects");
         writer.WriteLine("the optional IPv6 identity (default fd74:7375:6261::1).");
         writer.WriteLine("--l3-vpn is accepted as a no-op for compatibility; Layer 3 is always selected.");
-        writer.WriteLine("Legacy local-pipeline options (--rules, --rule-manifest, --netstack, --gvisor-helper, --dns,");
+        writer.WriteLine("Legacy local-pipeline options (--rules, --rule-manifest, --dns,");
         writer.WriteLine("--dns-protocol, --doh-url, --dot-host, --dot-port, --dns-bootstrap, --dns-server-name, --system-dns)");
         writer.WriteLine("are rejected: use the HTTP/SOCKS5 proxy for rule-based routing and custom DNS.");
         writer.WriteLine("--pq off|auto|require selects the post-quantum policy (default auto). A profile with lookName uses");
@@ -789,8 +789,6 @@ internal static class TunCommand
                 case "--dns-bootstrap":
                 case "--dns-server-name":
                 case "--system-dns":
-                case "--netstack":
-                case "--gvisor-helper":
                     throw new CommandLineException($"{name} is not supported: tun is always the Layer 3 VPN and no longer runs the legacy local rule, fake-IP or DNS-interception pipeline. Layer 3 DNS servers are supplied by the gateway; use the HTTP/SOCKS5 proxy for rule-based routing and custom DNS. No tunnel was started.");
                 default:
                     throw new CommandLineException($"unknown option '{name}'");
@@ -842,4 +840,3 @@ internal static class TunCommand
         return result;
     }
 }
-

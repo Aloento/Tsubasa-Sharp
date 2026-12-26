@@ -328,11 +328,8 @@ public sealed class ComposerAndOptionsTests
         TunnelHostOptions options = TestOptions.Create(platform, folder.JournalPath);
         options.Validate();
         Assert.False(options.EnableIpv6);
-        Assert.DoesNotContain(typeof(TunnelHostOptions).GetProperties(), property => property.Name.Contains("Gvisor", StringComparison.OrdinalIgnoreCase) || property.Name == "Netstack");
-
         var device = new FakeTunDevice();
         Tun.Runtime.TunDataPlaneOptions defaultOptions = TunnelDataPlaneComposer.CreateOptions(options, device);
-        Assert.DoesNotContain(typeof(Tun.Runtime.TunDataPlaneOptions).GetProperties(), property => property.Name.Contains("Gvisor", StringComparison.OrdinalIgnoreCase));
         Assert.False(defaultOptions.PipelineOptions!.AllowIpv6);
 
         var ipv6Options = new TunnelHostOptions

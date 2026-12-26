@@ -110,7 +110,7 @@ In **Settings**, choose the capture mode:
 
 If an existing `capture.json` is empty, oversized, unreadable, malformed or contains invalid values, the app warns and refuses Start/Restart until you save valid options or select a capture mode. It does not silently fall back to defaults, plaintext UDP or system proxy capture. Capture transitions are serialized: changing modes during a start or retrying after a readiness timeout waits for the previous TUN child process to exit and clean up before another backend starts.
 
-The TUN data plane is always the built-in in-process managed netstack. No external helper binary or process is used, and no netstack selection is exposed in Settings or the CLI. Layer 3 VPN uses the same managed netstack.
+The TUN data plane uses the built-in in-process managed netstack. Layer 3 VPN uses the same managed netstack.
 
 A new profile in the desktop editor starts from the recommended preset (`recommended-v1`, `127.0.0.1:443`, TLS-record obfuscation). The **Starting setup** selector offers **Recommended** and **Upstream-compatible** only while creating a profile; editing an existing profile hides it and never rewrites its settings. Choosing Upstream-compatible clears the Look host (the hint explains this) and applies the baseline while keeping what you typed for name, host, port, password, ID, environment variable and upstream streams. A recommended draft with a valid Look name turns TLS obfuscation off; fake-TCP is rejected. Name, host, port, server password, ID, environment variable, **UpstreamStreams** and **LookName** are editable. Only the common fields are shown at first; **Show/Hide advanced connection options** reveals the rest and expands automatically for non-default settings or validation errors.
 

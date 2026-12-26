@@ -7,7 +7,7 @@ This repository is a C# 15/.NET 11 solution plus Python tooling for CI and relea
 ## Toolchains and layout
 
 - **.NET SDK 11.0.101**, pinned by [`global.json`](../../global.json) with `latestFeature` roll-forward and no prerelease. The solution enables C# 15, warnings as errors, deterministic builds and NativeAOT publishing for the CLI. Desktop publishes as self-contained CoreCLR with ReadyToRun; mobile heads need the .NET Android and iOS workloads. iOS publishing requires macOS and Xcode.
-- **Managed TUN netstack.** Normal TUN and Layer 3 VPN use the in-process .NET netstack; there is no separate helper toolchain, binary, or data-plane build step.
+- **Managed TUN netstack.** Normal TUN and Layer 3 VPN use the in-process .NET netstack.
 - **Python 3.12** in workflows for `scripts/ci` and `scripts/release`; PyYAML is required by the release checker. These scripts use the standard library otherwise. Use `python` or `python3` according to your host. Shell helper tests require Bash; installer checks may use PowerShell.
 - **Native crypto payloads.** AWS-LC prebuilt libraries under `native/<rid>` are preferred for AES-256-GCM where available, with managed fallback. Wintun 0.14.1 is bundled for win-x64/arm64 under `native/<rid>/wintun`; WinDivert 2.2.2 exists only under `native/win-x64`. Do not replace these binaries without updating provenance, hashes, packaging checks and [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md).
 
