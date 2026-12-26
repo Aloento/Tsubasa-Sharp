@@ -948,15 +948,13 @@ jobs:
           else
             echo "GitHub Release ${tag} already exists; updating its notes and assets"
             edit_args=(release edit "$tag" --notes-file "${out}/RELEASE-NOTES.md")
+            # Omitted flags preserve existing state. A rerun must not publish a draft
+            # or turn an existing prerelease into a full release merely because DRAFT is empty.
             if [ "${DRAFT:-}" = "true" ]; then
               edit_args+=(--draft=true)
-            else
-              edit_args+=(--draft=false)
             fi
             if [ "$CHANNEL" != "stable" ]; then
               edit_args+=(--prerelease=true)
-            else
-              edit_args+=(--prerelease=false)
             fi
             gh "${edit_args[@]}"
           fi
