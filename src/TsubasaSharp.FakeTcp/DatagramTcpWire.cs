@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+
 namespace TsubasaSharp.FakeTcp;
 
 /// <summary>
@@ -17,15 +20,42 @@ public readonly record struct DatagramTcpStatistics(
 /// <summary>A payload datagram received by <see cref="DatagramTcpListener"/> together with its remote peer.</summary>
 public sealed class DatagramTcpDatagram
 {
+    private readonly TcpAddress _remoteAddress;
+    private readonly ushort _remotePort;
+
     public DatagramTcpDatagram(Ipv4EndPoint remoteEndPoint, byte[] payload)
+        : this(TcpAddress.From(remoteEndPoint.Address), remoteEndPoint.Port, payload)
+    {
+    }
+
+    public DatagramTcpDatagram(Ipv6EndPoint remoteEndPoint, byte[] payload)
+        : this(TcpAddress.From(remoteEndPoint.Address), remoteEndPoint.Port, payload)
+    {
+    }
+
+    internal DatagramTcpDatagram(TcpAddress remoteAddress, ushort remotePort, byte[] payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        RemoteEndPoint = remoteEndPoint;
+        _remoteAddress = remoteAddress;
+        _remotePort = remotePort;
         Payload = payload;
     }
 
-    /// <summary>The peer flow (address and port) that sent the datagram.</summary>
-    public Ipv4EndPoint RemoteEndPoint { get; }
+    /// <summary>The address family of the remote peer.</summary>
+    public AddressFamily AddressFamily => _remoteAddress.AddressFamily;
+
+    /// <summary>The IPv4 peer flow (address and port); throws for an IPv6 peer (use <see cref="RemoteIpv6EndPoint"/> or <see cref="RemoteIPEndPoint"/>).</summary>
+    public Ipv4EndPoint RemoteEndPoint => AddressFamily == AddressFamily.InterNetwork
+        ? new(_remoteAddress.AsIpv4, _remotePort)
+        : throw new InvalidOperationException("an IPv6 datagram has no IPv4 remote endpoint; use RemoteIpv6EndPoint or RemoteIPEndPoint");
+
+    /// <summary>The IPv6 peer flow (address and port); throws for an IPv4 peer.</summary>
+    public Ipv6EndPoint RemoteIpv6EndPoint => AddressFamily == AddressFamily.InterNetworkV6
+        ? new(_remoteAddress.AsIpv6, _remotePort)
+        : throw new InvalidOperationException("an IPv4 datagram has no IPv6 remote endpoint; use RemoteEndPoint or RemoteIPEndPoint");
+
+    /// <summary>The peer flow (address and port) in either address family.</summary>
+    public IPEndPoint RemoteIPEndPoint => new(_remoteAddress.ToIPAddress(), _remotePort);
 
     /// <summary>The payload bytes, already copied out of the receive buffer.</summary>
     public byte[] Payload { get; }
@@ -38,7 +68,7 @@ internal delegate void DatagramTcpSendHandler(ReadOnlySpan<byte> packet, Ipv4Add
 /// <summary>
 /// Per-thread, lazily grown scratch buffer for building one segment without allocating.
 /// Starting at 2 KiB, it reaches only the largest datagram the thread has sent, and is
-/// capped by the maximum IPv4/TCP packet (Ipv4Tcp.HeaderOverhead + Ipv4Tcp.MaxPayload).
+/// capped by the maximum IPv4/TCP or IPv6/TCP packet (both have a 65535-byte limit).
 /// </summary>
 internal static class DatagramTcpSendScratch
 {

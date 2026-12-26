@@ -8,6 +8,8 @@ internal static class TestHelpers
 {
     public static readonly Ipv4Address ClientIp = Ipv4Address.Parse("10.0.0.1");
     public static readonly Ipv4Address ServerIp = Ipv4Address.Parse("10.0.0.2");
+    public static readonly Ipv6Address ClientIp6 = Ipv6Address.Parse("2001:db8::1");
+    public static readonly Ipv6Address ServerIp6 = Ipv6Address.Parse("2001:db8::2");
 
     public static byte[] Hex(string text) => Convert.FromHexString(text);
     public static string ToHex(ReadOnlySpan<byte> bytes) => Convert.ToHexString(bytes).ToLowerInvariant();
@@ -46,6 +48,44 @@ internal static class TestHelpers
             Payload = payload,
         };
         return Ipv4Tcp.Build(spec);
+    }
+
+
+    public static byte[] BuildIpv6Packet(
+        TcpFlags flags,
+        uint seq,
+        uint ack,
+        ReadOnlySpan<byte> payload = default,
+        ReadOnlySpan<byte> options = default,
+        ushort window = 0,
+        byte hopLimit = 64,
+        ushort srcPort = 40000,
+        ushort dstPort = 443,
+        bool fromClient = true,
+        Ipv6Address? source = null,
+        Ipv6Address? destination = null,
+        uint flowLabel = 0x12345,
+        byte trafficClass = 0x2E)
+    {
+        Ipv6Address src = source ?? (fromClient ? ClientIp6 : ServerIp6);
+        Ipv6Address dst = destination ?? (fromClient ? ServerIp6 : ClientIp6);
+        Ipv6TcpPacketSpec spec = new()
+        {
+            SourceAddress = src,
+            DestinationAddress = dst,
+            SourcePort = srcPort,
+            DestinationPort = dstPort,
+            SequenceNumber = seq,
+            AcknowledgmentNumber = ack,
+            Flags = flags,
+            Window = window,
+            TrafficClass = trafficClass,
+            FlowLabel = flowLabel,
+            HopLimit = hopLimit,
+            Options = options,
+            Payload = payload,
+        };
+        return Ipv6Tcp.Build(spec);
     }
 
     public static byte[] WithIpv4Options(ReadOnlySpan<byte> original)

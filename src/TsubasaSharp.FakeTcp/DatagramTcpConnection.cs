@@ -10,6 +10,13 @@ public sealed record DatagramTcpConnectionOptions
     /// <summary>Local IPv4 address to bind. Null resolves it with a UDP route probe (as upstream does).</summary>
     public Ipv4Address? LocalAddress { get; init; }
 
+    /// <summary>
+    /// Local IP address to bind for an IPv6 dial. Null resolves it with an IPv6 UDP route
+    /// probe. An IPv4 <see cref="IPAddress"/> is accepted for an IPv4 dial; do not combine
+    /// it with <see cref="LocalAddress"/>.
+    /// </summary>
+    public IPAddress? LocalIPAddress { get; init; }
+
     /// <summary>Local TCP port; 0 picks an ephemeral port in [0x8000, 0xffff].</summary>
     public ushort LocalPort { get; init; }
 
@@ -24,8 +31,12 @@ public sealed record DatagramTcpConnectionOptions
 
     internal Func<ushort, Ipv4Address, IRawTcpSocket>? SocketFactory { get; init; }
 
+    internal Func<ushort, Ipv6Address, IRawTcpSocket6>? SocketFactory6 { get; init; }
+
     internal void Validate()
     {
+        if (LocalAddress is not null && LocalIPAddress is not null)
+            throw new ArgumentException("specify either LocalAddress or LocalIPAddress, not both");
         if (HandshakeRetryInterval <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(HandshakeRetryInterval), "HandshakeRetryInterval must be positive");
         if (ReceiveQueueCapacity <= 0)
@@ -39,19 +50,21 @@ public sealed record DatagramTcpConnectionOptions
 /// Client-side connected unreliable fake-TCP datagram connection mirroring the pinned
 /// upstream fake-TCP wire. Dial performs a real SYN / SYN-ACK / ACK handshake (the SYN is
 /// retried at a bounded interval until the timeout; nothing is retransmitted afterwards).
-/// <see cref="Send"/> wraps each datagram as one PSH+ACK segment up to
-/// <see cref="Ipv4Tcp.MaxPayload"/> bytes and returns immediately: there is no send
-/// window, no ACK wait, no queue, no retransmission and no reordering of received
-/// datagrams. Loss recovery is the responsibility of layers above this wire.
+/// <see cref="Send"/> wraps each datagram as one PSH+ACK segment up to the family's
+/// maximum payload (65475 bytes for IPv6, 65515 for IPv4) and returns immediately: there
+/// is no send window, no ACK wait, no queue, no retransmission and no reordering of
+/// received datagrams. Loss recovery is the responsibility of layers above this wire.
 /// </summary>
 public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
 {
     private readonly object _gate = new();
     private readonly object _handshakeGate = new();
     private readonly DatagramTcpEndpoint _endpoint;
-    private readonly DatagramTcpSendHandler _send;
+    private readonly TcpPacketSendHandler _send;
     private readonly Action? _release;
     private readonly IRawTcpSocket? _rawSocket;
+    private readonly IRawTcpSocket6? _rawSocket6;
+    private readonly bool _isIpv6;
     private readonly Func<TimeSpan> _clock;
     private readonly TimeProvider _timeProvider;
     private readonly TimeSpan _handshakeRetryInterval;
@@ -75,7 +88,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     private long _handshakeRetransmissions;
     private long _receiveDrops;
 
-    /// <summary>Deterministic in-memory seam: no raw socket, caller supplies the transport delegate and clock.</summary>
+    /// <summary>Deterministic in-memory IPv4 seam: no raw socket, caller supplies the transport delegate and clock.</summary>
     internal DatagramTcpConnection(
         Ipv4Address localAddress,
         ushort localPort,
@@ -87,34 +100,76 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         int receiveQueueCapacity = 256,
         TimeSpan? handshakeRetryInterval = null)
         : this(
-            localAddress,
+            TcpAddress.From(localAddress),
+            TcpAddress.From(remoteAddress),
             localPort,
-            remoteAddress,
             remotePort,
             initialSequenceNumber,
-            send,
+            WrapIpv4(send),
             clock ?? (static () => TimeSpan.Zero),
             TimeProvider.System,
             receiveQueueCapacity,
             handshakeRetryInterval ?? TimeSpan.FromMilliseconds(300),
             release: null,
-            rawSocket: null)
+            rawSocket: null,
+            rawSocket6: null)
     {
     }
 
-    private DatagramTcpConnection(
-        Ipv4Address localAddress,
+    /// <summary>Deterministic in-memory IPv6 seam: no raw socket, caller supplies the transport delegate and clock.</summary>
+    internal DatagramTcpConnection(
+        Ipv6Address localAddress,
         ushort localPort,
-        Ipv4Address remoteAddress,
+        Ipv6Address remoteAddress,
         ushort remotePort,
         uint initialSequenceNumber,
-        DatagramTcpSendHandler send,
+        DatagramTcpSendHandler6 send,
+        Func<TimeSpan>? clock = null,
+        int receiveQueueCapacity = 256,
+        TimeSpan? handshakeRetryInterval = null)
+        : this(
+            TcpAddress.From(localAddress),
+            TcpAddress.From(remoteAddress),
+            localPort,
+            remotePort,
+            initialSequenceNumber,
+            WrapIpv6(send),
+            clock ?? (static () => TimeSpan.Zero),
+            TimeProvider.System,
+            receiveQueueCapacity,
+            handshakeRetryInterval ?? TimeSpan.FromMilliseconds(300),
+            release: null,
+            rawSocket: null,
+            rawSocket6: null)
+    {
+    }
+
+    private static TcpPacketSendHandler WrapIpv4(DatagramTcpSendHandler send)
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        return (packet, destination) => send(packet, destination.AsIpv4);
+    }
+
+    private static TcpPacketSendHandler WrapIpv6(DatagramTcpSendHandler6 send)
+    {
+        ArgumentNullException.ThrowIfNull(send);
+        return (packet, destination) => send(packet, destination.AsIpv6);
+    }
+
+    private DatagramTcpConnection(
+        TcpAddress localAddress,
+        TcpAddress remoteAddress,
+        ushort localPort,
+        ushort remotePort,
+        uint initialSequenceNumber,
+        TcpPacketSendHandler send,
         Func<TimeSpan> clock,
         TimeProvider timeProvider,
         int receiveQueueCapacity,
         TimeSpan handshakeRetryInterval,
         Action? release,
-        IRawTcpSocket? rawSocket)
+        IRawTcpSocket? rawSocket,
+        IRawTcpSocket6? rawSocket6)
     {
         if (localPort == 0)
             throw new ArgumentOutOfRangeException(nameof(localPort), "the local TCP port must be non-zero");
@@ -124,7 +179,12 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(receiveQueueCapacity), "receiveQueueCapacity must be positive");
         if (handshakeRetryInterval <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(handshakeRetryInterval), "handshakeRetryInterval must be positive");
-        _endpoint = new DatagramTcpEndpoint(localAddress, localPort, remoteAddress, remotePort, initialSequenceNumber, isServer: false);
+        if (localAddress.AddressFamily != remoteAddress.AddressFamily)
+            throw new ArgumentException("the local and remote fake-TCP endpoints must use the same address family");
+        ArgumentNullException.ThrowIfNull(send);
+        _endpoint = localAddress.IsIpv6
+            ? new DatagramTcpEndpoint(localAddress.AsIpv6, localPort, remoteAddress.AsIpv6, remotePort, initialSequenceNumber, isServer: false)
+            : new DatagramTcpEndpoint(localAddress.AsIpv4, localPort, remoteAddress.AsIpv4, remotePort, initialSequenceNumber, isServer: false);
         _send = send;
         _clock = clock;
         _timeProvider = timeProvider;
@@ -132,11 +192,18 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         _handshakeRetryInterval = handshakeRetryInterval;
         _release = release;
         _rawSocket = rawSocket;
+        _rawSocket6 = rawSocket6;
+        _isIpv6 = localAddress.IsIpv6;
         _received = new Queue<byte[]>(Math.Min(receiveQueueCapacity, 16));
     }
 
     public Ipv4EndPoint LocalEndPoint => _endpoint.LocalEndPoint;
     public Ipv4EndPoint RemoteEndPoint => _endpoint.RemoteEndPoint;
+    public Ipv6EndPoint LocalIpv6EndPoint => _endpoint.LocalIpv6EndPoint;
+    public Ipv6EndPoint RemoteIpv6EndPoint => _endpoint.RemoteIpv6EndPoint;
+    public IPEndPoint LocalIPEndPoint => _endpoint.LocalIPEndPoint;
+    public IPEndPoint RemoteIPEndPoint => _endpoint.RemoteIPEndPoint;
+    public AddressFamily AddressFamily => _endpoint.AddressFamily;
     public uint InitialSequenceNumber => _endpoint.InitialSequenceNumber;
     public DatagramTcpState State => _endpoint.State;
 
@@ -170,10 +237,10 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     }
 
     /// <summary>The fatal raw receive error, when the transport reported one.</summary>
-    public Exception? ReceiveError => _rawSocket?.ReceiveError ?? Volatile.Read(ref _transportError);
+    public Exception? ReceiveError => _rawSocket?.ReceiveError ?? _rawSocket6?.ReceiveError ?? Volatile.Read(ref _transportError);
 
     /// <summary>A socket cleanup error observed while releasing the raw transport.</summary>
-    public Exception? CleanupError => _rawSocket?.CleanupError;
+    public Exception? CleanupError => _rawSocket?.CleanupError ?? _rawSocket6?.CleanupError;
 
     public DatagramTcpStatistics Statistics => new(
         Interlocked.Read(ref _packetsSent),
@@ -214,26 +281,128 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         TimeProvider timeProvider = options.TimeProvider;
         long origin = timeProvider.GetTimestamp();
         Func<TimeSpan> clock = () => timeProvider.GetElapsedTime(origin);
-        Ipv4Address localAddress = options.LocalAddress ?? ResolveLocalAddress(server);
+        Ipv4Address? configuredLocal = options.LocalAddress;
+        if (configuredLocal is null && options.LocalIPAddress is { } configuredIp)
+        {
+            if (configuredIp.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException("LocalIPAddress must be IPv4 when dialing an IPv4 endpoint", nameof(options));
+            configuredLocal = Ipv4Address.FromIPAddress(configuredIp);
+        }
+        Ipv4Address localAddress = configuredLocal ?? ResolveLocalAddress(server);
         ushort localPort = options.LocalPort != 0 ? options.LocalPort : EphemeralPort();
         IRawTcpSocket socket = socketFactory(localPort, localAddress);
         DatagramTcpConnection? connection = null;
         try
         {
             connection = new DatagramTcpConnection(
-                localAddress,
+                TcpAddress.From(localAddress),
+                TcpAddress.From(server.Address),
                 localPort,
-                server.Address,
                 server.Port,
                 initialSequenceNumber,
-                (packet, destination) => socket.Send(packet, destination),
+                (packet, destination) => socket.Send(packet, destination.AsIpv4),
                 clock,
                 timeProvider,
                 options.ReceiveQueueCapacity,
                 options.HandshakeRetryInterval,
                 release: socket.Dispose,
-                rawSocket: socket);
+                rawSocket: socket,
+                rawSocket6: null);
             socket.Start(connection.OnRawPacket, connection.OnTransportClosed);
+            if (connection.Open() is null)
+                throw new InvalidOperationException("fake-TCP datagram connection could not start its handshake");
+            connection.WaitForHandshake(timeout);
+            return connection;
+        }
+        catch
+        {
+            if (connection is not null)
+            {
+                connection.Dispose();
+            }
+            else
+            {
+                try
+                {
+                    socket.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+            }
+            throw;
+        }
+    }
+
+
+    /// <summary>
+    /// Opens a connected unreliable fake-TCP IPv6 datagram flow to <paramref name="server"/>.
+    /// Blocks until the three-way handshake completes or <paramref name="timeout"/> elapses,
+    /// retransmitting only the SYN. Throws <see cref="TimeoutException"/> when no handshake
+    /// completes; local transport failures surface as <see cref="IOException"/>. The local
+    /// address is <see cref="DatagramTcpConnectionOptions.LocalIPAddress"/> or an IPv6 UDP
+    /// route probe; IPv4-mapped addresses are rejected.
+    /// </summary>
+    public static DatagramTcpConnection Dial(
+        Ipv6EndPoint server,
+        TimeSpan timeout,
+        uint initialSequenceNumber,
+        DatagramTcpConnectionOptions? options = null)
+    {
+        options ??= new DatagramTcpConnectionOptions();
+        options.Validate();
+        if (timeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(timeout), "timeout must be positive");
+        if (server.Port == 0)
+            throw new ArgumentOutOfRangeException(nameof(server), "the server TCP port must be non-zero");
+        if (options.LocalAddress is not null)
+            throw new ArgumentException("LocalAddress is IPv4-only; set LocalIPAddress for an IPv6 dial", nameof(options));
+        if (server.Address.IsIPv4MappedToIPv6)
+            throw new ArgumentException("IPv4-mapped IPv6 destinations are not supported; dial the IPv4 endpoint instead", nameof(server));
+
+        Func<ushort, Ipv6Address, IRawTcpSocket6>? socketFactory = options.SocketFactory6;
+        if (socketFactory is null)
+        {
+            FakeTcpPlatform.EnsureSupported(AddressFamily.InterNetworkV6, "fake-TCP IPv6 datagram connections");
+            socketFactory = static (port, localAddress) => RawTcpSocket6.Open(port, localAddress);
+        }
+
+        TimeProvider timeProvider = options.TimeProvider;
+        long origin = timeProvider.GetTimestamp();
+        Func<TimeSpan> clock = () => timeProvider.GetElapsedTime(origin);
+        Ipv6Address localAddress;
+        if (options.LocalIPAddress is { } configuredIp)
+        {
+            if (configuredIp.AddressFamily != AddressFamily.InterNetworkV6)
+                throw new ArgumentException("LocalIPAddress must be IPv6 when dialing an IPv6 endpoint", nameof(options));
+            localAddress = Ipv6Address.FromIPAddress(configuredIp);
+            if (localAddress.IsIPv4MappedToIPv6)
+                throw new ArgumentException("IPv4-mapped IPv6 local addresses are not supported", nameof(options));
+        }
+        else
+        {
+            localAddress = ResolveLocalAddress6(server);
+        }
+        ushort localPort = options.LocalPort != 0 ? options.LocalPort : EphemeralPort();
+        IRawTcpSocket6 socket = socketFactory(localPort, localAddress);
+        DatagramTcpConnection? connection = null;
+        try
+        {
+            connection = new DatagramTcpConnection(
+                TcpAddress.From(localAddress),
+                TcpAddress.From(server.Address),
+                localPort,
+                server.Port,
+                initialSequenceNumber,
+                (packet, destination) => socket.Send(packet, destination.AsIpv6),
+                clock,
+                timeProvider,
+                options.ReceiveQueueCapacity,
+                options.HandshakeRetryInterval,
+                release: socket.Dispose,
+                rawSocket: null,
+                rawSocket6: socket);
+            socket.Start(connection.OnRawPacket6, connection.OnTransportClosed);
             if (connection.Open() is null)
                 throw new InvalidOperationException("fake-TCP datagram connection could not start its handshake");
             connection.WaitForHandshake(timeout);
@@ -268,7 +437,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
             return null;
         lock (_handshakeGate)
             _lastSynSent = _clock();
-        SendPacket(syn, _endpoint.RemoteEndPoint.Address);
+        SendPacket(syn, _endpoint.RemoteAddress);
         return syn;
     }
 
@@ -293,14 +462,15 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
                 return 0;
             _lastSynSent = _clock();
         }
-        SendPacket(syn, _endpoint.RemoteEndPoint.Address);
+        SendPacket(syn, _endpoint.RemoteAddress);
         Interlocked.Increment(ref _handshakeRetransmissions);
         return 1;
     }
 
     /// <summary>
-    /// Sends one datagram as a single PSH+ACK segment (at most
-    /// <see cref="Ipv4Tcp.MaxPayload"/> bytes) and advances the sequence number. Never
+    /// Sends one datagram as a single PSH+ACK segment (at most the family's maximum
+    /// payload: <see cref="Ipv6Tcp.MaxPayload"/> for IPv6, <see cref="Ipv4Tcp.MaxPayload"/> for
+    /// IPv4) and advances the sequence number. Never
     /// waits for an ACK, a window or a timer, never queues and never retransmits.
     /// Returns the payload length written. Throws <see cref="IOException"/> after close,
     /// <see cref="InvalidOperationException"/> before the handshake completes, and
@@ -311,19 +481,20 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     {
         if (datagram.Length == 0)
             throw new ArgumentException("a fake-TCP datagram must contain at least one byte", nameof(datagram));
-        if (datagram.Length > Ipv4Tcp.MaxPayload)
-            throw new ArgumentOutOfRangeException(nameof(datagram), $"a fake-TCP datagram cannot exceed {Ipv4Tcp.MaxPayload} bytes");
+        int maxPayload = _isIpv6 ? Ipv6Tcp.MaxPayload : Ipv4Tcp.MaxPayload;
+        if (datagram.Length > maxPayload)
+            throw new ArgumentOutOfRangeException(nameof(datagram), $"a fake-TCP datagram cannot exceed {maxPayload} bytes");
         if (Volatile.Read(ref _disposed) != 0)
             throw ClosedException();
 
-        int required = Ipv4Tcp.HeaderOverhead + datagram.Length;
+        int required = (_isIpv6 ? Ipv6Tcp.HeaderOverhead : Ipv4Tcp.HeaderOverhead) + datagram.Length;
         byte[] scratch = DatagramTcpSendScratch.Get(required);
         if (!_endpoint.TrySend(datagram, scratch, out int written))
             throw ClosedOrNotEstablishedException();
 
         if (Volatile.Read(ref _disposed) != 0)
             throw ClosedException();
-        _send(scratch.AsSpan(0, written), _endpoint.RemoteEndPoint.Address);
+        _send(scratch.AsSpan(0, written), _endpoint.RemoteAddress);
         Interlocked.Increment(ref _packetsSent);
         Interlocked.Increment(ref _datagramsSent);
         Interlocked.Add(ref _bytesSent, datagram.Length);
@@ -377,7 +548,7 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         {
         }
         if (reset is not null)
-            SendPacketBestEffort(reset, _endpoint.RemoteEndPoint.Address);
+            SendPacketBestEffort(reset, _endpoint.RemoteAddress);
         lock (_gate)
         {
             _receiveClosed = true;
@@ -404,32 +575,40 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
     {
         if (Volatile.Read(ref _disposed) != 0)
             return;
-        Ipv4EndPoint remote = _endpoint.RemoteEndPoint;
-        if (sourceAddress != remote.Address || sourcePort != remote.Port)
+        if (_isIpv6 || sourceAddress != _endpoint.RemoteAddress.AsIpv4 || sourcePort != _endpoint.RemotePort)
+            return;
+        OnPacket(raw);
+    }
+
+    internal void OnRawPacket6(Ipv6Address sourceAddress, ushort sourcePort, ReadOnlySpan<byte> raw)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+        if (!_isIpv6 || sourceAddress != _endpoint.RemoteAddress.AsIpv6 || sourcePort != _endpoint.RemotePort)
             return;
         OnPacket(raw);
     }
 
     internal void OnPacket(ReadOnlySpan<byte> raw)
     {
-        if (!Ipv4Tcp.TryParse(raw, out ParsedTcpPacket segment, out _))
+        if (!TcpPacketCodec.TryParse(raw, out ParsedTcpSegment segment, out _))
             return;
         ProcessPacket(segment);
     }
 
-    private void ProcessPacket(in ParsedTcpPacket segment)
+    private void ProcessPacket(in ParsedTcpSegment segment)
     {
-        Ipv4EndPoint local = _endpoint.LocalEndPoint;
-        Ipv4EndPoint remote = _endpoint.RemoteEndPoint;
-        if (segment.DestinationAddress != local.Address || segment.SourceAddress != remote.Address ||
-            segment.DestinationPort != local.Port || segment.SourcePort != remote.Port)
+        TcpAddress local = _endpoint.LocalAddress;
+        TcpAddress remote = _endpoint.RemoteAddress;
+        if (segment.DestinationAddress != local || segment.SourceAddress != remote ||
+            segment.DestinationPort != _endpoint.LocalPort || segment.SourcePort != _endpoint.RemotePort)
             return;
         Interlocked.Increment(ref _packetsReceived);
         DatagramTcpState before = _endpoint.State;
         _endpoint.ProcessParsed(segment, out byte[]? reply, out byte[]? datagram);
         DatagramTcpState after = _endpoint.State;
         if (reply is not null)
-            SendPacketBestEffort(reply, remote.Address);
+            SendPacketBestEffort(reply, remote);
         if (datagram is not null)
             EnqueueReceived(datagram);
         if (after == before)
@@ -483,13 +662,13 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
         }
     }
 
-    private void SendPacket(ReadOnlySpan<byte> packet, Ipv4Address destination)
+    private void SendPacket(ReadOnlySpan<byte> packet, TcpAddress destination)
     {
         _send(packet, destination);
         Interlocked.Increment(ref _packetsSent);
     }
 
-    private void SendPacketBestEffort(ReadOnlySpan<byte> packet, Ipv4Address destination)
+    private void SendPacketBestEffort(ReadOnlySpan<byte> packet, TcpAddress destination)
     {
         try
         {
@@ -513,10 +692,10 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
             if (Volatile.Read(ref _transportClosed) != 0)
                 throw TransportClosedException();
             if (_endpoint.State == DatagramTcpState.Closed)
-                throw new IOException($"fake-TCP handshake to {_endpoint.RemoteEndPoint} was reset by the peer");
+                throw new IOException($"fake-TCP handshake to {_endpoint.RemoteIPEndPoint} was reset by the peer");
             TimeSpan elapsed = timeProvider.GetElapsedTime(start);
             if (elapsed >= timeout)
-                throw new TimeoutException($"fake-TCP handshake to {_endpoint.RemoteEndPoint} timed out after {timeout.TotalMilliseconds:0.###} ms");
+                throw new TimeoutException($"fake-TCP handshake to {_endpoint.RemoteIPEndPoint} timed out after {timeout.TotalMilliseconds:0.###} ms");
 
             TimeSpan now = _clock();
             TimeSpan due;
@@ -594,6 +773,26 @@ public sealed class DatagramTcpConnection : IDisposable, IAsyncDisposable
             throw new IOException($"fake-TCP could not resolve the local address for {server}: {exception.Message}", exception);
         }
         throw new IOException($"fake-TCP could not resolve the local address for {server}");
+    }
+
+    private static Ipv6Address ResolveLocalAddress6(Ipv6EndPoint server)
+    {
+        using Socket probe = new(AddressFamily.InterNetworkV6, SocketType.Dgram, ProtocolType.Udp);
+        try
+        {
+            probe.Connect(server.ToIPEndPoint());
+            if (probe.LocalEndPoint is IPEndPoint local && local.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (local.Address.ScopeId != 0)
+                    throw new IOException($"fake-TCP resolved a scoped local IPv6 address for {server}; specify a scope-free LocalIPAddress");
+                return Ipv6Address.FromIPAddress(local.Address);
+            }
+        }
+        catch (SocketException exception)
+        {
+            throw new IOException($"fake-TCP could not resolve the local IPv6 address for {server}: {exception.Message}", exception);
+        }
+        throw new IOException($"fake-TCP could not resolve the local IPv6 address for {server}");
     }
 
     private static ushort EphemeralPort() => (ushort)RandomNumberGenerator.GetInt32(0x8000, 0x10000);

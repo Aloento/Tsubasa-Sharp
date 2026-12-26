@@ -15,6 +15,7 @@ internal struct SockFilter
 internal static class BpfFilter
 {
     internal const ushort BpfLoadByteAbsolute = 0x30; // BPF_LD | BPF_B | BPF_ABS
+    internal const ushort BpfLoadHalfAbsolute = 0x28; // BPF_LD | BPF_H | BPF_ABS
     internal const ushort BpfAndConstant = 0x54;      // BPF_ALU | BPF_AND | BPF_K
     internal const ushort BpfShiftLeftConstant = 0x64; // BPF_ALU | BPF_LSH | BPF_K
     internal const ushort BpfTax = 0x07;              // BPF_MISC | BPF_TAX
@@ -38,6 +39,19 @@ internal static class BpfFilter
         new() { Code = BpfJumpEqualConstant, Jt = 0, Jf = 1, K = localPort },
         new() { Code = BpfReturnConstant, K = AcceptAll },        // accept the whole packet
         new() { Code = BpfReturnConstant, K = 0 },                // drop
+    ];
+
+    /// <summary>
+    /// Classic BPF for a raw IPv6/TCP socket: Linux delivers an IPv6 raw TCP segment starting
+    /// at its TCP header (no IPv6 header), so the destination port is the fixed halfword at
+    /// offset 2. Address-family, checksum and local-address checks remain in user space.
+    /// </summary>
+    internal static SockFilter[] BuildPortFilter6(ushort localPort) =>
+    [
+        new() { Code = BpfLoadHalfAbsolute, K = 2 },          // A = TCP destination port
+        new() { Code = BpfJumpEqualConstant, Jt = 0, Jf = 1, K = localPort },
+        new() { Code = BpfReturnConstant, K = AcceptAll },    // accept the whole segment
+        new() { Code = BpfReturnConstant, K = 0 },            // drop
     ];
 }
 

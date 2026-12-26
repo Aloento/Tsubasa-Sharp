@@ -324,3 +324,129 @@ internal sealed class FakeRawTcpSocket : IRawTcpSocket
         Close();
     }
 }
+
+/// <summary>In-memory IRawTcpSocket6 for exercising the IPv6 Dial socket-factory path without raw I/O.</summary>
+internal sealed class FakeRawTcpSocket6 : IRawTcpSocket6
+{
+    private readonly object _gate = new();
+    private readonly List<byte[]> _sent = new();
+    private Action<Ipv6Address, ushort, ReadOnlySpan<byte>>? _onPacket;
+    private Action? _onClosed;
+    private bool _started;
+    private bool _closed;
+    private int _disposeCount;
+
+    public Action<byte[], Ipv6Address>? SendHandler { get; set; }
+    public Exception? CleanupError { get; set; }
+    public Exception? ReceiveError { get; set; }
+
+    public bool IsClosed
+    {
+        get
+        {
+            lock (_gate)
+                return _closed;
+        }
+    }
+
+    public bool IsStarted
+    {
+        get
+        {
+            lock (_gate)
+                return _started;
+        }
+    }
+
+    public int DisposeCount
+    {
+        get
+        {
+            lock (_gate)
+                return _disposeCount;
+        }
+    }
+
+    public List<byte[]> SentPackets
+    {
+        get
+        {
+            lock (_gate)
+                return new List<byte[]>(_sent);
+        }
+    }
+
+    public void Start(Action<Ipv6Address, ushort, ReadOnlySpan<byte>> onPacket, Action onClosed)
+    {
+        lock (_gate)
+        {
+            if (_started)
+                throw new InvalidOperationException("the raw socket has already started");
+            _started = true;
+            _onPacket = onPacket;
+            _onClosed = onClosed;
+        }
+    }
+
+    public void Send(ReadOnlySpan<byte> packet, Ipv6Address destination)
+    {
+        byte[] copy = packet.ToArray();
+        bool closed;
+        Action<byte[], Ipv6Address>? handler;
+        lock (_gate)
+        {
+            closed = _closed;
+            _sent.Add(copy);
+            handler = SendHandler;
+        }
+        if (closed)
+            throw new IOException("fake raw socket is closed");
+        handler?.Invoke(copy, destination);
+    }
+
+    public void Deliver(ReadOnlySpan<byte> packet, Ipv6Address source, ushort sourcePort)
+    {
+        Action<Ipv6Address, ushort, ReadOnlySpan<byte>>? onPacket;
+        lock (_gate)
+            onPacket = _onPacket;
+        onPacket?.Invoke(source, sourcePort, packet);
+    }
+
+    public void SimulateTransportClosed(Exception? error = null)
+    {
+        Action? onClosed;
+        lock (_gate)
+        {
+            if (error is not null)
+                ReceiveError = error;
+            onClosed = _onClosed;
+        }
+        onClosed?.Invoke();
+    }
+
+    public void Close()
+    {
+        Action? onClosed;
+        lock (_gate)
+        {
+            if (_closed)
+                return;
+            _closed = true;
+            onClosed = _onClosed;
+        }
+        try
+        {
+            onClosed?.Invoke();
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+            _disposeCount++;
+        Close();
+    }
+}
