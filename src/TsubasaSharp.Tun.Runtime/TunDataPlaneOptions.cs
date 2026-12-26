@@ -105,4 +105,11 @@ public sealed class TunDataPlaneOptions
 
     /// <summary>Optional time source forwarded to the pipeline NAT and TCP terminator defaults.</summary>
     public IClock? Clock { get; init; }
+
+    /// <summary>
+    /// When set, the data plane runs the opt-in raw-IP L3 tunnel instead of the proxy pipeline.
+    /// Requires <see cref="RelayClientFactory"/>; the relay client is owned by this tunnel loop.
+    /// The device is still owned by the data plane and disposed during shutdown.
+    /// </summary>
+    public L3VpnTunnelOptions? L3Vpn { get; init; }
 }

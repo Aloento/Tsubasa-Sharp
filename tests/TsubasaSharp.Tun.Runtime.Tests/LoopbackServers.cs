@@ -14,9 +14,9 @@ internal sealed class LoopbackTcpEchoServer : IAsyncDisposable
     private Task? _disposeTask;
     private int _accepted;
 
-    public LoopbackTcpEchoServer()
+    public LoopbackTcpEchoServer(IPAddress? address = null)
     {
-        _listener = new TcpListener(IPAddress.Loopback, 0);
+        _listener = new TcpListener(address ?? IPAddress.Loopback, 0);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _acceptLoop = AcceptLoopAsync();
@@ -102,15 +102,16 @@ internal sealed class LoopbackTcpEchoServer : IAsyncDisposable
 /// <summary>Real loopback UDP echo server with an OS-chosen port.</summary>
 internal sealed class LoopbackUdpEchoServer : IAsyncDisposable
 {
-    private readonly UdpClient _client = new(new IPEndPoint(IPAddress.Loopback, 0));
+    private readonly UdpClient _client;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
     private readonly object _disposeGate = new();
     private Task? _disposeTask;
     private int _received;
 
-    public LoopbackUdpEchoServer()
+    public LoopbackUdpEchoServer(IPAddress? address = null)
     {
+        _client = new UdpClient(new IPEndPoint(address ?? IPAddress.Loopback, 0));
         Port = ((IPEndPoint)_client.Client.LocalEndPoint!).Port;
         _loop = LoopAsync();
     }

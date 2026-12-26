@@ -1,6 +1,7 @@
 using System.Net;
 using TsubasaSharp.Client.Net;
 using TsubasaSharp.Dns;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Rules;
 using TsubasaSharp.Tun.Runtime;
 using DnsResolver = TsubasaSharp.Dns.DnsResolver;
@@ -52,16 +53,17 @@ internal static class TunnelDataPlaneComposer
         ArgumentNullException.ThrowIfNull(device);
 
         ITunDevice dataPlaneDevice = device as NonOwningTunDevice ?? new NonOwningTunDevice(device);
+        bool l3Mode = options.EnableL3Vpn;
         IFlowRouter? router = options.Router;
         RuleEngine? ruleEngine = options.RuleEngine;
         if (router is null && ruleEngine is null && options.RuleText is not null)
             ruleEngine = TunnelHostValidation.CompileRules(options.RuleText);
 
-        if (resolvedResolver is null && options.DnsTransportConfig is not null)
+        if (!l3Mode && resolvedResolver is null && options.DnsTransportConfig is not null)
             throw new InvalidOperationException("DnsTransportConfig requires the host-managed resolver and transport stack; the host must create them before composing the data plane.");
         DnsResolver? resolver = resolvedResolver ?? options.DnsResolver;
         IDnsInterceptor? interceptor = options.DnsInterceptor;
-        if (resolver is null && interceptor is null)
+        if (!l3Mode && resolver is null && interceptor is null)
         {
             IDnsTransport[] directTransports = options.DnsServers
                 .Select(static server => (IDnsTransport)new UdpDnsTransport(new UdpDnsTransportOptions
@@ -86,8 +88,21 @@ internal static class TunnelDataPlaneComposer
                 InterceptDns = pipelineOptions.InterceptDns,
                 ReplyHopLimit = pipelineOptions.ReplyHopLimit,
                 Nat = pipelineOptions.Nat,
+                AllowProtectedDestinations = pipelineOptions.AllowProtectedDestinations,
             };
         }
+
+        L3VpnTunnelOptions? l3Vpn = l3Mode
+            ? new L3VpnTunnelOptions
+            {
+                Client = new L3VpnClientOptions
+                {
+                    IPv4Address = options.TunnelAddress,
+                    IPv6Address = options.EnableIpv6 ? options.Ipv6TunnelAddress : null,
+                    Mtu = options.Mtu,
+                },
+            }
+            : null;
 
         return new TunDataPlaneOptions
         {
@@ -102,7 +117,7 @@ internal static class TunnelDataPlaneComposer
             DnsInterceptor = interceptor,
             PipelineOptions = pipelineOptions,
             TcpTerminatorOptions = options.TcpTerminatorOptions,
-            GvisorNetstack = options.Netstack == TunNetstack.Gvisor
+            GvisorNetstack = !l3Mode && options.Netstack == TunNetstack.Gvisor
                 ? new GvisorNetstackOptions { HelperPath = options.GvisorHelperPath, Mtu = options.Mtu }
                 : null,
             SocketProtector = resolvedProtector,
@@ -112,11 +127,12 @@ internal static class TunnelDataPlaneComposer
             DirectUdpTransport = options.DirectUdpTransport,
             ProxyUdpTransport = options.ProxyUdpTransport,
             DirectUdpOptions = options.DirectUdpOptions,
-            EnableDirectTcp = options.EnableDirectTcp
+            EnableDirectTcp = !l3Mode && options.EnableDirectTcp
                 && (!gateDirectOnProtector || resolvedProtector is not null || options.DirectTcpConnector is not null),
-            EnableDirectUdpTransport = options.EnableDirectUdpTransport
+            EnableDirectUdpTransport = !l3Mode && options.EnableDirectUdpTransport
                 && (!gateDirectOnProtector || resolvedProtector is not null || options.DirectUdpTransport is not null),
             Clock = options.Clock,
+            L3Vpn = l3Vpn,
         };
     }
 
