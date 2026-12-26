@@ -1059,6 +1059,23 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
         assert relaunched.returncode == 0 and "desktop-app-ok" in relaunched.stdout, relaunched
         assert not list((prefix / "client").glob(".install-*")) and not list((prefix / "client").glob(".previous-*"))
 
+        # If a step after the payload swap fails, the previous installed tree and current
+        # link must be restored and no staging/backup directories left behind.
+        sentinel = dest / "old-payload-sentinel.txt"
+        sentinel.write_text("old\n", encoding="utf-8")
+        blocked_data = root / "blocked-xdg"
+        blocked_data.mkdir()
+        (blocked_data / "applications").write_text("not a directory\n", encoding="utf-8")
+        failed_env = env.copy()
+        failed_env["XDG_DATA_HOME"] = str(blocked_data)
+        failed = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(prefix), "--bin-dir", str(bin_dir)], env=failed_env)
+        assert failed.returncode != 0, "desktop-entry creation was expected to fail"
+        assert sentinel.read_text(encoding="utf-8") == "old\n", "failed install did not restore the previous payload"
+        assert (prefix / "client" / "current").resolve() == dest.resolve()
+        recovered = _run_command([bash, str(wrapper)], env=env)
+        assert recovered.returncode == 0 and "desktop-app-ok" in recovered.stdout, recovered
+        assert not list((prefix / "client").glob(".install-*")) and not list((prefix / "client").glob(".previous-*"))
+
         desktop = root / "data" / "applications" / "tsubasa-sharp.desktop"
         entries = {}
         for line in desktop.read_text(encoding="utf-8").splitlines():

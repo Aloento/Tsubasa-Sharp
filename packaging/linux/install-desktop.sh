@@ -77,12 +77,28 @@ current="$client_root/current"
 mkdir -p "$client_root" "$BIN_DIR"
 staging=""
 backup=""
+installed=0
+succeeded=0
+had_current=0
+previous_current=""
 cleanup() {
   local status=$?
   if [ -n "${staging:-}" ] && [ -d "$staging" ]; then rm -rf -- "$staging" || true; fi
+  if [ "$installed" -eq 1 ] && [ "$succeeded" -ne 1 ]; then
+    # The payload swap completed but a later launcher/desktop-entry step failed or was interrupted.
+    # Put back the prior version (or remove the incomplete fresh install) and its current link.
+    if [ -n "${backup:-}" ] && [ -e "$backup/old" ]; then
+      rm -rf -- "$dest" || true
+      mv -- "$backup/old" "$dest" || echo "$SELF: could not restore the previous payload; kept $backup" >&2
+    else
+      rm -rf -- "$dest" || true
+    fi
+    if [ "$had_current" -eq 1 ]; then ln -sfn -- "$previous_current" "$current" || true; else rm -f -- "$current" || true; fi
+  fi
   if [ -n "${backup:-}" ] && [ -d "$backup" ]; then
-    if [ -e "$backup/old" ] && [ ! -e "$dest" ]; then mv -- "$backup/old" "$dest" || true; fi
-    rm -rf -- "$backup" || true
+    if [ "$succeeded" -eq 1 ] || [ ! -e "$backup/old" ]; then
+      rm -rf -- "$backup" || true
+    fi
   fi
   return "$status"
 }
@@ -91,6 +107,10 @@ trap cleanup EXIT
 if [ -e "$current" ] && [ ! -L "$current" ]; then
   echo "$SELF: $current exists and is not a symlink; refusing to replace it" >&2
   exit 1
+fi
+if [ -L "$current" ]; then
+  previous_current=$(readlink "$current" || true)
+  if [ -n "$previous_current" ]; then had_current=1; fi
 fi
 if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -d "$dest" ]; }; then
   echo "$SELF: $dest exists and is not a plain directory; refusing to replace it" >&2
@@ -108,10 +128,7 @@ if [ -e "$dest" ]; then
 fi
 mv -- "$staging" "$dest"
 staging=""
-if [ -n "$backup" ]; then
-  rm -rf -- "$backup"
-  backup=""
-fi
+installed=1
 cp -p "$SCRIPT_DIR/uninstall.sh" "$client_root/uninstall.sh"
 chmod 0755 "$client_root/uninstall.sh"
 cp -p "$SCRIPT_DIR/install.sh" "$client_root/install.sh"
@@ -182,3 +199,4 @@ printf '  1. Run: %q   (or start Tsubasa-Sharp from the application menu)\n' "$w
 printf '  2. Ensure %q is on PATH for the command line launcher.\n' "$BIN_DIR"
 printf '  3. Uninstall: bash %q --prefix %q --bin-dir %q\n' "$client_root/uninstall.sh" "$PREFIX" "$BIN_DIR"
 echo "The server is installed separately from the server archive; this script never starts the app."
+succeeded=1
