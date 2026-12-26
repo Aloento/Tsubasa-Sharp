@@ -15,10 +15,11 @@ public sealed class StreamConnectionCongestionTests
         new(new StreamConnectionOptions { NowMilliseconds = () => clock.Now },
             packet => sent?.Add(packet.ToArray()));
 
-    private static void DeliverTally(StreamConnection connection, ulong largest, ulong settled, ulong next)
+    private static void DeliverTally(StreamConnection connection, ulong largest, ulong settled, ulong next,
+        IReadOnlyList<TallyStripe>? stripes = null)
     {
         connection.ReceivePacket(StreamPacket.ReportOnly(
-            new TallyFrame(largest, settled, next, Array.Empty<TallyStripe>())).Encode());
+            new TallyFrame(largest, settled, next, stripes ?? Array.Empty<TallyStripe>())).Encode());
     }
 
     [Fact]
@@ -109,6 +110,92 @@ public sealed class StreamConnectionCongestionTests
         Assert.Equal(2.0, connection.PacingGain, 3);
         Assert.True(connection.LastSentPacketNumber > afterShortWrite,
             "restart credit should allow new data to be emitted without waiting for an ACK");
+    }
+
+    [Fact]
+    public async Task RaisedDefaultWindowsAreAdvertisedAndUnknownPeerStartsOnBaselineLimits()
+    {
+        TestClock clock = new();
+        List<byte[]> sent = new();
+        StreamConnection connection = CreateConnection(clock, sent);
+        Assert.Equal(StreamProtocol.BaselineStreamWindow, connection.PeerStreamWindowBytes);
+        Assert.Equal(StreamProtocol.BaselineConnectionWindow, connection.PeerConnectionWindowBytes);
+
+        StreamChannel channel = connection.Open("echo");
+        await channel.WriteAsync(new byte[128]);
+        StreamPacket first = StreamPacket.Parse(sent[0]);
+        Assert.Equal(new OpenFrame(1UL, "echo"), first.Frames[0]);
+        Assert.IsType<MemberFrame>(first.Frames[1]);
+        Assert.Contains(first.Frames, frame => frame is WindowsFrame advertised
+            && advertised.StreamWindow == StreamProtocol.DefaultStreamWindow
+            && advertised.ConnectionWindow == StreamProtocol.DefaultConnectionWindow);
+        // The initial peer limits stay at the 310 baseline until this packet is received.
+        Assert.Equal(StreamProtocol.BaselineStreamWindow, connection.PeerStreamWindowBytes);
+        Assert.Equal(StreamProtocol.BaselineConnectionWindow, connection.PeerConnectionWindowBytes);
+
+        connection.ReceivePacket(StreamPacket.Create(1, 0, new StreamFrame[] { new WindowsFrame(16UL << 20, 48UL << 20) }).Encode());
+        Assert.Equal(16UL << 20, connection.PeerStreamWindowBytes);
+        Assert.Equal(48UL << 20, connection.PeerConnectionWindowBytes);
+    }
+
+    [Fact]
+    public async Task RepairPacketsBelowReportWatermarkCountAsArrivedNotLost()
+    {
+        TestClock clock = new();
+        StreamConnection connection = CreateConnection(clock);
+        StreamChannel channel = connection.Open("echo");
+        await channel.WriteAsync(new byte[2 * StreamProtocol.DefaultMaxPacketSize]);
+        ulong originalLast = connection.LastSentPacketNumber;
+
+        clock.Now = 100;
+        DeliverTally(connection, originalLast, originalLast + 1, 0);
+        Assert.Equal(1, connection.LossSpellCount);
+
+        // The recovery pacer emits numbered REPAIR packets after time advances.
+        clock.Now = 200;
+        connection.Tick();
+        ulong sentWithRepairs = connection.LastSentPacketNumber;
+        Assert.True(sentWithRepairs > originalLast, "the recovery pacer should have sent repair/follow-up packets");
+
+        // Next covers the repair packet numbers. They are not stripe members, so this checks that
+        // the connection credits arrival from the report watermark rather than calling them lost.
+        clock.Now = 300;
+        DeliverTally(connection, sentWithRepairs, sentWithRepairs + 1, sentWithRepairs + 1);
+        Assert.Equal(PathLossKind.None, connection.LastLossKind);
+        Assert.Equal(1, connection.LossSpellCount);
+        Assert.NotEqual(CongestionControlPhase.Recovery, connection.CongestionPhase);
+        // The window may now track a small measured BDP, but it must stay above the model floor.
+        Assert.True(connection.CongestionWindow >= 2 * StreamProtocol.DefaultMaxPacketSize,
+            $"credited repairs should not re-enter a loss backoff: {connection.CongestionWindow}");
+    }
+
+    [Fact]
+    public async Task RepairsCoveredByACompletedStripeCountAsArrived()
+    {
+        TestClock clock = new();
+        StreamConnection connection = CreateConnection(clock);
+        StreamChannel channel = connection.Open("echo");
+        await channel.WriteAsync(new byte[2 * StreamProtocol.DefaultMaxPacketSize]);
+        ulong originalLast = connection.LastSentPacketNumber;
+
+        clock.Now = 100;
+        DeliverTally(connection, originalLast, originalLast + 1, 0);
+        Assert.Equal(1, connection.LossSpellCount);
+
+        clock.Now = 200;
+        connection.Tick();
+        ulong sentWithRepairs = connection.LastSentPacketNumber;
+        Assert.True(sentWithRepairs > originalLast, "repairs should be emitted after the loss report");
+
+        // Next stays at the first original packet, but the named stripe is complete.
+        // This closes the stripe and credits repairs whose packet numbers are above Next.
+        clock.Now = 300;
+        DeliverTally(connection, sentWithRepairs, sentWithRepairs + 1, 1,
+            new[] { new TallyStripe(1, true, 0, 0) });
+
+        Assert.Equal(PathLossKind.None, connection.LastLossKind);
+        Assert.Equal(1, connection.LossSpellCount);
+        Assert.NotEqual(CongestionControlPhase.Recovery, connection.CongestionPhase);
     }
 
     [Fact]

@@ -313,6 +313,25 @@ public sealed class PathCongestionEstimator
         }
     }
 
+    /// <summary>
+    /// Refreshes the send timestamp and delivery-rate anchor of a retransmitted packet number.
+    /// This keeps a later RTT sample from charging the original send time for a replacement
+    /// transmission and makes the retransmission count as path activity for restart-idle timing.
+    /// </summary>
+    public void OnRetransmit(long nowMilliseconds, ulong packetNumber, long bytes)
+    {
+        if (bytes <= 0) return;
+        if (!_sent.ContainsKey(packetNumber))
+        {
+            OnSend(nowMilliseconds, packetNumber, bytes);
+            return;
+        }
+        _lastNowMilliseconds = Math.Max(_lastNowMilliseconds, nowMilliseconds);
+        _lastActivityMilliseconds = nowMilliseconds;
+        _hasActivity = true;
+        _sent[packetNumber] = new SentPacketInfo(nowMilliseconds, bytes, _deliveredBytes);
+    }
+
     private void EvictOldestSent()
     {
         while (_sentOrder.Count > 0)
@@ -465,7 +484,7 @@ public sealed class PathCongestionEstimator
         }
         else if (_phase == CongestionControlPhase.Startup)
         {
-            if (ackedBytes > 0) _cwnd = Math.Min(_options.MaximumWindowBytes, cwndAtStart + ackedBytes);
+            if (ackedBytes > 0) _cwnd = Math.Min(_options.MaximumWindowBytes, _cwnd + ackedBytes);
             _cwnd = Math.Clamp(_cwnd, _minimumWindowBytes, _options.MaximumWindowBytes);
         }
         else
@@ -484,7 +503,7 @@ public sealed class PathCongestionEstimator
                 }
                 else if (_cwnd < target)
                 {
-                    _cwnd = Math.Min(target, cwndAtStart + Math.Max(ackedBytes, (long)_options.MaxDatagramBytes));
+                    _cwnd = Math.Min(target, _cwnd + Math.Max(ackedBytes, (long)_options.MaxDatagramBytes));
                 }
                 else if (_cwnd > target)
                 {
@@ -493,7 +512,7 @@ public sealed class PathCongestionEstimator
             }
             else if (_phase == CongestionControlPhase.ProbeBandwidth && ackedPackets > 0)
             {
-                _cwnd = Math.Min(_options.MaximumWindowBytes, cwndAtStart + _options.MaxDatagramBytes);
+                _cwnd = Math.Min(_options.MaximumWindowBytes, _cwnd + _options.MaxDatagramBytes);
             }
             _cwnd = Math.Clamp(_cwnd, _minimumWindowBytes, _options.MaximumWindowBytes);
         }
@@ -657,7 +676,10 @@ public sealed class PathCongestionEstimator
     /// </summary>
     public long TryRestart(long nowMilliseconds)
     {
-        if (!_hasActivity) return 0;
+        // Without a round-trip sample there is no measured idle path to resume: the
+        // outstanding work may simply still be in its initial flight, so do not
+        // manufacture restart credit for it.
+        if (!_hasActivity || !_hasRtt) return 0;
         long idle = nowMilliseconds - _lastActivityMilliseconds;
         double minRtt = MinRoundTripMilliseconds;
         long threshold = Math.Max(_options.RestartIdleMilliseconds, (long)Math.Ceiling(Math.Max(minRtt * 2.0, 0)));

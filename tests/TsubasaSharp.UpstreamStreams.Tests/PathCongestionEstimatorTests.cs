@@ -451,4 +451,33 @@ public sealed class PathCongestionEstimatorTests
         fresh.Refund(1_200);
         Assert.Equal(1_600, fresh.Tokens, 3); // 2400 cap - 2000 + 1200 = 1600
     }
+    [Fact]
+    public void RetransmitRefreshUsesLatestSendTimeForRttSample()
+    {
+        PathCongestionEstimator estimator = NewEstimator();
+        estimator.OnSend(0, 7, 1_200);
+        estimator.OnRetransmit(100, 7, 1_200);
+        PathAckResult result = estimator.OnAck(150, new PathAckObservation
+        {
+            LargestReceivedPacketNumber = 7,
+            NewestAckedPacketNumber = 7,
+            NewlyAckedPackets = 1,
+            NewlyAckedBytes = 1_200,
+        });
+        Assert.Equal(50d, result.RoundTripSampleMilliseconds, 3);
+        Assert.InRange(estimator.MinRoundTripMilliseconds, 50d, 51d);
+        Assert.True(result.DeliveryRateBytesPerSecond > 0);
+    }
+
+    [Fact]
+    public void RestartCreditRequiresAMeasuredRoundTrip()
+    {
+        PathCongestionEstimator estimator = NewEstimator();
+        estimator.OnSend(0, 1, 1_200);
+
+        Assert.Equal(0, estimator.TryRestart(10_000));
+        Assert.Equal(0, estimator.RestartCount);
+        Assert.Equal(CongestionControlPhase.Startup, estimator.Phase);
+    }
+
 }

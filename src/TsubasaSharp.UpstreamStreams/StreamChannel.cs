@@ -19,7 +19,7 @@ public sealed class StreamChannel
     private bool _finSent;
     private ulong _finOffset;
     private bool _openPending;
-    internal ulong _peerMax = StreamProtocol.DefaultStreamWindow;
+    internal ulong _peerMax = StreamProtocol.BaselineStreamWindow;
     internal bool _peerTold;
     private ulong _recvMax;
     private ulong _recvHigh;

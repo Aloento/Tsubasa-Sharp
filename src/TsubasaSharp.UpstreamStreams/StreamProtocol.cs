@@ -34,6 +34,10 @@ public static class StreamProtocol
 
     public const ulong DefaultStreamWindow = 32UL << 20;
     public const ulong DefaultConnectionWindow = 64UL << 20;
+    /// <summary>310-baseline window assumed for a peer until its WINDOWS or MAXDATA says otherwise.</summary>
+    public const ulong BaselineStreamWindow = 8UL << 20;
+    /// <summary>310-baseline connection window assumed until MAXDATA(0) or WINDOWS says otherwise.</summary>
+    public const ulong BaselineConnectionWindow = 32UL << 20;
     public const int DefaultSendBuffer = 32 << 20;
     public const int DefaultMaxPacketSize = 1200;
     public const int DefaultMaxStreams = 4096;
