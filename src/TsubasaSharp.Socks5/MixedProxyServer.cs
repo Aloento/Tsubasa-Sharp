@@ -4,29 +4,23 @@ using System.Net.Sockets;
 namespace TsubasaSharp.Socks5;
 
 /// <summary>
-/// A dual-protocol local proxy listener: SOCKS5 clients (first byte 0x05) and HTTP proxy clients
-/// (an ASCII HTTP method token) share one TCP port, one <see cref="Socks5Connector"/>, one counter set,
-/// and one log callback. The connector owns DNS resolution for both protocols.
+/// A local proxy listener for HTTP proxy clients, SOCKS5 clients, or both on one port. It shares one
+/// <see cref="Socks5Connector"/>, one counter set, and one log callback. The connector owns DNS resolution for both protocols.
 /// </summary>
 /// <remarks>
-/// HTTP proxy support covers CONNECT authority-form tunnels (responds with 200 Connection Established, then relays)
-/// and absolute-form plain HTTP requests (rewrites the request line to origin-form, replaces Host with the
-/// request-target authority, removes hop-by-hop proxy headers, adds Connection: close, forwards the request body and
-/// relays the upstream response). Request heads are limited to <see cref="MaxHeaderBytes"/> bytes. Responses use
-/// 400 for malformed or oversized heads, 405 for unsupported methods, 408 when the head times out, and 502/504 when
-/// the connector fails. Log messages never contain request lines, header values, targets, payloads, or credentials.
+/// HTTP proxy support covers CONNECT tunnels, arbitrary token-method absolute-form requests, output/response framing
+/// (Content-Length, chunked, close-delimited), sequential keep-alive requests, Expect/1xx forwarding, and 101 protocol
+/// upgrades. Request hops are stripped and CONNECT remains opaque. <see cref="ProtocolMode"/> selects HTTP only,
+/// SOCKS5 only, or mixed mode. Log messages never contain request lines, header values, targets, payloads, or credentials.
 /// Counters cover both protocols on the shared <see cref="Socks5Counters"/>: accepted/closed client connections plus
-/// bytesUp/bytesDown. For CONNECT, counted bytes are tunnel payload after the 200 response. For plain HTTP, bytesUp
-/// counts rewritten request-head bytes and forwarded client bytes, and bytesDown counts upstream response bytes
-/// written to the client. Plain HTTP handles one request per client connection: Connection: close is sent upstream,
-/// bodyless requests half-close the upstream write side after the head, and the response is relayed verbatim until
-/// upstream EOF (persistent client keep-alive, response reframing, and protocol upgrades are not implemented).
+/// bytesUp/bytesDown. For CONNECT and 101 upgrades, counted bytes are tunnel payload after the response head.
 /// </remarks>
 public sealed class MixedProxyServer : IAsyncDisposable
 {
     private const int ListenBacklog = 512;
     private const int MaxHeaderBytesLimit = 16 * 1024 * 1024;
     private static readonly TimeSpan MaxHandshakeTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+    private static readonly TimeSpan DefaultIdleTimeout = TimeSpan.FromMinutes(2);
 
     private readonly Socket _listener;
     private readonly Socks5Connector _connector;
@@ -34,6 +28,7 @@ public sealed class MixedProxyServer : IAsyncDisposable
     private readonly Socks5Counters? _counters;
     private readonly IProxyConnectionObserver? _connectionObserver;
     private readonly IPEndPoint _boundEndPoint;
+    private Socks5LocalCredentials? _localCredentials;
     private readonly object _gate = new();
     private readonly HashSet<Task> _connections = [];
     private readonly CancellationTokenSource _disposeCts = new();
@@ -89,6 +84,30 @@ public sealed class MixedProxyServer : IAsyncDisposable
     /// </summary>
     public int MaxHeaderBytes { get; init; } = HttpProxyProtocol.DefaultMaxHeaderBytes;
 
+    /// <summary>
+    /// Maximum idle time between HTTP reads or writes while forwarding a request, response body, or keep-alive
+    /// connection. This bounds stalled peers without limiting the lifetime of an established CONNECT or upgraded tunnel.
+    /// Defaults to two minutes and must be positive up to 4,294,967,294 milliseconds. Validated by <see cref="StartAsync"/>.
+    /// </summary>
+    public TimeSpan IdleTimeout { get; init; } = DefaultIdleTimeout;
+
+    /// <summary>
+    /// Protocols accepted by this listener. Defaults to <see cref="ProxyProtocolMode.Mixed"/>: SOCKS5 when the first
+    /// byte is 0x05, otherwise HTTP. <see cref="ProxyProtocolMode.HttpOnly"/> and <see cref="ProxyProtocolMode.Socks5Only"/>
+    /// restrict the listener to one protocol. Validated by <see cref="StartAsync"/>.
+    /// </summary>
+    public ProxyProtocolMode ProtocolMode { get; init; } = ProxyProtocolMode.Mixed;
+
+    /// <summary>
+    /// Optional local RFC 1929 username for SOCKS5 clients. When set, every SOCKS5 client must offer the
+    /// username/passphrase method; <see cref="ProxyPassphrase"/> must also be set. HTTP proxy requests are not
+    /// authenticated. Requires a SOCKS5-capable <see cref="ProtocolMode"/>; validated by <see cref="StartAsync"/>.
+    /// </summary>
+    public string? ProxyUsername { get; init; }
+
+    /// <summary>Optional local RFC 1929 passphrase paired with <see cref="ProxyUsername"/> (1 to 255 UTF-8 bytes).</summary>
+    public string? ProxyPassphrase { get; init; }
+
     /// <summary>The actual bound TCP endpoint (a new snapshot on every read; includes the assigned ephemeral port).</summary>
     public IPEndPoint BoundEndPoint => new(_boundEndPoint.Address, _boundEndPoint.Port);
 
@@ -123,6 +142,33 @@ public sealed class MixedProxyServer : IAsyncDisposable
                 throw new ArgumentOutOfRangeException(
                     nameof(MaxHeaderBytes),
                     "MaxHeaderBytes must be between 1 and 16777216 bytes.");
+            }
+
+            if (IdleTimeout <= TimeSpan.Zero || IdleTimeout > MaxHandshakeTimeout)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(IdleTimeout),
+                    "IdleTimeout must be positive and no larger than 4294967294 milliseconds.");
+            }
+
+            if (!Enum.IsDefined(ProtocolMode))
+            {
+                throw new ArgumentOutOfRangeException(nameof(ProtocolMode), "ProtocolMode is not defined.");
+            }
+
+            if ((ProxyUsername is null) != (ProxyPassphrase is null))
+            {
+                throw new ArgumentException("ProxyUsername and ProxyPassphrase must be configured together.");
+            }
+
+            if (ProxyUsername is not null && ProtocolMode == ProxyProtocolMode.HttpOnly)
+            {
+                throw new ArgumentException("ProxyUsername and ProxyPassphrase require a SOCKS5-capable ProtocolMode.");
+            }
+
+            if (ProxyUsername is not null)
+            {
+                _localCredentials = Socks5LocalCredentials.Create(ProxyUsername, ProxyPassphrase!);
             }
 
             ct.ThrowIfCancellationRequested();
@@ -376,13 +422,20 @@ public sealed class MixedProxyServer : IAsyncDisposable
             }
 
             var stream = new PrefixedSocks5Connection(client, firstByte[0]);
-            if (firstByte[0] == Socks5Protocol.Version)
+            bool useSocks5 = ProtocolMode switch
             {
-                await Socks5Session.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, telemetry).ConfigureAwait(false);
+                ProxyProtocolMode.Socks5Only => true,
+                ProxyProtocolMode.HttpOnly => false,
+                ProxyProtocolMode.Mixed => firstByte[0] == Socks5Protocol.Version,
+                _ => throw new InvalidOperationException("Unsupported proxy protocol mode."),
+            };
+            if (useSocks5)
+            {
+                await Socks5Session.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, telemetry, _localCredentials).ConfigureAwait(false);
             }
             else
             {
-                await HttpProxySession.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, MaxHeaderBytes, telemetry).ConfigureAwait(false);
+                await HttpProxySession.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, MaxHeaderBytes, telemetry, IdleTimeout, HandshakeTimeout).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested)

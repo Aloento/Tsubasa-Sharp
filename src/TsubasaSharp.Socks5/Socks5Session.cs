@@ -13,14 +13,15 @@ internal static class Socks5Session
         CancellationToken lifetimeToken,
         Action<string> log,
         Socks5Counters? counters,
-        ProxyConnectionTracker? telemetry = null)
+        ProxyConnectionTracker? telemetry = null,
+        Socks5LocalCredentials? localCredentials = null)
     {
         CancellationToken setupToken = setupCts.Token;
         ISocks5Connection? remote = null;
         try
         {
             telemetry?.SetProtocol(ProxyConnectionProtocol.Socks5);
-            GreetingResult greeting = await Socks5Protocol.ReadGreetingAsync(client, setupToken).ConfigureAwait(false);
+            GreetingResult greeting = await Socks5Protocol.ReadGreetingAsync(client, localCredentials is not null, setupToken).ConfigureAwait(false);
             if (greeting == GreetingResult.Malformed)
             {
                 telemetry?.Reject("SOCKS5 greeting was malformed");
@@ -34,7 +35,22 @@ internal static class Socks5Session
                 return;
             }
 
-            await client.WriteAsync(Socks5Protocol.GreetingAccepted, setupToken).ConfigureAwait(false);
+            if (greeting == GreetingResult.CredentialsRequired)
+            {
+                await client.WriteAsync(Socks5Protocol.GreetingCredentialsAccepted, setupToken).ConfigureAwait(false);
+                if (!await Socks5Protocol.AuthenticateAsync(client, localCredentials!, setupToken).ConfigureAwait(false))
+                {
+                    telemetry?.Reject("SOCKS5 credential authentication failed");
+                    log("SOCKS5 credential authentication failed.");
+                    await Socks5Relay.RejectAsync(client, Socks5Protocol.AuthenticationFailed, lifetimeToken).ConfigureAwait(false);
+                    return;
+                }
+                await client.WriteAsync(Socks5Protocol.AuthenticationSucceeded, setupToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await client.WriteAsync(Socks5Protocol.GreetingAccepted, setupToken).ConfigureAwait(false);
+            }
 
             Socks5Request request = await Socks5Protocol.ReadRequestAsync(client, setupToken).ConfigureAwait(false);
             switch (request.Result)
@@ -80,7 +96,11 @@ internal static class Socks5Session
             catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested || setupToken.IsCancellationRequested)
             {
                 if (!lifetimeToken.IsCancellationRequested)
+                {
                     telemetry?.Fail("SOCKS5 connector timed out");
+                    log("SOCKS5 connector timed out; replying 0x06.");
+                    await Socks5Relay.RejectAsync(client, Socks5Protocol.CreateReply(Socks5Protocol.ReplyTimedOut), lifetimeToken).ConfigureAwait(false);
+                }
                 return;
             }
             catch (Exception ex)

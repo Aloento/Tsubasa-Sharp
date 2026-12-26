@@ -239,7 +239,7 @@ public sealed class ConnectRequestTests
     }
 
     [Fact]
-    public async Task StalledConnectorIsCanceledByHandshakeTimeoutAndNoReplyIsSent()
+    public async Task StalledConnectorIsCanceledByHandshakeTimeoutAndRepliesTimedOut()
     {
         using var timeout = TestAssertions.CreateTimeout();
         CancellationToken ct = timeout.Token;
@@ -269,8 +269,28 @@ public sealed class ConnectRequestTests
         await client.SendAsync(Socks5Wire.Ipv4Request(0x01, IPAddress.Loopback, 80), ct);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
 
+        Socks5Reply reply = await Socks5Reply.ReadAsync(client.Socket, ct);
+        Assert.Equal(new Socks5Reply(0x06, 0x00, 0x01, "0.0.0.0", 0), reply);
         var oneByte = new byte[1];
         Assert.Equal(0, await client.ReceiveAsync(oneByte, ct));
         await canceled.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+    }
+
+    [Fact]
+    public async Task ConnectorTimeoutExceptionMapsToTimedOutReply()
+    {
+        using var timeout = TestAssertions.CreateTimeout();
+        CancellationToken ct = timeout.Token;
+        Socks5Connector connector = (_, _) => throw new TimeoutException("simulated connector timeout");
+        await using var host = await TestServer.StartAsync(connector);
+        await using var client = await Socks5TestClient.ConnectAsync(host.EndPoint, ct);
+
+        Socks5Reply reply = await client.ConnectViaSocksAsync(
+            Socks5Wire.DomainRequest(0x01, "example.invalid", 443), ct);
+        client.ShutdownSend();
+
+        Assert.Equal(new Socks5Reply(0x06, 0x00, 0x01, "0.0.0.0", 0), reply);
+        var extra = new byte[1];
+        Assert.Equal(0, await client.ReceiveAsync(extra, ct));
     }
 }

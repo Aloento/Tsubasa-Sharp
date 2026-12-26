@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -12,20 +11,30 @@ internal enum HttpHeadReadStatus
     Eof,
     Malformed,
     TooLarge,
+    Timeout,
 }
 
-internal readonly record struct HttpHeadRead(HttpHeadReadStatus Status, byte[] Head, byte[] Remainder);
+internal readonly record struct HttpHeadRead(HttpHeadReadStatus Status, byte[] Head);
 
 internal enum HttpRequestParseStatus
 {
     Ok,
     BadRequest,
-    MethodNotAllowed,
+}
+
+internal enum HttpBodyFraming
+{
+    None,
+    ContentLength,
+    Chunked,
+    CloseDelimited,
 }
 
 internal sealed class HttpProxyRequest
 {
     public required string Method { get; init; }
+
+    public required string Version { get; init; }
 
     public required bool IsConnect { get; init; }
 
@@ -34,34 +43,55 @@ internal sealed class HttpProxyRequest
     /// <summary>Rewritten origin-form request head (only for non-CONNECT requests); empty for CONNECT.</summary>
     public required byte[] ForwardHead { get; init; }
 
+    public HttpBodyFraming RequestBodyFraming { get; init; }
+
+    public long ContentLength { get; init; }
+
     /// <summary>True when the request carries a framed body (non-zero Content-Length or chunked Transfer-Encoding).</summary>
-    public bool HasRequestBody { get; init; }
+    public bool HasRequestBody => RequestBodyFraming != HttpBodyFraming.None;
+
+    public bool ClientWantsKeepAlive { get; init; }
+
+    public bool IsUpgradeRequested { get; init; }
+}
+
+internal sealed class HttpResponseHead
+{
+    public required string Version { get; init; }
+
+    public required int StatusCode { get; init; }
+
+    public required byte[] Raw { get; init; }
+
+    public HttpBodyFraming BodyFraming { get; init; }
+
+    public long ContentLength { get; init; }
+
+    public bool RequestedClose { get; init; }
+
+    public bool IsUpgrade { get; init; }
+
+    public bool IsInformational => StatusCode is >= 100 and < 200 and not 101;
+
+    public bool IsBodylessByStatus => StatusCode is >= 100 and < 200 or 204 or 205 or 304;
 }
 
 /// <summary>HTTP/1.x proxy wire parsing, request rewriting, and error responses. No request data is logged.</summary>
 internal static class HttpProxyProtocol
 {
     internal const int DefaultMaxHeaderBytes = 32 * 1024;
-    internal const string AllowedMethods = "GET, HEAD, POST, PUT, DELETE, OPTIONS, PATCH, CONNECT";
+    internal const int DefaultChunkLineBytes = 8 * 1024;
 
     internal static ReadOnlyMemory<byte> ConnectionEstablishedResponse { get; } =
         Encoding.Latin1.GetBytes("HTTP/1.1 200 Connection Established\r\n\r\n");
 
     internal static ReadOnlyMemory<byte> BadRequestResponse { get; } = CreateErrorResponse("400 Bad Request");
 
-    internal static ReadOnlyMemory<byte> MethodNotAllowedResponse { get; } =
-        CreateErrorResponse("405 Method Not Allowed", "Allow: " + AllowedMethods);
-
     internal static ReadOnlyMemory<byte> RequestTimeoutResponse { get; } = CreateErrorResponse("408 Request Timeout");
 
     internal static ReadOnlyMemory<byte> BadGatewayResponse { get; } = CreateErrorResponse("502 Bad Gateway");
 
     internal static ReadOnlyMemory<byte> GatewayTimeoutResponse { get; } = CreateErrorResponse("504 Gateway Timeout");
-
-    private static readonly HashSet<string> SupportedMethods = new(StringComparer.Ordinal)
-    {
-        "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "CONNECT",
-    };
 
     private static readonly HashSet<string> HopByHopHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -88,75 +118,10 @@ internal static class HttpProxyProtocol
         return Encoding.Latin1.GetBytes(builder.ToString());
     }
 
-    internal static async ValueTask<HttpHeadRead> ReadHeadAsync(ISocks5Connection connection, int maxHeaderBytes, CancellationToken ct)
-    {
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(maxHeaderBytes);
-        try
-        {
-            int capacity = Math.Min(maxHeaderBytes, buffer.Length);
-            int total = 0;
-            while (true)
-            {
-                if (total >= capacity)
-                {
-                    return new HttpHeadRead(HttpHeadReadStatus.TooLarge, [], []);
-                }
-
-                int read = await connection.ReadAsync(buffer.AsMemory(total, capacity - total), ct).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    return total == 0
-                        ? new HttpHeadRead(HttpHeadReadStatus.Eof, [], [])
-                        : new HttpHeadRead(HttpHeadReadStatus.Malformed, [], []);
-                }
-
-                if (read < 0 || read > capacity - total)
-                {
-                    throw new IOException("The proxy connection returned an invalid byte count.");
-                }
-
-                int previousTotal = total;
-                total += read;
-                int end = FindHeadEnd(buffer.AsSpan(0, total), Math.Max(0, previousTotal - 3));
-                if (end >= 0)
-                {
-                    byte[] head = buffer.AsSpan(0, end).ToArray();
-                    byte[] remainder = buffer.AsSpan(end, total - end).ToArray();
-                    return new HttpHeadRead(HttpHeadReadStatus.Ok, head, remainder);
-                }
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-        }
-    }
-
-    private static int FindHeadEnd(ReadOnlySpan<byte> data, int start)
-    {
-        for (int i = start; i + 4 <= data.Length; i++)
-        {
-            if (data[i] == (byte)'\r' && data[i + 1] == (byte)'\n' && data[i + 2] == (byte)'\r' && data[i + 3] == (byte)'\n')
-            {
-                return i + 4;
-            }
-        }
-
-        return -1;
-    }
-
     internal static HttpRequestParseStatus TryParse(byte[] head, out HttpProxyRequest? request)
     {
         request = null;
-        if (head.Length < 4 ||
-            head[^4] != (byte)'\r' || head[^3] != (byte)'\n' || head[^2] != (byte)'\r' || head[^1] != (byte)'\n')
-        {
-            return HttpRequestParseStatus.BadRequest;
-        }
-
-        string text = Encoding.Latin1.GetString(head, 0, head.Length - 4);
-        string[] lines = text.Split("\r\n");
-        if (lines.Length == 0)
+        if (!TrySplitHeadLines(head, out string[]? lines) || lines is null || lines.Length == 0)
         {
             return HttpRequestParseStatus.BadRequest;
         }
@@ -183,103 +148,45 @@ internal static class HttpProxyProtocol
             return HttpRequestParseStatus.BadRequest;
         }
 
-        if (!SupportedMethods.Contains(method))
+        if (!TryParseHeaderFields(lines, out HttpHeaderFields? fields) || fields is null)
         {
-            return HttpRequestParseStatus.MethodNotAllowed;
+            return HttpRequestParseStatus.BadRequest;
         }
 
-        var headers = new List<(string Name, string Value)>(lines.Length - 1);
-        var connectionTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        int contentLengthCount = 0;
+        if (fields.HostCount > 1 || (fields.ContentLengthCount > 0 && fields.HasTransferEncoding))
+        {
+            return HttpRequestParseStatus.BadRequest;
+        }
+
+        HttpBodyFraming requestFraming = HttpBodyFraming.None;
         long contentLength = 0;
-        bool hasTransferEncoding = false;
-        string? transferEncoding = null;
-        int hostCount = 0;
-        for (int i = 1; i < lines.Length; i++)
+        if (fields.HasTransferEncoding)
         {
-            string line = lines[i];
-            if (line.Length == 0 || line[0] == ' ' || line[0] == '\t')
+            if (!TryAnalyzeTransferEncoding(fields.TransferEncoding, out bool chunked) || !chunked)
             {
                 return HttpRequestParseStatus.BadRequest;
             }
 
-            int colon = line.IndexOf(':');
-            if (colon <= 0)
-            {
-                return HttpRequestParseStatus.BadRequest;
-            }
-
-            string name = line[..colon];
-            if (!IsToken(name))
-            {
-                return HttpRequestParseStatus.BadRequest;
-            }
-
-            string value = TrimOptionalWhitespace(line[(colon + 1)..]);
-            if (!IsValidHeaderValue(value))
-            {
-                return HttpRequestParseStatus.BadRequest;
-            }
-
-            if (name.Equals("connection", StringComparison.OrdinalIgnoreCase))
-            {
-                foreach (string token in value.Split(','))
-                {
-                    string trimmed = token.Trim(' ', '\t');
-                    if (trimmed.Length > 0)
-                    {
-                        connectionTokens.Add(trimmed);
-                    }
-                }
-            }
-            else if (name.Equals("content-length", StringComparison.OrdinalIgnoreCase))
-            {
-                if (value.Length == 0 || !TryParseContentLength(value, out long parsed))
-                {
-                    return HttpRequestParseStatus.BadRequest;
-                }
-
-                if (contentLengthCount > 0 && parsed != contentLength)
-                {
-                    return HttpRequestParseStatus.BadRequest;
-                }
-
-                contentLength = parsed;
-                contentLengthCount++;
-            }
-            else if (name.Equals("transfer-encoding", StringComparison.OrdinalIgnoreCase))
-            {
-                hasTransferEncoding = true;
-                transferEncoding = transferEncoding is null ? value : transferEncoding + "," + value;
-            }
-            else if (name.Equals("host", StringComparison.OrdinalIgnoreCase))
-            {
-                hostCount++;
-            }
-
-            headers.Add((name, value));
+            requestFraming = HttpBodyFraming.Chunked;
         }
-
-        if (hostCount > 1)
+        else if (fields.ContentLengthCount > 0)
         {
-            return HttpRequestParseStatus.BadRequest;
+            contentLength = fields.ContentLength;
+            if (contentLength > 0)
+            {
+                requestFraming = HttpBodyFraming.ContentLength;
+            }
         }
 
-        if (contentLengthCount > 0 && hasTransferEncoding)
-        {
-            return HttpRequestParseStatus.BadRequest;
-        }
-
-        if (hasTransferEncoding && !EndsWithChunked(transferEncoding!))
-        {
-            return HttpRequestParseStatus.BadRequest;
-        }
-
-        bool hasRequestBody = (contentLengthCount > 0 && contentLength > 0) || hasTransferEncoding;
+        bool clientWantsKeepAlive = version == "HTTP/1.1"
+            ? !fields.ConnectionClose
+            : fields.ConnectionKeepAlive && !fields.ConnectionClose;
+        bool wantsUpgrade = fields.HasUpgradeHeader && fields.ConnectionTokens.Contains("upgrade");
 
         if (method == "CONNECT")
         {
-            if (!TryParseAuthority(target, requirePort: true, defaultPort: 0, out string connectHost, out int connectPort, out byte connectAddressType) ||
+            if (requestFraming != HttpBodyFraming.None ||
+                !TryParseAuthority(target, requirePort: true, defaultPort: 0, out string connectHost, out int connectPort, out byte connectAddressType) ||
                 !TryCreateTarget(connectAddressType, connectHost, connectPort, out Socks5Target? connectTarget))
             {
                 return HttpRequestParseStatus.BadRequest;
@@ -288,29 +195,89 @@ internal static class HttpProxyProtocol
             request = new HttpProxyRequest
             {
                 Method = method,
+                Version = version,
                 IsConnect = true,
                 Target = connectTarget!,
                 ForwardHead = [],
+                ClientWantsKeepAlive = clientWantsKeepAlive,
             };
             return HttpRequestParseStatus.Ok;
         }
 
-        if (!IsValidAbsoluteTarget(target, out string authority, out string originForm) ||
-            !TryParseAuthority(authority, requirePort: false, defaultPort: 80, out string host, out int port, out byte addressType) ||
-            !TryCreateTarget(addressType, host, port, out Socks5Target? targetRecord))
+        string authority;
+        string originForm;
+        string targetHostHeader;
+        if (method == "OPTIONS" && target == "*")
+        {
+            if (fields.HostCount != 1 || string.IsNullOrEmpty(fields.HostValue) ||
+                !TryParseAuthority(fields.HostValue, requirePort: false, defaultPort: 80, out string host, out int port, out byte addressType))
+            {
+                return HttpRequestParseStatus.BadRequest;
+            }
+
+            authority = fields.HostValue;
+            targetHostHeader = fields.HostValue;
+            originForm = "*";
+            if (!TryCreateTarget(addressType, host, port, out Socks5Target? targetRecord))
+            {
+                return HttpRequestParseStatus.BadRequest;
+            }
+
+            return BuildRequest(method, version, originForm, authority, targetHostHeader, targetRecord!, fields, requestFraming, contentLength, clientWantsKeepAlive, wantsUpgrade, out request);
+        }
+
+        if (!IsValidAbsoluteTarget(target, out authority, out originForm) ||
+            !TryParseAuthority(authority, requirePort: false, defaultPort: 80, out string absoluteHost, out int absolutePort, out byte absoluteAddressType) ||
+            !TryCreateTarget(absoluteAddressType, absoluteHost, absolutePort, out Socks5Target? routeTarget))
         {
             return HttpRequestParseStatus.BadRequest;
         }
 
-        var builder = new StringBuilder(head.Length + 64);
+        targetHostHeader = authority;
+        return BuildRequest(method, version, originForm, authority, targetHostHeader, routeTarget!, fields, requestFraming, contentLength, clientWantsKeepAlive, wantsUpgrade, out request);
+    }
+
+    private static HttpRequestParseStatus BuildRequest(
+        string method,
+        string version,
+        string originForm,
+        string authority,
+        string targetHostHeader,
+        Socks5Target target,
+        HttpHeaderFields fields,
+        HttpBodyFraming requestFraming,
+        long contentLength,
+        bool clientWantsKeepAlive,
+        bool wantsUpgrade,
+        out HttpProxyRequest? request)
+    {
+        request = null;
+        var builder = new StringBuilder(512);
         builder.Append(method).Append(' ').Append(originForm).Append(' ').Append(version).Append("\r\n");
-        builder.Append("Host: ").Append(authority).Append("\r\n");
-        builder.Append("Connection: close\r\n");
-        foreach ((string headerName, string headerValue) in headers)
+        builder.Append("Host: ").Append(targetHostHeader).Append("\r\n");
+        if (wantsUpgrade)
         {
-            if (headerName.Equals("host", StringComparison.OrdinalIgnoreCase) ||
-                HopByHopHeaders.Contains(headerName) ||
-                connectionTokens.Contains(headerName))
+            builder.Append("Connection: Upgrade\r\n");
+        }
+        else
+        {
+            builder.Append("Connection: close\r\n");
+        }
+
+        foreach ((string headerName, string headerValue) in fields.Headers)
+        {
+            if (headerName.Equals("host", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (wantsUpgrade && headerName.Equals("upgrade", StringComparison.OrdinalIgnoreCase))
+            {
+                builder.Append(headerName).Append(": ").Append(headerValue).Append("\r\n");
+                continue;
+            }
+
+            if (HopByHopHeaders.Contains(headerName) || fields.ConnectionTokens.Contains(headerName))
             {
                 continue;
             }
@@ -322,12 +289,295 @@ internal static class HttpProxyProtocol
         request = new HttpProxyRequest
         {
             Method = method,
+            Version = version,
             IsConnect = false,
-            Target = targetRecord!,
+            Target = target,
             ForwardHead = Encoding.Latin1.GetBytes(builder.ToString()),
-            HasRequestBody = hasRequestBody,
+            RequestBodyFraming = requestFraming,
+            ContentLength = contentLength,
+            ClientWantsKeepAlive = clientWantsKeepAlive,
+            IsUpgradeRequested = wantsUpgrade,
         };
         return HttpRequestParseStatus.Ok;
+    }
+
+    internal static bool TryParseResponse(byte[] head, out HttpResponseHead? response)
+    {
+        response = null;
+        if (!TrySplitHeadLines(head, out string[]? lines) || lines is null || lines.Length == 0)
+        {
+            return false;
+        }
+
+        string statusLine = lines[0];
+        int firstSpace = statusLine.IndexOf(' ');
+        if (firstSpace <= 0)
+        {
+            return false;
+        }
+
+        string version = statusLine[..firstSpace];
+        if (version != "HTTP/1.1" && version != "HTTP/1.0")
+        {
+            return false;
+        }
+
+        int codeStart = firstSpace + 1;
+        if (statusLine.Length < codeStart + 3)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> codeSpan = statusLine.AsSpan(codeStart, 3);
+        if (!char.IsAsciiDigit(codeSpan[0]) || !char.IsAsciiDigit(codeSpan[1]) || !char.IsAsciiDigit(codeSpan[2]))
+        {
+            return false;
+        }
+
+        int status = (codeSpan[0] - '0') * 100 + (codeSpan[1] - '0') * 10 + (codeSpan[2] - '0');
+        if (status is < 100 or > 599)
+        {
+            return false;
+        }
+
+        if (statusLine.Length > codeStart + 3 && statusLine[codeStart + 3] != ' ')
+        {
+            return false;
+        }
+
+        if (statusLine.Length > codeStart + 4)
+        {
+            for (int i = codeStart + 4; i < statusLine.Length; i++)
+            {
+                char ch = statusLine[i];
+                if ((ch < 0x20 && ch != '\t') || ch == 0x7F)
+                {
+                    return false;
+                }
+            }
+        }
+
+        if (!TryParseHeaderFields(lines, out HttpHeaderFields? fields) || fields is null)
+        {
+            return false;
+        }
+
+        if (fields.ContentLengthCount > 0 && fields.HasTransferEncoding)
+        {
+            return false;
+        }
+
+        HttpBodyFraming framing;
+        long contentLength = 0;
+        if (fields.HasTransferEncoding)
+        {
+            if (!TryAnalyzeTransferEncoding(fields.TransferEncoding, out bool chunked))
+            {
+                return false;
+            }
+
+            framing = chunked ? HttpBodyFraming.Chunked : HttpBodyFraming.CloseDelimited;
+        }
+        else if (fields.ContentLengthCount > 0)
+        {
+            contentLength = fields.ContentLength;
+            framing = HttpBodyFraming.ContentLength;
+        }
+        else
+        {
+            framing = HttpBodyFraming.CloseDelimited;
+        }
+
+        bool isUpgrade = status == 101;
+        if (isUpgrade && (version != "HTTP/1.1" || !fields.HasUpgradeHeader))
+        {
+            return false;
+        }
+
+        if (status is >= 100 and < 200 && !isUpgrade || status is 204 or 205 or 304)
+        {
+            framing = HttpBodyFraming.None;
+            contentLength = 0;
+        }
+
+        response = new HttpResponseHead
+        {
+            Version = version,
+            StatusCode = status,
+            Raw = head,
+            BodyFraming = framing,
+            ContentLength = contentLength,
+            RequestedClose = fields.ConnectionClose || (version == "HTTP/1.0" && !fields.ConnectionKeepAlive),
+            IsUpgrade = isUpgrade,
+        };
+        return true;
+    }
+
+    private static bool TrySplitHeadLines(byte[] head, out string[]? lines)
+    {
+        lines = null;
+        if (head.Length < 4 ||
+            head[^4] != (byte)'\r' || head[^3] != (byte)'\n' || head[^2] != (byte)'\r' || head[^1] != (byte)'\n')
+        {
+            return false;
+        }
+
+        string text = Encoding.Latin1.GetString(head, 0, head.Length - 4);
+        lines = text.Split("\r\n");
+        return lines.Length > 0;
+    }
+
+    private sealed class HttpHeaderFields
+    {
+        public List<(string Name, string Value)> Headers { get; } = [];
+        public HashSet<string> ConnectionTokens { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int ContentLengthCount;
+        public long ContentLength;
+        public bool HasTransferEncoding;
+        public string? TransferEncoding;
+        public int HostCount;
+        public string? HostValue;
+        public bool HasUpgradeHeader;
+        public bool ConnectionClose;
+        public bool ConnectionKeepAlive;
+    }
+
+    private static bool TryParseHeaderFields(string[] lines, out HttpHeaderFields? fields)
+    {
+        fields = null;
+        var parsed = new HttpHeaderFields();
+        for (int i = 1; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            if (line.Length == 0 || line[0] == ' ' || line[0] == '\t')
+            {
+                return false;
+            }
+
+            int colon = line.IndexOf(':');
+            if (colon <= 0)
+            {
+                return false;
+            }
+
+            string name = line[..colon];
+            if (!IsToken(name))
+            {
+                return false;
+            }
+
+            string value = TrimOptionalWhitespace(line[(colon + 1)..]);
+            if (!IsValidHeaderValue(value))
+            {
+                return false;
+            }
+
+            if (name.Equals("connection", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("proxy-connection", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (string token in value.Split(','))
+                {
+                    string trimmed = token.Trim(' ', '\t');
+                    if (trimmed.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    if (!IsToken(trimmed))
+                    {
+                        return false;
+                    }
+
+                    parsed.ConnectionTokens.Add(trimmed);
+                    if (trimmed.Equals("close", StringComparison.OrdinalIgnoreCase))
+                    {
+                        parsed.ConnectionClose = true;
+                    }
+                    else if (trimmed.Equals("keep-alive", StringComparison.OrdinalIgnoreCase))
+                    {
+                        parsed.ConnectionKeepAlive = true;
+                    }
+                }
+            }
+            else if (name.Equals("content-length", StringComparison.OrdinalIgnoreCase))
+            {
+                if (value.Length == 0 || !TryParseContentLength(value, out long parsedLength))
+                {
+                    return false;
+                }
+
+                if (parsed.ContentLengthCount > 0 && parsedLength != parsed.ContentLength)
+                {
+                    return false;
+                }
+
+                parsed.ContentLength = parsedLength;
+                parsed.ContentLengthCount++;
+            }
+            else if (name.Equals("transfer-encoding", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed.HasTransferEncoding = true;
+                parsed.TransferEncoding = parsed.TransferEncoding is null ? value : parsed.TransferEncoding + "," + value;
+            }
+            else if (name.Equals("host", StringComparison.OrdinalIgnoreCase))
+            {
+                parsed.HostCount++;
+                parsed.HostValue ??= value;
+            }
+            else if (name.Equals("upgrade", StringComparison.OrdinalIgnoreCase))
+            {
+                if (value.Length > 0)
+                {
+                    parsed.HasUpgradeHeader = true;
+                }
+            }
+
+            parsed.Headers.Add((name, value));
+        }
+
+        fields = parsed;
+        return true;
+    }
+
+    private static bool TryAnalyzeTransferEncoding(string? value, out bool chunked)
+    {
+        chunked = false;
+        if (string.IsNullOrEmpty(value))
+        {
+            return false;
+        }
+
+        string[] codings = value.Split(',');
+        int count = 0;
+        bool sawChunked = false;
+        for (int i = 0; i < codings.Length; i++)
+        {
+            string coding = codings[i].Trim(' ', '\t');
+            if (coding.Length == 0 || !IsToken(coding))
+            {
+                return false;
+            }
+
+            count++;
+            bool isChunked = coding.Equals("chunked", StringComparison.OrdinalIgnoreCase);
+            if (isChunked)
+            {
+                if (sawChunked || i != codings.Length - 1)
+                {
+                    return false;
+                }
+
+                sawChunked = true;
+            }
+        }
+
+        if (count == 0)
+        {
+            return false;
+        }
+
+        chunked = sawChunked;
+        return true;
     }
 
     private static bool TryParseContentLength(string value, out long length)
@@ -347,21 +597,6 @@ internal static class HttpProxyProtocol
         }
 
         return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out length);
-    }
-
-    private static bool EndsWithChunked(string transferEncoding)
-    {
-        string[] codings = transferEncoding.Split(',');
-        for (int i = codings.Length - 1; i >= 0; i--)
-        {
-            string coding = codings[i].Trim(' ', '\t');
-            if (coding.Length > 0)
-            {
-                return coding.Equals("chunked", StringComparison.OrdinalIgnoreCase);
-            }
-        }
-
-        return false;
     }
 
     private static bool IsValidAbsoluteTarget(string target, out string authority, out string originForm)
@@ -391,7 +626,7 @@ internal static class HttpProxyProtocol
         return authority.Length > 0;
     }
 
-    private static bool TryParseAuthority(string authority, bool requirePort, int defaultPort, out string host, out int port, out byte addressType)
+    internal static bool TryParseAuthority(string authority, bool requirePort, int defaultPort, out string host, out int port, out byte addressType)
     {
         host = "";
         port = defaultPort;
@@ -576,7 +811,7 @@ internal static class HttpProxyProtocol
         return value[start..end];
     }
 
-    private static bool IsToken(string value)
+    internal static bool IsToken(string value)
     {
         if (value.Length == 0)
         {

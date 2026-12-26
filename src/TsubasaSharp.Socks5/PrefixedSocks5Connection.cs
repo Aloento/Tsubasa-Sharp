@@ -4,21 +4,29 @@ namespace TsubasaSharp.Socks5;
 internal sealed class PrefixedSocks5Connection : ISocks5Connection
 {
     private readonly ISocks5Connection _inner;
-    private readonly byte[] _prefix;
+    private readonly ReadOnlyMemory<byte> _prefix;
     private int _prefixOffset;
 
     internal PrefixedSocks5Connection(ISocks5Connection inner, byte prefix)
     {
         _inner = inner;
-        _prefix = [prefix];
+        _prefix = new byte[] { prefix };
+    }
+
+    internal PrefixedSocks5Connection(ISocks5Connection inner, ReadOnlyMemory<byte> prefix)
+    {
+        _inner = inner;
+        _prefix = prefix.ToArray();
     }
 
     public ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct)
     {
         if (_prefixOffset < _prefix.Length && buffer.Length > 0)
         {
-            buffer.Span[0] = _prefix[_prefixOffset++];
-            return ValueTask.FromResult(1);
+            int count = Math.Min(buffer.Length, _prefix.Length - _prefixOffset);
+            _prefix.Span.Slice(_prefixOffset, count).CopyTo(buffer.Span);
+            _prefixOffset += count;
+            return ValueTask.FromResult(count);
         }
 
         return _inner.ReadAsync(buffer, ct);

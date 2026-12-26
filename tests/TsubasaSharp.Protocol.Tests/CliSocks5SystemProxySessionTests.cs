@@ -6,6 +6,7 @@ using TsubasaSharp.Carrier;
 using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.SystemProxy;
+using TsubasaSharp.Socks5;
 
 namespace TsubasaSharp.Protocol.Tests;
 
@@ -242,6 +243,85 @@ public sealed class CliSocks5SystemProxySessionTests
         {
             proxyCts.Cancel();
             await WaitQuietlyAsync(proxyTask);
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    [Fact]
+    public async Task RunSocks5Async_HttpOnlyWithHttpRoleBackend_AppliesAndRestoresSystemProxy()
+    {
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk("http-role-system-value-02");
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        using var dir = new SystemProxyTempDir();
+        var backend = new FakeSystemProxyBackend();
+        var store = new SystemProxyLedgerStore(dir.DirectoryPath);
+        using var proxyCts = new CancellationTokenSource();
+        var capture = new ControlEventCaptureStream();
+        Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
+            new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+            proxyCts.Token, obfs: null, control: true, controlStream: capture,
+            systemProxy: true, systemProxyDataDirectory: dir.DirectoryPath,
+            systemProxyFactory: () => new SystemProxyManager(backend, store),
+            protocol: ProxyProtocolMode.HttpOnly, commandName: "http"));
+        try
+        {
+            await WaitUntilAsync(
+                () => ParseControlEvents(capture.Text).Any(root => EventName(root) == "ready"),
+                EventTimeout, () => "no ready event on the injected control stream: " + capture.Text);
+            List<JsonElement> events = ParseControlEvents(capture.Text);
+            Assert.Equal("http", events[0].GetProperty("command").GetString());
+            IPEndPoint listenEndPoint = IPEndPoint.Parse(events[0].GetProperty("listen").GetString()!);
+            Assert.Equal(1, backend.ApplyCount);
+            Assert.Equal(new SystemProxyEndpoint("127.0.0.1", listenEndPoint.Port), backend.LastAppliedEndpoint);
+            proxyCts.Cancel();
+            Assert.Equal(0, await proxyTask.WaitAsync(ExitTimeout));
+            Assert.Equal(1, backend.RestoreCount);
+            Assert.Equal(FakeSystemProxyBackend.InitialSettings, backend.Settings);
+            Assert.False(store.Exists);
+        }
+        finally
+        {
+            proxyCts.Cancel();
+            await WaitQuietlyAsync(proxyTask);
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    [Fact]
+    public async Task RunSocks5Async_HttpOnlyWithCombinedRoleBackend_RejectsBeforeApply()
+    {
+        using var timeout = new CancellationTokenSource(EventTimeout);
+        using var dir = new SystemProxyTempDir();
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk("http-combined-role-value");
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        var backend = new FakeSystemProxyBackend { RolesOverride = SystemProxyRole.All };
+        var store = new SystemProxyLedgerStore(dir.DirectoryPath);
+        Assert.True(backend.SupportedRoles.HasFlag(SystemProxyRole.Socks));
+        using (var probeManager = new SystemProxyManager(backend, store))
+            Assert.True(probeManager.SupportedRoles.HasFlag(SystemProxyRole.Socks));
+        try
+        {
+            CliOperationException error = await Assert.ThrowsAsync<CliOperationException>(() =>
+                StreamRelayRuntime.RunSocks5Async(
+                    new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+                    timeout.Token, obfs: null, control: false, controlStream: null, systemProxy: true,
+                    systemProxyDataDirectory: dir.DirectoryPath,
+                    systemProxyFactory: () => new SystemProxyManager(backend, store),
+                    protocol: ProxyProtocolMode.HttpOnly, commandName: "http"));
+            Assert.Contains("--protocol mixed", error.Message);
+            Assert.Equal(0, backend.ApplyCount + backend.CaptureCount + backend.RestoreCount);
+            Assert.False(store.Exists);
+        }
+        finally
+        {
             relayCts.Cancel();
             await WaitQuietlyAsync(relayTask);
         }
