@@ -498,12 +498,28 @@ public static class TunnelFrameCodec
         }
     }
 
-    /// <summary>Splits fields first (unknown frame types still preserve the fields) and then parses the frame. Never throws.</summary>
-    public static ParsedPlaintext ParsePlaintext(ReadOnlySpan<byte> plaintext)
+    /// <summary>
+    /// Splits fields first (unknown frame types still preserve the fields) and then parses the frame.
+    /// Short frame forms 0x13–0x16 are treated as unknown types here for callers that have no
+    /// Cap312 context; never throws.
+    /// </summary>
+    public static ParsedPlaintext ParsePlaintext(ReadOnlySpan<byte> plaintext) => ParsePlaintext(plaintext, null);
+
+    /// <summary>
+    /// Splits fields and parses a frame. When <paramref name="shortContext"/> is supplied, short
+    /// forms 0x13–0x16 are dispatched to <see cref="ShortFrameCodec.TryParseFrame"/>; without a
+    /// context they keep the old unknown-frame behavior of <see cref="ParsePlaintext(ReadOnlySpan{byte})"/>.
+    /// </summary>
+    public static ParsedPlaintext ParsePlaintext(ReadOnlySpan<byte> plaintext, ShortFrameParseContext? shortContext)
     {
         var splitError = TrySplitPlaintext(plaintext, out var split);
         if (splitError != FrameParseError.None) return new ParsedPlaintext { Error = splitError };
-        var frameError = TryParseFrame(split!.FrameBytes, split.WantsReport, out var frame);
+        FrameParseError frameError;
+        TunnelFrame? frame;
+        if (shortContext != null && ShortFrameCodec.IsShortFormType(split!.Type))
+            frameError = ShortFrameCodec.TryParseFrame(split.FrameBytes, split.WantsReport, shortContext, out frame);
+        else
+            frameError = TryParseFrame(split!.FrameBytes, split.WantsReport, out frame);
         return new ParsedPlaintext { Error = frameError, Split = split, Frame = frame };
     }
 }
