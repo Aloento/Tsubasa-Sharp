@@ -88,6 +88,7 @@ internal sealed class LatestSession : IDisposable
     private ushort _nextMsgId;
     private uint _fecAnchor;
     private bool _hasFecAnchor;
+    private uint _peerSent;
     private bool _peerHarq;
     private DateTime _pqStartedAt;
     private DateTime _pqNextTickAt;
@@ -244,12 +245,13 @@ internal sealed class LatestSession : IDisposable
         int pending = PendingFieldsSize();
         int outer = _layer.CurrentOverhead;
         bool fec = _fecSender != null;
-        int fecOverhead = fec ? FrameTypes.ShortFecDataHeaderSize : 0;
+        bool shortHeaders = _layer.ShortHeaders;
+        int fecOverhead = fec ? (shortHeaders ? FrameTypes.ShortFecDataHeaderSize : FrameTypes.FecDataHeaderSize) : 0;
         int overhead = outer + fecOverhead + pending;
-        int dataHeader = fec ? FrameTypes.DataHeaderSize : FrameTypes.ShortDataHeaderSize;
+        int dataHeader = shortHeaders ? FrameTypes.ShortDataHeaderSize : FrameTypes.DataHeaderSize;
         int dataBudget = _options.MaxWireDatagram - overhead - dataHeader;
         if (dataBudget < 1) dataBudget = _options.MaxWireDatagram - outer - fecOverhead - dataHeader;
-        int fragBudget = _options.MaxWireDatagram - overhead - fecOverhead - FrameTypes.FragHeaderSize;
+        int fragBudget = _options.MaxWireDatagram - overhead - FrameTypes.FragHeaderSize;
         if (fragBudget < 1) fragBudget = _options.MaxWireDatagram - outer - fecOverhead - FrameTypes.FragHeaderSize;
         if (dataBudget < 1 || fragBudget < 1) throw new InvalidOperationException("MaxWireDatagram is too small for latest frame headers");
         uint seq = _nextSeq++;
@@ -257,7 +259,7 @@ internal sealed class LatestSession : IDisposable
         {
             if (fec)
             {
-                byte[] inner = FrameCodec.BuildData(seq, rawIp, shortForm: false);
+                byte[] inner = FrameCodec.BuildData(seq, rawIp, shortForm: shortHeaders);
                 Counters.Inc(ref _counters.DataFramesSent);
                 SendDataBearing(inner, now);
             }
@@ -558,7 +560,7 @@ internal sealed class LatestSession : IDisposable
 
     private void ProcessPhase0(byte[] plaintext, DateTime now)
     {
-        if (!FrameCodec.TryParse(plaintext, wantsReport: false, shortAllowed: true, dataAnchor: _nextSeq, fecAnchor: _fecAnchor, out ParsedFrame? frame) || frame == null)
+        if (!FrameCodec.TryParse(plaintext, wantsReport: false, shortAllowed: true, dataAnchor: _peerSent, fecAnchor: _fecAnchor, out ParsedFrame? frame) || frame == null)
         {
             Counters.Inc(ref _counters.MalformedFrames);
             return;
@@ -587,7 +589,7 @@ internal sealed class LatestSession : IDisposable
             Counters.Inc(ref _counters.MalformedFrames);
             return;
         }
-        if (!FrameCodec.TryParse(body, wantsReport: false, shortAllowed: true, dataAnchor: _nextSeq, fecAnchor: _fecAnchor, out ParsedFrame? frame) || frame == null)
+        if (!FrameCodec.TryParse(body, wantsReport: false, shortAllowed: true, dataAnchor: _peerSent, fecAnchor: _fecAnchor, out ParsedFrame? frame) || frame == null)
         {
             Counters.Inc(ref _counters.MalformedFrames);
             return;
@@ -642,7 +644,7 @@ internal sealed class LatestSession : IDisposable
 
     private void RouteInner(byte[] inner, DateTime now)
     {
-        if (!FrameCodec.TryParse(inner, wantsReport: false, shortAllowed: false, dataAnchor: 0, fecAnchor: 0, out ParsedFrame? frame) || frame == null)
+        if (!FrameCodec.TryParse(inner, wantsReport: false, shortAllowed: _layer.ShortHeaders, dataAnchor: _peerSent, fecAnchor: _fecAnchor, out ParsedFrame? frame) || frame == null)
         {
             Counters.Inc(ref _counters.MalformedFrames);
             return;
@@ -675,6 +677,8 @@ internal sealed class LatestSession : IDisposable
 
     private void DeliverApp(uint seq, byte[] payload, DateTime now)
     {
+        int delta = unchecked((int)(seq + 1 - _peerSent));
+        if (delta > 0) _peerSent = unchecked(_peerSent + (uint)delta);
         if (_reorder != null) _reorder.Push(seq, payload, now - _epoch, EmitAfterReorder);
         else EmitAfterReorder(payload);
     }

@@ -166,4 +166,73 @@ public sealed class LoopbackTests
         Assert.True(server.Statistics.PolicyDropped >= 1);
         Assert.DoesNotContain(server.Sessions, s => s.ClientPrefixes.Count != 0 && s.ClientPrefixes.Any(p => p.Contains(IPAddress.Parse("10.0.1.2"))));
     }
+
+    [Fact]
+    public async Task UdpClientServer_FecShortInnerEchoesIpv4Ipv6AndFragmentedIpv4()
+    {
+        var serverOptions = new TransportOptions
+        {
+            Psk = TestSupport.Psk,
+            ReorderHold = TimeSpan.FromMilliseconds(10),
+            FecEnabled = true,
+            FecRepairs = 2,
+            FecFlushInterval = TimeSpan.FromMilliseconds(10),
+            HarqEnabled = true,
+        };
+        await using var server = new UdpTransportServer(new IPEndPoint(IPAddress.Loopback, 0), serverOptions);
+        server.DatagramReceived += d => _ = server.SendAsync(d.SessionId, d.Datagram.Payload);
+        await server.StartAsync();
+        var clientOptions = new TransportOptions
+        {
+            Psk = TestSupport.Psk,
+            InnerPrefixes = new[]
+            {
+                new InnerPrefix(IPAddress.Parse("192.0.2.10"), 32),
+                new InnerPrefix(IPAddress.Parse("2001:db8::10"), 128),
+            },
+            ReorderHold = TimeSpan.FromMilliseconds(10),
+            FecEnabled = true,
+            FecRepairs = 2,
+            FecFlushInterval = TimeSpan.FromMilliseconds(10),
+            HarqEnabled = true,
+        };
+        await using var client = new UdpTransportClient(server.LocalEndPoint, clientOptions);
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+            await client.StartAsync(cts.Token);
+        Assert.True(client.IsEstablished);
+
+        byte[][] packets =
+        {
+            TestSupport.V4("192.0.2.10", "198.51.100.7", 100),
+            TestSupport.V6("2001:db8::10", "2001:db8::99", 80),
+            TestSupport.V4("192.0.2.10", "198.51.100.7", 2600),
+        };
+        foreach (byte[] packet in packets)
+        {
+            var echo = new TaskCompletionSource<RawIpDatagram>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnDatagram(RawIpDatagram d)
+            {
+                if (d.Payload.Length == packet.Length && d.Payload.AsSpan().SequenceEqual(packet)) echo.TrySetResult(d);
+            }
+            client.DatagramReceived += OnDatagram;
+            try
+            {
+                await client.SendAsync(packet);
+                RawIpDatagram datagram = await TestSupport.WithTimeout(echo.Task);
+                Assert.Equal(packet, datagram.Payload);
+            }
+            finally
+            {
+                client.DatagramReceived -= OnDatagram;
+            }
+        }
+
+        Assert.True(client.Statistics.FecSourcesSent >= 4);
+        Assert.True(client.Statistics.FecSourcesReceived >= 4);
+        Assert.True(server.Statistics.FecSourcesSent >= 4);
+        Assert.True(server.Statistics.FecSourcesReceived >= 4);
+        Assert.Equal(1, client.Statistics.FragsReassembled);
+        Assert.Equal(0, client.Statistics.MalformedFrames);
+        Assert.Equal(0, server.Statistics.MalformedFrames);
+    }
 }
