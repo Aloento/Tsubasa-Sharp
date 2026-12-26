@@ -2,118 +2,110 @@
 
 **English** | [简体中文](../zh-CN/server.md) · [Project README](../../README.md)
 
-The server is the CLI command `serve`: it runs the relay that terminates authenticated client sessions, opens destination connections, and carries TSMS/1 TCP streams plus the authenticated relay UDP datagram extension. The desktop GUI is a client only. The server has no GUI, no web panel, and no user database; a shared password configured in the server file authenticates clients.
+The server role is a relay. It authenticates clients with a shared password, opens outbound TCP connections and, where permitted, UDP flows or raw IP packets, and sends replies back through the tunnel. The relay does not provide a shell, listen for arbitrary destinations, or configure your firewall. It runs as `tsubasa-sharp serve --config PATH`, or as `relay` with flags. `setup server` writes the configuration used by `serve`.
 
-Server CLI archives exist for Windows x64/arm64, Linux x64/arm64, and macOS arm64. A server can also be started from source or from the CLI bundled in a desktop archive. See [CLI Reference](cli.md#serve) for the exact syntax and [Configuration](configuration.md#server-configuration) for every field.
+## Installation
 
-## Install
+Release server builds are NativeAOT, self-contained executables for Windows x64/arm64, Linux x64/arm64 and macOS arm64. Each archive also carries `gvisor-helper`, `VERSION`, `BUILD-INFO.txt`, and `SHA256SUMS`; Windows archives carry official Wintun for both Windows RIDs and WinDivert runtime files for x64. The Linux archive carries the service unit and the Windows archive carries service installer scripts. Verify archive checksums and `SIGNING.txt` from the release bundle before installing.
 
-Each release publishes self-contained archives named `tsubasa-sharp-<version>-<rid>.zip` or `.tar.gz`, plus one-click scripts `install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, and `install-server-zh-CN.sh`. The CLI is a NativeAOT executable named `tsubasa-sharp` (`tsubasa-sharp.exe` on Windows). Verify the archive and `SHA256SUMS` before running anything; read `SIGNING.txt` for the signing status of that release.
+### Windows service
 
-### Windows: per-user Scheduled Task
+Use `install-server-en.ps1` or `install-server-zh-CN.ps1`, or unpack a server archive and run its bundled `install-server.ps1` from an elevated PowerShell. The installer:
 
-Run the English or Simplified Chinese Windows installer script from an elevated or user PowerShell as directed by its help. It verifies the checksum, copies the server under `%LOCALAPPDATA%\Programs\Tsubasa-Sharp\server` by default, and registers the per-user Scheduled Task **Tsubasa-Sharp Server** that runs the server at sign-in. It does not register a Windows SCM service and does not create firewall rules. The same archive has `install-server.ps1` for an offline or manual install with options to skip the task or the initial start.
+- installs under `%ProgramData%\Tsubasa-Sharp\server` with a versioned/current layout and creates `server.json` when missing;
+- registers the auto-start LocalSystem SCM service `TsubasaSharpServer` (display name `Tsubasa-Sharp Server`) running `tsubasa-sharp serve --windows-service --config ... --state-file ...`;
+- configures restart-on-failure and removes legacy scheduled-task registrations for the server.
 
-The generated `server.json` lives with the server installation by default and contains the shared password. Treat it as a credential. If the machine has multiple interactive users, each user installs and runs their own server; the port can only be bound by one process at a time. Use Task Scheduler or the Task Scheduler logs to confirm the task is running.
+`-NoService` stages the files for the current user under `%LOCALAPPDATA%\Programs\Tsubasa-Sharp\server` without registering a service. `-NoTask` is a compatibility alias for `-NoService`; it does not restore the old per-user task model. `--windows-service` is the SCM entry point, not an option for an ordinary console run. Run `serve` from an elevated terminal when starting the installed configuration manually.
 
-### Linux: systemd service
+The Windows server package contains the relay CLI, not the desktop app. The generic Windows bundle also includes separate desktop and CLI directories with their matching helper and driver files.
 
-Run `sudo ./install-server-en.sh` (or the Simplified Chinese script) from the extracted server archive. The script verifies the archive, installs the versioned payload under `/usr/local/lib/tsubasa-sharp`, links `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`, installs `/etc/systemd/system/tsubasa-sharp.service`, and seeds `/etc/tsubasa-sharp/server.json` as an owner-only file (0600). The unit runs:
-The one-click Linux script is for a fresh installation. It refuses before changing files or services when `/var/lib/tsubasa-sharp/rollout/state.json` already exists, because the existing rollout stays active. Use the signed `sudo tsubasa-sharp upgrade --manifest <manifest> --artifact-dir <dir>` workflow for an installed server.
+### Linux systemd
 
-```text
-ExecStart=/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json
-```
-
-The unit runs as the service manager's root identity because it reads the 0600 configuration. It keeps `ProtectSystem=strict` and grants only `CAP_NET_BIND_SERVICE`; the configuration directory stays on the read-only filesystem. The installer does not configure a firewall. Check `systemctl status tsubasa-sharp` and `tsubasa-sharp status --json` after the installer finishes.
-
-### macOS and manual use
-
-macOS has a CLI-only server archive for arm64 (`tsubasa-sharp-<version>-osx-arm64.tar.gz`). There is no launchd installer or background service bundle. Extract it, run `setup server`, and supervise `serve` with your own process manager. On any platform the archive's binary and scripts can be used without installing a service: start `serve` in a terminal, a container, or under a process supervisor.
-
-## Server configuration
-
-Create the first configuration with `setup server`:
+Use `install-server-en.sh` or `install-server-zh-CN.sh` with `sudo bash`. The script installs to `/usr/local/lib/tsubasa-sharp/releases/<VERSION>`, points `/usr/local/lib/tsubasa-sharp/current` and `/usr/local/bin/tsubasa-sharp` at the active payload, installs `/etc/systemd/system/tsubasa-sharp.service`, creates `/etc/tsubasa-sharp/server.json` when missing, enables the unit and performs the initial signed-rollout bootstrap. The unit runs:
 
 ```sh
-tsubasa-sharp setup server --port 443 --host vpn.example.com --name office
+tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json --state-file /run/tsubasa-sharp/status.json
 ```
 
-Important options:
+The service runs under root because its configuration is owner-only. Its capability set is limited to `CAP_NET_BIND_SERVICE`, `CAP_NET_RAW` and `CAP_NET_ADMIN`, with address families IPv4, IPv6 and `AF_NETLINK`. These support privileged ports, the fake-TCP raw socket, and its scoped RST-suppression rule through iptables or nft. The unit uses `Restart=on-failure`, `RestartSec=5`, `TimeoutStopSec=15`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `MemoryDenyWriteExecute=yes` (valid for the packaged NativeAOT binary) and `/run/tsubasa-sharp` as the only writable product path. Logs go to the journal. The unit never updates itself; rollout CLI commands repoint `current`.
 
-- `--port PORT` is required. `--host HOST` is the address clients will use; it is advertised in the share URI and may be a DNS name or an IPv4/IPv6 literal.
-- `--listen HOST:PORT` sets the server bind address. If omitted, the server listens on `*:PORT` (dual-stack wildcard, binding IPv4 and IPv6 where the OS supports it). Use a concrete host only when you need to restrict the interface.
-- `--transport udp|fake-tcp|auto` sets the server transport and the carrier recorded in the share material. The default is `auto`.
-- `--config PATH` overrides the configuration location; `--uri-file PATH` writes the secret share URI to a file; `--qr-png PATH` writes a QR image; `--json` produces a secret-free report; `--force` replaces an existing configuration.
+The manual archive installer `packaging/linux/install.sh` only seeds a payload, links, the unit and uninstaller. It does not enable or start the unit. Follow the archive's `INSTALL.txt` to create configuration, run `rollout bootstrap`, then enable the unit for boot. The standalone `packaging/linux/INSTALL.txt` documents a manual server layout; the one-click script performs the full service setup.
 
-Without `--config`, Linux writes `/etc/tsubasa-sharp/server.json`; Windows writes `%LOCALAPPDATA%\TsubasaSharp\server.json`; macOS writes `~/Library/Application Support/TsubasaSharp/server.json`. `setup server` generates a random 32-byte password (43 base64url characters) and writes the file, then prints a warning if it used a loopback-only listen address or cannot confirm fake-TCP support. It never changes firewall rules and never starts a service.
+### macOS
 
-The configuration is strict JSON, at most 64 KiB. Its fields are:
+Unpack the arm64 CLI archive and run `serve` under a supervisor of your choice. There is no launchd installer or packaged service wrapper. The binary is a single NativeAOT CLI; keep its sibling `gvisor-helper` if you also run a local TUN client from this archive.
 
-| Field | Value |
-| --- | --- |
-| `schema`, `version` | `tsubasa-sharp.server.config`, `1` |
-| `mode` | `relay`; the only accepted mode |
-| `transport` | Optional `auto`, `udp`, or `fake-tcp`; absent means `auto` |
-| `listen` | `{ "host": ..., "port": ... }`; host is an IP literal or `*`; wildcard uses the dual-stack listener |
-| `advertise` | `{ "host": ..., "port": ... }`; the client-facing address and port put into share material |
-| `name` | Share/profile display name for the generated client material |
-| `password` | Shared v2 pre-shared password; generated by setup and stored in plaintext |
-| `fecGeneration`, `fecRepairs`, `harq`, `reorder` | Must be relay baseline: `16`, `0`, `false`, `false`; anything else is rejected by `serve` with `E_SERVE_PROFILE_UNSUPPORTED` |
-| `obfsPrefix` | `off`, `random`, or `tls`; optional outer datagram obfuscation that both sides must match |
+## Create a configuration
 
-Unknown, duplicate, missing, or out-of-range fields are rejected without printing configuration contents. Hostnames are not accepted in `listen`; use an IP literal or `*`. `advertise.host` may be a DNS name. The configuration file contains the password, so restrict its permissions; the generated share URI, QR image, and terminal QR contain the same secret.
+Run `setup server` on the server machine. For example:
 
-## Starting the relay
+```sh
+sudo tsubasa-sharp setup server --port 443 --host vpn.example.com --config /etc/tsubasa-sharp/server.json --uri-file /root/share.txt
+```
+
+Flags select the listening socket, advertised host, configuration path, share credential filename, transport, optional QR image and overwrite behavior. Without `--host`, setup chooses the first usable advertised IPv4 address of an up, non-loopback, non-tunnel interface, skipping link-local addresses, and falls back to `127.0.0.1`. Prefer an explicit public DNS name or address. `--listen` accepts an IP literal, `*` (all IPv4/IPv6 interfaces) or `localhost` with a port. It does not resolve arbitrary listen hostnames.
+
+The command generates a 32-byte random password, writes the server file atomically with owner-only permissions where supported, and emits the share credential. Text output prints the URI and terminal QR unless `--uri-file` suppresses them. `--uri-file` and `--qr-png` are secret files. Existing target files are refused unless `--force`; `--config`, `--uri-file` and `--qr-png` must be different paths. JSON output is always secret-free (`shareUri` null, `containsSecret` false), so automation that needs the credential must name `--uri-file`. A URI exceeding the QR limit of 2331 UTF-8 bytes fails before files are written.
+
+`setup server` creates a fresh server configuration with `mode: relay`, `transport: auto`, FEC `16/0`, HARQ and reorder off, obfuscation off, and no Look or VPN gateway settings. It never starts a service, changes firewall rules, or performs a Look-site reachability check. Its JSON schema is `tsubasa-sharp.setup.server` version 1; text and JSON fields describe the advert, listen, transport, tuning, file paths and any loopback warning. Review [Configuration](configuration.md#server-configuration) before editing the generated JSON.
+
+## Run and observe
 
 ```sh
 tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json
+tsubasa-sharp serve --config server.json --state-file /run/tsubasa-sharp/status.json
 ```
 
-`serve` loads the configuration, derives the pre-shared key with Argon2id, sets up optional obfuscation, and starts the listeners. It stays in the foreground until Ctrl+C. Running instances write a service state file, refreshed every 5 seconds, with `schema: tsubasa-sharp.service-state`, version 1, pid, process start time, listen address, and health `unknown`. Running state is written only after the listeners bind, and the state changes to `stopped` on a clean stop. A failed state-file write stops the relay rather than reporting a false running state.
+`serve` binds its listeners and then publishes heartbeat state. On Windows and macOS the default config path is in the user's local application data; Linux defaults to `/etc/tsubasa-sharp/server.json`. A manual run needs no administrator rights on Windows; binding privileged ports or enabling fake-TCP can still require privileges. `--state-file PATH` overrides the heartbeat path. The state file uses schema `tsubasa-sharp.service-state` version 1 and is consumed by `status`. Normal shutdown exits `0`; configuration/listener/state/runtime failure exits `1`; usage error exits `2`. Diagnostics go to stderr and the state records failures.
 
-The default state file is `/run/tsubasa-sharp/status.json` on Linux (created by the unit), `%ProgramData%\TsubasaSharp\status.json` on Windows, or `/Library/Application Support/TsubasaSharp/status.json` on macOS. `--state-file PATH` overrides it. `tsubasa-sharp status --json` reads the file and reports its evidence source; an absent, stale, or invalid file reports `unknown` and exits 0. Always cross-check the real service state with systemd or Task Scheduler. See [Operations & Troubleshooting](operations.md#service-state-and-status).
+`serve` is deterministic relay mode. Accepted connections are TSMS/1 streams by default, or CapStream when a client requests it and the relay offers both. Relay UDP extension capability `0x100` is Tsubasa-Sharp-specific and binds destination flows through the relay. It does not apply the direct client's outer FEC/HARQ/reorder layer. `postQuantum` controls hybrid CapPq negotiation; the default `auto` advertises ML-KEM-768 and upgrades an eligible session. The examples in [Protocol](protocol.md) describe how these layers compose.
 
-`serve` logs errors without echoing the configuration or password. Exit code 0 is a normal Ctrl+C shutdown, 1 is a configuration/listen/state/runtime failure, and 2 is a usage error.
+## Transports and optional gateway modes
 
-## Transports
+`transport` chooses how the relay receives its session packets:
 
-The server transport is the outer carrier for relay sessions. It does not change sessions, stream handling, or datagram semantics; all listeners share the same authentication, TSMS/1 streams, UDP extension, optional obfuscation, and state file.
+- `udp` listens on UDP only and needs no elevated carrier privileges.
+- `fake-tcp` additionally serves fake-TCP on the same port. On Linux x64/arm64 it needs root or `CAP_NET_RAW` plus `CAP_NET_ADMIN`, raw socket support, and iptables or nftables for scoped RST suppression. On Windows x64 it needs Administrator and the bundled WinDivert driver files beside the executable. Windows arm64 and macOS report `E_TRANSPORT_UNSUPPORTED`; there is no fallback implementation.
+- `auto` is the default. It binds UDP and adds fake-TCP on the same port where probing and privileges allow. If fake-TCP setup fails, the UDP relay remains available and the failure is reported.
 
-| `transport` | Behavior |
-| --- | --- |
-| `udp` | Bind UDP only. This is the default behavior when fake-TCP support is absent. |
-| `fake-tcp` | Bind the fake-TCP listener only. Requires Linux x64/arm64, raw sockets, and RST suppression; an unsupported platform or an IPv6 listen address fails clearly. On platforms without the prerequisite this is `E_TRANSPORT_UNSUPPORTED`. |
-| `auto` | Bind UDP on the listen port and also fake-TCP on the same port when the listen address is IPv4 and the runtime probe passes. If probing fails, logs why and continues with UDP only. |
+After a session is established, its carrier is fixed. Changing transport settings requires a relay restart. Clients using automatic carrier selection try UDP and then fake-TCP where probing succeeds; a client cannot move an existing session.
 
-The probe opens a real raw IPv4/TCP socket, attaches the port filter, and installs then removes a scoped RST-suppression rule. Fake-TCP needs `CAP_NET_RAW` (raw sockets) and `CAP_NET_ADMIN` plus `iptables` or `nft` for the rule. It is IPv4-only. The server never pretends fake-TCP is active when the probe fails; a listen or bind failure after an explicit request is reported as `E_TRANSPORT_BIND_FAILED` or an equivalent transport error. `setup server --transport` records the choice but warns that it has not tested the machine's capability. See [Protocol](protocol.md#carriers) for the carrier handshake behavior.
+Optional `postQuantum` accepts `auto`, `off` or `require`. With `off` no hybrid upgrade is advertised. `require` refuses sessions that do not negotiate CapPq. See [Protocol](protocol.md#post-quantum-negotiation).
 
-Clients choose their carrier separately: a `relay`/`socks5` `--carrier` flag, or a client profile's `carrier` field. A `setup server --transport` value is also recorded in the generated share URI so imported profiles start with the same preference. `auto` on the client tries UDP first, then fake-TCP where available; it is not a guarantee against blocking and it does not switch after a session is established.
+`lookSite` enables the UDP-only Look entry point and forwards non-Look traffic to that configured site; `lookShapePath` supplies a shape profile. Look requires obfuscation off and `transport` `udp` or `auto`. Look is not TLS and has no TCP fallback. It needs a reachable site; setup does not probe it.
 
-## Background services
+The optional `vpn` object enables the userspace Layer 3 gateway for TSLV/1 raw-IP clients. It configures client address allowlists, permitted destination networks, local gateway addresses, MTU limits, session and packet limits, and gateway-owned ICMP echo. TSLV is carried only over the TSMS/1 stream path and is distinct from normal TUN capture. It does not perform IP forwarding in the kernel. See [Layer 3 VPN](protocol.md#layer-3-vpn).
 
-**Linux.** The systemd unit is installed by the one-click script and `install.sh`. It runs under the service manager as root with `ProtectSystem=strict` and only `CAP_NET_BIND_SERVICE`. It is not socket-activated and does not run under a dedicated service user; the unit comments explain why the root-owned 0600 configuration requires the current arrangement. Logs are available with `journalctl -u tsubasa-sharp`. Stopping the unit sends SIGTERM, which lets `serve` replace the state with `stopped`.
+## State and service operation
 
-**Windows.** The one-click server installer registers the per-user Scheduled Task `Tsubasa-Sharp Server` with an AtLogOn trigger for the installing user. It uses an interactive, limited run level; this is not a Windows SCM service, so services such as `Get-Service` do not list it. The task's action and working directory are under the installation directory; its state file path is passed on the command line. The task cannot start before the user signs in, and it runs only for that user. For a machine-wide server use a process supervisor or service wrapper you operate yourself, or run `serve` at startup through your own mechanism.
+The state file has a heartbeat timestamp, process identifiers, listening endpoints, transport/mode and lifecycle status. `tsubasa-sharp status --json` reports `running`, `stopped` or `unknown`; a stale or malformed record is never proof that the process is dead or healthy. Use the service manager for process control. The Linux unit writes `/run/tsubasa-sharp/status.json`; the Windows service writes under its installation's `state\status.json`; a manually started Mac CLI uses its default state path. `--state-file` on `serve` and the matching status lookup must refer to the same file.
 
-**Linux upgrade layout.** The installed executable is reached through the stable path `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`. The unit runs that path, so a rollout can change releases by repointing `current`. See the next section.
+On Windows use `Get-Service TsubasaSharpServer`, `Start-Service`, `Stop-Service`, `Restart-Service` or `sc.exe`. On Linux use `systemctl status tsubasa-sharp.service`, `systemctl restart tsubasa-sharp.service`, and `journalctl -u tsubasa-sharp.service -f`. Do not edit the state file to change server behavior. See [Operations](operations.md#service-state-and-status) for diagnosis.
 
-## Upgrade and rollback
+## Upgrading and rollback
 
-The Linux server layout supports signed, health-checked upgrades with automatic rollback:
+### Linux signed rollout
 
-- `tsubasa-sharp rollout status` shows the rollout ledger.
-- `tsubasa-sharp rollout bootstrap --version SEMVER --release-dir DIR` seeds the rollout store from an already installed payload, starts the unit, and waits for its health state.
-- `tsubasa-sharp upgrade --manifest PATH --artifact-dir DIR` verifies a signed `tsubasa.release-manifest` v1, verifies the archive hash, requires a newer semantic version, journals the operation, switches the active release, restarts the unit, and health-checks it. A failed check rolls back.
-- `tsubasa-sharp rollback` activates the retained previous release; `tsubasa-sharp rollout recover` resumes a journal.
+After the initial bootstrap, manage server binaries with the signed rollout commands. The package installer itself is not an in-place upgrade tool. The operator supplies both the release archive and a signed `tsubasa.release-manifest` whose artifact name and SHA-256 match the chosen archive. Verification uses an ECDSA P-256 SubjectPublicKeyInfo PEM key at `/etc/tsubasa-sharp/release-public.pem` or `--public-key FILE`; the default key ID is `release`. Signing keys and manifests are supplied by the operator; `build-release.sh` alone generates none.
 
-Use the release's `rollout-manifest-linux-x64.json` and `release-signing-public.pem`. The manifest signature is only as trustworthy as the public key you supply or trust; no production release key is built into this repository, and the default update trust store contains only a demo key. Run the command's `--help` for the root, unit, link, health-timeout, runtime-id, public-key, and key-id overrides. These commands target the Linux systemd layout; Windows task installs and macOS CLI archives are replaced by installing a newer release. A failed upgrade reports its failure rather than claiming success. For the state and signature details, see [packaging/UPDATE-CONTRACT.md](../../packaging/UPDATE-CONTRACT.md) for the update-feed contract and [Operations & Troubleshooting](operations.md#service-state-and-status) for health handling.
+```sh
+sudo tsubasa-sharp upgrade --manifest /path/to/release-<version>.json --artifact-dir /path/to/artifacts
+sudo tsubasa-sharp rollback
+sudo tsubasa-sharp rollout status --json
+sudo tsubasa-sharp rollout recover
+```
 
-## Operational notes
+`upgrade` verifies the manifest signature, version requirements, runtime identifier and artifact digest, then backs up the active payload and ledger under `/var/lib/tsubasa-sharp/rollout/backups`, writes a transaction journal, stops the unit, atomically switches the active ledger and `current` link, starts the unit and waits for health. It requires a strictly newer SemVer unless the same version and digest are already active. `rollback` returns to the single previous release retained by the last upgrade; a successful rollback consumes that previous target, and a fresh bootstrap has none. Both reload the trusted public key. A failed upgrade or rollback after switching attempts to restore, restart and health-check the previous release. Recovery outcomes include `rolledBack` (exit 1) and `rollbackFailed`; `rollout recover` retries from the journal and is safe to repeat. Do not delete `state.json`, `transaction.json` or backups by hand unless you accept losing the ledger.
 
-- **Reachability.** Clients must reach the server address and port directly. The default `auto` transport uses UDP for all clients; when available, fake-TCP adds a raw-TCP listener on the same port. Allow the matching protocol through firewalls. There is no HTTP upgrade or TCP/TLS relay fallback.
-- **One shared password.** Every client with the password can use the relay. The server authenticates sessions but does not assign user identities or restrict which destinations a client can request. Run it for people you trust, and keep the config and share material private.
-- **What the relay sees.** It resolves destination names and sees target addresses plus traffic metadata. It does not implement TLS interception. See [Security & Privacy](security.md).
-- **Resource limits and failure behavior.** Sessions, streams, and UDP queues are bounded. Excess datagrams may be dropped, and a relay UDP flow is best effort with no retransmission. A listener failure stops the relay. The relay does not apply FEC, HARQ, reorder, or adaptive probing to streams.
-- **No server GUI, no client app service.** The desktop app does not manage the server. Do not expose an unauthenticated local proxy; `socks5` is a client-side listener and has no authentication of its own.
-- **Verification status.** Server setup, strict configuration parsing, state reporting, and transport selection have automated tests. The repository does not run a live privileged fake-TCP server test in CI on every platform; capability failures appear through the probe and are reported in `doctor` for clients.
+Defaults can be overridden for a non-default layout with `--root`, `--unit`, `--current-link`, `--health-state-file`, `--health-timeout`, `--executable`, `--runtime-id`, `--systemctl`, `--public-key` and `--key-id`. These are for advanced deployments; the packaged unit expects the default current link and state file. Use root or matching file/service permissions. Rollout JSON uses schema `tsubasa-sharp.rollout`; exit `0` means success or already active, `1` means failure/rollback/unhealthy/cancelled, `2` is usage. Read the archive's installation notes for initial bootstrap and exact operator paths. They also state a validation limitation: the Linux/systemd rollout lifecycle has not been verified live in this repository.
+
+### Windows and macOS
+
+To update a Windows service, download a newer release and rerun its elevated server installer. It retains the existing `server.json`, updates files and restarts the service. To update a manual macOS CLI, verify and unpack the newer arm64 archive, replace the supervised executable when the service is stopped, and start it again with the same configuration. Back up configuration and keep the previous archive for rollback. There is no signed rollout controller for Windows or macOS. Profile and shared data are separate from server configuration.
+
+## Uninstall and limits
+
+Windows installers provide `uninstall-server.ps1`. It stops and deletes the service and removes installed files; configuration is preserved unless a purge option is requested. The Linux package's `uninstall.sh` stops and disables the unit, removes installed links, unit and payloads, and can be asked to remove configuration or rollout state with explicit purge options. Preserve configuration before uninstalling if you intend to reinstall. Never let an old server process keep using a password you consider compromised.
+
+A relay with `auto` transport opens both UDP and a raw TCP-looking carrier where possible; allow UDP and relevant fake-TCP traffic in your firewall. Look uses the same UDP listener with its configured site. `serve` never creates firewall rules. The relay opens arbitrary destination TCP streams within its configured Layer 3 network policy only for TSLV; ordinary TSMS/1 streams do not have an IP allowlist. There is no built-in traffic accounting, multi-tenant account system, TLS termination for tunnel traffic, or connection migration between carriers. See [Security & Privacy](security.md) for the trust model.

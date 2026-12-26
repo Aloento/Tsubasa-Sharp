@@ -2,93 +2,98 @@
 
 **English** | [简体中文](../zh-CN/cli.md) · [Project README](../../README.md)
 
-The CLI is a self-contained NativeAOT executable named `tsubasa-sharp` (`tsubasa-sharp.exe` on Windows). From a source checkout use `dotnet run --project src/TsubasaSharp.Cli -c Release -- <arguments>`. Run `tsubasa-sharp <command> --help` for the complete option text and JSON field documentation. This page summarizes the commands and the behavior you need to operate them safely.
+`tsubasa-sharp` is a self-contained NativeAOT executable included in server and desktop archives. Every command has its own `--help` with the exact contract for its version. This page summarizes commands and stable interfaces; where code and this summary differ, the installed binary's `--help` and JSON schema are authoritative. No command prints the password or share URI unless it is explicitly documented as secret output.
 
-## Conventions
+## Command overview
 
-- Options accept `--name value`. Toggle options such as `--fec`, `--reorder`, and `--obfs` can be used without a value; follow-up tuning options set their numbers.
-- `--password` falls back to `TSUBASA_PASSWORD`. The flag value appears in the process command line; prefer the environment variable where possible. The CLI never prints the password.
-- Human logs and errors go to standard error. Machine-readable JSON goes to standard output. `socks5 --control` and `tun --control` emit newline-delimited JSON events on standard output.
-- Exit code 2 is a usage error, 1 an operational or validation failure, and 0 success unless a command documents report-style success (for example `status` exits 0 for `unknown`).
-- Share URIs, QR output, server configuration, and passwords are secrets. Never paste them into a public issue. Redacted JSON outputs omit secrets; they are not encrypted backups.
-
-## Command groups
-
-| Group | Commands |
+| Area | Commands |
 | --- | --- |
-| Inspection | `version`, `doctor`, `status` |
-| Tunnels | `client`, `server`, `relay`, `socks5`, `tun` |
-| Server setup | `setup server`, `serve` |
-| Client profiles | `profile list`, `profile show`, `profile use`/`activate`, `profile delete`, `profile import`, `profile export` |
-| Share material | `share inspect`, `share export`, `share qr` |
-| Release and update | `upgrade`, `rollback`, `rollout`, `update check`, `update download` |
+| Server | `setup server`, `serve`, `relay` |
+| Client tunnels | `socks5`, `tun`, direct `client`, direct `server` |
+| Profiles and sharing | `profile list|show|use|activate|delete|import|export`, `share inspect|export|qr` |
+| Diagnostics | `version`, `doctor`, `status` |
+| OS proxy | `system-proxy status|enable|disable|recover` |
+| Release operations | `upgrade`, `rollback`, `rollout status|recover|bootstrap`, `update check|download` |
 
-## Inspection
+`tsubasa-sharp --version` and `version --json` print the same JSON object. `version --json` is preferred for scripts. Exit codes are normally `0` success, `1` operational/validation failure, `2` usage error, unless a command section states otherwise. Diagnostics written for humans go to stderr; `--json` commands emit one compact JSON object on stdout, including error objects where documented.
 
-### `version`
+## Server and relay
 
-`tsubasa-sharp version` prints product and runtime metadata; `version --json` is the machine-readable form and `--version` is an alias for the JSON form. It does not read a profile or contact a server.
-
-### `doctor`
-
-`tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]` runs offline preflight checks: runtime and platform, executable, an optional profile, optional listener binding, and cryptographic known-answer tests. Profile checks include its carrier and probe fake-TCP support; a profile that requires fake-TCP on a platform where it is unavailable fails the check, with an explanatory `fakeTcpDetail`. `--listen`/`--transport` test whether that listener can be opened and are not carrier selection. `doctor` never prompts, opens network connections, installs services, or repairs configuration. Its `notRun` list names checks that require a real session or TUN, including handshake round-trips and TUN/carrier loopback tests. Exit 0 only when every executed check passes; 1 when one fails; 2 for usage.
-
-### `status`
-
-`tsubasa-sharp status [--json] [--state-file PATH]` reads the state file maintained by `serve` (schema `tsubasa-sharp.service-state`, version 1) and reports `running`, `stopped`, or `unknown` together with its evidence source. `running` requires a fresh heartbeat from a live pid; `stopped` is written on a clean stop; an absent, stale, or invalid file is `unknown`. It always exits 0 when it produced a report, including `unknown`; use systemd, Task Scheduler, or the process list to verify the actual service. Exit 2 is usage. See [Operations & Troubleshooting](operations.md#service-state-and-status).
-
-## Tunnel commands
-
-### `client` and `server`
+### `setup server`
 
 ```text
-tsubasa-sharp client --listen HOST:PORT --server HOST:PORT [--password PW] [tuning options]
-tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT [--password PW] [tuning options]
+tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]
+    [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto] [--force] [--json]
 ```
 
-`client` binds a local UDP socket and forwards each local peer's datagrams through a v2 UDP session to the server. `server` forwards decrypted datagrams to one fixed `--upstream HOST:PORT` UDP target and returns replies. They are small UDP forwarders, not proxies or relays. Tuning: `--basic` disables adaptive probing; by default, two consecutive conclusive probe rounds with at most 50% reply delivery in one direction enable outer FEC (generation 16, 8 repairs) plus HARQ for that direction's sender. `--fec`/`--fec-repairs N`, `--fec-gen N` (sources 1–256, default 16), `--harq` (requires FEC), `--reorder` with `--reorder-depth`, `--reorder-hold`, and `--reorder-late`, and `--obfs` with `--obfs-prefix none|random|tls` select fixed behavior. These commands advertise capabilities `0`, are UDP-only, and reject `--carrier`.
+Generates the 32-byte random password and writes the strict schema-version-1 server configuration. `--listen` defaults to `*:PORT`. `--host` defaults to the first usable advertised IPv4 of an up, non-loopback, non-tunnel interface, skipping link-local addresses; if none exists it falls back to `127.0.0.1` and warns that the share is local-only. Defaults: name `basic-v1`, transport `auto`, FEC `16/0`, HARQ/reorder false, obfuscation `off`; no Look or VPN fields. Default config: `/etc/tsubasa-sharp/server.json` on Linux, per-user local application data on Windows/macOS. Existing config, URI or QR files need `--force`; all three paths must differ.
 
-### `relay` and `socks5`
+Text mode prints the secret share URI and terminal QR. `--uri-file` writes only the secret URI to an owner-only file and suppresses printed URI/QR. `--qr-png` writes a secret PNG and selects PNG-only QR output; text still prints the URI unless `--uri-file` also suppresses it. QR limit is 2331 UTF-8 bytes. JSON is always secret-free: `shareUri` is null, `containsSecret` is false, terminal QR is off and `configContainsSecret` is true; `qrPngContainsSecret` is true when a PNG was requested. Automation needing the URI must use `--uri-file`. Success schema is `tsubasa-sharp.setup.server` version 1; errors `tsubasa-sharp.setup.server.error`. The command does not install or start services, touch firewalls, or probe Look sites.
+
+### `serve`
 
 ```text
-tsubasa-sharp relay --listen HOST:PORT --password PW [--obfs ...] [--carrier auto|udp|fake-tcp]
-tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--profile PATH] [--obfs ...] [--carrier ...] [--control]
+tsubasa-sharp serve --config PATH [--state-file PATH] [--windows-service]
 ```
 
-`relay` is the client-facing side of the local proxy protocol: it terminates authenticated sessions, opens TCP connections to requested targets, and carries authenticated UDP datagrams for TUN-originated flows. It negotiates TSMS/1 streams (`0x8`) and the relay UDP extension (`0x100`); target hostnames are resolved on the relay, preferring IPv4 with IPv6 attempts staggered by 250 ms. It does not apply outer FEC, HARQ, or reorder and is not upstream-streams wire-compatible. `socks5` is the local listener: one unauthenticated port serves SOCKS5 no-auth CONNECT and limited HTTP proxy traffic (CONNECT plus single absolute-form plain HTTP/1.x requests). There is no HTTP keep-alive, WebSocket upgrade, SOCKS5 BIND, or local SOCKS5 UDP ASSOCIATE; bind it to loopback.
+Runs the config-driven relay. `--windows-service` is for the SCM-installed LocalSystem service, not interactive use. Console mode needs no administrator privilege unless binding or carrier setup requires it. The strict config schema and fields are in [Configuration](configuration.md#server-configuration). `transport` omitted means `auto`; optional `postQuantum` omitted means `auto`; optional `lookSite`/`lookShapePath` and `vpn` enable those modes. FEC/HARQ/reorder must be baseline `16/0/false/false`, otherwise `E_SERVE_PROFILE_UNSUPPORTED`.
 
-`--carrier auto|udp|fake-tcp` selects the relay carrier and overrides the profile's `carrier` value. `auto` tries UDP for 2 seconds, then fake-TCP where the runtime supports it for up to 5 seconds (or the remaining handshake deadline), then UDP for the remaining `HandshakeTimeout` (30 seconds). Unavailable fake-TCP or an IPv6 relay endpoint stays UDP for the full timeout. Explicit `fake-tcp` on an unsupported platform or with an IPv6 endpoint is a clear `PlatformNotSupportedException` / `E_TRANSPORT_UNSUPPORTED`. There is no migration after establishment. `--profile` loads the shared client profile file (host, port, tuning, carrier, password environment variable); FEC/HARQ/reorder fields are ignored with a warning on this stream path. `--control` writes NDJSON events `ready`, `stats`, `health`, and `stopped` to stdout. The reserved probe stream checks relay liveness.
+The relay reports Windows Service `START_PENDING` until listening, then `RUNNING`; it writes a five-second heartbeat state file after bind and writes `serve.log` next to it. A state write failure stops the relay. It supports shutdown and clean cancellation. Default state path is the platform default; services pass their own. Exit `0` normal shutdown, `1` config/listen/state/runtime/service failure, `2` usage. See [Server](server.md).
+
+### `relay`
+
+```text
+tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto]
+    [--pq off|auto|require] [--look quic --look-site HOST:PORT [--look-shape PATH]]
+```
+
+Flag-driven local relay. Without `--password`, the environment can provide the secret through the normal password resolution path; prefer an environment variable over a command-line literal because process lists may expose arguments. It negotiates CapStream when requested and TSMS/1 otherwise, and serves the private relay UDP extension. `--carrier auto` tries/binds supported carriers as described in [Protocol](protocol.md#carriers). `--look quic` makes the listener a Look endpoint forwarding non-Look datagrams to the real UDP `--look-site`; it requires UDP and cannot combine with obfuscation. `--look-shape PATH` requires a Look site. `serve` is recommended for deployed relays.
+
+## Local proxy, TUN and direct tunnels
+
+### `socks5`
+
+```text
+tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--obfs [--obfs-prefix STYLE]]
+    [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control]
+    [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]
+tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier ...]
+    [--look quic --look-name NAME] [--control] [--system-proxy ...] [--pq ...]
+```
+
+Runs the local mixed SOCKS5/HTTP proxy on loopback. Without `--listen`, the default is loopback; never expose the unauthenticated listener to untrusted clients. It accepts SOCKS5 no-auth CONNECT and limited HTTP CONNECT or one absolute-form HTTP/1.x request, with no SOCKS5 BIND/UDP ASSOCIATE, keep-alive or WebSocket upgrade. Target names resolve on the relay. `--profile PATH` loads a file and supplies server, password environment-variable name, obfuscation, carrier, `upstreamStreams`, and `lookName`; explicit flags override where defined. `upstreamStreams: true` selects CapStream; otherwise TSMS/1. FEC/HARQ/reorder fields from a profile are ignored with a warning. `--look quic --look-name NAME` or a profile Look name selects Look and conflicts with obfuscation. Look inherently uses CapPq and rejects `--pq off`. `--system-proxy` applies the OS manual proxy after the engine and listener are ready, shares the desktop ledger, and restores on clean shutdown, Ctrl+C or relay failure. `--control` enables NDJSON events; see [Control events](#control-events-and-exit-codes).
 
 ### `tun`
 
 ```text
-tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest PATH] [--dns IP[,IP]]
-  [--relay-ip IP] [--interface NAME] [--mtu N] [--journal PATH] [--run-seconds N] [--system-dns IP[,IP]]
-  [--linux-dns-backend resolvectl|resolvconf] [--wintun-dll PATH] [--create-adapter]
-  [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6] [--control]
-  [--dns-protocol udp|tcp|doh|dot] [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]
-  [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]
+tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest PATH]
+    [--dns IP[,IP]] [--relay-ip IP] [--interface NAME] [--mtu N] [--journal PATH]
+    [--wintun-dll PATH] [--create-adapter] [--linux-dns-backend resolvectl|resolvconf]
+    [--system-dns IP[,IP]] [--run-seconds N] [--dns-protocol udp|tcp|doh|dot]
+    [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]
+    [--dns-bootstrap IP[,IP]] [--dns-server-name HOST] [--netstack gvisor|managed]
+    [--gvisor-helper PATH] [--ipv6] [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP]
+    [--control] [--pq off|auto|require]
 ```
 
-`tun` is a privileged, foreground client. By default it creates an interface named `tsubasa0` with MTU 1400 (or opens the existing Wintun adapter on Windows), installs split routes and a tunnel subnet, makes the tunnel peer the DNS sink, and carries TCP through TSMS/1 streams and UDP through the authenticated relay datagram extension over the profile's carrier. It uses a recovery journal and restores routes and DNS on clean exit. It is IPv4 by default and **Windows and Linux only**: macOS has no `TunnelPlatformFactory` host and fails with an unsupported-platform error. Requires root/CAP_NET_ADMIN on Linux; Windows requires Wintun and a driver (`wintun.dll` in the application directory or `--wintun-dll PATH`, and an existing adapter unless `--create-adapter`). Linux needs `iproute2` plus `resolvectl` (default) or the Linux-only `resolvconf` backend, and `CAP_NET_RAW` for direct-socket binding or fake-TCP. The project bundles neither Wintun nor a driver installer. `--netstack gvisor` is the default: a bundled gVisor helper terminates TCP; a missing helper is a hard `E_TUN_GVISOR_HELPER`, with no silent fallback. `--netstack managed` is the explicit in-process fallback. The helper path can be set with `--gvisor-helper` (only with gvisor) or `TSUBASA_GVISOR_HELPER`; the default lookup is next to the executable.
+Runs a foreground privileged TUN host from a version-1 profile path. The profile supplies server, password variable, obfuscation, carrier, `upstreamStreams` and `lookName`; `--password` overrides the password (its argument may be visible to other processes). Defaults include interface `tsubasa0` on Windows/Linux and `utun` on macOS, MTU `1400`, netstack `gvisor`, PQ `auto`, Linux DNS backend `resolvectl`, IPv4 DNS `1.1.1.1,9.9.9.9`, UDP DNS, rules policy `MATCH,PROXY`, and IPv4 tunnel host defaults. `--ipv6` enables normal dual-stack TUN with default local IPv6 `fd00:111:222::1/126`, disables fake-IP, and requires IPv6-capable DNS/bypass ranges where applicable. `--relay-ip` overrides the IPv4 relay address and is resolved before route changes. `--mtu` is validated by tunnel-host limits. `--run-seconds` is `1..86400`; expired runs stop cleanly. `--control` emits NDJSON events.
 
-**Rules.** `--rules PATH` limits input to 1 MiB and accepts: a manual `GROUP` that selects the relay, `DOMAIN`/`DOMAIN-SUFFIX`/`DOMAIN-KEYWORD` entries to `PROXY` or `REJECT`, `GEOSITE` sites restricted to those three domain kinds, domain-only `RULE-SET` data with those kinds, and a final `MATCH,PROXY|REJECT|DIRECT`. IP and process kinds (`IP-CIDR`, `IP-CIDR6`, `DST-PORT`, `GEOIP`, `PROCESS-NAME`), mixed or IP RULE-SETs, and regex-bearing GEOSITEs are refused rather than ignored. `MATCH,DIRECT` is accepted only when the platform socket protector is available (Linux `SO_BINDTODEVICE`; Windows unicast interface binding); other DIRECT rules are refused, and with `MATCH,DIRECT` the resolver default becomes direct real-IP DNS. The default policy is a manual relay group selected as `PROXY` with final `MATCH,PROXY`. The general rule engine supports IPv6/IP-CIDR6, but `tun` does not accept IP-address rules because of its fake-IP DNS bridge. `--rule-manifest PATH` loads and hash-verifies a local rule-data bundle (no download) and adds its GEOSITE/RULE-SET datasets before any device or state change; it is validated with `--rules` if given. Errors: `E_TUN_RULES_UNREADABLE`, `E_TUN_RULE_DATA_INVALID`, `E_TUN_RULES_INVALID`, `E_TUN_RULES_UNSUPPORTED`.
+`--netstack gvisor` requires the helper. It looks at `--gvisor-helper PATH`, `TSUBASA_GVISOR_HELPER`, locations next to the executable/native runtime directory, and `PATH`; missing helper is `E_TUN_GVISOR_HELPER`, never a silent fallback. `--netstack managed` explicitly uses the in-process stack. `--gvisor-helper` is valid only with gVisor. Windows looks for `wintun.dll` beside the executable or at `--wintun-dll PATH` and uses an existing adapter unless `--create-adapter` asks to create it. Linux requires root or `CAP_NET_ADMIN`, `iproute2`, and a DNS backend; direct-socket rules need the platform socket protector. macOS needs root or its networking entitlement. Rules, DNS bootstrap/DoH/DoT, system DNS, journal and platform requirements are detailed under [TUN rules](configuration.md#tun-rules) and [TUN DNS and journal](configuration.md#tun-dns-and-journal).
 
-**DNS.** `--dns` defaults to `1.1.1.1,9.9.9.9` and stays in the OS bypass; plain UDP is the default protocol, and `--dns-protocol tcp` uses TCP port 53. DoH requires an HTTPS `--doh-url`; DoT requires `--dot-host` (default port 853). `--doh-url` or `--dot-host` implies the protocol when `--dns-protocol` is omitted. Certificates and hostnames are validated and there is no plaintext fallback. `--dns-bootstrap` pins IPv4 dial addresses, and `--dns-server-name` sets the TLS/HTTP server name. Without `--dns-bootstrap`, a resolver hostname is resolved once before routes change and all dial addresses are bypassed. `--dns` cannot combine with DoH or DoT; use `--dns-bootstrap` instead. By default the OS DNS sink is the tunnel peer if that is safe; otherwise it is left on legacy OS DNS. `--system-dns` overrides it with a usable host in the tunnel subnet. `--relay-ip` is an IPv4 address used for both the relay connection and its bypass route; when omitted, the profile server is resolved once before routes change.
+`--l3-vpn` switches to the separate Layer 3 raw-IP mode. It requires a TSMS/1 profile (`upstreamStreams: true` is refused), forces the managed netstack, disables fake-IP/rules/in-process DNS interception, and accepts only UDP DNS protocol. `--l3-address` defaults to `10.111.222.1`; `--l3-ipv6-address` requires `--ipv6`. The server must have a configured VPN gateway. It is not exposed in the desktop UI; no normal rules/DNS tuning applies. See [Layer 3 VPN](protocol.md#layer-3-vpn) for forwarding scope and validation limits. Exit codes for normal `tun`: `0` clean stop, `1` setup/runtime/stop failure, `2` usage. Common failures include `E_TUN_GVISOR_HELPER`, `E_TUN_RULES_UNREADABLE`, `E_TUN_RULE_DATA_INVALID`, `E_TUN_RULES_INVALID`, `E_TUN_RULES_UNSUPPORTED`, `E_TUN_RELAY_ADDRESS`, `E_TUN_OPTIONS_INVALID`, `E_TUN_RUN_FAILED`, `E_TUN_STOP_FAILED` and `E_TUN_RESTORE_PENDING`.
 
-**IPv6.** `--ipv6` sets `EnableIpv6` and turns off fake-IP DNS, so resolution uses real A/AAAA answers. Tunnel IPv6 defaults: address `fd00:111:222::1`, prefix length 126. The Windows and Linux hosts install IPv6 address, routes, and DNS when enabled, and the journal schema version 2 stores and restores them; version 1 journals read as IPv6 off. Enabling IPv6 together with fake-IP is rejected by `TunnelHostOptions.Validate`; the CLI derives one from the other. IPv6 DNS servers or bypass addresses require `--ipv6`. OS route changes and full IPv6 TUN have unit/mock coverage only; they have not been run live in this repository. Mobile engines remain IPv4 fail-closed.
+### Direct `client` and `server`
 
-**Files and control.** `--journal PATH` overrides the recovery journal, default `<LocalAppData>/TsubasaSharp/tunnel-host.journal.json`. `--run-seconds N` (1–86400) links a timeout into session cancellation and stops cleanly, restoring routes, DNS, and journal; it is intended for automated validation. Without it, `tun` runs until Ctrl+C. `--control` emits ready/stats/stopped JSONL events. `--password` overrides the profile's environment variable and is visible in the process command line; it is never printed. Exit 0 is a clean stop, 1 an operational failure, 2 a usage error. Errors also include `E_TUN_RELAY_ADDRESS`, `E_TUN_OPTIONS_INVALID`, `E_TUN_RUN_FAILED`, `E_TUN_STOP_FAILED`, and `E_TUN_RESTORE_PENDING`. See [Configuration](configuration.md#tun-rules-and-dns) and [Operations](operations.md#tun-recovery).
+```text
+tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N]
+    [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]] [--paths N] [--carry N]
+    [--pq off|auto|require] [--obfs] [--basic]
+tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [FEC/HARQ/reorder/PQ/obfs options]
+```
 
-### `serve`
+These are the direct UDP datagram tunnel endpoints, not the relay server command. `client` binds a local UDP listener and forwards to one remote UDP server; `server` receives and forwards to its configured upstream. They are the path for fixed/adaptive outer FEC, HARQ, reorder, obfuscation and local multipath. Matching tuning and password are required. Without `--basic`, adaptive probes can enable FEC/HARQ when delivered replies fall to 50% or below for two conclusive rounds (generation 16, repairs 8). `--paths 1..16` sets one UDP socket per path, and `--carry 0..16` sets extra carries (`0` unlimited); CLI scheduling is round-robin. Multipath bound behavior is described in [Protocol](protocol.md#multipath-and-roaming). Direct endpoints do not accept carriers, streams or Look. NativeAOT CLI help gives the complete option combinations; password arguments are visible to local process observers, so restrict access to the host.
 
-`serve --config PATH [--state-file PATH]` runs the relay from a strict server configuration. It validates that tuning is the relay baseline (generation 16, zero repairs, HARQ and reorder off; other values are `E_SERVE_PROFILE_UNSUPPORTED`), sets up optional obfuscation, binds UDP/fake-TCP according to `transport`, and writes a heartbeat state file. `--state-file` defaults to the platform status path (`/run/tsubasa-sharp/status.json` on Linux, `%ProgramData%\TsubasaSharp\status.json` on Windows, `/Library/Application Support/TsubasaSharp/status.json` on macOS). `transport` is optional and defaults to `auto`: UDP plus fake-TCP on the same port when the listen address is IPv4 and the probe succeeds; otherwise it logs why and stays on UDP. Explicit `fake-tcp` on an unsupported platform or IPv6 listen fails (`E_TRANSPORT_UNSUPPORTED`), and a bind failure is `E_TRANSPORT_BIND_FAILED`. See [Server](server.md).
-
-### `setup server`
-
-`setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME] [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto] [--force] [--json]` writes a strict server configuration and prints a share URI and terminal QR. It generates a 32-byte random password, uses listen `*:PORT` unless `--listen` is given, advertises the first usable non-loopback IPv4 address unless `--host` is given (fallback `127.0.0.1`), and sets the client-facing share name and carrier from `--name` and `--transport` (default `auto`). JSON output contains no secret. `--uri-file` and `--qr-png` write secret material to files and must differ from the configuration and each other. The command warns about loopback-only listeners and about fake-TCP prerequisites it has not checked. It does not install, start, or configure a firewall.
-
-## Client profile commands
+## Profile
 
 ```text
 tsubasa-sharp profile list [--json] [--dir PATH]
@@ -100,41 +105,83 @@ tsubasa-sharp profile import (--uri TEXT | --file PATH) [--id ID] [--overwrite] 
 tsubasa-sharp profile export ID [--json | --share-uri] [--dir PATH]
 ```
 
-These commands manage the same catalog as the desktop GUI: profile files contain a password environment-variable reference only; the active pointer is atomic; IDs must match `[a-z0-9][a-z0-9-]{0,39}`, there is a limit of 64 profiles, and reserved Windows device names are refused. `--dir` selects another catalog directory. `show` and `use` act on the active profile when no ID is given. `import --uri` validates a share URI and discards its password; `import --file` reads a share export (schema version 1 or 2; v1 reads with carrier `auto`). `export --json` is a secret-free redacted document with an unkeyed integrity checksum (accidental-change detection only, not a signature). `export --share-uri` is secret output: it reads the password from the profile's environment variable, prints a warning to standard error, and writes the full URI including the password to standard output; it cannot be combined with `--json` and fails without printing the value if the variable is missing. List/show JSON includes the carrier. `delete` leaves the active pointer unchanged if it pointed at the deleted profile and reports that; choose another profile with `use`.
+Profiles live in the same version-1 catalog as the desktop app (default: current user's `TsubasaSharp/profiles` directory). `--dir` selects another. Files store only a password environment-variable reference; plaintext passwords are never saved, printed or included in JSON.
 
-## Share tools
+- `list` shows valid profiles and invalid files, marking the active one with `*`. JSON schema `tsubasa-sharp.profile.list` v1 includes `directory`, `active {status,id,message}`, profiles and invalid entries. `active.status` can be `none`, `active`, `missingProfile`, `invalidProfile` or `invalidActiveFile`; an unusable pointer is reported without failing the listing.
+- `show` with no ID reports the active profile; with an ID, that profile plus whether it is active. No pointer is a successful `none`; a broken pointer exits `1`. Schema `tsubasa-sharp.profile.show`.
+- `use`/`activate` validates the profile and atomically persists the active pointer. It does not start, stop or redirect a client. `socks5`/`tun --profile PATH` take an explicit file path, not an ID. Schema `tsubasa-sharp.profile.use`.
+- `delete` removes the profile file. If active, the pointer is intentionally left unchanged and now reports `missingProfile`. It never deletes the only copy of unrelated data. Schema `tsubasa-sharp.profile.delete` includes `wasActive` and a warning.
+- `import` decodes exactly one share URI or UTF-8 share file and strips the password. The default ID is the slug of the share name; `--id` overrides it. Existing IDs need `--overwrite`. If no profile is active, the imported ID becomes active. JSON schema `tsubasa-sharp.profile.import` includes `activated` and `passwordStored:false`. Set the password environment variable yourself.
+- `export` with no modifier or `--json` is the secret-free `tsubasa-sharp.share.export` v2 document and never reads the secret. `--share-uri` reads the profile's password environment variable, prints a warning to stderr and outputs the full secret URI; it cannot combine with `--json`. A missing or invalid variable fails without echoing it.
 
-`share inspect (--uri TEXT | --file PATH) [--json]` validates a share URI or export file and reports fields without a password. `share export (--uri TEXT | --file PATH) [--json]` is the secret-free export path; the output uses schema `tsubasa-sharp.share.export` version 2 (reads version 1 with carrier `auto`), `containsSecret:false`, `encrypted:false`, profile fields (including optional `carrier`), and an unkeyed `integritySha256` for accidental modification only. `share qr (--uri TEXT | --file PATH) [--png PATH] [--terminal] [--json] [--force]` renders the full URI including its plaintext password as terminal text or a PNG. QR payloads are limited to 2331 bytes; `--json` is always secret-free. The URI is capped at 8192 UTF-16 code units and the password at 32–1024 UTF-8 bytes. The product has no QR scanner. Treat any QR image or terminal output as a credential.
+Profile objects include `id`, `name`, `serverHost`, `serverPort`, `passwordEnvironmentVariable`, `fecGeneration`, `fecRepairs`, `harq`, `reorder`, `obfsPrefix`, `carrier`, `upstreamStreams`, `lookName`, and `active`. Share URI/export round trips preserve carrier and optional stream/Look fields; legacy documents without them parse with defaults. Operational failures exit `1`; non-JSON stderr uses `tsubasa-sharp: CODE: message`. `--json` prints `tsubasa-sharp.profile.error` v1 with `ok:false`, `command`, `code`, `message`. Codes include `E_PROFILE_INVALID_ID`, `E_PROFILE_NOT_FOUND`, `E_PROFILE_EXISTS`, `E_PROFILE_PASSWORD_MISSING`, `E_PROFILE_PASSWORD_INVALID`, `E_PROFILE_ACTIVE_MISSING`, `E_PROFILE_ACTIVE_INVALID`, `E_PROFILE_ACTIVE_INVALID_FILE`, `E_PROFILE_INVALID_PROFILE_FILE`, `E_PROFILE_LIMIT_REACHED`, `E_PROFILE_IO_FAILURE`, `E_SHARE_IMPORT_*`, `E_SHARE_URI_*` and `E_PROFILE_EXPORT_*`.
 
-## Release and update commands
+## Sharing
 
-`upgrade`, `rollback`, and `rollout` target the Linux packaged release layout. `upgrade --manifest PATH --artifact-dir DIR` verifies a signed `tsubasa.release-manifest` v1 and archive hash, requires a newer semantic version, journals the operation, swaps the active release symlink, restarts the systemd unit, and health-checks it (rolling back on failure). `rollback` activates the retained previous release. `rollout bootstrap --version SEMVER --release-dir DIR` seeds the rollout store from an already installed payload and starts/checks the unit. `rollout status` reads the ledger; `rollout recover` retries a journal. Common options override the root, unit, current link, health file/timeout, executable, runtime ID, systemctl path, public key file, and key ID. Exit 0 is success or already active; 1 is failure, rolled back, rollback failure, or unhealthy; 2 is usage. See [Server](server.md#upgrade-and-rollback).
-
-`update check [--feed URL] [--channel NAME] [--asset-kind cli|desktop|installer|apk] [--public-key FILE --key-id ID] [--json]` and `update download` verify an ECDSA P-256 signed `tsubasa.update-feed` v1 before trusting any version or asset field. The feed URL comes from `--feed` or `TSUBASA_UPDATE_FEED`; none is built in and nothing is contacted at startup. `--channel` falls back to `TSUBASA_UPDATE_CHANNEL` (default `stable`). The default trust store contains only the demo key `tsubasa-demo-2026`; a release signed with an ephemeral or configured key must be verified with `--public-key FILE --key-id ID` (or `TSUBASA_UPDATE_PUBLIC_KEY` as a file path and `TSUBASA_UPDATE_KEY_ID`) using a key obtained out of band. Supplying only one of the pair is a usage error. The public-key file is at most 16 KiB and must contain exactly one ECDSA P-256 SubjectPublicKeyInfo PEM. Downloads require HTTPS, follow policy-checked redirects (cross-origin allowed, HTTPS-to-HTTP rejected; default 5 hops, 0–20 configurable), check size and SHA-256 while streaming, and write only to a private staging directory (default `TsubasaSharp/updates` under local application data; `--updates-dir` overrides). They never execute or install the asset. Each attempt downloads to a unique asset name and writes a temporary state file; publishing the new asset never overwrites the previous file. Replacing `state.json` is the commit point, so a failure or cancellation before that commit cleans up only the new attempt and leaves the previous verified entry and its state intact. After the commit, deletion of the superseded asset is best-effort; a leftover unreferenced file can remain (for example if it is locked or the process crashes). Concurrent downloads to the same staging entry are not serialized. Exit 0 means up to date, available, no release for the platform, or staged; 1 is error/cancellation; 2 is usage. This command-line flow has no automatic installer or startup check. Desktop **Settings → Updates** is a separate, user-initiated flow (absent on mobile): it checks the latest official signed feed by default (stable channel, desktop asset), accepts only the built-in `UpdateTrustStore.Default` demo key, and has no custom trust-key field; `TSUBASA_UPDATE_FEED` and `TSUBASA_UPDATE_CHANNEL` also override its default feed and channel. Its **Download and stage** action rechecks, shows progress, can be cancelled, and stages only a size- and SHA-256-verified archive without unpacking, launching, or installing it. After a verified stage, the card displays the archive's local path and offers **Open folder** to reveal its containing folder. A non-stable desktop channel requires an explicit feed URL; relative asset file links are resolved from the configured logical feed URL, never from a redirect target. The public-key environment pair above is CLI-only. See [packaging/UPDATE-CONTRACT.md](../../packaging/UPDATE-CONTRACT.md).
-
-## Examples
-
-```sh
-# Preflight and status
-tsubasa-sharp version --json
-tsubasa-sharp doctor --json
-tsubasa-sharp status --json
-
-# Foreground relay from a configuration
-tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json
-
-# Local proxy from a saved profile, with control events and fake-TCP
-export TSUBASA_PASSWORD='...'
-tsubasa-sharp socks5 --profile ./my.profile.json --listen 127.0.0.1:1080 --carrier fake-tcp --control
-
-# Import a share and inspect the catalog (redacted)
-tsubasa-sharp profile import --uri 'tsubasa-sharp://v1/share?...'
-tsubasa-sharp profile list --json
-
-# Privileged TUN with encrypted DNS and IPv6
-tsubasa-sharp tun --profile ./my.profile.json --dns-protocol doh --doh-url https://dns.example.com/dns-query --ipv6
-
-# Verify an update feed using a key obtained out of band
-tsubasa-sharp update check --feed https://updates.example.com/stable/latest.json \
-  --public-key release-signing-public.pem --key-id stable-2026 --json
+```text
+tsubasa-sharp share inspect (--uri TEXT | --file PATH) [--json]
+tsubasa-sharp share export (--uri TEXT | --file PATH) [--json]
+tsubasa-sharp share qr (--uri TEXT | --file PATH) [--png PATH] [--terminal] [--json] [--force]
 ```
+
+`inspect` and `export` validate a share URI or file and produce a secret-free description/export. `share qr` is explicitly **secret output**: it renders the full URI (containing the password) as terminal QR, PNG, or both; `--json` never contains the secret payload. QR data is limited to 2331 UTF-8 bytes, and existing PNG targets need `--force`. File and URI formats, checksums and warnings are described under [Configuration](configuration.md#share-uri-and-qr).
+
+## System proxy
+
+```text
+tsubasa-sharp system-proxy status [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy enable --endpoint HOST:PORT [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy disable [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy recover [--data-dir DIR] [--json]
+```
+
+Manages the OS manual proxy and ledger `system-proxy-ledger.json` in shared app data or `--data-dir DIR`. `status` is read-only and reports backend roles, ledger presence, endpoint and apply time. `enable` journals original settings, then points supported roles at the local listener; it keeps the ledger after exit. Repeating the same endpoint while applied is a no-op; a different endpoint resolves the old apply first. Failed apply attempts to restore captured settings. `disable` (alias `restore`) restores original settings and deletes the ledger; without a ledger it reports `alreadyDisabled`. `recover` handles a retained ledger without overwriting newer user modifications: it restores still-matching applied settings or drops a ledger already equal to the original; a corrupt/foreign ledger is preserved and fails. JSON uses `tsubasa-sharp.system-proxy` version 1; operational errors still print a JSON report with `ok:false` and `error {code,message}`, while usage errors stay on stderr. `socks5 --system-proxy` uses the same manager. Coverage is platform-dependent; Windows configures WinINet HTTP/HTTPS roles only. See [Operations](operations.md#system-proxy-control).
+
+## Updates
+
+```text
+tsubasa-sharp update check [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk]
+    [--public-key FILE --key-id ID] [--json]
+tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk]
+    [--public-key FILE --key-id ID] [--updates-dir DIR] [--json]
+```
+
+`check` fetches and verifies a signed v1 feed, selects this device's asset and compares versions. `download` performs the same check then downloads and stages the selected asset atomically; it never installs or executes it. No feed URL is built in: specify `--feed` or `TSUBASA_UPDATE_FEED`. Channel comes from `--channel`, `TSUBASA_UPDATE_CHANNEL`, or `stable`; it must match the signed feed. Asset kind defaults to `cli`; `desktop`, `installer` and `apk` are alternatives. Desktop platform/runtime is detected from the process. Updates default to a per-user `TsubasaSharp/updates` staging root overridden by `--updates-dir`.
+
+Without trust flags, the CLI uses embedded demo key `tsubasa-demo-2026`. Another signer requires **both** `--public-key FILE` containing one ECDSA P-256 SubjectPublicKeyInfo public PEM and `--key-id ID`; equivalently use both `TSUBASA_UPDATE_PUBLIC_KEY` (file path) and `TSUBASA_UPDATE_KEY_ID`. Command-line flags override environment. Only one of the pair is a usage error. The key ID is never taken from the feed; private keys, multiple PEM blocks, trailing data or oversized files are rejected. Feeds and asset URLs must be HTTPS (bounded redirects never downgrade); feed size is limited to 256 KiB, 128 assets, 16 KiB notes and 256-character paths, downloads to 512 MiB and a bounded redirect count. Each asset's SHA-256 and size must match the signed feed before staging commit. `state.json` is non-secret transaction state. The staging batch is never serialized across concurrent processes. A different signing key can never be silently trusted by passing only a key ID.
+
+Statuses are `upToDate`, `available`, `noReleaseForPlatform` and `error`. Check exits `0` for the first three, `1` for error/cancel, `2` usage. Download exits `0` for `staged`, `upToDate` or `noReleaseForPlatform`, `1` for error/cancel, `2` usage. JSON schemas are `tsubasa-sharp.update.check` and `tsubasa-sharp.update.download`, version 1. URLs and response bodies are not echoed in output. The desktop update card uses its built-in demo key only and stages desktop archives; see [Update verification](operations.md#update-verification).
+
+## Release rollouts
+
+The Linux rollout commands manage `/var/lib/tsubasa-sharp/rollout` and the stable `current` launcher for the systemd unit. They require the trusted ECDSA P-256 public key at `/etc/tsubasa-sharp/release-public.pem` or `--public-key FILE`, with `--key-id ID` default `release`; private keys and manifests come from the operator. `--root DIR` overrides the rollout root for non-default layouts.
+
+```text
+tsubasa-sharp upgrade --manifest PATH --artifact-dir DIR [--version SEMVER] [--root DIR]
+    [--public-key FILE] [--key-id ID] [--json]
+tsubasa-sharp rollback [--root DIR] [--public-key FILE] [--key-id ID] [--json]
+tsubasa-sharp rollout status [--json] [rollout options]
+tsubasa-sharp rollout recover [--json] [rollout options]
+tsubasa-sharp rollout bootstrap --version SEMVER --release-dir DIR [--json] [rollout options]
+```
+
+`upgrade` validates the ECDSA-signed `tsubasa.release-manifest` schema version 1, matching version, runtime identifier, artifact digest and strictly newer SemVer. `--version` constrains the expected version; same version/digest already active succeeds. It backs up the current payload and ledger, journals the transaction, stops the unit, switches atomically, starts the unit and health-checks it. `rollback` returns to the one previous release using its verified backup, consumes that previous target, and leaves no target for a second rollback. Both load the public key. `rollout status` reads the ledger without systemd access; `recover` retries an interrupted transaction idempotently and succeeds without changes if none exists; `bootstrap` registers and starts the first release and checks health. The packaged one-click installer invokes bootstrap; the manual layout has its own `INSTALL.txt`.
+
+Rollout exit `0` is success/already active, `1` failure, `rolledBack`, `rollbackFailed`, unhealthy bootstrap or cancellation, `2` usage. JSON success schema is `tsubasa-sharp.rollout`, status `tsubasa-sharp.rollout.status`, errors `tsubasa-sharp.rollout.error`. `E_ROLLOUT_BOOTSTRAP_START_FAILED` and `E_ROLLOUT_BOOTSTRAP_UNHEALTHY` identify initial start/health failures. Use `--health-timeout`, `--health-state-file`, `--unit`, `--current-link`, `--executable`, `--runtime-id`, `--systemctl` only for non-default layouts; the packaged unit expects the defaults. See [Server](server.md#upgrading-and-rollback) and [Operations](operations.md#upgrading-and-recovery).
+
+## Diagnostics
+
+`doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]` is an offline preflight. It checks runtime/platform, executable readability and embedded Argon2id/X25519/AES-256-GCM self-tests. Optional `--profile` strictly loads a v1 profile without reading or printing its password variable. Optional `--listen` validates numeric IP, `*` or `localhost` and attempts a bind with UDP (default) or TCP without DNS lookup. `--check` selects report-only automation and never prompts or repairs. The report always has `mode=preflight`, `complete=false`, and `ok` based only on executed passes/failures; `NotRun` lists unperformed runtime-only checks (service, clock skew, Look site, local handshake, listener health) and unavailable checks (TUN, route/DNS/proxy residue, install permissions). It makes no network, systemd, privileged or TUN state changes. Exit `0` all executed checks passed, `1` a check failed, `2` usage.
+
+`status [--json] [--state-file PATH]` reads the service-state sidecar without contacting the service. A report is produced with exit `0` even when state is `unknown`. It validates the file schema, age (30-second freshness; five-second future tolerance), PID/process start identity and expected health. States are `running`, `stopped` or `unknown`; stale or contradictory evidence lowers the result to `unknown`. Health remains unknown for the local heartbeat; this is not network reachability. `--state-file` must match the server's sidecar. `version [--json]` returns product version, runtime and build metadata.
+
+## Control events and exit codes
+
+`socks5 --control` and `tun --control` emit compact newline-delimited JSON (one event per line) on stdout. Logs stay on stderr. Event kinds:
+
+- `ready`: for `socks5` includes `listen` and `server` (bound actual values); for `tun` includes `command: "tun"`, `interface`, `netstack`, `ipv6` and `server`. It is emitted only after the listener or tunnel host reports readiness.
+- `stats`: emitted every 500 ms with `timestampMs`, `activeConnections`, `totalConnections`, `bytesUp` and `bytesDown`, taken from the session/host data plane.
+- `health`: SOCKS5 path event after a reserved probe stream checks relay reachability.
+- `stopped`: final event after clean shutdown or failed runtime stop; the process then exits according to the outcome.
+
+Machine consumers should ignore unknown fields, tolerate additive fields within schema v1, and stop reading when process EOF arrives. `tun` prints human status rather than events when `--control` is absent. Usage errors never start event output. See [Client](client.md#local-control-events) for operation.

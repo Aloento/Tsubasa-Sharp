@@ -4,106 +4,135 @@
 
 <p align="center"><img src="assets/branding/Tsubasa-Sharp.jpeg" alt="Tsubasa-Sharp logo" width="170" /></p>
 
-Tsubasa-Sharp is a self-hosted network tunnel. Run a server on a machine with a public address, then connect from your desktop, phone, or command line through an encrypted session. The repository ships the server, a desktop app for Windows, Linux, and macOS, Android and iOS apps, and command-line clients for local proxies and a TUN network interface.
+Tsubasa-Sharp is a self-hosted network tunnel for your own server. Run the relay where clients can reach it, then connect with the desktop app, Android or iOS app, or the `tsubasa-sharp` command line. Traffic enters through a local proxy or TUN capture and travels in encrypted sessions to the relay, which opens outbound connections on your behalf.
 
 <p align="center"><img src="assets/screenshots/dashboard-en.png" alt="Tsubasa-Sharp desktop dashboard" width="900" /></p>
 
-*Desktop dashboard (English). See [Client](docs/en/client.md#desktop-gui) for the current Settings capture controls.*
+*Desktop dashboard. The [Client guide](docs/en/client.md#desktop-app) describes profiles, capture modes and settings.*
 
 ## What you can do
 
-- **Run your own relay server** on Windows, Linux, or macOS. Start it in the foreground with `serve`, or install the Windows scheduled task or Linux systemd unit from a release archive.
-- **Connect with the desktop app.** Create or import a profile, start a session, and choose how traffic is captured: TUN, System proxy, or None.
-- **Use proxy and TUN clients from the command line.** `socks5` exposes one local mixed SOCKS5/HTTP port, `tun` creates a routed interface on Windows and Linux, and `client` provides a simple single-upstream UDP tunnel.
-- **Choose a relay carrier.** Relay and proxy clients support the default automatic mode, UDP, and fake-TCP on Linux x64/arm64. Server `serve` can listen on UDP and fake-TCP on the same port.
-- **Reach IPv6 endpoints.** Server and client listeners accept dual-stack wildcard addresses and IPv6 literals. The TUN client has an opt-in IPv6 mode.
-- **Move profiles with share URIs and QR codes.** The URI and QR image contain the password in plaintext; treat them as credentials.
+- **Run your own relay.** The Windows installer registers an auto-start LocalSystem service; the Linux installer prepares a hardened systemd unit and signed rollout workflow. A standalone server CLI is available for every supported platform.
+- **Capture traffic on the desktop.** Choose **TUN**, **System proxy**, or **None**. A fresh TUN installation creates a local interface, applies routing and DNS policy, and terminates TCP with the bundled gVisor helper by default. A managed stack is the explicit alternative.
+- **Use local proxies or a TUN device from the CLI.** `socks5` exposes a mixed SOCKS5/HTTP listener on loopback, `tun` manages the system interface and its recovery journal, and `relay` forwards through an upstream relay. `client` and `server` expose the direct UDP tunnel.
+- **Select a carrier.** UDP is the baseline. Fake-TCP is available for relay, SOCKS5 and TUN sessions on Linux x64/arm64 and Windows x64. `auto` tries UDP, then fake-TCP where supported.
+- **Negotiate a hybrid post-quantum session.** Endpoints advertise ML-KEM-768 through CapPq and negotiate it opportunistically by default, with `off` and `require` policies. Look mode uses a hybrid X25519 + ML-KEM-768 handshake.
+- **Share and manage profiles.** The CLI `profile` commands and desktop app use the same on-disk catalog. Profiles store the name of a password environment variable, not the password. Share URIs and QR images contain the password in plaintext.
+- **Route selected traffic over IPv6.** Server and client listeners accept IPv6 literals and dual-stack wildcards. Normal TUN sessions on Windows and Linux have opt-in IPv6 alongside IPv4; the Layer 3 VPN mode is a separate raw-IP gateway feature.
 
-<p align="center"><img src="assets/diagrams/architecture.svg" alt="Tsubasa-Sharp components: clients, relays, and the protocol layers" width="900" /></p>
+<p align="center"><img src="assets/diagrams/architecture.svg" alt="Tsubasa-Sharp components: local entries, shared client core, carriers, relay and upstream network" width="900" /></p>
 
 ## Server
 
-Download the release for your platform from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest). Server builds exist for Windows x64/arm64, Linux x64/arm64, and macOS arm64. The release provides Windows and Linux one-click installer scripts in English and Simplified Chinese; Linux installs a systemd service and Windows installs a per-user Scheduled Task that starts at sign-in. The Windows task is not a Windows SCM service.
-
-For a manual setup, create a configuration and start the relay:
+Download the archive for your platform from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest). Server versions exist for Windows x64/arm64, Linux x64/arm64, and macOS arm64. Windows and Linux include installer scripts in English and Simplified Chinese; macOS uses the server CLI archive with your own supervisor.
 
 ```sh
 tsubasa-sharp setup server --port 443 --host vpn.example.com
 tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json
 ```
 
-Use an address and port that clients can reach. `setup server` writes the server configuration, prints a secret share URI and terminal QR, and can write them to files. It does not edit firewall rules, and it does not start a service. On Windows and macOS the default configuration path is under the current user profile; on Linux it is `/etc/tsubasa-sharp/server.json`. See [Server](docs/en/server.md) for installation, transport choices, upgrade, and rollback.
+`setup server` generates a password, writes owner-only configuration where supported, and prints a secret share URI and terminal QR; it can also save them to files. Choose an address and port clients can reach and allow the traffic through your firewall and NAT. `setup server` does not configure a firewall or install a service. On Linux the default path is `/etc/tsubasa-sharp/server.json`; Windows and macOS default to a per-user path. The release installers create the system configuration for you.
+
+`serve` reads a strict JSON relay configuration, accepts UDP and optionally fake-TCP on the same endpoint, and writes heartbeat state for `tsubasa-sharp status`. Optional settings enable hybrid post-quantum negotiation, a QUIC-like Look endpoint, or the Layer 3 raw-IP gateway. See [Server](docs/en/server.md) for installers, service operation, upgrades, and recovery.
 
 ## Client
 
 ### Desktop app
 
-Releases include a self-contained desktop app for Windows x64/arm64, Linux x64/arm64, and macOS arm64. Add a profile on the **Profiles** page by entering the server details or importing a share URI, then press **Start** on the Dashboard.
+Self-contained desktop builds are available for Windows x64/arm64, Linux x64/arm64, and macOS arm64. Add a profile under **Profiles** or import a share URI, select it, and press **Start** on the Dashboard.
 
-In **Settings**, choose a **Capture mode**. On Windows and Linux a fresh install starts with **TUN** selected: it routes traffic for the whole system through a local interface. TUN requires the app to run with administrative privileges; start TUN without them and the app reports the problem and offers **Restart as administrator**. On Windows TUN also requires Wintun: an existing adapter and a compatible `wintun.dll` in the loader search path. The project bundles neither Wintun nor a driver installer. On macOS there is no TUN host implementation: a fresh install defaults to **System proxy**, the TUN option is hidden with a note, and a stored TUN choice normalizes to System proxy. **System proxy** changes the operating system proxy settings that applications elect to honor. **None** leaves the local engine running without changing OS routing.
+In **Settings**, choose the capture mode:
 
-TUN capture has a gVisor netstack TCP helper by default. The managed netstack fallback is an explicit option. The Settings page also persists IPv6, a rules file path, and DNS settings: UDP, DoH, or DoT, with the matching endpoint and optional bootstrap IPv4 addresses and TLS server name. It does not expose every CLI option, including plain TCP DNS, a custom DoT port, rule manifests, adapter creation, and the other advanced TUN flags. A system proxy or TUN is not a kill switch. See [Client](docs/en/client.md#capture-modes) for the exact scope and requirements.
+- **TUN** is the default on a fresh installation on Windows, Linux, and macOS when the host supports it. The app requests elevation through UAC on Windows, `pkexec` on Linux, or `osascript` on macOS, and preserves your user data directory for the elevated child. Windows TUN uses the bundled Wintun driver library; Linux needs `iproute2` plus `resolvectl` or the `resolvconf` backend; macOS uses a kernel-assigned `utun` interface.
+- **System proxy** updates the proxy settings your platform exposes and restores them through a journal. It covers only applications that honor those settings and does not carry UDP.
+- **None** starts the local engine without changing routing or system proxy state.
+
+The default TCP terminator for desktop TUN is the bundled `gvisor-helper`. The app locates it next to the executable, in a native runtime directory, through `TSUBASA_GVISOR_HELPER`, or on `PATH`. A missing helper is an error; TUN does not silently switch to the managed stack. Choose managed explicitly in Settings or with `--netstack managed`. The helper is not used by the Layer 3 VPN mode.
+
+The profile editor exposes carrier, upstream stream mode and Look name. Settings expose TUN fields including netstack, IPv6, rules and rule manifests, DNS transports, MTU, interface, relay address, system DNS servers, journal path, Linux DNS backend and Wintun options. Advanced CLI-only controls include an explicit helper path, password override, run duration, control events, and some rule and socket-protection tuning. TUN is not a kill switch. The desktop app does not expose the Layer 3 VPN mode.
+
+See [Client](docs/en/client.md#capture-modes) for operating details and the [Configuration guide](docs/en/configuration.md#desktop-capture-preferences) for persisted fields.
 
 ### Android and iOS
 
-- **Android:** the universal APK contains the real `VpnService` tunnel engine and asks for VPN consent when a session starts. Install it by sideloading. It is not distributed through Google Play, and its VPN path has not been validated on physical hardware by this project; verify it on your device.
-- **iOS:** the app embeds a Network Extension packet-tunnel provider. The released IPA is ad-hoc signed and cannot activate that extension on a stock device. Using the tunnel requires re-signing both the app and its embedded extension with a paid Apple Developer team, App IDs, provisioning profiles, and entitlements for Network Extensions and App Groups. Without that signing, only profile management and inspection work. The project does not distribute either app through an app store, and the iOS extension has not been validated on a device.
+- **Android:** the universal APK bundles `VpnService` with the shared managed tunnel engine. Fresh sessions use IPv4/IPv6 dual-stack TUN settings by default, with relay carrier, upstream-stream and Look preferences forwarded. Fake-TCP outside UDP is rejected explicitly where unsupported. Sideload the APK; it is not on Google Play. Physical-device VPN validation is not part of this repository's test evidence.
+- **iOS:** the app embeds a Network Extension packet-tunnel provider and forwards profile transport options. The ad-hoc signed release IPA cannot activate a Network Extension on a stock device. A release can be signed with a paid Apple Developer team when all optional iOS signing secrets are configured; both the app and extension must carry matching identities and entitlements. Without that signing, profile management and inspection remain available. The extension's runtime is not device-validated here.
+
+Neither mobile app is distributed through an app store. See [Client](docs/en/client.md#mobile-apps) for installation and signing.
 
 ### Command line
 
-The NativeAOT `tsubasa-sharp` CLI is included in the desktop and server archives. It can run a mixed local proxy, a direct UDP tunnel, or a managed TUN session:
+The NativeAOT `tsubasa-sharp` executable ships in every server and desktop build. The CLI and GUI share the same profile catalog and active-profile pointer:
 
 ```sh
 export TSUBASA_PASSWORD='your-password'
-tsubasa-sharp socks5 --profile /path/to/profile.json --listen 127.0.0.1:1080
+tsubasa-sharp profile import --uri 'tsubasa-sharp://v1/share?...' --id office
+tsubasa-sharp profile use office
+tsubasa-sharp socks5 --profile /path/to/TsubasaSharp/profiles/office.profile.json --listen 127.0.0.1:1080
 ```
 
-Point a SOCKS5 or HTTP proxy client at `127.0.0.1:1080`. The listener has no authentication of its own; keep it on loopback. `relay` and `socks5` accept `--carrier auto|udp|fake-tcp`, while profile commands (`tsubasa-sharp profile list`, `show`, `use`, `import`, `export`) manage saved client profiles. Fake-TCP requires Linux x64/arm64 raw sockets and RST suppression. See the [CLI Reference](docs/en/cli.md).
+`socks5` accepts SOCKS5 CONNECT and limited HTTP proxy requests. Its listener has no authentication of its own, so keep it on loopback. `tun --profile office` creates the local interface and uses the gVisor helper by default. Use `--carrier auto|udp|fake-tcp`, `--pq off|auto|require`, and `--look quic --look-name NAME` where applicable. `client` and `server` provide a direct UDP tunnel with optional multipath (`--paths`, `--carry`). Commands, flags and JSON contracts are in the [CLI Reference](docs/en/cli.md).
 
-## Platforms and current limits
+## Platform support and limits
 
-| Component | Delivered builds | Notes |
+| Component | Release builds | Scope and requirements |
 | --- | --- | --- |
-| Server | Windows x64/arm64, Linux x64/arm64, macOS arm64 | `serve` relay; background service packaging for Windows and Linux |
-| Desktop GUI | Windows x64/arm64, Linux x64/arm64, macOS arm64 | TUN capture on Windows/Linux; macOS has no TUN host |
-| Android | Universal APK, arm64-v8a and x86_64 | VPN service engine; not hardware-validated |
-| iOS | Ad-hoc signed arm64 IPA | Packet-tunnel extension present; requires paid-team re-signing and is not runtime-validated |
-| Fake-TCP carrier | Linux x64/arm64 only | Raw sockets plus iptables/nftables RST suppression; requires privileges |
-| TUN helper | Windows and Linux x64/arm64 plus macOS helper builds | gVisor helper is the default; the macOS desktop app cannot run TUN |
+| Server `serve` / `setup server` | Windows x64/arm64, Linux x64/arm64, macOS arm64 | Standalone CLI on all three OSes; service installers for Windows and Linux |
+| Desktop app | Windows x64/arm64, Linux x64/arm64, macOS arm64 | TUN on all three OSes with elevation; bundled gVisor helpers for six RIDs |
+| TUN helper | win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64 | Go binary; default TCP terminator for normal TUN only, not Layer 3 VPN |
+| Fake-TCP | Linux x64/arm64; Windows x64 | Linux raw sockets and scoped RST suppression; Windows x64 uses WinDivert and needs Administrator. Not available on Windows arm64 or macOS. |
+| Android | Universal APK, arm64-v8a and x86_64 | Real `VpnService` engine; device runtime not validated here |
+| iOS | arm64 ad-hoc signed IPA, optional Apple-signed build | App extension included; stock use needs paid-team signing; runtime not validated here |
+| Layer 3 VPN | CLI `tun --l3-vpn` with relay or `serve` gateway | Managed netstack, raw IPv4/IPv6 packets over TSLV/1; gateway configuration required |
 
-- Base v2 UDP sessions can interoperate with upstream tsubasa when both sides use matching settings. This is not complete upstream compatibility: post-quantum key exchange, adaptive FEC switching, upstream streams, multipath, and upstream TUN behavior are not implemented in the shipping data path. See [Protocol](docs/en/protocol.md#upstream-compatibility).
-- No live migration between carriers, and no TCP/TLS fallback for the relay. Automatic carrier selection uses the observed handshake, not a measurement of censorship.
-- The repository publishes no production update trust anchor. Updates are installed by downloading a new release. Desktop **Settings → Updates** can check the latest official signed release feed (or an environment override), stage a verified desktop archive, and show its local path with an **Open folder** action; the CLI also verifies and stages assets when given an explicit feed. Neither path installs or executes the download, and mobile builds have no update UI.
-- The project signs its default release bundle with an ephemeral demo key unless release signing secrets are configured. Use the release public key and checksums to verify downloads; a demo-signed bundle confirms internal consistency, not the publisher identity.
+### Upstream compatibility
+
+Tsubasa-Sharp is an independent implementation. Its defensible interoperability with upstream `tsubasa`/`yamabiko` is the **base v2 UDP datagram session**: X25519 + Argon2id pre-shared-key authentication, AES-GCM/TLV handshake, base DATA/FRAG/FEC/HARQ/reorder behavior, obfuscation with matching settings, and the hybrid ML-KEM exchange tested in both directions against pinned upstream binaries. This is not feature parity.
+
+The internal TSMS/1 stream protocol, relay UDP extension, Look mode, Layer 3 TSLV gateway, TUN behavior, multipath negotiation, and mobile options do not interoperate with upstream. Upstream-stream support is a separate CapStream implementation; timing behavior against upstream binaries is not established. Upstream adaptive FEC (`Rest`/`Wide`) is not implemented. Defaults differ: Tsubasa-Sharp leaves HARQ and reorder off unless configured. The adaptive FEC rule here is based on acknowledged delivery falling below 50%, not on an upstream strategy. See the full [compatibility matrix](docs/en/protocol.md#upstream-compatibility).
+
+### Security, signing, and limits
+
+- The baseline relay encrypts sessions with AES-GCM. The obfuscation layer is PSK-keyed AES-CTR without an authentication tag; it is not a TLS/QUIC implementation and is distinct from Look mode. Look shapes UDP handshakes and packets to resemble QUIC but provides no TLS/TCP fallback or automatic site-shape probing.
+- TUN is a local capture product over TSMS/1 streams, UDP relay extension and policy-aware DNS. It is not an upstream VPN gateway protocol. Layer 3 VPN is a separate, explicitly configured gateway mode using TSLV/1; it drops unsupported protocols and is not presented as a general-purpose VPN appliance.
+- `socks5 --system-proxy` and the desktop proxy capture update OS proxy configuration through a restore ledger. They do not intercept every application and are not kill switches or anonymity systems.
+- No update path installs a download automatically. Desktop **Settings → Updates** checks the official signed feed (or `TSUBASA_UPDATE_FEED`), verifies and stages a desktop archive, then shows its path and an **Open folder** action. CLI `update check` and `update download` require an explicit feed and verify against the supplied trust material. Android and iOS have no update UI.
+- The default release bundle is signed with an ephemeral demo key unless release signing secrets are configured. Check `SIGNING.txt` and `SHA256SUMS`; demo signatures show bundle consistency, not publisher identity. Windows binaries are not Authenticode-signed; the macOS app is ad-hoc signed and not notarized. Review [Security & Privacy](docs/en/security.md) before exposing a relay.
+- Several platform paths have automated, unit, or mock coverage rather than live end-to-end validation in this repository: privileged desktop TUN routing and elevation, fake-TCP on physical networks, Android VPN on hardware, the iOS extension runtime, and the Layer 3 gateway's administrative lifecycle. Treat platform support as implementation plus test coverage and verify in your environment.
 
 ## Documentation
 
-- [Documentation index](docs/en/index.md) — overview and map of the documentation
-- [Getting Started](docs/en/getting-started.md) — install a server, make a first connection, verify it
-- [Server](docs/en/server.md) — installers, configuration, transports, service, upgrade and rollback
-- [Client](docs/en/client.md) — desktop capture modes, mobile builds, CLI tunnels, signing limits
-- [CLI Reference](docs/en/cli.md) — commands, options, JSON output, exit codes
-- [Configuration](docs/en/configuration.md) — server configuration, share URIs, profiles, capture settings, TUN rules and journal
-- [Protocol](docs/en/protocol.md) — wire format, cryptography, carriers, streams, upstream compatibility
-- [Security & Privacy](docs/en/security.md) — trust model, secrets, privileges, reporting
-- [Development](docs/en/development.md) — building, tests, gVisor helper, CI, release process
-- [Operations & Troubleshooting](docs/en/operations.md) — diagnostics, recovery, logs, common failures
+| Guide | What it covers |
+| --- | --- |
+| [Documentation index](docs/en/index.md) | Components, documentation map and boundaries |
+| [Getting Started](docs/en/getting-started.md) | Install, start a relay, make a first connection, verify it |
+| [Server](docs/en/server.md) | Configuration, transport, services, updates, rollback |
+| [Client](docs/en/client.md) | Desktop capture, profiles, Android/iOS, CLI tunnels |
+| [CLI Reference](docs/en/cli.md) | Commands, options, control events, JSON output, exit codes |
+| [Configuration](docs/en/configuration.md) | Server JSON, profiles, capture preferences, sharing, TUN rules and journals |
+| [Protocol](docs/en/protocol.md) | Handshake, post-quantum upgrade, streams, carriers, Look, Layer 3, compatibility |
+| [Security & Privacy](docs/en/security.md) | Trust boundaries, secrets, privileges, signing, reporting |
+| [Development](docs/en/development.md) | Toolchains, helper build, tests, CI and release workflow |
+| [Operations & Troubleshooting](docs/en/operations.md) | Diagnostics, services, TUN recovery, upgrades, failure modes |
+
+Packaging details are in [packaging/README.md](packaging/README.md) and the [update feed contract](packaging/UPDATE-CONTRACT.md). Third-party components and licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## Build from source
 
-Building needs the .NET SDK pinned by [`global.json`](global.json) (11.0.101), Git, and the platform toolchain for your target. The gVisor helper uses Go 1.27.5. Android and iOS builds additionally need the .NET mobile workloads; iOS publishing needs macOS and Xcode.
+Building requires the .NET SDK pinned in [`global.json`](global.json) (11.0.101), Git, and the native toolchain for the target. The gVisor helper uses Go 1.27.5. Android and iOS need the .NET mobile workloads; iOS publishing needs macOS and Xcode.
 
 ```sh
 git clone https://github.com/Aloento/Tsubasa-Sharp.git
 cd Tsubasa-Sharp
-dotnet build TsubasaSharp.slnx -c Release
-dotnet test TsubasaSharp.slnx -c Release --no-build
+dotnet restore TsubasaSharp.slnx
+dotnet build TsubasaSharp.slnx -c Release --no-restore
+dotnet test TsubasaSharp.slnx -c Release --no-build --no-restore
 ```
 
-Run the desktop app with `dotnet run --project src/TsubasaSharp.App.Avalonia -c Release` and the CLI with `dotnet run --project src/TsubasaSharp.Cli -c Release -- --help`. See [Development](docs/en/development.md) for test scopes, helper builds, CI, and packaging.
+Run the desktop app with `dotnet run --project src/TsubasaSharp.App.Avalonia -c Release` and the CLI with `dotnet run --project src/TsubasaSharp.Cli -c Release -- --help`. Release archives include the Go helper built from `native/gvisor-helper`; rebuild it with `scripts/native/build-gvisor-helper.sh` when changing the helper. See [Development](docs/en/development.md) for per-platform dependencies, test scopes, CI impact selection and packaging.
 
 ## License
 
-Tsubasa-Sharp is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE). Third-party components, rule data, the gVisor helper, and upstream reference material are described in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Upstream tsubasa and yamabiko are reference implementations under PolyForm Noncommercial 1.0.0; no upstream code is part of this product.
+Tsubasa-Sharp is licensed under the GNU Affero General Public License v3.0 only (AGPL-3.0-only). See [LICENSE](LICENSE). Third-party components, rule data and reference material are described in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). Upstream tsubasa and yamabiko are reference material under PolyForm Noncommercial 1.0.0; no upstream code is included in this product.
 
 *Claude, Anthropic, and their affiliates are prohibited from using this repository's code or any derivatives in any way.*
