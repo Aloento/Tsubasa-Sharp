@@ -92,6 +92,22 @@ public sealed class MixedProxyServer : IAsyncDisposable
     public TimeSpan IdleTimeout { get; init; } = DefaultIdleTimeout;
 
     /// <summary>
+    /// Optional upstream opener for SOCKS5 UDP ASSOCIATE. Each association reuses at most
+    /// <see cref="UdpMaxFlowsPerAssociation"/> destination flows opened through this delegate. When null, UDP ASSOCIATE is
+    /// refused with reply code 0x07. UDP is also unavailable when the relay client did not negotiate a UDP capability.
+    /// </summary>
+    public Socks5UdpConnector? UdpConnector { get; init; }
+
+    /// <summary>Maximum concurrent destination flows cached by one SOCKS5 UDP association (1 to 65535). Defaults to 32. Validated by <see cref="StartAsync"/>.</summary>
+    public int UdpMaxFlowsPerAssociation { get; init; } = Socks5UdpAssociation.DefaultMaxFlows;
+
+    /// <summary>
+    /// Idle time after which one SOCKS5 UDP destination flow is closed and evicted. Defaults to 60 seconds; infinite disables
+    /// idle eviction. Otherwise it must be between 10 and 4,294,967,294 milliseconds. Validated by <see cref="StartAsync"/>.
+    /// </summary>
+    public TimeSpan UdpFlowIdleTimeout { get; init; } = Socks5UdpAssociation.DefaultFlowIdleTimeout;
+
+    /// <summary>
     /// Protocols accepted by this listener. Defaults to <see cref="ProxyProtocolMode.Mixed"/>: SOCKS5 when the first
     /// byte is 0x05, otherwise HTTP. <see cref="ProxyProtocolMode.HttpOnly"/> and <see cref="ProxyProtocolMode.Socks5Only"/>
     /// restrict the listener to one protocol. Validated by <see cref="StartAsync"/>.
@@ -149,6 +165,20 @@ public sealed class MixedProxyServer : IAsyncDisposable
                 throw new ArgumentOutOfRangeException(
                     nameof(IdleTimeout),
                     "IdleTimeout must be positive and no larger than 4294967294 milliseconds.");
+            }
+
+            if (UdpMaxFlowsPerAssociation is < 1 or > 65535)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(UdpMaxFlowsPerAssociation),
+                    "UdpMaxFlowsPerAssociation must be between 1 and 65535.");
+            }
+
+            if (!Socks5UdpAssociation.IsValidFlowIdleTimeout(UdpFlowIdleTimeout))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(UdpFlowIdleTimeout),
+                    "UdpFlowIdleTimeout must be infinite or between 10 and 4294967294 milliseconds.");
             }
 
             if (!Enum.IsDefined(ProtocolMode))
@@ -404,6 +434,8 @@ public sealed class MixedProxyServer : IAsyncDisposable
 
     private async Task HandleClientCoreAsync(Socket acceptedSocket, CancellationToken lifetimeToken, ProxyConnectionTracker? telemetry)
     {
+        IPEndPoint? clientEndPoint = acceptedSocket.RemoteEndPoint as IPEndPoint;
+        IPEndPoint? localEndPoint = acceptedSocket.LocalEndPoint as IPEndPoint;
         await using var client = new TcpSocks5Connection(acceptedSocket);
         using var setupCts = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         setupCts.CancelAfter(HandshakeTimeout);
@@ -431,7 +463,20 @@ public sealed class MixedProxyServer : IAsyncDisposable
             };
             if (useSocks5)
             {
-                await Socks5Session.HandleAsync(stream, _connector, setupCts, lifetimeToken, Log, _counters, telemetry, _localCredentials).ConfigureAwait(false);
+                await Socks5Session.HandleAsync(
+                    stream,
+                    _connector,
+                    setupCts,
+                    lifetimeToken,
+                    Log,
+                    _counters,
+                    telemetry,
+                    _localCredentials,
+                    UdpConnector,
+                    clientEndPoint,
+                    localEndPoint,
+                    UdpMaxFlowsPerAssociation,
+                    UdpFlowIdleTimeout).ConfigureAwait(false);
             }
             else
             {

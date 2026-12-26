@@ -30,6 +30,7 @@ internal static class Socks5Protocol
     internal const byte MethodUsernamePassphrase = 0x02;
     internal const byte MethodNoAcceptableMethods = 0xFF;
     internal const byte CommandConnect = 0x01;
+    internal const byte CommandUdpAssociate = 0x03;
     internal const byte AddressTypeIPv4 = 0x01;
     internal const byte AddressTypeDomain = 0x03;
     internal const byte AddressTypeIPv6 = 0x04;
@@ -53,6 +54,23 @@ internal static class Socks5Protocol
 
     internal static byte[] CreateReply(byte replyCode) =>
         [Version, replyCode, 0x00, AddressTypeIPv4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+
+    /// <summary>Builds a successful reply carrying the IP address and port a UDP association is bound to.</summary>
+    internal static byte[] CreateReply(IPEndPoint boundEndPoint)
+    {
+        ArgumentNullException.ThrowIfNull(boundEndPoint);
+        IPAddress address = boundEndPoint.Address.IsIPv4MappedToIPv6
+            ? boundEndPoint.Address.MapToIPv4()
+            : boundEndPoint.Address;
+        byte[] addressBytes = address.GetAddressBytes();
+        var reply = new byte[4 + addressBytes.Length + 2];
+        reply[0] = Version;
+        reply[1] = ReplySucceeded;
+        reply[3] = address.AddressFamily == AddressFamily.InterNetworkV6 ? AddressTypeIPv6 : AddressTypeIPv4;
+        addressBytes.CopyTo(reply, 4);
+        BinaryPrimitives.WriteUInt16BigEndian(reply.AsSpan(4 + addressBytes.Length, 2), checked((ushort)boundEndPoint.Port));
+        return reply;
+    }
 
     internal static byte MapConnectorException(Exception exception) => exception switch
     {
