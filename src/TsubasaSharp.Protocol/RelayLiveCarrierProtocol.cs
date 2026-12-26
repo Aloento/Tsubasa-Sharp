@@ -1,7 +1,7 @@
 namespace TsubasaSharp.Protocol;
 
 /// <summary>
-/// Private, opt-in relay carrier-migration control protocol (capability bit 14). It is negotiated only
+/// Private, opt-in relay carrier-migration control protocol (capability bit 36). It is negotiated only
 /// when the client is in auto carrier mode and the relay has both UDP and unreliable fake-TCP listeners.
 /// Fixed-carrier modes never send these frames. All frames travel inside the existing encrypted
 /// <see cref="Session"/>; the relay accepts a switch request only from an authenticated peer that
@@ -9,8 +9,8 @@ namespace TsubasaSharp.Protocol;
 /// </summary>
 public static class RelayLiveCarrierProtocol
 {
-    /// <summary>Private capability bit 14 (0x4000); distinct from all upstream and other private bits.</summary>
-    public const ulong Capability = 1UL << 14;
+    /// <summary>Private capability bit 36 (1UL << 36); distinct from all upstream and other private bits.</summary>
+    public const ulong Capability = 1UL << 36;
     /// <summary>Private tunnel frame type for carrier-migration control messages.</summary>
     public const byte FrameType = 0x3D;
     /// <summary>Client asks the relay to route replies for this authenticated session over the wire that carried this request.</summary>

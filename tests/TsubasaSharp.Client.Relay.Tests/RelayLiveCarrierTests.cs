@@ -11,9 +11,10 @@ public sealed class RelayLiveCarrierTests
     private const long Ms = 1_000_000;
 
     [Fact]
-    public void LiveControlFrame_RoundTrips_AndIsPrivateBit14()
+    public void LiveControlFrame_RoundTrips_AndIsPrivateBit36()
     {
-        Assert.Equal(1UL << 14, RelayLiveCarrierProtocol.Capability);
+        Assert.Equal(1UL << 36, RelayLiveCarrierProtocol.Capability);
+        Assert.Equal(0UL, RelayLiveCarrierProtocol.Capability & 0xffffUL);
         Assert.Equal(0UL, RelayLiveCarrierProtocol.Capability & (ProtocolV2.CapTsm | ProtocolV2.CapStream | L3VpnProtocol.Capability | RelayDatagramProtocol.Capability | TunnelDatagramProtocol.Capability));
         foreach (byte kind in new[] { RelayLiveCarrierProtocol.SwitchRequest, RelayLiveCarrierProtocol.SwitchAck, RelayLiveCarrierProtocol.PingRequest, RelayLiveCarrierProtocol.PingReply })
         {
