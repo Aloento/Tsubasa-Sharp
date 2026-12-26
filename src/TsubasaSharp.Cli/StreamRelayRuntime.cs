@@ -972,7 +972,12 @@ internal static class StreamRelayRuntime
             };
             if (useUpstream)
             {
-                _upstream = new StreamConnection(new StreamConnectionOptions { IsClient = false }, sendPacket);
+                _upstream = new StreamConnection(new StreamConnectionOptions
+                {
+                    IsClient = false,
+                    Reads312 = session.Has(ProtocolV2.Cap312),
+                    Reads310 = session.Has(ProtocolV2.Cap310),
+                }, sendPacket);
             }
             else if (useTsm)
             {

@@ -122,7 +122,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
         SessionId = session.SessionId;
         NegotiatedCapabilities = session.NegotiatedCapabilities;
         _upstream = (session.NegotiatedCapabilities & ProtocolV2.CapStream) != 0
-            ? new StreamConnection(new StreamConnectionOptions { IsClient = true }, SendMuxPacket)
+            ? new StreamConnection(new StreamConnectionOptions
+            {
+                IsClient = true,
+                Reads312 = session.Has(ProtocolV2.Cap312),
+                Reads310 = session.Has(ProtocolV2.Cap310),
+            }, SendMuxPacket)
             : null;
         _mux = _upstream is null ? new StreamMux(SendMuxPacket, muxOptions) : null;
         _streamToken = _upstream is not null && !session.Has(ProtocolV2.CapCarry)
