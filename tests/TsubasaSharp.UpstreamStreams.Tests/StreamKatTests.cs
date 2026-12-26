@@ -51,6 +51,9 @@ public sealed class StreamKatTests
         foreach (JsonElement vector in Root.GetProperty("frames").EnumerateArray())
         {
             string name = vector.GetProperty("name").GetString()!;
+            // This historical fixture (commit 808c8d6) predates the latest-only wire: its REPAIR
+            // vector is the removed two-half form. All other frame vectors remain relevant.
+            if (name == "repair") continue;
             byte[] expected = Bytes(vector.GetProperty("hex").GetString()!);
             StreamFrame frame = StreamFrameCodec.Decode(expected);
             Assert.True(frame.Type.ToString() == vector.GetProperty("kind").GetString(), name + ": kind");
@@ -62,6 +65,7 @@ public sealed class StreamKatTests
     public void FrameVectors_HaveExpectedFields()
     {
         Dictionary<string, StreamFrame> frames = Root.GetProperty("frames").EnumerateArray()
+            .Where(v => v.GetProperty("name").GetString() != "repair")
             .ToDictionary(v => v.GetProperty("name").GetString()!, v => StreamFrameCodec.Decode(Bytes(v.GetProperty("hex").GetString()!)));
 
         var stream = Assert.IsType<StreamDataFrame>(frames["stream-basic-fin"]);
@@ -84,9 +88,6 @@ public sealed class StreamKatTests
         Assert.Equal(new OpenFrame(1, "127.0.0.1:8080"), frames["open-echo-address"]);
         Assert.Equal(new OpenFrame(3, ""), frames["open-empty-address"]);
         Assert.Equal(new PingFrame(), frames["ping"]);
-        var repair = Assert.IsType<RepairFrame>(frames["repair"]);
-        Assert.Equal((100UL, 5UL, 6UL, 0xdeadbeefu), (repair.First, repair.Span, repair.K, repair.Seed));
-        Assert.Equal(new byte[] { 1, 2, 3, 4, 5 }, repair.Coded.ToArray());
         Assert.Equal(new AckFrequencyFrame(1, 8, 5000), frames["ackfreq"]);
         var datagram = Assert.IsType<DatagramFrame>(frames["datagram"]);
         Assert.Equal(5UL, datagram.StreamId);
@@ -124,6 +125,9 @@ public sealed class StreamKatTests
         foreach (JsonElement vector in Root.GetProperty("packets").EnumerateArray())
         {
             string name = vector.GetProperty("name").GetString()!;
+            // The old multi-frame packet embeds the removed REPAIR frame; whole-symbol packet
+            // construction and decoding are covered by StreamConnectionWholeSymbolTests instead.
+            if (name == "own-multi-frame") continue;
             byte[] expected = Bytes(vector.GetProperty("hex").GetString()!);
             StreamPacket packet = StreamPacket.Parse(expected);
             Assert.True(packet.PacketNumber == vector.GetProperty("packetNumber").GetUInt64(), name + ": pn");
@@ -171,6 +175,7 @@ public sealed class StreamKatTests
         foreach (JsonElement vector in Root.GetProperty("rejects").EnumerateArray())
         {
             string name = vector.GetProperty("name").GetString()!;
+            if (name == "repair-seed-truncated") continue;
             string expectedError = vector.GetProperty("error").GetString()!;
             byte[] bytes = Bytes(vector.GetProperty("hex").GetString()!);
             StreamWireException error = Assert.Throws<StreamWireException>(() => StreamPacket.Parse(bytes));
@@ -179,13 +184,13 @@ public sealed class StreamKatTests
     }
 
     [Fact]
-    public void RepairDeclaredLengthClampsAt65536LikeUpstream()
+    public void WholeRepairDeclaredLengthClampsAt65536LikeUpstream()
     {
         byte[] bytes = new byte[2 + 1 + 3 + 4 + 3 + 65536];
         int i = 0;
         bytes[i++] = 1; // pn
         bytes[i++] = 0; // below
-        bytes[i++] = (byte)StreamFrameType.Repair;
+        bytes[i++] = (byte)StreamFrameType.WholeRepair;
         bytes[i++] = 1; // first
         bytes[i++] = 2; // span
         bytes[i++] = 3; // k
@@ -193,7 +198,7 @@ public sealed class StreamKatTests
         bytes[i++] = 0x81; bytes[i++] = 0x80; bytes[i++] = 0x04; // declared 65537
         Array.Fill(bytes, (byte)0xAB, i, 65536);
         StreamPacket packet = StreamPacket.Parse(bytes);
-        var repair = Assert.IsType<RepairFrame>(Assert.Single(packet.Frames));
+        var repair = Assert.IsType<WholeRepairFrame>(Assert.Single(packet.Frames));
         Assert.Equal(65536, repair.Coded.Length);
         Assert.Equal(0xAB, repair.Coded.Span[0]);
         byte[] canonical = packet.Encode();

@@ -8,13 +8,14 @@ public enum StreamFrameType : byte
     Reset = 0x04,
     Open = 0x05,
     Ping = 0x06,
-    Repair = 0x07,
     AckFrequency = 0x09,
     Datagram = 0x0A,
     Member = 0x0B,
     Tally = 0x0D,
     Windows = 0x0E,
     Gone = 0x0F,
+    /// <summary>WREPAIR: whole-packet FEC symbol used by the latest stream protocol.</summary>
+    WholeRepair = 0x14,
 }
 
 /// <summary>Wire-visible constants from upstream internal/stream/wire.go, conn.go and frame/frame.go.</summary>

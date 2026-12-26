@@ -61,7 +61,7 @@ public static class StreamFrameCodec
             }
             case StreamFrameType.Ping:
                 return new PingFrame();
-            case StreamFrameType.Repair:
+            case StreamFrameType.WholeRepair:
             {
                 ulong first = reader.ReadUvarint();
                 ulong span = reader.ReadUvarint();
@@ -71,7 +71,7 @@ public static class StreamFrameCodec
                 int take = (int)Math.Min(length, 1UL << 16);
                 if (take > reader.Remaining) throw WireReader.Truncated();
                 ReadOnlySpan<byte> coded = reader.ReadBytes((int)take);
-                return new RepairFrame(first, span, k, seed, coded.ToArray());
+                return new WholeRepairFrame(first, span, k, seed, coded.ToArray());
             }
             case StreamFrameType.AckFrequency:
             {
