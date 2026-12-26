@@ -10,12 +10,16 @@ namespace TsubasaSharp.Protocol;
 /// </summary>
 public static class TsubasaCapabilities
 {
-    public const ulong PostQuantum = 1UL << 0;
-    public const ulong Streams = 1UL << 3;
-    public const ulong DatagramsOnStreams = 1UL << 4;
-    public const ulong BareRelayCarry = 1UL << 5;
-    public const ulong Hops = 1UL << 6;
-    public const ulong DefaultDatagram = PostQuantum | Streams | DatagramsOnStreams;
+    public const ulong PostQuantum = TsubasaSharp.Crypto.ProtocolV2.CapPq;
+    public const ulong Streams = TsubasaSharp.Crypto.ProtocolV2.CapStream;
+    public const ulong DatagramsOnStreams = TsubasaSharp.Crypto.ProtocolV2.CapDatagram;
+    public const ulong BareRelayCarry = TsubasaSharp.Crypto.ProtocolV2.CapCarry;
+    public const ulong Hops = TsubasaSharp.Crypto.ProtocolV2.CapHops;
+    /// <summary>
+    /// Historical name kept for source compatibility. The default deliberately excludes
+    /// DatagramsOnStreams (bit 4): TsubasaSharp does not implement upstream stream datagrams.
+    /// </summary>
+    public const ulong DefaultDatagram = TsubasaSharp.Crypto.ProtocolV2.BaselineCapabilities;
 }
 
 /// <summary>Field tags carried in the plaintext TLV trailer of a tunnel frame.</summary>
