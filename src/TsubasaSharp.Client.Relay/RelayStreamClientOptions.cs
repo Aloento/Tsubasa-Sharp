@@ -54,6 +54,17 @@ public sealed class RelayStreamClientOptions
     public TimeSpan FakeTcpConnectTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// Opt-in whole-raw-IP datagram rail for a Layer 3 TUN session. Null (the default) does not offer
+    /// <see cref="Protocol.TunnelDatagramProtocol.Capability"/> and leaves every other mode unchanged.
+    /// A non-null value advertises the private capability bit and, only when the relay negotiates it,
+    /// carries FECDATA/FECREPAIR/NACK/DATA/FRAG on the same encrypted Session and selected carrier
+    /// (UDP or fake-TCP) using these FEC, HARQ, reorder, adaptive-probe and bounded-queue settings.
+    /// The same settings apply on both carriers. This option requires the TSMS/1 control mux, so it
+    /// cannot be combined with <see cref="UseUpstreamStreams"/>.
+    /// </summary>
+    public TunnelDatagramRailOptions? L3Datagrams { get; init; }
+
+    /// <summary>
     /// Post-quantum capability policy for the relay handshake. <see cref="PostQuantumPolicy.Opportunistic"/> (the default)
     /// advertises CapPq and runs the ML-KEM-768 exchange with relays that negotiate it. <see cref="PostQuantumPolicy.Disabled"/>
     /// withholds CapPq. <see cref="PostQuantumPolicy.Required"/> additionally fails the connection when the relay does not

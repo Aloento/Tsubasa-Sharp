@@ -70,9 +70,11 @@ public sealed class TunnelDatagramChannel : IAsyncDisposable
     /// <summary>
     /// Creates a rail for <paramref name="session"/> using the one shared datagram rail code
     /// (<see cref="TunnelDatagramSender"/> / <see cref="TunnelDatagramReceiver"/> /
-    /// <see cref="AdaptivePathMonitor"/>). <paramref name="sendWire"/> must seal and send a complete
-    /// wire datagram on the caller's selected carrier; it is invoked from the channel's send loop
-    /// (and from the NACK/adaptive answer path) and must not block. <paramref name="role"/> is used
+    /// <see cref="AdaptivePathMonitor"/>). The shared sender seals each complete wire datagram with
+    /// <paramref name="session"/> before invoking <paramref name="sendWire"/>; that callback only
+    /// applies outer obfs and sends the already sealed bytes on the selected carrier. It is invoked
+    /// from the channel's send loop (and from the NACK/adaptive answer path) and must not block.
+    /// <paramref name="role"/> is used
     /// only for log messages. Call <see cref="Start"/> to run the send, flush, NACK, reorder and
     /// adaptive loops. The channel takes ownership of <paramref name="session"/> send state for the
     /// lifetime of the rail: no other writer may send on the same session while frames are routed here.

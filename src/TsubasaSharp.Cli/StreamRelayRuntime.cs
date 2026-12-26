@@ -316,10 +316,11 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null, TimeSpan? postQuantumExchangeTimeout = null, Action<uint>? onSessionClosed = null, int maxPeers = DefaultMaxPeers, PeerTaskTracker? taskTracker = null)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null, L3VpnGateway? vpnGateway = null, TimeSpan? postQuantumExchangeTimeout = null, Action<uint>? onSessionClosed = null, int maxPeers = DefaultMaxPeers, PeerTaskTracker? taskTracker = null, RelayL3DatagramSessionHandler? l3DatagramHandler = null, TunnelDatagramRailOptions? l3DatagramRailOptions = null)
     {
         if (maxPeers < 1)
             throw new ArgumentOutOfRangeException(nameof(maxPeers));
+        l3DatagramRailOptions?.Validate();
         if (lookSite is not null)
         {
             if (obfs is not null)
@@ -330,7 +331,9 @@ internal static class StreamRelayRuntime
                 throw new NotSupportedException("QUIC look is only available on the UDP carrier; fake-TCP is not supported.");
         }
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        ulong relayCapabilities = RelayCapabilities | (vpnGateway is null ? 0 : L3VpnProtocol.Capability);
+        bool l3DatagramEnabled = vpnGateway is not null && l3DatagramHandler is not null;
+        ulong relayCapabilities = RelayCapabilities | (vpnGateway is null ? 0 : L3VpnProtocol.Capability) |
+            (l3DatagramEnabled ? TunnelDatagramProtocol.Capability : 0);
         var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, relayCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
@@ -448,7 +451,7 @@ internal static class StreamRelayRuntime
                                     {
                                         try
                                         {
-                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout);
+                                            peer = new RelayPeer(session, remote, lookSend!, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, l3DatagramHandler, l3DatagramRailOptions);
                                             peers.Add(answer.SessionId, peer);
                                         }
                                         catch (Exception ex)
@@ -544,7 +547,7 @@ internal static class StreamRelayRuntime
                             {
                                 try
                                 {
-                                    peer = new RelayPeer(session, remote, send, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout);
+                                    peer = new RelayPeer(session, remote, send, vpnGateway, RemovePeer, onSessionClosed, postQuantumExchangeTimeout, l3DatagramHandler, l3DatagramRailOptions);
                                     peers.Add(sid, peer);
                                 }
                                 catch (Exception ex)
@@ -789,6 +792,9 @@ internal static class StreamRelayRuntime
         private byte _lastLinkPath;
         private readonly RelayDatagramServerSession? _udp;
         private readonly L3VpnGateway? _vpnGateway;
+        private readonly RelayL3DatagramSessionHandler? _l3Handler;
+        private readonly TunnelDatagramChannel? _l3Rail;
+        private readonly RelayL3DatagramChannel? _l3Packets;
         private readonly HashSet<Task> _serves = new();
         private readonly PostQuantumResponderDriver? _postQuantum;
         private readonly Action<RelayPeer> _onClosed;
@@ -796,9 +802,10 @@ internal static class StreamRelayRuntime
         private readonly CancellationTokenSource _abort = new();
         private readonly TimeSpan _postQuantumExchangeTimeout;
         private int _exchangeFailed;
+        private int _l3SessionClaimed;
         private Task _tickTask = Task.CompletedTask;
 
-        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway, Action<RelayPeer> onClosed, Action<uint>? onSessionClosed = null, TimeSpan? postQuantumExchangeTimeout = null)
+        public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire, L3VpnGateway? vpnGateway, Action<RelayPeer> onClosed, Action<uint>? onSessionClosed = null, TimeSpan? postQuantumExchangeTimeout = null, RelayL3DatagramSessionHandler? l3DatagramHandler = null, TunnelDatagramRailOptions? l3DatagramRailOptions = null)
         {
             _session = session;
             _clientEndpoint = clientEndpoint;
@@ -806,6 +813,7 @@ internal static class StreamRelayRuntime
             _vpnGateway = vpnGateway;
             _onClosed = onClosed;
             _onSessionClosed = onSessionClosed;
+            _l3Handler = l3DatagramHandler;
             _postQuantumExchangeTimeout = postQuantumExchangeTimeout ?? PostQuantumInitiatorDriver.DefaultTimeout;
             if (_postQuantumExchangeTimeout <= TimeSpan.Zero && _postQuantumExchangeTimeout != Timeout.InfiniteTimeSpan)
                 throw new ArgumentOutOfRangeException(nameof(postQuantumExchangeTimeout), "post-quantum exchange timeout must be positive or infinite");
@@ -849,12 +857,34 @@ internal static class StreamRelayRuntime
                     sendWire,
                     log: message => CliLog.Info("relay", $"session {sessionId:x8}: {message}"));
             }
+            if (l3DatagramHandler is not null && vpnGateway is not null &&
+                (session.NegotiatedCapabilities & TunnelDatagramProtocol.Capability) == TunnelDatagramProtocol.Capability)
+            {
+                uint l3SessionId = session.SessionId;
+                _l3Rail = TunnelDatagramChannel.Create(
+                    session,
+                    SendL3Wire,
+                    l3DatagramRailOptions ?? new TunnelDatagramRailOptions(),
+                    "relay",
+                    message => CliLog.Info("relay", $"session {l3SessionId:x8}: {message}"));
+                _l3Packets = new RelayL3DatagramChannel(_l3Rail);
+            }
+        }
+
+        private void SendL3Wire(byte[] sealedWire)
+        {
+            // The shared datagram sender sealed this wire datagram with the peer Session.
+            _sendWire(sealedWire, _clientEndpoint);
         }
 
         public Task Completion { get; private set; } = Task.CompletedTask;
         public uint SessionId => _session.SessionId;
 
-        public void Start(CancellationToken ct) => Completion = RunAsync(ct);
+        public void Start(CancellationToken ct)
+        {
+            _l3Rail?.Start(ct);
+            Completion = RunAsync(ct);
+        }
         public void Abort()
         {
             try { _abort.Cancel(); } catch (ObjectDisposedException) { }
@@ -915,6 +945,10 @@ internal static class StreamRelayRuntime
                 if (RelayDatagramProtocol.IsDatagramFrame(parsed.Split.FrameBytes))
                 {
                     _udp?.HandleFrame(parsed.Split.FrameBytes);
+                }
+                else if (_l3Rail is not null && TunnelDatagramProtocol.IsRailFrame(parsed.Split.FrameBytes))
+                {
+                    _l3Rail.RouteOpenedPlaintext(openedPlaintext);
                 }
                 else if (TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload, out uint streamToken))
                 {
@@ -1001,6 +1035,11 @@ internal static class StreamRelayRuntime
                     try { await _mux.DisposeAsync().ConfigureAwait(false); }
                     catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: mux disposal: {ex.Message}"); }
                 }
+                if (_l3Packets is not null)
+                {
+                    try { await _l3Packets.CloseAsync().ConfigureAwait(false); }
+                    catch (Exception ex) { CliLog.Error("relay", $"session {_session.SessionId:x8}: l3 datagram cleanup: {ex.Message}"); }
+                }
                 Task[] pending;
                 lock (_serves) pending = _serves.ToArray();
                 try { await Task.WhenAll(pending).ConfigureAwait(false); }
@@ -1075,6 +1114,41 @@ internal static class StreamRelayRuntime
                     TryReject(stream, StreamRejectReason.Refused);
                     try { await stream.DisposeAsync().ConfigureAwait(false); }
                     catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or UpstreamStreamResetException) { }
+                    return;
+                }
+                if ((_session.NegotiatedCapabilities & TunnelDatagramProtocol.Capability) == TunnelDatagramProtocol.Capability)
+                {
+                    if (_l3Handler is null || _l3Packets is null || Interlocked.Exchange(ref _l3SessionClaimed, 1) != 0)
+                    {
+                        TryReject(stream, StreamRejectReason.Refused);
+                        try { await stream.DisposeAsync().ConfigureAwait(false); }
+                        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or UpstreamStreamResetException) { }
+                        return;
+                    }
+                    bool acceptedDatagram = false;
+                    try
+                    {
+                        if (stream is MuxStream datagramMux) datagramMux.AcceptOpen();
+                        acceptedDatagram = true;
+                        await _l3Handler(stream, _l3Packets, ct).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        if (!acceptedDatagram) TryReject(stream, StreamRejectReason.Refused);
+                        else await TryResetAsync(stream).ConfigureAwait(false);
+                        CliLog.Info("relay", $"stream id={streamId} l3vpn datagram session failed: {ex.Message}");
+                    }
+                    finally
+                    {
+                        try { await _l3Packets.CloseAsync().ConfigureAwait(false); }
+                        catch (Exception ex) { CliLog.Error("relay", $"stream id={streamId}: l3vpn datagram channel cleanup: {ex.Message}"); }
+                        try { await stream.DisposeAsync().ConfigureAwait(false); }
+                        catch (Exception ex) { CliLog.Error("relay", $"stream id={streamId}: l3vpn stream cleanup: {ex.Message}"); }
+                    }
+                    CliLog.Info("relay", $"stream id={streamId} l3vpn datagram session closed");
                     return;
                 }
                 bool vpnAccepted = false;
