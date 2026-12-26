@@ -140,9 +140,6 @@ public sealed class StreamConnectionWholeSymbolTests
         byte[] wholeBytes = whole.Encode();
         Assert.Equal((byte)StreamFrameType.WholeRepair, wholeBytes[0]);
         Assert.Equal((byte)0x14, wholeBytes[0]);
-        // The latest stream wire has one repair representation; the removed half-symbol form is not decoded.
-        Assert.Throws<StreamWireException>(() => StreamFrameCodec.Decode(new byte[] { 0x07, 1, 2, 3, 0, 0, 0, 4, 1, 9 }));
-
         WholeRepairFrame decoded = Assert.IsType<WholeRepairFrame>(StreamFrameCodec.Decode(wholeBytes));
         Assert.Equal(whole.First, decoded.First);
         Assert.Equal(whole.Span, decoded.Span);

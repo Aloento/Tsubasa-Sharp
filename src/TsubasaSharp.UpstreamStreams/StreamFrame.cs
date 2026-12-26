@@ -7,8 +7,9 @@ public abstract record StreamFrame
 {
     public abstract StreamFrameType Type { get; }
 
-    /// <summary>True only for the two frames permitted in the report part (TALLY, GONE).</summary>
-    public bool IsReport => Type is StreamFrameType.Tally or StreamFrameType.Gone;
+    /// <summary>True for the frames that can appear in the report part of a packet.</summary>
+    public bool IsReport => Type is StreamFrameType.Tally or StreamFrameType.Gone
+        or StreamFrameType.Again or StreamFrameType.Ways or StreamFrameType.Copy;
 
     /// <summary>Encodes exactly this frame (no packet header).</summary>
     public byte[] Encode()
@@ -89,19 +90,44 @@ public sealed record PingFrame : StreamFrame
 
 /// <summary>
 /// WREPAIR = 0x14 | first uv | span uv | k uv | seed u32 BE | len uv | coded[len].
-/// The fields match REPAIR, but each source symbol is one complete numbered packet rather than
-/// one half of a packet. This is the only repair representation on the latest stream wire.
+/// Each source symbol is one complete numbered packet rather than one half of a packet.
+/// A brief whole-coded repair uses the shared 0x11 form with an odd source count.
 /// </summary>
 public sealed record WholeRepairFrame(ulong First, ulong Span, ulong K, uint Seed, ReadOnlyMemory<byte> Coded) : StreamFrame
 {
+    /// <summary>True when part of a datagram/brief stripe rather than a bulk data stripe.</summary>
+    public bool Brief { get; init; }
+
     public override StreamFrameType Type => StreamFrameType.WholeRepair;
 
     internal override void EncodeTo(WireWriter writer)
     {
-        writer.WriteByte((byte)StreamFrameType.WholeRepair);
+        writer.WriteByte(Brief ? (byte)StreamFrameType.BriefRepair : (byte)StreamFrameType.WholeRepair);
         writer.WriteUvarint(First);
         writer.WriteUvarint(Span);
-        writer.WriteUvarint(K);
+        writer.WriteUvarint(Brief ? (K << 1) | 1UL : K);
+        writer.WriteUInt32BigEndian(Seed);
+        writer.WriteUvarint((ulong)Coded.Length);
+        writer.WriteBytes(Coded.Span);
+    }
+}
+
+/// <summary>
+/// REPAIR = 0x07 | first uv | span uv | k uv | seed u32 BE | len uv | coded[len].
+/// Sources are two halves per numbered packet; a brief half-coded repair uses 0x11 with an
+/// even doubled source count. These are wire forms a latest receiver can be sent at any time.
+/// </summary>
+public sealed record RepairFrame(ulong First, ulong Span, ulong K, uint Seed, ReadOnlyMemory<byte> Coded) : StreamFrame
+{
+    public bool Brief { get; init; }
+    public override StreamFrameType Type => StreamFrameType.Repair;
+
+    internal override void EncodeTo(WireWriter writer)
+    {
+        writer.WriteByte(Brief ? (byte)StreamFrameType.BriefRepair : (byte)StreamFrameType.Repair);
+        writer.WriteUvarint(First);
+        writer.WriteUvarint(Span);
+        writer.WriteUvarint(Brief ? K << 1 : K);
         writer.WriteUInt32BigEndian(Seed);
         writer.WriteUvarint((ulong)Coded.Length);
         writer.WriteBytes(Coded.Span);
@@ -136,14 +162,15 @@ public sealed record DatagramFrame(ulong StreamId, ReadOnlyMemory<byte> Data) : 
     }
 }
 
-/// <summary>MEMBER = 0x0B | index uv | off uv; upstream sends it last in a numbered packet.</summary>
+/// <summary>MEMBER = 0x0B | index uv | off uv; the brief form 0x10 has the same fields.</summary>
 public sealed record MemberFrame(ulong Index, ulong Offset) : StreamFrame
 {
+    public bool Brief { get; init; }
     public override StreamFrameType Type => StreamFrameType.Member;
 
     internal override void EncodeTo(WireWriter writer)
     {
-        writer.WriteByte((byte)StreamFrameType.Member);
+        writer.WriteByte(Brief ? (byte)StreamFrameType.BriefMember : (byte)StreamFrameType.Member);
         writer.WriteUvarint(Index);
         writer.WriteUvarint(Offset);
     }
@@ -166,6 +193,43 @@ public sealed record GoneFrame : StreamFrame
 {
     public override StreamFrameType Type => StreamFrameType.Gone;
     internal override void EncodeTo(WireWriter writer) => writer.WriteByte((byte)StreamFrameType.Gone);
+}
+
+/// <summary>AGAIN = 0x12 | thousandths uv; a report-part estimate of repeated loss.</summary>
+public sealed record AgainFrame(ulong Permille) : StreamFrame
+{
+    public override StreamFrameType Type => StreamFrameType.Again;
+    internal override void EncodeTo(WireWriter writer)
+    {
+        writer.WriteByte((byte)StreamFrameType.Again);
+        writer.WriteUvarint(Permille);
+    }
+}
+
+/// <summary>One path's progress entry in a WAYS report.</summary>
+public readonly record struct WaysProgress(byte PathId, ulong OldestOutstanding);
+
+/// <summary>WAYS = 0x13 | count uv | (path u8 | oldest uv)*; a report-part path arrival snapshot.</summary>
+public sealed record WaysFrame(IReadOnlyList<WaysProgress> Paths) : StreamFrame
+{
+    public override StreamFrameType Type => StreamFrameType.Ways;
+    internal override void EncodeTo(WireWriter writer)
+    {
+        writer.WriteByte((byte)StreamFrameType.Ways);
+        writer.WriteUvarint((ulong)Paths.Count);
+        for (int i = 0; i < Paths.Count; i++)
+        {
+            writer.WriteByte(Paths[i].PathId);
+            writer.WriteUvarint(Paths[i].OldestOutstanding);
+        }
+    }
+}
+
+/// <summary>COPY = 0x15; a report-part marker that a packet also went by its stripe's path.</summary>
+public sealed record CopyFrame : StreamFrame
+{
+    public override StreamFrameType Type => StreamFrameType.Copy;
+    internal override void EncodeTo(WireWriter writer) => writer.WriteByte((byte)StreamFrameType.Copy);
 }
 
 /// <summary>Gap-relative stripe entry in a TALLY report. Whole entries carry no counts.</summary>
