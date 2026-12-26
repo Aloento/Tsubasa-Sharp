@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Carrier;
+using TsubasaSharp.Look;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 
@@ -13,7 +14,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, string? Look = null, string? LookName = null, IPEndPoint? LookSite = null);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, string? Look = null, string? LookName = null, IPEndPoint? LookSite = null, LookFirstFlightShape? LookShape = null);
 
 internal static class CommandLine
 {
@@ -32,7 +33,7 @@ internal static class CommandLine
         writer.WriteLine("Usage:");
         writer.WriteLine("  tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
         writer.WriteLine("  tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]");
-        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--look quic --look-site HOST:PORT]");
+        writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--look quic --look-site HOST:PORT [--look-shape PATH]]");
         writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control]");
         writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--control]");
         writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
@@ -105,6 +106,7 @@ internal static class CommandLine
         writer.WriteLine("                         QUIC 1-RTT short-header packets over UDP. Replaces --obfs and cannot be combined with it.");
         writer.WriteLine("  --look-name NAME       socks5 (or a client profile): site name used as the SNI of the look ClientHello.");
         writer.WriteLine("  --look-site HOST:PORT  relay: real HTTP/3 site that datagrams without a look handshake of this relay are carried to.");
+        writer.WriteLine("  --look-shape PATH      relay with --look quic: schemaVersion 1 calibration JSON whose first valid sample sets the server first-flight datagram sizes, packet classes and padding (default: two 1250-byte datagrams).");
         writer.WriteLine("  -h, --help             Show help; also works after client/server.");
         writer.WriteLine("");
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
@@ -155,7 +157,7 @@ internal static class CommandLine
 
     public static void WriteRelay(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--look quic --look-site HOST:PORT]");
+        writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--look quic --look-site HOST:PORT [--look-shape PATH]]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen for v2 relay sessions (password PSK, capabilities=0x8 stream plus optional");
         writer.WriteLine("authenticated UDP datagram extension 0x100). Decodes TSMS/1 STREAM frames, opens each accepted");
@@ -166,6 +168,9 @@ internal static class CommandLine
         writer.WriteLine("handshake and shapes data packets as QUIC 1-RTT short headers on UDP. Datagrams that are not a look");
         writer.WriteLine("handshake of this relay are carried to the look site (one UDP flow per sender, bounded by the site's");
         writer.WriteLine("reply budget until the sender is validated). --look quic cannot be combined with --obfs or fake-TCP.");
+        writer.WriteLine("With --look-shape PATH the first valid sample of a schemaVersion 1 calibration JSON sets the server first-flight");
+        writer.WriteLine("datagram sizes, packet classes and padding; the default is two 1250-byte datagrams (Initial with ACK + ServerHello,");
+        writer.WriteLine("then Handshake). The sample's per-datagram afterMs values are validated but are not applied as send delays.");
         writer.WriteLine("");
         writer.WriteLine("Carrier selection:");
         writer.WriteLine("  udp       Listen on UDP only.");
@@ -267,6 +272,8 @@ internal static class CommandLine
         string? look = null;
         string? lookName = null;
         IPEndPoint? lookSite = null;
+        string? lookShapePath = null;
+        LookFirstFlightShape? lookShape = null;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -335,6 +342,11 @@ internal static class CommandLine
                     break;
                 case "--look-site":
                     throw new CommandLineException("--look-site is only supported by the relay command");
+                case "--look-shape" when command == "relay":
+                    lookShapePath = TakeValue();
+                    break;
+                case "--look-shape":
+                    throw new CommandLineException("--look-shape is only supported by the relay command");
                 case "--control" when command == "socks5":
                     if (inline != null) throw new CommandLineException("--control takes no value");
                     control = true;
@@ -470,8 +482,8 @@ internal static class CommandLine
             : null;
         CarrierSelectionMode effectiveCarrier = carrier ?? profile?.Carrier ?? CarrierSelectionMode.Auto;
 
-        if (look is null && (lookName is not null || lookSite is not null))
-            throw new CommandLineException("--look-name and --look-site require --look quic");
+        if (look is null && (lookName is not null || lookSite is not null || lookShapePath is not null))
+            throw new CommandLineException("--look-name, --look-site and --look-shape require --look quic");
         if (lookName is not null && !ClientProfile.IsValidLookName(lookName))
             throw new CommandLineException("--look-name: expected a DNS host name of ASCII letters, digits, hyphens and dots (not an IP address), got a value that is not one");
         if (look is not null)
@@ -482,6 +494,21 @@ internal static class CommandLine
                 throw new CommandLineException("socks5 --look quic requires --look-name NAME (the site name the relay fronts)");
             if (command == "relay" && lookSite is null)
                 throw new CommandLineException("relay --look quic requires --look-site HOST:PORT (the real HTTP/3 site non-look senders are carried to)");
+            if (lookShapePath is not null)
+            {
+                if (lookShapePath.Length == 0) throw new CommandLineException("--look-shape requires a non-empty path");
+                string shapeJson;
+                try { shapeJson = File.ReadAllText(lookShapePath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new CommandLineException($"--look-shape '{lookShapePath}': {ex.Message}");
+                }
+                try { lookShape = LookShapeCatalog.LoadJson(shapeJson).Samples[0]; }
+                catch (Exception ex) when (ex is LookFormatException or LookCalibrationException)
+                {
+                    throw new CommandLineException($"--look-shape '{lookShapePath}': {ex.Message}");
+                }
+            }
             if (effectiveCarrier == CarrierSelectionMode.FakeTcp)
                 throw new CommandLineException("--look quic is only available on the UDP carrier; use --carrier udp or auto (auto stays on UDP when look is enabled)");
             effectiveCarrier = CarrierSelectionMode.Udp;
@@ -507,7 +534,8 @@ internal static class CommandLine
             effectiveCarrier,
             look,
             lookName,
-            lookSite);
+            lookSite,
+            lookShape);
     }
 
     private static CarrierSelectionMode ParseCarrier(string text, string option) => text.ToLowerInvariant() switch

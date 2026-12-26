@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using TsubasaSharp.Carrier;
 using TsubasaSharp.Cli;
+using TsubasaSharp.Look;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
@@ -229,6 +231,100 @@ public sealed class CliLookRelayTests
             Assert.Equal(0, code);
         }
     }
+
+    [Fact]
+    public void Parse_LookShape_LoadsFirstValidSampleAndRejectsBadInput()
+    {
+        using var directory = new TempDirectory();
+        string path = Path.Combine(directory.Path, "shape.json");
+        File.WriteAllText(path, ShapeJson(1400));
+        RunOptions relay = CommandLine.Parse(new[]
+        {
+            "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword,
+            "--look", "quic", "--look-site", "127.0.0.1:4443", "--look-shape", path,
+        }, _ => null);
+        Assert.NotNull(relay.LookShape);
+        Assert.Equal(new[] { 1250, 1400, 1250 }, relay.LookShape!.Datagrams.Select(d => d.Size).ToArray());
+        Assert.Equal(new[] { QuicPacketClass.Initial, QuicPacketClass.Handshake, QuicPacketClass.Handshake }, relay.LookShape.Datagrams.Select(d => d.Packets[0].Class).ToArray());
+
+        Assert.Contains("require --look quic", Assert.Throws<CommandLineException>(() => CommandLine.Parse(new[]
+        {
+            "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword, "--look-shape", path,
+        }, _ => null)).Message);
+        Assert.Contains("only supported by the relay", Assert.Throws<CommandLineException>(() => CommandLine.Parse(new[]
+        {
+            "socks5", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000", "--password", SamplePassword,
+            "--look", "quic", "--look-name", "www.example.test", "--look-shape", path,
+        }, _ => null)).Message);
+        Assert.Contains("--look-shape", Assert.Throws<CommandLineException>(() => CommandLine.Parse(new[]
+        {
+            "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword, "--look", "quic", "--look-site", "127.0.0.1:4443",
+            "--look-shape", Path.Combine(directory.Path, "missing.json"),
+        }, _ => null)).Message);
+        string invalid = Path.Combine(directory.Path, "invalid.json");
+        File.WriteAllText(invalid, "{\"schemaVersion\":2}");
+        Assert.Contains("--look-shape", Assert.Throws<CommandLineException>(() => CommandLine.Parse(new[]
+        {
+            "relay", "--listen", "127.0.0.1:42000", "--password", SamplePassword, "--look", "quic", "--look-site", "127.0.0.1:4443",
+            "--look-shape", invalid,
+        }, _ => null)).Message);
+    }
+
+    [Fact]
+    public async Task Relay_LookQuic_AcceptsConfiguredThreeDatagramFlightShape()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        CancellationToken ct = timeout.Token;
+        byte[] psk = PasswordKeyDerivation.DerivePsk(SamplePassword);
+        var relayEndPoint = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
+        using var site = new UdpEchoSite();
+        await using var echo = new TcpEchoServer();
+        LookFirstFlightShape shape = LookShapeCatalog.LoadJson(ShapeJson(1400)).Samples[0];
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            relayEndPoint, psk, relayCts.Token, transport: CarrierSelectionMode.Udp, lookSite: site.EndPoint, lookShape: shape));
+        try
+        {
+            await Task.Delay(150, ct);
+            await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(
+                relayEndPoint, psk, obfs: null,
+                new RelayStreamClientOptions { Carrier = CarrierSelectionMode.Udp, LookName = "www.example.test", HandshakeTimeout = TimeSpan.FromSeconds(10) },
+                ct);
+            await using MuxStream stream = await client.OpenTcpAsync("127.0.0.1", echo.Port, ct);
+            byte[] payload = "configured look shape"u8.ToArray();
+            await stream.WriteAsync(payload, ct);
+            byte[] echoed = new byte[payload.Length];
+            await stream.ReadExactlyAsync(echoed, ct);
+            Assert.Equal(payload, echoed);
+        }
+        finally
+        {
+            relayCts.Cancel();
+            int code = await relayTask.WaitAsync(TimeSpan.FromSeconds(20), ct);
+            Assert.Equal(0, code);
+        }
+    }
+
+    private static string ShapeJson(int handshakeDatagramSize) =>
+        """
+        {
+          "schemaVersion": 1,
+          "siteHost": "www.example.test",
+          "sitePort": 443,
+          "sni": "www.example.test",
+          "observedAt": "2026-12-24T00:00:00Z",
+          "source": "test-calibration",
+          "samples": [
+            {
+              "datagrams": [
+                { "bytes": 1250, "packets": [ { "class": "initial", "size": 1250, "acknowledges": true, "crypto": [ { "offset": 0, "length": 0 } ] } ] },
+                { "bytes": HAND, "packets": [ { "class": "handshake", "size": HAND } ] },
+                { "bytes": 1250, "packets": [ { "class": "handshake", "size": 1250 } ] }
+              ]
+            }
+          ]
+        }
+        """.Replace("HAND", handshakeDatagramSize.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
     private static readonly HashSet<int> ReservedUdpPorts = new();
 

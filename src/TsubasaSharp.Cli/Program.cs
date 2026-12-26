@@ -311,7 +311,7 @@ internal static class Program
                     return await ServerRuntime.RunAsync(options.Listen, options.Target!, psk, cts.Token, options.FecRepairs, options.FecGeneration, options.Harq, obfs, options.Reorder, options.AdaptiveFec);
                 if (options.Command == "socks5")
                     return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs, options.Control, null, options.Carrier, options.LookName);
-                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier, options.LookSite);
+                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier, options.LookSite, options.LookShape);
             }
             catch (CliOperationException ex)
             {

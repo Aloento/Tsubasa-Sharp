@@ -213,7 +213,7 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, IPEndPoint? lookSite = null)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, IPEndPoint? lookSite = null, LookFirstFlightShape? lookShape = null)
     {
         if (lookSite is not null)
         {
@@ -264,7 +264,7 @@ internal static class StreamRelayRuntime
             {
                 if (wire is null) throw new InvalidOperationException("QUIC look requires a UDP listener.");
                 lookShaper = new QuicLookDataShaper(psk.Span, client: false);
-                lookFront = new QuicLookServerFront(psk.Span, RelayCapabilities);
+                lookFront = new QuicLookServerFront(psk.Span, RelayCapabilities, flightShape: lookShape);
                 Socket lookSocket = wire;
                 siteRelay = new QuicLookSiteRelay(lookSite, (prober, data) =>
                 {
