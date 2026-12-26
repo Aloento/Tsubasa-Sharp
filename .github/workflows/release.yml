@@ -958,5 +958,23 @@ jobs:
             fi
             gh "${edit_args[@]}"
           fi
-          (cd "$out" && gh release upload "$tag" ./* --clobber)
+          # gh release upload transfers files concurrently. Publish every artifact and metadata file first,
+          # then the signed feed in a separate invocation, so a client never sees a new feed before the
+          # assets it references have finished uploading.
+          (
+            cd "$out"
+            shopt -s nullglob
+            non_feed_assets=()
+            for file in ./*; do
+              if [ "$file" != "./update-feed.json" ]; then
+                non_feed_assets+=("$file")
+              fi
+            done
+            if [ "${#non_feed_assets[@]}" -eq 0 ] || [ ! -f ./update-feed.json ]; then
+              echo "release bundle is missing assets or update-feed.json" >&2
+              exit 1
+            fi
+            gh release upload "$tag" "${non_feed_assets[@]}" --clobber
+            gh release upload "$tag" ./update-feed.json --clobber
+          )
           gh release view "$tag" --json url,isDraft,isPrerelease,assets --jq ' "Release: \(.url) draft=\(.isDraft) prerelease=\(.isPrerelease) assets=\(.assets | length)"' >> "$GITHUB_STEP_SUMMARY"
