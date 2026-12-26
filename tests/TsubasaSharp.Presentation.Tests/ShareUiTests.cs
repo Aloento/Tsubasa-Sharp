@@ -832,4 +832,210 @@ public sealed class ShareUiTests : IDisposable
             shell.Dispose();
         }
     }
+
+    // ------------------------------------------------------------ duplicate import as copy
+
+    [Fact]
+    public async Task ImportAsCopy_DuplicateKeepsBothProfilesPasswordsAndActiveSelection()
+    {
+        using var f = new ImportFixture();
+        f.Vm.Open();
+        f.Vm.ShareTextInput = CreateUri(host: "first.example.com", password: FixtureValue);
+        await f.Vm.ImportTextAsync();
+        Assert.False(f.Vm.IsOpen);
+        f.Vm.DismissSuccess();
+
+        string second = CreateUri(host: "second.example.com", port: 8443, password: OtherFixtureValue, obfs: ObfsPrefix.Random);
+        f.Vm.Open();
+        f.Vm.ShareTextInput = second;
+        await f.Vm.ImportTextAsync();
+
+        Assert.True(f.Vm.HasPendingOverwrite);
+        Assert.True(f.Vm.ImportAsCopyCommand.CanExecute(null));
+        Assert.True(f.Vm.ConfirmOverwriteCommand.CanExecute(null));
+        AssertNoFixtureValueInOutcome(f.Vm, OtherFixtureValue);
+
+        await f.Vm.ImportAsCopyAsync();
+
+        Assert.False(f.Vm.IsOpen);
+        Assert.False(f.Vm.HasPendingOverwrite);
+        Assert.False(f.Vm.HasError);
+        Assert.True(f.Vm.HasSuccess);
+        Assert.Equal(f.Loc.Format(LocKeys.ShareSuccessImported, "shared-node (copy)"), f.Vm.SuccessText);
+        Assert.Equal(string.Empty, f.Vm.ShareTextInput);
+        Assert.Equal(2, f.Hooked.SaveCalls);
+        Assert.Equal(new[] { "shared-node", "shared-node-2" }, f.SavedIds);
+        Assert.False(f.Vm.ImportAsCopyCommand.CanExecute(null));
+        Assert.False(f.Vm.ConfirmOverwriteCommand.CanExecute(null));
+        Assert.Equal(2, f.Passwords.Count);
+        Assert.Equal(FixtureValue, f.Passwords.Get("shared-node"));
+        Assert.Equal(OtherFixtureValue, f.Passwords.Get("shared-node-2"));
+
+        ClientProfileCatalogSnapshot snapshot = await f.Catalog.LoadAsync();
+        Assert.Equal("shared-node", snapshot.ActiveId);
+        Assert.Equal(2, snapshot.ValidEntries.Count);
+        ClientProfile original = snapshot.ValidEntries.Single(e => e.Id == "shared-node").Profile!;
+        ClientProfile copy = snapshot.ValidEntries.Single(e => e.Id == "shared-node-2").Profile!;
+        Assert.Equal("shared-node", original.Name);
+        Assert.Equal("first.example.com", original.ServerHost);
+        Assert.Equal("shared-node (copy)", copy.Name);
+        Assert.Equal("second.example.com", copy.ServerHost);
+        Assert.Equal(8443, copy.ServerPort);
+        Assert.Equal(ObfsPrefix.Random, copy.ObfsPrefix);
+        await AssertNoFileContainsAsync(f.ProfilesDirectory, FixtureValue);
+        await AssertNoFileContainsAsync(f.ProfilesDirectory, OtherFixtureValue);
+        AssertNoFixtureValueInOutcome(f.Vm, OtherFixtureValue);
+    }
+
+    [Fact]
+    public async Task ImportAsCopy_SkipsTakenSuffixes_AndNamesCopiesClearly()
+    {
+        using var f = new ImportFixture();
+        await f.Catalog.SaveAsync("shared-node", TestData.Profile(name: "shared-node"));
+        await f.Catalog.SetActiveIdAsync("shared-node");
+        string uri = CreateUri(name: "shared-node", host: "copy.example.com");
+
+        f.Vm.Open();
+        f.Vm.ShareTextInput = uri;
+        await f.Vm.ImportTextAsync();
+        Assert.True(f.Vm.HasPendingOverwrite);
+        await f.Vm.ImportAsCopyAsync();
+        Assert.True(f.Vm.HasSuccess);
+        f.Vm.DismissSuccess();
+
+        f.Vm.Open();
+        f.Vm.ShareTextInput = uri;
+        await f.Vm.ImportTextAsync();
+        Assert.True(f.Vm.HasPendingOverwrite);
+        await f.Vm.ImportAsCopyAsync();
+
+        Assert.True(f.Vm.HasSuccess);
+        Assert.Equal(new[] { "shared-node-2", "shared-node-3" }, f.SavedIds);
+        Assert.Equal(2, f.Hooked.SaveCalls);
+        Assert.Equal(2, f.Passwords.Count);
+        ClientProfileCatalogSnapshot snapshot = await f.Catalog.LoadAsync();
+        Assert.Equal("shared-node", snapshot.ActiveId);
+        Assert.Equal(3, snapshot.ValidEntries.Count);
+        Assert.Equal("shared-node", snapshot.ValidEntries.Single(e => e.Id == "shared-node").Profile!.Name);
+        Assert.Equal("shared-node (copy)", snapshot.ValidEntries.Single(e => e.Id == "shared-node-2").Profile!.Name);
+        Assert.Equal("shared-node (copy 2)", snapshot.ValidEntries.Single(e => e.Id == "shared-node-3").Profile!.Name);
+        Assert.Equal(f.Loc.Format(LocKeys.ShareSuccessImported, "shared-node (copy 2)"), f.Vm.SuccessText);
+    }
+
+    [Theory]
+    [InlineData(2, "shared-node-2")]
+    [InlineData(3, "shared-node-3")]
+    [InlineData(10000, "shared-node-10000")]
+    public void BuildCopyId_AppendsNumberSuffix(int number, string expected)
+    {
+        string id = ShareImportViewModel.BuildCopyId("shared-node", number);
+        Assert.Equal(expected, id);
+        Assert.True(ClientProfileCatalog.IsValidId(id));
+    }
+
+    [Fact]
+    public void BuildCopyIdAndName_RespectCatalogAndProfileLimits()
+    {
+        Assert.Equal("node-2", ShareImportViewModel.BuildCopyId("node-", 2));
+        string longId = ShareImportViewModel.BuildCopyId(new string('a', 40), 2);
+        Assert.Equal(new string('a', 38) + "-2", longId);
+        string wideId = ShareImportViewModel.BuildCopyId(new string('a', 40), 10000);
+        Assert.Equal(ClientProfileCatalog.MaxIdLength, wideId.Length);
+        Assert.EndsWith("-10000", wideId);
+        Assert.True(ClientProfileCatalog.IsValidId(wideId));
+
+        Assert.Equal("Node (copy)", ShareImportViewModel.BuildCopyName("Node", 2));
+        Assert.Equal("Node (copy 2)", ShareImportViewModel.BuildCopyName("Node", 3));
+        string longName = ShareImportViewModel.BuildCopyName(new string('a', ClientProfile.MaxNameLength), 2);
+        Assert.Equal(ClientProfile.MaxNameLength, longName.Length);
+        Assert.Equal(longName.Trim(), longName);
+        Assert.EndsWith(" (copy)", longName);
+        Assert.Equal(new string('a', 56) + " (copy)", ShareImportViewModel.BuildCopyName(new string('a', 56) + "\U0001F600", 2));
+    }
+
+    [Fact]
+    public async Task ImportAsCopy_SaveFailureKeepsPendingAndRetrySucceeds_WithoutChangingOriginalOrPassword()
+    {
+        using var f = new ImportFixture();
+        f.Vm.Open();
+        f.Vm.ShareTextInput = CreateUri(host: "first.example.com", password: FixtureValue);
+        await f.Vm.ImportTextAsync();
+        f.Vm.DismissSuccess();
+
+        f.Vm.Open();
+        f.Vm.ShareTextInput = CreateUri(host: "second.example.com", port: 8443, password: OtherFixtureValue);
+        await f.Vm.ImportTextAsync();
+        Assert.True(f.Vm.HasPendingOverwrite);
+        f.Hooked.SaveError = new IOException("copy disk full");
+
+        await f.Vm.ImportAsCopyAsync();
+
+        Assert.True(f.Vm.IsOpen);
+        Assert.True(f.Vm.HasPendingOverwrite);
+        Assert.True(f.Vm.HasError);
+        Assert.Equal(f.Loc[LocKeys.ShareErrorSaveFailed], f.Vm.ErrorText);
+        Assert.Contains("copy disk full", f.Vm.ErrorDetail);
+        Assert.True(f.Vm.ImportAsCopyCommand.CanExecute(null));
+        Assert.True(f.Vm.ConfirmOverwriteCommand.CanExecute(null));
+        Assert.Equal(FixtureValue, f.Passwords.Get("shared-node"));
+        Assert.False(f.Passwords.Has("shared-node-2"));
+        Assert.Equal(new[] { "shared-node" }, f.SavedIds);
+        Assert.Equal(2, f.Hooked.SaveCalls);
+        Assert.Equal("first.example.com", Assert.Single((await f.Catalog.LoadAsync()).ValidEntries).Profile!.ServerHost);
+        AssertNoFixtureValueInOutcome(f.Vm, OtherFixtureValue);
+
+        f.Hooked.SaveError = null;
+        await f.Vm.ImportAsCopyAsync();
+
+        Assert.False(f.Vm.IsOpen);
+        Assert.False(f.Vm.HasPendingOverwrite);
+        Assert.False(f.Vm.HasError);
+        Assert.True(f.Vm.HasSuccess);
+        Assert.Equal(f.Loc.Format(LocKeys.ShareSuccessImported, "shared-node (copy)"), f.Vm.SuccessText);
+        Assert.Equal(new[] { "shared-node", "shared-node-2" }, f.SavedIds);
+        Assert.Equal(3, f.Hooked.SaveCalls);
+        Assert.Equal(FixtureValue, f.Passwords.Get("shared-node"));
+        Assert.Equal(OtherFixtureValue, f.Passwords.Get("shared-node-2"));
+        ClientProfileCatalogSnapshot snapshot = await f.Catalog.LoadAsync();
+        Assert.Equal("shared-node", snapshot.ActiveId);
+        Assert.Equal("first.example.com", snapshot.ValidEntries.Single(e => e.Id == "shared-node").Profile!.ServerHost);
+        Assert.Equal("second.example.com", snapshot.ValidEntries.Single(e => e.Id == "shared-node-2").Profile!.ServerHost);
+    }
+
+    [Fact]
+    public async Task ImportAsCopy_ExistsFailureKeepsPendingRequestAndCanRetry()
+    {
+        using var f = new ImportFixture();
+        f.Vm.Open();
+        f.Vm.ShareTextInput = CreateUri(host: "first.example.com", password: FixtureValue);
+        await f.Vm.ImportTextAsync();
+        f.Vm.DismissSuccess();
+
+        f.Vm.Open();
+        f.Vm.ShareTextInput = CreateUri(host: "second.example.com", port: 8443, password: OtherFixtureValue);
+        await f.Vm.ImportTextAsync();
+        Assert.True(f.Vm.HasPendingOverwrite);
+        f.Hooked.ExistsError = new IOException("catalog lookup denied");
+
+        await f.Vm.ImportAsCopyAsync();
+
+        Assert.True(f.Vm.IsOpen);
+        Assert.True(f.Vm.HasPendingOverwrite);
+        Assert.True(f.Vm.HasError);
+        Assert.Equal(f.Loc[LocKeys.ShareErrorCheckFailed], f.Vm.ErrorText);
+        Assert.Contains("catalog lookup denied", f.Vm.ErrorDetail);
+        Assert.True(f.Vm.ImportAsCopyCommand.CanExecute(null));
+        Assert.Equal(new[] { "shared-node" }, f.SavedIds);
+        Assert.Equal(1, f.Hooked.SaveCalls);
+        AssertNoFixtureValueInOutcome(f.Vm, OtherFixtureValue);
+
+        f.Hooked.ExistsError = null;
+        await f.Vm.ImportAsCopyAsync();
+
+        Assert.False(f.Vm.IsOpen);
+        Assert.False(f.Vm.HasError);
+        Assert.True(f.Vm.HasSuccess);
+        Assert.Equal(new[] { "shared-node", "shared-node-2" }, f.SavedIds);
+        Assert.Equal(OtherFixtureValue, f.Passwords.Get("shared-node-2"));
+    }
 }

@@ -72,7 +72,11 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         {
             CapturePreferencesLoadResult stored = store.LoadWithStatus();
             if (stored.Status == CapturePreferencesLoadStatus.Invalid) invalidStored = true;
-            loaded = (stored.Preferences ?? loaded).NormalizeForPlatform(_platform);
+            // A missing (or invalid) store has no user choices to preserve. Keep the defaults
+            // built for this service's platform instead of the store's host-platform default, so
+            // a fresh macOS session gets the macOS interface name even when the platform is injected.
+            if (stored.Status == CapturePreferencesLoadStatus.Valid && stored.Preferences is not null)
+                loaded = stored.Preferences.NormalizeForPlatform(_platform);
         }
         catch (Exception)
         {

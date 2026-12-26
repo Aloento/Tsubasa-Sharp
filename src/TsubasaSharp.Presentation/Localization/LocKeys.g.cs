@@ -990,4 +990,38 @@ public static class LocKeys
     public const string SettingsCaptureWintunDllHint = "Settings.Capture.WintunDllHint";
     /// <summary><c>Settings.Capture.WintunDllWatermark</c></summary>
     public const string SettingsCaptureWintunDllWatermark = "Settings.Capture.WintunDllWatermark";
+    /// <summary><c>Settings.Capture.AdvancedShow</c></summary>
+    public const string SettingsCaptureAdvancedShow = "Settings.Capture.AdvancedShow";
+    /// <summary><c>Settings.Capture.AdvancedHide</c></summary>
+    public const string SettingsCaptureAdvancedHide = "Settings.Capture.AdvancedHide";
+    /// <summary><c>Settings.Capture.AdvancedHint</c></summary>
+    public const string SettingsCaptureAdvancedHint = "Settings.Capture.AdvancedHint";
+    /// <summary><c>Share.Overwrite.Copy</c></summary>
+    public const string ShareOverwriteCopy = "Share.Overwrite.Copy";
+    /// <summary><c>Share.Overwrite.CopyHint</c></summary>
+    public const string ShareOverwriteCopyHint = "Share.Overwrite.CopyHint";
+    /// <summary><c>Share.Error.CopyUnavailable</c></summary>
+    public const string ShareErrorCopyUnavailable = "Share.Error.CopyUnavailable";
+    /// <summary><c>Nodes.Editor.AdvancedShow</c></summary>
+    public const string NodesEditorAdvancedShow = "Nodes.Editor.AdvancedShow";
+    /// <summary><c>Nodes.Editor.AdvancedHide</c></summary>
+    public const string NodesEditorAdvancedHide = "Nodes.Editor.AdvancedHide";
+    /// <summary><c>Nodes.Editor.AdvancedHint</c></summary>
+    public const string NodesEditorAdvancedHint = "Nodes.Editor.AdvancedHint";
+    /// <summary><c>Nodes.Editor.UpstreamStreams</c></summary>
+    public const string NodesEditorUpstreamStreams = "Nodes.Editor.UpstreamStreams";
+    /// <summary><c>Nodes.Editor.UpstreamStreamsHint</c></summary>
+    public const string NodesEditorUpstreamStreamsHint = "Nodes.Editor.UpstreamStreamsHint";
+    /// <summary><c>Nodes.Editor.LookName</c></summary>
+    public const string NodesEditorLookName = "Nodes.Editor.LookName";
+    /// <summary><c>Nodes.Editor.LookNameHint</c></summary>
+    public const string NodesEditorLookNameHint = "Nodes.Editor.LookNameHint";
+    /// <summary><c>Nodes.Editor.LookNameWatermark</c></summary>
+    public const string NodesEditorLookNameWatermark = "Nodes.Editor.LookNameWatermark";
+    /// <summary><c>Nodes.Error.LookName</c></summary>
+    public const string NodesErrorLookName = "Nodes.Error.LookName";
+    /// <summary><c>Nodes.Error.LookNameObfs</c></summary>
+    public const string NodesErrorLookNameObfs = "Nodes.Error.LookNameObfs";
+    /// <summary><c>Nodes.Error.LookNameCarrier</c></summary>
+    public const string NodesErrorLookNameCarrier = "Nodes.Error.LookNameCarrier";
 }
