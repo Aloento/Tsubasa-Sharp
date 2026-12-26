@@ -42,8 +42,15 @@ internal static class StreamRelayRuntime
     private static readonly TimeSpan HealthProbeInterval = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
-    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, bool systemProxy = false, string? systemProxyDataDirectory = null, Func<SystemProxyManager>? systemProxyFactory = null, bool useUpstreamStreams = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, string? lookName = null)
+    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, bool systemProxy = false, string? systemProxyDataDirectory = null, Func<SystemProxyManager>? systemProxyFactory = null, bool useUpstreamStreams = false, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, string? lookName = null, ProxyProtocolMode protocol = ProxyProtocolMode.Mixed, string commandName = "socks5", string? proxyUsername = null, string? proxyPassphrase = null)
     {
+        string scope = string.IsNullOrEmpty(commandName) ? "socks5" : commandName;
+        if (protocol == ProxyProtocolMode.Socks5Only && systemProxy)
+            throw new CliOperationException("E_SYSTEM_PROXY_UNSUPPORTED", "system proxy automation requires an HTTP-capable proxy mode; use --protocol mixed or http, or configure a SOCKS5 proxy explicitly.");
+        if ((proxyUsername is null) != (proxyPassphrase is null))
+            throw new ArgumentException("proxyUsername and proxyPassphrase must be provided together.");
+        if (proxyUsername is not null && protocol == ProxyProtocolMode.HttpOnly)
+            throw new ArgumentException("proxyUsername and proxyPassphrase require a SOCKS5-capable protocol.", nameof(proxyUsername));
         if (lookName is not null && obfs is not null)
             throw new ArgumentException("QUIC look replaces OBFS and cannot be combined with an obfs codec.", nameof(obfs));
         if (lookName is not null && postQuantum == PostQuantumPolicy.Disabled)
@@ -64,7 +71,7 @@ internal static class StreamRelayRuntime
             string streamMode = useUpstreamStreams ? "upstream" : "TSMS/1";
             ulong offeredStream = useUpstreamStreams ? ProtocolV2.CapStream : StreamCapabilities;
             ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(offeredStream | ProtocolV2.CapPq, postQuantum);
-            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{advertisedCapabilities:x} stream={streamMode} provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            CliLog.Info(scope, $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{advertisedCapabilities:x} stream={streamMode} provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
             try
             {
                 client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier, UseUpstreamStreams = useUpstreamStreams, PostQuantum = postQuantum, LookName = lookName }, ct).ConfigureAwait(false);
@@ -73,15 +80,27 @@ internal static class StreamRelayRuntime
             {
                 throw new CliOperationException("E_TRANSPORT_UNSUPPORTED", ex.Message);
             }
-            CliLog.Info("socks5", $"session sid={client.SessionId:x8} carrier={CarrierText(client.SelectedCarrier)} version={ProtocolConstants.Version} caps=0x{client.NegotiatedCapabilities:x} stream={StreamModeText(client)}");
+            CliLog.Info(scope, $"session sid={client.SessionId:x8} carrier={CarrierText(client.SelectedCarrier)} version={ProtocolConstants.Version} caps=0x{client.NegotiatedCapabilities:x} stream={StreamModeText(client)}");
             RelayStreamClient activeClient = client;
             listener = new MixedProxyServer(
                 listen,
                 (target, token) => ConnectClientAsync(activeClient, target, token),
-                message => CliLog.Info("socks5", message),
+                message => CliLog.Info(scope, message),
                 counters,
-                connectionTelemetry);
+                connectionTelemetry)
+            {
+                ProtocolMode = protocol,
+                ProxyUsername = proxyUsername,
+                ProxyPassphrase = proxyPassphrase,
+            };
             await listener.StartAsync(link.Token).ConfigureAwait(false);
+            if (!IsLoopbackAddress(listener.BoundEndPoint.Address) && !(protocol == ProxyProtocolMode.Socks5Only && proxyUsername is not null))
+            {
+                string exposed = protocol == ProxyProtocolMode.Mixed && proxyUsername is not null
+                    ? "HTTP proxy side"
+                    : ProtocolText(protocol) + " proxy";
+                CliLog.Info(scope, $"warning: unauthenticated {exposed} is listening on non-loopback address {listener.BoundEndPoint}; any host that can reach this port may use it. Bind 127.0.0.1 or [::1], or firewall the port on untrusted networks.");
+            }
             if (systemProxy)
             {
                 try
@@ -89,13 +108,19 @@ internal static class StreamRelayRuntime
                     systemProxyManager = systemProxyFactory is null
                         ? new SystemProxyManager(systemProxyDataDirectory)
                         : systemProxyFactory();
+                    if (protocol == ProxyProtocolMode.HttpOnly && systemProxyManager.SupportedRoles.HasFlag(SystemProxyRole.Socks))
+                    {
+                        throw new CliOperationException(
+                            "E_SYSTEM_PROXY_UNSUPPORTED",
+                            "this system proxy backend configures HTTP and SOCKS roles from one endpoint; use --protocol mixed or socks5 with --system-proxy, or configure an HTTP proxy explicitly.");
+                    }
                     SystemProxyRecoveryResult recovery = await systemProxyManager.RecoverIfNeededAsync(ct).ConfigureAwait(false);
                     if (recovery.Outcome != SystemProxyRecoveryOutcome.NothingToRecover)
-                        CliLog.Info("socks5", $"system proxy recovery={SystemProxyCommand.RecoveryOutcomeText(recovery.Outcome)}");
+                        CliLog.Info(scope, $"system proxy recovery={SystemProxyCommand.RecoveryOutcomeText(recovery.Outcome)}");
                     SystemProxyEndpoint systemProxyEndpoint = SystemProxyEndpointFor(listener.BoundEndPoint);
                     await systemProxyManager.EnableAsync(systemProxyEndpoint, ct).ConfigureAwait(false);
                     systemProxyApplied = true;
-                    CliLog.Info("socks5", $"system proxy enabled endpoint={systemProxyEndpoint} backend={systemProxyManager.BackendName} roles={string.Join(",", SystemProxyCommand.RoleNames(systemProxyManager.SupportedRoles))}");
+                    CliLog.Info(scope, $"system proxy enabled endpoint={systemProxyEndpoint} backend={systemProxyManager.BackendName} roles={string.Join(",", SystemProxyCommand.RoleNames(systemProxyManager.SupportedRoles))}");
                 }
                 catch (SystemProxyException ex)
                 {
@@ -107,7 +132,7 @@ internal static class StreamRelayRuntime
             if (control)
             {
                 controlOutput = controlStream is null ? Socks5ControlOutput.OpenStandardOutput() : new Socks5ControlOutput(controlStream);
-                controlOutput.WriteReady(listener.BoundEndPoint, server);
+                controlOutput.WriteReady(listener.BoundEndPoint, server, scope);
                 controlOutput.WriteStats(counters.Snapshot());
                 statsLoop = RunStatsLoopAsync(counters, controlOutput, connectionTelemetry!, link.Token);
                 Socks5ControlOutput healthOutput = controlOutput;
@@ -115,7 +140,7 @@ internal static class StreamRelayRuntime
                     () => RunHealthProbeLoopAsync((host, port, token) => activeClient.OpenStreamAsync(host, port, token), healthOutput.WriteHealth, link.Token),
                     CancellationToken.None);
             }
-            CliLog.Info("socks5", $"ready listen={listener.BoundEndPoint} relay={server} carrier={CarrierText(client.SelectedCarrier)} proxy=socks5+http caps=0x{client.NegotiatedCapabilities:x} stream={StreamModeText(client)}");
+            CliLog.Info(scope, $"ready listen={listener.BoundEndPoint} relay={server} carrier={CarrierText(client.SelectedCarrier)} proxy={ProtocolText(protocol)} caps=0x{client.NegotiatedCapabilities:x} stream={StreamModeText(client)}");
             // Wait on the tunnel without cancelling the relay client before the local listener has
             // stopped accepting and closed its connections; finally disposes the listener first.
             Task cancellation = Task.Delay(Timeout.InfiniteTimeSpan, link.Token);
@@ -137,7 +162,7 @@ internal static class StreamRelayRuntime
                     try
                     {
                         await systemProxyManager.DisableAsync(CancellationToken.None).ConfigureAwait(false);
-                        CliLog.Info("socks5", "system proxy restored");
+                        CliLog.Info(scope, "system proxy restored");
                     }
                     catch (SystemProxyException ex) when (ex.Code == SystemProxyErrorCode.NotApplied)
                     {
@@ -165,32 +190,32 @@ internal static class StreamRelayRuntime
                 if (systemProxyManager.LedgerStore.Exists)
                 {
                     systemProxyCleanupFailed = true;
-                    CliLog.Error("socks5", "system proxy restore failed" + (restoreError is null ? "" : " (" + restoreError + ")") + "; the restore ledger was kept. Run 'tsubasa-sharp system-proxy recover' to restore the original settings.");
+                    CliLog.Error(scope, "system proxy restore failed" + (restoreError is null ? "" : " (" + restoreError + ")") + "; the restore ledger was kept. Run 'tsubasa-sharp system-proxy recover' to restore the original settings.");
                 }
                 else if (restoreError is not null)
                 {
-                    CliLog.Info("socks5", "system proxy restore recovered during cleanup after an initial failure: " + restoreError);
+                    CliLog.Info(scope, "system proxy restore recovered during cleanup after an initial failure: " + restoreError);
                 }
             }
             if (statsLoop != null)
             {
                 try { await statsLoop.ConfigureAwait(false); }
-                catch (Exception ex) { CliLog.Error("socks5", $"stats loop cleanup: {ex.Message}"); }
+                catch (Exception ex) { CliLog.Error(scope, $"stats loop cleanup: {ex.Message}"); }
             }
             if (probeLoop != null)
             {
                 try { await probeLoop.ConfigureAwait(false); }
-                catch (Exception ex) { CliLog.Error("socks5", $"health probe cleanup: {ex.Message}"); }
+                catch (Exception ex) { CliLog.Error(scope, $"health probe cleanup: {ex.Message}"); }
             }
             if (listener != null)
             {
                 try { await listener.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception ex) { CliLog.Error("socks5", $"listener cleanup: {ex.Message}"); }
+                catch (Exception ex) { CliLog.Error(scope, $"listener cleanup: {ex.Message}"); }
             }
             if (client != null)
             {
                 try { await client.DisposeAsync().ConfigureAwait(false); }
-                catch (Exception ex) { CliLog.Error("socks5", $"client cleanup: {ex.Message}"); }
+                catch (Exception ex) { CliLog.Error(scope, $"client cleanup: {ex.Message}"); }
             }
             if (controlOutput != null)
             {
@@ -200,10 +225,23 @@ internal static class StreamRelayRuntime
                 controlOutput.WriteStopped();
                 await controlOutput.DisposeAsync().ConfigureAwait(false);
             }
-            CliLog.Info("socks5", "stopped");
+            CliLog.Info(scope, "stopped");
         }
 
         return systemProxyCleanupFailed ? 1 : 0;
+    }
+
+    private static string ProtocolText(ProxyProtocolMode protocol) => protocol switch
+    {
+        ProxyProtocolMode.HttpOnly => "http",
+        ProxyProtocolMode.Socks5Only => "socks5",
+        _ => "socks5+http",
+    };
+
+    private static bool IsLoopbackAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        return IPAddress.IsLoopback(address);
     }
 
     internal static SystemProxyEndpoint SystemProxyEndpointFor(IPEndPoint bound)
@@ -229,8 +267,19 @@ internal static class StreamRelayRuntime
 
     private static async ValueTask<ISocks5Connection> ConnectClientAsync(RelayStreamClient client, Socks5Target target, CancellationToken ct)
     {
-        Stream stream = await client.OpenStreamAsync(target.Host, target.Port, ct).ConfigureAwait(false);
-        return new MuxConnection(stream);
+        try
+        {
+            Stream stream = await client.OpenStreamAsync(target.Host, target.Port, ct).ConfigureAwait(false);
+            return new MuxConnection(stream);
+        }
+        catch (StreamOpenRejectedException ex) when (ex.Reason == StreamRejectReason.Refused)
+        {
+            throw new SocketException((int)SocketError.ConnectionRefused);
+        }
+        catch (StreamOpenRejectedException ex) when (ex.Reason == StreamRejectReason.HostUnreachable)
+        {
+            throw new SocketException((int)SocketError.HostUnreachable);
+        }
     }
 
     private static async Task RunStatsLoopAsync(

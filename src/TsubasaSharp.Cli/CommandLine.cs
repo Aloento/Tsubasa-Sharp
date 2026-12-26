@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Carrier;
 using TsubasaSharp.Look;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
+using TsubasaSharp.Socks5;
 
 namespace TsubasaSharp.Cli;
 
@@ -14,7 +16,7 @@ internal sealed class CommandLineException : Exception
     public CommandLineException(string message) : base(message) { }
 }
 
-internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, bool SystemProxy = false, string? SystemProxyDataDirectory = null, int Paths = 1, int? Carry = null, PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic, bool UpstreamStreams = false, string? Look = null, string? LookName = null, IPEndPoint? LookSite = null, LookFirstFlightShape? LookShape = null);
+internal sealed record RunOptions(string Command, IPEndPoint Listen, IPEndPoint? Target, string Password, int FecRepairs = 0, int FecGeneration = 16, bool Harq = false, ObfsPrefixStyle? Obfs = null, ReorderConfig? Reorder = null, bool AdaptiveFec = false, bool Control = false, string? ProfileWarning = null, CarrierSelectionMode Carrier = CarrierSelectionMode.Auto, bool SystemProxy = false, string? SystemProxyDataDirectory = null, int Paths = 1, int? Carry = null, PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic, bool UpstreamStreams = false, string? Look = null, string? LookName = null, IPEndPoint? LookSite = null, LookFirstFlightShape? LookShape = null, ProxyProtocolMode Protocol = ProxyProtocolMode.Mixed, string? ProxyUsername = null, string? ProxyPassphrase = null);
 
 internal static class CommandLine
 {
@@ -36,6 +38,8 @@ internal static class CommandLine
         writer.WriteLine("  tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--pq off|auto|require] [--look quic --look-site HOST:PORT [--look-shape PATH]]");
         writer.WriteLine("  tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
         writer.WriteLine("  tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
+        writer.WriteLine("  tsubasa-sharp http --listen HOST:PORT --server HOST:PORT --password PW [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
+        writer.WriteLine("  tsubasa-sharp http --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
         writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--dns IP[,IP]] [--relay-ip IP]");
         writer.WriteLine("      [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
         writer.WriteLine("  tsubasa-sharp version [--json]");
@@ -77,16 +81,16 @@ internal static class CommandLine
         writer.WriteLine("update check/download verify the ECDSA P-256 signed update feed (tsubasa.update-feed v1), never trust unverified fields, and only stage a hash-verified asset without installing or executing it.");
         writer.WriteLine("update feed URL comes from --feed or TSUBASA_UPDATE_FEED (none is built in or contacted at startup); run 'tsubasa-sharp update --help' for channels, JSON schemas and exit codes.");
         writer.WriteLine("system-proxy applies or restores this machine's manual system proxy through the same platform backend and restore ledger as the desktop app;");
-        writer.WriteLine("system-proxy enable requires --endpoint HOST:PORT and keeps the ledger until disable or recover; socks5 --system-proxy applies its bound listener once ready and restores the original settings on exit.");
+        writer.WriteLine("system-proxy enable requires --endpoint HOST:PORT and keeps the ledger until disable or recover; socks5 --system-proxy applies its bound listener (mixed mode) and http --system-proxy applies its bound HTTP-capable listener once ready, and both restore the original settings on exit.");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 provide local proxy servers: relay terminates a v2 UDP or fake-TCP session and negotiates");
         writer.WriteLine("either upstream Tsubasa streams (CapStream 0x8) or the TSMS/1 multiplexer (CapTsm 0x1000), plus");
         writer.WriteLine("the post-quantum key exchange CapPq 0x1 by default and the optional authenticated UDP datagram extension");
         writer.WriteLine("(0x100). In upstream mode, streams use the upstream Tsubasa stream protocol; in TSMS/1 mode they");
-        writer.WriteLine("are carried in STREAM (0x0f) frames. socks5 binds one mixed no-auth port for");
-        writer.WriteLine("SOCKS5 CONNECT and HTTP proxy clients (absolute-form HTTP requests and CONNECT),");
-        writer.WriteLine("relaying through that session. Target host names are resolved by the relay, never");
-        writer.WriteLine("by the socks5 client. socks5 and tun read carrier, upstreamStreams and lookName from a profile;");
+        writer.WriteLine("are carried in STREAM (0x0f) frames. socks5 binds one mixed no-auth port by default for");
+        writer.WriteLine("SOCKS5 CONNECT and HTTP proxy clients; http binds an HTTP-only no-auth port by default (CONNECT, absolute-form HTTP/1.x, keep-alive, chunked bodies and Upgrade/101 passthrough).");
+        writer.WriteLine("--protocol mixed|http|socks5 selects the accepted protocol on either command, relaying through that session.");
+        writer.WriteLine("Target host names are resolved by the relay, never by the local proxy client. socks5, http and tun read carrier, upstreamStreams and lookName from a profile;");
         writer.WriteLine("upstreamStreams selects CapStream (upstream Tsubasa stream layer) instead of TSMS/1.");
         writer.WriteLine("");
         writer.WriteLine("The client binds a local UDP app socket and forwards each app peer datagram");
@@ -98,10 +102,11 @@ internal static class CommandLine
         writer.WriteLine("  --server HOST:PORT     Server UDP address (client only).");
         writer.WriteLine("  --upstream HOST:PORT   Target UDP address for decrypted datagrams (server only).");
         writer.WriteLine("  --password PW          Password; if omitted, TSUBASA_PASSWORD is used.");
-        writer.WriteLine("  --profile PATH         (socks5 only) Load a version-1 client profile; supplies server, obfs prefix, password environment variable, carrier, upstreamStreams and lookName.");
-        writer.WriteLine("                         socks5 and tun honor upstreamStreams (upstream Tsubasa stream layer instead of TSMS/1) and lookName (QUIC look server name).");
-        writer.WriteLine("  --control              (socks5 only) Emit newline-delimited JSON ready/stats/health/stopped events on stdout; logs stay on stderr.");
-        writer.WriteLine("  --system-proxy         (socks5 only) Apply this machine's manual system proxy to the bound listener once the listener and relay session are up; restore the original settings when the session exits.");
+        writer.WriteLine("  --profile PATH         (socks5 and http) Load a version-1 client profile; supplies server, obfs prefix, password environment variable, carrier, upstreamStreams and lookName.");
+        writer.WriteLine("                         socks5, http and tun honor upstreamStreams (upstream Tsubasa stream layer instead of TSMS/1) and lookName (QUIC look server name).");
+        writer.WriteLine("  --protocol MODE        socks5 and http: mixed (default for socks5), http (default for http) or socks5. Selects the protocol accepted on --listen.");
+        writer.WriteLine("  --control              (socks5 and http) Emit newline-delimited JSON ready/stats/health/stopped events on stdout; logs stay on stderr.");
+        writer.WriteLine("  --system-proxy         (socks5 mixed and http) Apply this machine's manual system proxy to the bound listener once the listener and relay session are up; restore the original settings when the session exits.");
         writer.WriteLine("  --system-proxy-data-dir DIR  With --system-proxy: directory holding the restore ledger (default: the shared app-data directory).");
         writer.WriteLine("  --basic                Disable the adaptive loss-probe default; use fixed plain DATA/FRAG (no FEC).");
         writer.WriteLine("  --fec[=N]              Explicit fixed outer FEC with N repairs per generation (default N=1).");
@@ -209,18 +214,20 @@ internal static class CommandLine
 
     public static void WriteSocks5(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
-        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
+        writer.WriteLine("Usage: tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--protocol mixed|http|socks5] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
+        writer.WriteLine("       tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [--protocol mixed|http|socks5] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
         writer.WriteLine("");
-        writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port: the first byte 0x05");
+        writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port by default: the first byte 0x05");
         writer.WriteLine("selects SOCKS5 CONNECT; HTTP proxy clients can send absolute-form http:// requests or");
         writer.WriteLine("CONNECT host:port tunnels. Streams use the TSMS/1 multiplexer (CapTsm 0x1000) over a v2");
         writer.WriteLine("UDP or fake-TCP session by default; a profile with upstreamStreams=true selects the upstream");
         writer.WriteLine("Tsubasa stream layer (CapStream 0x8) instead. CapPq 0x1 is advertised by default; target host names are resolved");
         writer.WriteLine("only by the relay. SOCKS5 supports IPv4, IPv6 and domain CONNECT targets; BIND and");
-        writer.WriteLine("UDP ASSOCIATE are refused. HTTP requests rewrite the request line to origin-form,");
+        writer.WriteLine("UDP ASSOCIATE are refused. HTTP/1.1 requests rewrite the request line to origin-form,");
         writer.WriteLine("set Host from the request-target authority, strip hop-by-hop proxy headers, and");
-        writer.WriteLine("relay the request body and response (one request per client connection).");
+        writer.WriteLine("relay framed request/response bodies, sequential keep-alive requests, informational responses and Upgrade/101 switches.");
+        writer.WriteLine("Only HTTP is supported on the proxy port, not HTTPS interception: CONNECT stays opaque and clients negotiate TLS end-to-end.");
+        writer.WriteLine("With --protocol http the listener accepts only HTTP; with --protocol socks5 it accepts only SOCKS5.");
         writer.WriteLine("With --obfs, the link to the relay is wrapped in the PSK obfuscation layer.");
         writer.WriteLine("With --look quic and --look-name NAME the session is established with the QUIC look handshake and data");
         writer.WriteLine("is sent as QUIC 1-RTT short-header shaped packets over UDP only (auto stays on UDP). Look replaces");
@@ -234,6 +241,11 @@ internal static class CommandLine
         writer.WriteLine("                         defaults to 127.0.0.1:1080. --listen accepts port 0");
         writer.WriteLine("                         for an OS-assigned port (the actual endpoint is reported by --control ready).");
         writer.WriteLine("  --password PW          Use this password instead of the profile environment variable or TSUBASA_PASSWORD.");
+        writer.WriteLine("  --protocol MODE        mixed (default): SOCKS5 and HTTP share the port. http: HTTP only. socks5: SOCKS5 only.");
+        writer.WriteLine("                         system proxy automation requires an HTTP-capable mode (mixed or http).");
+        writer.WriteLine("  --proxy-username NAME  Require this RFC 1929 username for SOCKS5 clients; pair with --proxy-passphrase.");
+        writer.WriteLine("                         HTTP proxy requests remain unauthenticated. Requires mixed or socks5 protocol.");
+        writer.WriteLine("  --proxy-passphrase VALUE  SOCKS5 passphrase paired with --proxy-username (each 1 to 255 UTF-8 bytes).");
         writer.WriteLine("  --control              Write newline-delimited UTF-8 JSON events to stdout (one flushed object per line).");
         writer.WriteLine("                         Human-readable logs and the profile warning stay on stderr.");
         writer.WriteLine("  --obfs                 Enable PSK obfuscation; a profile with obfsPrefix tls/random enables it implicitly.");
@@ -248,7 +260,7 @@ internal static class CommandLine
         writer.WriteLine("  --system-proxy-data-dir DIR  Directory holding the restore ledger when --system-proxy is used (default: the shared");
         writer.WriteLine("                         app-data directory used by the desktop app and the system-proxy command).");
         writer.WriteLine("");
-        writer.WriteLine("With --system-proxy, a leftover restore ledger is recovered before the session applies its own endpoint;");
+        writer.WriteLine("With --system-proxy, a leftover restore ledger is recovered before the session applies its own endpoint; control ready is emitted after the system proxy is applied;");
         writer.WriteLine("restoring the original settings happens before the listener and relay session are disposed. Without");
         writer.WriteLine("--system-proxy, no operating-system proxy setting is read or changed.");
         writer.WriteLine("  --pq MODE              off, auto (default) or require: control CapPq advertisement and the ML-KEM-768 exchange.");
@@ -283,6 +295,33 @@ internal static class CommandLine
         writer.WriteLine("  bytesDown = payload bytes successfully written back to local SOCKS5/HTTP proxy clients (for CONNECT, tunnel bytes).");
         writer.WriteLine("  All counters are taken from one coherent snapshot at each stats event.");
         writer.WriteLine("Without --control stdout is unused and all diagnostics go to stderr.");
+        writer.WriteLine("");
+        writer.WriteLine("Default --listen (without --profile): 127.0.0.1:1080. Non-loopback binds are unauthenticated and print a warning;");
+        writer.WriteLine("use firewall rules or a loopback bind on untrusted networks. HTTP idle keep-alive/read timeout defaults to 120 s.");
+    }
+
+    public static void WriteHttp(TextWriter writer)
+    {
+        writer.WriteLine("Usage: tsubasa-sharp http --listen HOST:PORT --server HOST:PORT [--password PW] [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--obfs [--obfs-prefix STYLE]] [--look quic --look-name NAME] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
+        writer.WriteLine("       tsubasa-sharp http --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--protocol http|mixed|socks5] [--carrier udp|fake-tcp|auto] [--control] [--system-proxy [--system-proxy-data-dir DIR]] [--pq off|auto|require]");
+        writer.WriteLine("");
+        writer.WriteLine("Binds a local ordinary HTTP proxy port (default --listen 127.0.0.1:8080, protocol http) and carries");
+        writer.WriteLine("CONNECT tunnels and plain HTTP/1.x absolute-form requests through an authenticated relay stream.");
+        writer.WriteLine("HTTP requests support arbitrary token methods, OPTIONS *, Content-Length and chunked framing,");
+        writer.WriteLine("sequential keep-alive on one client connection, 1xx informational responses, HEAD/204/304,");
+        writer.WriteLine("Expect: 100-continue, and Upgrade/101 passthrough for WebSocket-style protocols. The proxy");
+        writer.WriteLine("does not terminate TLS; CONNECT remains an opaque byte tunnel. Hop-by-hop proxy headers are");
+        writer.WriteLine("stripped and strict framing checks reject ambiguous requests. HTTP idling, body stalls and");
+        writer.WriteLine("upstream response stalls are bounded by a 120 s idle timeout; the initial handshake is bounded separately.");
+        writer.WriteLine("--protocol mixed also accepts SOCKS5 on the same port (first byte 0x05) and --protocol socks5");
+        writer.WriteLine("accepts only SOCKS5. --system-proxy applies the bound HTTP/HTTPS system-proxy roles after the");
+        writer.WriteLine("Optional SOCKS5-only local authentication uses --proxy-username and --proxy-passphrase; HTTP");
+        writer.WriteLine("proxy requests remain unauthenticated in mixed mode. Use --protocol socks5 for SOCKS5-only.");
+        writer.WriteLine("listener and relay session are ready; a basic SOCKS5-only mode cannot serve system HTTP/HTTPS roles.");
+        writer.WriteLine("--control emits JSON ready events with command \"http\"; the remaining profile, carrier, obfs, look,");
+        writer.WriteLine("post-quantum, upstreamStreams, control and system-proxy options follow the socks5 command. Run");
+        writer.WriteLine("'tsubasa-sharp socks5 --help' for detailed profile precedence, --control event fields and restore-ledger notes.");
+        writer.WriteLine("Non-loopback binds are unauthenticated and print a warning; bind loopback or firewall the port on untrusted networks.");
     }
 
     public static RunOptions Parse(string[] args) => Parse(args, name => Environment.GetEnvironmentVariable(name));
@@ -292,7 +331,8 @@ internal static class CommandLine
         string command = args[0];
         bool isClient = command == "client";
         bool isTunnel = isClient || command == "server";
-        bool needsTarget = isClient || command == "server" || command == "socks5";
+        bool isLocalProxy = command is "socks5" or "http";
+        bool needsTarget = isClient || command == "server" || isLocalProxy;
         string? listen = null;
         string? target = null;
         string? password = null;
@@ -311,6 +351,7 @@ internal static class CommandLine
         string? profilePath = null;
         bool control = false;
         CarrierSelectionMode? carrier = null;
+        ProxyProtocolMode? protocol = null;
         bool systemProxy = false;
         string? systemProxyDataDirectory = null;
         int paths = 1;
@@ -321,6 +362,8 @@ internal static class CommandLine
         IPEndPoint? lookSite = null;
         string? lookShapePath = null;
         LookFirstFlightShape? lookShape = null;
+        string? proxyUsername = null;
+        string? proxyPassphrase = null;
 
         static int ParseInteger(string text, string option, int min, int max)
         {
@@ -353,7 +396,26 @@ internal static class CommandLine
                 case "--listen":
                     listen = TakeValue();
                     break;
-                case "--server" when isClient || command == "socks5":
+                case "--protocol" when isLocalProxy:
+                    protocol = TakeValue().ToLowerInvariant() switch
+                    {
+                        "mixed" => ProxyProtocolMode.Mixed,
+                        "http" => ProxyProtocolMode.HttpOnly,
+                        "socks5" => ProxyProtocolMode.Socks5Only,
+                        string value => throw new CommandLineException($"--protocol: expected mixed, http or socks5, got '{value}'"),
+                    };
+                    break;
+                case "--protocol":
+                    throw new CommandLineException("--protocol is only supported by socks5 and http");
+                case "--proxy-username" when isLocalProxy:
+                    proxyUsername = TakeValue();
+                    break;
+                case "--proxy-passphrase" when isLocalProxy:
+                    proxyPassphrase = TakeValue();
+                    break;
+                case "--proxy-username" or "--proxy-passphrase":
+                    throw new CommandLineException(name + " is only supported by socks5 and http");
+                case "--server" when isClient || isLocalProxy:
                     target = TakeValue();
                     break;
                 case "--upstream" when command == "server":
@@ -362,20 +424,20 @@ internal static class CommandLine
                 case "--password":
                     password = TakeValue();
                     break;
-                case "--profile" when command == "socks5":
+                case "--profile" when isLocalProxy:
                     profilePath = TakeValue();
                     break;
-                case "--carrier" when command is "relay" or "socks5":
+                case "--carrier" when command == "relay" || isLocalProxy:
                     carrier = ParseCarrier(TakeValue(), "--carrier");
                     break;
                 case "--carrier":
                     throw new CommandLineException("--carrier is only supported by relay and socks5 (and by a client profile); the direct client/server UDP tunnel is UDP-only");
-                case "--pq" when isTunnel || command is "relay" or "socks5":
+                case "--pq" when isTunnel || command == "relay" || isLocalProxy:
                     postQuantum = ParsePostQuantum(TakeValue());
                     break;
                 case "--pq":
                     throw new CommandLineException("--pq is only supported by client, server, relay and socks5");
-                case "--look" when command is "relay" or "socks5":
+                case "--look" when command == "relay" || isLocalProxy:
                 {
                     string value = TakeValue().ToLowerInvariant();
                     if (value != "quic") throw new CommandLineException($"--look: expected quic, got '{value}'");
@@ -384,7 +446,7 @@ internal static class CommandLine
                 }
                 case "--look":
                     throw new CommandLineException("--look is only supported by relay and socks5; the direct client/server UDP tunnel does not use the QUIC look handshake");
-                case "--look-name" when command == "socks5":
+                case "--look-name" when isLocalProxy:
                     lookName = TakeValue();
                     break;
                 case "--look-name":
@@ -399,15 +461,15 @@ internal static class CommandLine
                     break;
                 case "--look-shape":
                     throw new CommandLineException("--look-shape is only supported by the relay command");
-                case "--control" when command == "socks5":
+                case "--control" when isLocalProxy:
                     if (inline != null) throw new CommandLineException("--control takes no value");
                     control = true;
                     break;
-                case "--system-proxy" when command == "socks5":
+                case "--system-proxy" when isLocalProxy:
                     if (inline != null) throw new CommandLineException("--system-proxy takes no value");
                     systemProxy = true;
                     break;
-                case "--system-proxy-data-dir" when command == "socks5":
+                case "--system-proxy-data-dir" when isLocalProxy:
                     systemProxyDataDirectory = TakeValue();
                     break;
                 case "--system-proxy" or "--system-proxy-data-dir":
@@ -501,7 +563,7 @@ internal static class CommandLine
             }
         }
 
-        if (listen == null && profile != null) listen = "127.0.0.1:1080";
+        if (listen == null && profile != null) listen = command == "http" ? "127.0.0.1:8080" : "127.0.0.1:1080";
         if (string.IsNullOrEmpty(listen)) throw new CommandLineException("missing required option --listen HOST:PORT");
         if (needsTarget && string.IsNullOrEmpty(target) && profile != null)
         {
@@ -557,6 +619,16 @@ internal static class CommandLine
                 throw new CommandLineException("--system-proxy-data-dir: " + ex.Message);
             }
         }
+        ProxyProtocolMode effectiveProtocol = protocol ?? (command == "http" ? ProxyProtocolMode.HttpOnly : ProxyProtocolMode.Mixed);
+        if ((proxyUsername is null) != (proxyPassphrase is null))
+            throw new CommandLineException("--proxy-username and --proxy-passphrase must be provided together");
+        if (proxyUsername is not null)
+        {
+            if (effectiveProtocol == ProxyProtocolMode.HttpOnly)
+                throw new CommandLineException("--proxy-username and --proxy-passphrase require a SOCKS5-capable --protocol (socks5 or mixed)");
+            if (Encoding.UTF8.GetByteCount(proxyUsername) is 0 or > 255 || Encoding.UTF8.GetByteCount(proxyPassphrase!) is 0 or > 255)
+                throw new CommandLineException("--proxy-username and --proxy-passphrase each require 1 to 255 UTF-8 bytes");
+        }
         if (harq && fecRepairs <= 0)
             throw new CommandLineException("--harq requires outer FEC: pass --fec or --fec-repairs N with N greater than 0");
         if (prefixSpecified && !obfsEnabled)
@@ -576,8 +648,8 @@ internal static class CommandLine
                 throw new CommandLineException("--look quic cannot be combined with --obfs, --obfs-prefix or a profile obfsPrefix; QUIC look replaces outer obfuscation");
             if (postQuantum == PostQuantumPolicy.Disabled)
                 throw new CommandLineException("--pq off cannot be combined with --look quic: the QUIC look handshake is inherently hybrid post-quantum; use --pq auto or require");
-            if (command == "socks5" && lookName is null)
-                throw new CommandLineException("socks5 --look quic requires --look-name NAME (the site name the relay fronts)");
+            if (isLocalProxy && lookName is null)
+                throw new CommandLineException($"{command} --look quic requires --look-name NAME (the site name the relay fronts)");
             if (command == "relay" && lookSite is null)
                 throw new CommandLineException("relay --look quic requires --look-site HOST:PORT (the real HTTP/3 site non-look senders are carried to)");
             if (lookShapePath is not null)
@@ -602,11 +674,11 @@ internal static class CommandLine
 
         string? profileWarning = profile == null
             ? null
-            : $"profile '{profile.Name}' sets fecGeneration={profile.FecGeneration}, fecRepairs={profile.FecRepairs}, harq={(profile.Harq ? "true" : "false")}, reorder={(profile.Reorder ? "true" : "false")}; FEC, HARQ and reorder do not apply in socks5 stream mode and are ignored";
+            : $"profile '{profile.Name}' sets fecGeneration={profile.FecGeneration}, fecRepairs={profile.FecRepairs}, harq={(profile.Harq ? "true" : "false")}, reorder={(profile.Reorder ? "true" : "false")}; FEC, HARQ and reorder do not apply in {command} stream mode and are ignored";
 
         return new RunOptions(
             command,
-            ParseEndpoint(listen, "--listen", allowPortZero: command == "socks5"),
+            ParseEndpoint(listen, "--listen", allowPortZero: isLocalProxy),
             needsTarget ? ParseEndpoint(target!, command == "server" ? "--upstream" : "--server") : null,
             password,
             fecRepairs,
@@ -627,7 +699,10 @@ internal static class CommandLine
             look,
             lookName,
             lookSite,
-            lookShape);
+            lookShape,
+            effectiveProtocol,
+            proxyUsername,
+            proxyPassphrase);
     }
 
     private static PostQuantumPolicy ParsePostQuantum(string text) => text.ToLowerInvariant() switch

@@ -7,10 +7,10 @@ using TsubasaSharp.Socks5;
 namespace TsubasaSharp.Cli;
 
 /// <summary>
-/// Writes the newline-delimited JSON control stream for <c>socks5 --control</c>.
+/// Writes the newline-delimited JSON control stream for the local proxy commands' <c>--control</c> option.
 /// This is the only type that touches stdout for that command; human-readable logs stay on stderr.
 /// The version 1 event contract is:
-///   ready:  v=1, event=ready, command=socks5, listen=actual bound endpoint (mixed SOCKS5 + HTTP proxy), server=relay endpoint
+///   ready:  v=1, event=ready, command=socks5|http, listen=actual bound endpoint, server=relay endpoint
 ///   stats:  v=1, event=stats, timestampMs, activeConnections, totalConnections, bytesUp, bytesDown
 ///   health: v=1, event=health, peerReachable (true|false) — a control peer answered a reserved probe stream;
 ///           stats alone do not prove that the relay is still responding
@@ -43,13 +43,16 @@ internal sealed class Socks5ControlOutput : IAsyncDisposable
 
     public static Socks5ControlOutput OpenStandardOutput() => new(Console.OpenStandardOutput());
 
-    public void WriteReady(IPEndPoint listen, IPEndPoint server)
+    public void WriteReady(IPEndPoint listen, IPEndPoint server, string command = "socks5")
     {
         // JsonEncodedText is AOT-safe and returns a JSON string body without surrounding quotes.
+        string commandJson = JsonEncodedText.Encode(string.IsNullOrEmpty(command) ? "socks5" : command).ToString();
         string listenJson = JsonEncodedText.Encode(listen.ToString()).ToString();
         string serverJson = JsonEncodedText.Encode(server.ToString()).ToString();
         WriteLine(string.Concat(
-            "{\"v\":1,\"event\":\"ready\",\"command\":\"socks5\",\"listen\":",
+            "{\"v\":1,\"event\":\"ready\",\"command\":\"",
+            commandJson,
+            "\",\"listen\":",
             "\"",
             listenJson,
             "\",\"server\":\"",

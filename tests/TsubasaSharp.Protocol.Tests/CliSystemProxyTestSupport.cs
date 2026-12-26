@@ -23,7 +23,9 @@ internal sealed class FakeSystemProxyBackend : ISystemProxyBackend
 
     public bool IsSupported { get; set; } = true;
 
-    public SystemProxyRole SupportedRoles => IsSupported ? SystemProxyRole.Http | SystemProxyRole.Https : SystemProxyRole.None;
+    public SystemProxyRole? RolesOverride { get; set; }
+
+    public SystemProxyRole SupportedRoles => IsSupported ? RolesOverride ?? (SystemProxyRole.Http | SystemProxyRole.Https) : SystemProxyRole.None;
 
     public WindowsProxySettings Settings => _settings;
 

@@ -4,7 +4,9 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using TsubasaSharp.Cli;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Crypto;
+using TsubasaSharp.Socks5;
 
 namespace TsubasaSharp.Protocol.Tests;
 
@@ -203,6 +205,148 @@ public sealed class CliSocks5MixedProxyTests
                 await WaitQuietlyAsync(relayTask);
             }
         }
+    }
+
+    [Fact]
+    public void Parse_HttpCommandDefaultsToHttpOnlyAndAutoCarrier()
+    {
+        RunOptions options = CommandLine.Parse([
+            "http", "--listen", "127.0.0.1:8080", "--server", "127.0.0.1:42000", "--password", "proxy-mode-value"]);
+        Assert.Equal("http", options.Command);
+        Assert.Equal(new IPEndPoint(IPAddress.Loopback, 8080), options.Listen);
+        Assert.Equal(ProxyProtocolMode.HttpOnly, options.Protocol);
+        Assert.Equal(CarrierSelectionMode.Auto, options.Carrier);
+        Assert.False(options.SystemProxy);
+    }
+
+    [Fact]
+    public void Parse_Socks5KeepsMixedDefaultAndProtocolAndLocalAuthAreSelectable()
+    {
+        RunOptions socks5 = CommandLine.Parse([
+            "socks5", "--listen", "[::1]:1080", "--server", "[::1]:42000", "--password", "proxy-mode-value"]);
+        Assert.Equal(new IPEndPoint(IPAddress.IPv6Loopback, 1080), socks5.Listen);
+        Assert.Equal(ProxyProtocolMode.Mixed, socks5.Protocol);
+
+        RunOptions mixed = CommandLine.Parse([
+            "http", "--listen", "127.0.0.1:0", "--server", "127.0.0.1:42000",
+            "--password", "proxy-mode-value", "--protocol", "mixed",
+            "--proxy-username", "alice", "--proxy-passphrase", "local-proxy-value"]);
+        Assert.Equal(ProxyProtocolMode.Mixed, mixed.Protocol);
+        Assert.Equal(0, mixed.Listen.Port);
+        Assert.Equal("alice", mixed.ProxyUsername);
+        Assert.Equal("local-proxy-value", mixed.ProxyPassphrase);
+
+        RunOptions socks5Only = CommandLine.Parse([
+            "socks5", "--listen", "127.0.0.1:1080", "--server", "127.0.0.1:42000", "--password", "proxy-mode-value",
+            "--protocol", "socks5", "--system-proxy"]);
+        Assert.Equal(ProxyProtocolMode.Socks5Only, socks5Only.Protocol);
+        Assert.True(socks5Only.SystemProxy);
+    }
+
+    [Theory]
+    [InlineData("ftp", false, false)]
+    [InlineData("http", true, false)]
+    [InlineData("mixed", false, true)]
+    public void Parse_RejectsInvalidProtocolOrLocalAuthCombination(string mode, bool withUsername, bool usernameOnly)
+    {
+        var args = new List<string> {
+            "http", "--server", "127.0.0.1:42000", "--password", "proxy-mode-value", "--protocol", mode };
+        if (withUsername)
+        {
+            args.Add("--proxy-username");
+            args.Add("alice");
+            args.Add("--proxy-passphrase");
+            args.Add("local-proxy-value");
+        }
+        if (usernameOnly)
+        {
+            args.Add("--proxy-username");
+            args.Add("alice");
+        }
+        Assert.Throws<CommandLineException>(() => CommandLine.Parse(args.ToArray()));
+    }
+
+    [Fact]
+    public async Task RunSocks5Async_HttpOnlyCommand_AnnouncesHttpAndAcceptsOnlyHttp()
+    {
+        using var timeout = new CancellationTokenSource(EventTimeout);
+        CancellationToken ct = timeout.Token;
+        int relayPort = GetFreeUdpPort();
+        byte[] psk = PasswordKeyDerivation.DerivePsk("http-only-command-value");
+        using var relayCts = new CancellationTokenSource();
+        Task<int> relayTask = Task.Run(() => StreamRelayRuntime.RunRelayAsync(
+            new IPEndPoint(IPAddress.Loopback, relayPort), psk, relayCts.Token));
+        await using var httpTarget = new HttpStubServer();
+        using var proxyCts = new CancellationTokenSource();
+        var capture = new CaptureStream();
+        Task<int> proxyTask = Task.Run(() => StreamRelayRuntime.RunSocks5Async(
+            new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, relayPort), psk,
+            proxyCts.Token, obfs: null, control: true, controlStream: capture,
+            protocol: ProxyProtocolMode.HttpOnly, commandName: "http"));
+        try
+        {
+            JsonElement ready = await WaitForEventAsync(capture, "ready", null, ct);
+            Assert.Equal("http", ready.GetProperty("command").GetString());
+            IPEndPoint listen = IPEndPoint.Parse(ready.GetProperty("listen").GetString()!);
+            string absoluteRequest =
+                $"GET http://127.0.0.1:{httpTarget.Port}/mode?x=1 HTTP/1.1\r\n" +
+                $"Host: 127.0.0.1:{httpTarget.Port}\r\nConnection: close\r\n\r\n";
+            using (var client = new TcpClient())
+            {
+                await client.ConnectAsync(IPAddress.Loopback, listen.Port, ct);
+                NetworkStream stream = client.GetStream();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(absoluteRequest), ct);
+                string response = Encoding.Latin1.GetString(await ReadToEofAsync(stream, ct));
+                Assert.StartsWith("HTTP/1.1 200 OK\r\n", response);
+                Assert.EndsWith("hello", response);
+            }
+            string received = await httpTarget.RequestHead.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.StartsWith("GET /mode?x=1 HTTP/1.1\r\n", received);
+
+            using (var socksClient = new TcpClient())
+            {
+                await socksClient.ConnectAsync(IPAddress.Loopback, listen.Port, ct);
+                NetworkStream stream = socksClient.GetStream();
+                await stream.WriteAsync(new byte[] { 5, 1, 0 }, ct);
+                using var greetingTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                greetingTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+                var reply = new byte[512];
+                int read;
+                try
+                {
+                    read = await stream.ReadAsync(reply, greetingTimeout.Token);
+                }
+                catch (OperationCanceledException) when (greetingTimeout.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    read = 0;
+                }
+                if (read > 0)
+                    Assert.StartsWith("HTTP/1.1 400", Encoding.Latin1.GetString(reply, 0, read));
+            }
+            Assert.False(proxyTask.IsCompleted);
+            proxyCts.Cancel();
+            Assert.Equal(0, await proxyTask.WaitAsync(TimeSpan.FromSeconds(20), ct));
+        }
+        finally
+        {
+            proxyCts.Cancel();
+            await WaitQuietlyAsync(proxyTask);
+            relayCts.Cancel();
+            await WaitQuietlyAsync(relayTask);
+        }
+    }
+
+    [Fact]
+    public async Task RunSocks5Async_Socks5OnlyWithSystemProxy_RejectsBeforeConnecting()
+    {
+        using var timeout = new CancellationTokenSource(EventTimeout);
+        byte[] psk = PasswordKeyDerivation.DerivePsk("socks-only-system-value");
+        CliOperationException error = await Assert.ThrowsAsync<CliOperationException>(() =>
+            StreamRelayRuntime.RunSocks5Async(
+                new IPEndPoint(IPAddress.Loopback, 0), new IPEndPoint(IPAddress.Loopback, 9), psk,
+                timeout.Token, control: false, controlStream: null, systemProxy: true,
+                protocol: ProxyProtocolMode.Socks5Only, commandName: "socks5"));
+        Assert.Contains("HTTP-capable", error.Message);
     }
 
     private static int GetFreeUdpPort()

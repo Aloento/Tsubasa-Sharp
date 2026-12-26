@@ -51,30 +51,25 @@ public sealed class MixedHttpProxyErrorTests
     }
 
     [Theory]
-    [InlineData("BREW http://example.test:8080/pot HTTP/1.1\r\nHost: example.test\r\n\r\n")]
-    [InlineData("TRACE http://example.test:8080/trace HTTP/1.1\r\nHost: example.test\r\n\r\n")]
-    public async Task UnsupportedMethodsReturn405WithAllowHeader(string request)
+    [InlineData("BREW http://example.test:8080/pot HTTP/1.1\r\nHost: example.test\r\n\r\n", "BREW /pot HTTP/1.1")]
+    [InlineData("TRACE http://example.test:8080/trace HTTP/1.1\r\nHost: example.test\r\n\r\n", "TRACE /trace HTTP/1.1")]
+    public async Task TokenMethodsAreForwardedToTheTarget(string request, string expectedRequestLine)
     {
         using var timeout = TestAssertions.CreateTimeout();
         CancellationToken ct = timeout.Token;
-        int calls = 0;
-        Socks5Connector connector = (_, _) =>
-        {
-            Interlocked.Increment(ref calls);
-            throw new InvalidOperationException("The connector must not be called for unsupported methods.");
-        };
-        await using var host = await MixedTestServer.StartAsync(connector);
+        await using var target = HttpProbeTarget.Start();
+        var connector = new RecordingTcpConnector(target.EndPoint);
+        await using var host = await MixedTestServer.StartAsync(connector.Connector);
         await using var client = await RawProxyClient.ConnectAsync(host.EndPoint, ct);
         await client.SendAsync(request, ct);
         client.ShutdownSend();
 
         string response = Encoding.Latin1.GetString(await client.ReadToEofAsync(ct));
-        Assert.Equal("HTTP/1.1 405 Method Not Allowed", response.Split("\r\n")[0]);
-        Assert.Contains("Allow: ", response);
-        Assert.Contains("CONNECT", response);
-        Assert.Contains("GET", response);
-        Assert.Contains("POST", response);
-        Assert.Equal(0, calls);
+        Assert.Equal("HTTP/1.1 200 OK", response.Split("\r\n")[0]);
+        Assert.EndsWith("hello", response);
+        ReceivedHttpRequest forwarded = await target.ReadRequestAsync(ct);
+        Assert.Equal(expectedRequestLine, forwarded.RequestLine);
+        Assert.Equal("example.test:8080", forwarded.GetHeader("Host"));
     }
 
     [Fact]
