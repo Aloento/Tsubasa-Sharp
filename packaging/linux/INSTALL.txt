@@ -19,6 +19,16 @@ Contents
 
 The archive is flat: all files are at its root, with no wrapper directory. The same tar.gz layout can be referenced by a signed manifest upgrade (payload files at archive root). The archive name carries version and RID (linux-x64 or linux-arm64); match the RID to uname -m (x86_64 or aarch64).
 
+One-click alternative (from the GitHub Release root):
+
+    curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.sh | sudo bash
+
+That bootstrap resolves the latest non-prerelease release (or TSUBASA_VERSION, a strict SemVer without the leading v), downloads the matching linux-x64/linux-arm64 server archive and release SHA256SUMS, verifies the checksum, and then runs this archive's bundled install.sh. It additionally creates /etc/tsubasa-sharp/server.json when missing, bootstraps the rollout release and enables the hardened systemd unit. To pin the version through sudo, put the variable on the bash side of the pipe, for example:
+
+    curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.sh | sudo TSUBASA_VERSION=0.4.0 bash
+
+The bootstrap and bundled install scripts are checked statically and exercised against local fixtures; the one-click path is not executed on a real Linux host in this repository. The manual steps below remain the reference for an offline or inspected install. After a successful bootstrap, update through the signed rollout workflow rather than rerunning the bootstrap installer.
+
 1. Verify and unpack
 --------------------
 Next to the downloaded archive and its .sha256 file:
@@ -62,6 +72,8 @@ Step 1 - create the config and share URI (starts nothing):
     sudo tsubasa-sharp setup server --port 443
 
 For clients on other hosts, use `--listen 0.0.0.0:443` (or `--listen '[::]:443'`) and `--host <public-host-or-ip>` so the share URI advertises the right endpoint. setup writes /etc/tsubasa-sharp/server.json (root-owned, mode 0600) and prints a share URI that contains the server password. Keep it private and out of logs or bug reports. setup only creates the config; it does not install or start a service, probe a Look site or change firewall rules.
+
+The default `recommended` preset writes `obfsPrefix: tls` (TLS-record outer obfuscation), `postQuantum: require`, carrier auto, baseline FEC 16/0 and HARQ/reorder off. Clients must offer hybrid PQ and the same obfuscation. For older clients or a matched baseline, use `--preset upstream-compatible` (alias `basic`), which writes `obfsPrefix: off` and `postQuantum: auto`; explicit `--pq` overrides the policy. `--look-site HOST:PORT` instead enables the optional QUIC-like Look endpoint and forces obfuscation off; it requires a UDP-compatible carrier and the recommended preset, rejects fake-TCP or `--pq off`, is resolved during setup but not probed, and has no fallback. Existing configs are unaffected by presets.
 
 Allow the chosen UDP port for clients; if the config enables the fake-TCP carrier, also permit the TCP-looking traffic and supply the Linux carrier prerequisites. The packaged service runs with CAP_NET_BIND_SERVICE, CAP_NET_RAW and CAP_NET_ADMIN (and AF_NETLINK for iptables/nftables); raw TCP-looking fake-TCP uses its user-space state machine and scoped RST suppression via iptables or nftables. Other Linux capability/firewall environments may require operator changes. No firewall rules are installed by this package.
 

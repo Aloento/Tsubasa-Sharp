@@ -8,9 +8,26 @@ The server role is a relay. It authenticates clients with a shared password, ope
 
 Release server builds are NativeAOT, self-contained executables for Windows x64/arm64, Linux x64/arm64 and macOS arm64. Each archive also carries `gvisor-helper`, `VERSION`, `BUILD-INFO.txt`, and `SHA256SUMS`; Windows archives carry official Wintun for both Windows RIDs and WinDivert runtime files for x64. The Linux archive carries the service unit and the Windows archive carries service installer scripts. Verify archive checksums and `SIGNING.txt` from the release bundle before installing.
 
+The one-click server entry scripts on the latest release resolve the latest stable version, download the archive and `SHA256SUMS`, verify the checksum and run the bundled installer:
+
+```powershell
+# Windows: already-elevated PowerShell
+irm https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.ps1 | iex
+```
+
+```sh
+# Linux
+curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.sh | sudo bash
+
+# macOS: Apple silicon, per-user CLI and starter config, no daemon
+curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server.zsh | zsh
+```
+
+Pin a version by exporting `TSUBASA_VERSION` first (for the `sudo` Linux one-liner, `... | sudo TSUBASA_VERSION=0.4.0 bash`); in PowerShell set `$env:TSUBASA_VERSION = '0.4.0'` before `irm`. The Windows wrapper needs an elevated shell. The Simplified Chinese `install-server-zh-CN.ps1` is UTF-8 with a BOM: run it as a downloaded file (for example `powershell -ExecutionPolicy Bypass -File .\install-server-zh-CN.ps1`) instead of a bare `irm ... | iex`, and use the English wrapper for a piped install. When run as files, the server scripts can also verify an offline archive placed beside them. The zsh scripts are not syntax-checked in CI and real Linux/macOS install paths are not executed there; see [packaging](../../packaging/README.md) for the verification scope.
+
 ### Windows service
 
-Use `install-server-en.ps1` or `install-server-zh-CN.ps1`, or unpack a server archive and run its bundled `install-server.ps1` from an elevated PowerShell. The installer:
+Use the one-click command above, `install-server-en.ps1`/`install-server-zh-CN.ps1` as files, or unpack a server archive and run its bundled `install-server.ps1` from an elevated PowerShell. The installer:
 
 - installs under `%ProgramData%\Tsubasa-Sharp\server` with a versioned/current layout and creates `server.json` when missing;
 - registers the auto-start LocalSystem SCM service `TsubasaSharpServer` (display name `Tsubasa-Sharp Server`) running `tsubasa-sharp serve --windows-service --config ... --state-file ...`;
@@ -34,7 +51,7 @@ The manual archive installer `packaging/linux/install.sh` only seeds a payload, 
 
 ### macOS
 
-Unpack the arm64 CLI archive and run `serve` under a supervisor of your choice. There is no launchd installer or packaged service wrapper. The binary is a single NativeAOT CLI; keep its sibling `gvisor-helper` if you also run a local TUN client from this archive.
+The `install-server.zsh` bootstrap installs the arm64 CLI and a starter configuration under your user directories, prints a foreground `serve` command and needs no `sudo`. It does not install a launchd daemon. Unpack the arm64 CLI archive if you prefer a manual install, then run `serve` under a supervisor of your choice. The binary is a single NativeAOT CLI; keep its sibling `gvisor-helper` if you also run a local TUN client from this archive.
 
 ## Create a configuration
 
@@ -44,11 +61,13 @@ Run `setup server` on the server machine. For example:
 sudo tsubasa-sharp setup server --port 443 --host vpn.example.com --config /etc/tsubasa-sharp/server.json --uri-file /root/share.txt
 ```
 
-Flags select the listening socket, advertised host, configuration path, share credential filename, transport, optional QR image and overwrite behavior. Without `--host`, setup chooses the first usable advertised IPv4 address of an up, non-loopback, non-tunnel interface, skipping link-local addresses, and falls back to `127.0.0.1`. Prefer an explicit public DNS name or address. `--listen` accepts an IP literal, `*` (all IPv4/IPv6 interfaces) or `localhost` with a port. It does not resolve arbitrary listen hostnames.
+`--preset recommended|upstream-compatible|basic` selects the starting profile (default `recommended`); `--look-site HOST:PORT` selects the QUIC-like Look endpoint; `--pq off|auto|require` overrides the post-quantum policy. Flags also select the listening socket, advertised host, configuration path, share credential filename, transport, optional QR image and overwrite behavior. Without `--host`, setup chooses the first usable advertised IPv4 address of an up, non-loopback, non-tunnel interface, skipping link-local addresses, and falls back to `127.0.0.1`. Prefer an explicit public DNS name or address. `--listen` accepts an IP literal, `*` (all IPv4/IPv6 interfaces) or `localhost` with a port. It does not resolve arbitrary listen hostnames.
 
 The command generates a 32-byte random password, writes the server file atomically with owner-only permissions where supported, and emits the share credential. Text output prints the URI and terminal QR unless `--uri-file` suppresses them. `--uri-file` and `--qr-png` are secret files. Existing target files are refused unless `--force`; `--config`, `--uri-file` and `--qr-png` must be different paths. JSON output is always secret-free (`shareUri` null, `containsSecret` false), so automation that needs the credential must name `--uri-file`. A URI exceeding the QR limit of 2331 UTF-8 bytes fails before files are written.
 
-`setup server` creates a fresh server configuration with `mode: relay`, `transport: auto`, FEC `16/0`, HARQ and reorder off, obfuscation off, and no Look or VPN gateway settings. It never starts a service, changes firewall rules, or performs a Look-site reachability check. Its JSON schema is `tsubasa-sharp.setup.server` version 1; text and JSON fields describe the advert, listen, transport, tuning, file paths and any loopback warning. Review [Configuration](configuration.md#server-configuration) before editing the generated JSON.
+By default `setup server` applies the [recommended preset](configuration.md#presets): `mode: relay`, `transport: auto`, name `recommended-v1`, FEC `16/0`, HARQ and reorder off, `obfsPrefix: tls`, `postQuantum: require` and no Look or VPN gateway settings. Clients must then offer hybrid post-quantum key exchange and TLS-record obfuscation. `--preset upstream-compatible` (alias `basic`) restores the earlier baseline: name `basic-v1`, `obfsPrefix: off`, no Look and `postQuantum: auto`. Explicit `--pq` and `--transport` values override the preset when valid.
+
+`--look-site HOST:PORT` sets the Look name to the DNS host, resolves and stores its endpoint, forces `obfsPrefix` off and requires `transport` `udp` or `auto`. It rejects fake-TCP, the upstream-compatible preset and `--pq off`. The host is resolved during setup but not probed; no fallback is added, and the site must serve HTTP/3 for the chosen name. Without it, setup creates no Look fields. Setup never starts a service or changes firewall rules. Its JSON schema is `tsubasa-sharp.setup.server` version 1; text and JSON fields describe the advert, listen, transport, tuning, file paths and any loopback warning. Review [Configuration](configuration.md#server-configuration) before editing the generated JSON.
 
 ## Run and observe
 
@@ -59,7 +78,7 @@ tsubasa-sharp serve --config server.json --state-file /run/tsubasa-sharp/status.
 
 `serve` binds its listeners and then publishes heartbeat state. On Windows and macOS the default config path is in the user's local application data; Linux defaults to `/etc/tsubasa-sharp/server.json`. A manual run needs no administrator rights on Windows; binding privileged ports or enabling fake-TCP can still require privileges. `--state-file PATH` overrides the heartbeat path. The state file uses schema `tsubasa-sharp.service-state` version 1 and is consumed by `status`. Normal shutdown exits `0`; configuration/listener/state/runtime failure exits `1`; usage error exits `2`. Diagnostics go to stderr and the state records failures.
 
-`serve` is deterministic relay mode. Accepted connections are TSMS/1 streams by default, or CapStream when a client requests it and the relay offers both. Relay UDP extension capability `0x100` is Tsubasa-Sharp-specific and binds destination flows through the relay. It does not apply the direct client's outer FEC/HARQ/reorder layer. `postQuantum` controls hybrid CapPq negotiation; the default `auto` advertises ML-KEM-768 and upgrades an eligible session. The examples in [Protocol](protocol.md) describe how these layers compose.
+`serve` is deterministic relay mode. Accepted connections are TSMS/1 streams by default, or CapStream when a client requests it and the relay offers both. Relay UDP extension capability `0x100` is Tsubasa-Sharp-specific and binds destination flows through the relay. It does not apply the direct client's outer FEC/HARQ/reorder layer. `postQuantum` controls hybrid CapPq negotiation; omitted in configuration it means `auto`, and `setup server` writes `require` for the recommended preset and `auto` for upstream-compatible. The examples in [Protocol](protocol.md) describe how these layers compose.
 
 ## Transports and optional gateway modes
 
@@ -71,9 +90,9 @@ tsubasa-sharp serve --config server.json --state-file /run/tsubasa-sharp/status.
 
 After a session is established, its carrier is fixed. Changing transport settings requires a relay restart. Clients using automatic carrier selection try UDP and then fake-TCP where probing succeeds; a client cannot move an existing session.
 
-Optional `postQuantum` accepts `auto`, `off` or `require`. With `off` no hybrid upgrade is advertised. `require` refuses sessions that do not negotiate CapPq. See [Protocol](protocol.md#post-quantum-negotiation).
+Optional `postQuantum` accepts `auto`, `off` or `require`. Omitted means `auto`; the recommended setup writes `require`, while upstream-compatible writes `auto`. With `off` no hybrid upgrade is advertised. `require` refuses sessions that do not negotiate CapPq. See [Protocol](protocol.md#post-quantum-negotiation).
 
-`lookSite` enables the UDP-only Look entry point and forwards non-Look traffic to that configured site; `lookShapePath` supplies a shape profile. Look requires obfuscation off and `transport` `udp` or `auto`. Look is not TLS and has no TCP fallback. It needs a reachable site; setup does not probe it.
+`lookSite` enables the UDP-only Look entry point and forwards non-Look traffic to that configured site; `lookShapePath` supplies a shape profile. `setup server --look-site HOST:PORT` writes `lookSite`, sets the Look name and turns outer obfuscation off. Look requires obfuscation off and `transport` `udp` or `auto`. Look is not TLS and has no TCP fallback. It needs a reachable site; setup does not probe it and adds no fallback.
 
 The optional `vpn` object enables the userspace Layer 3 gateway for TSLV/1 raw-IP clients. It configures client address allowlists, permitted destination networks, local gateway addresses, MTU limits, session and packet limits, and gateway-owned ICMP echo. TSLV is carried only over the TSMS/1 stream path and is distinct from normal TUN capture. It does not perform IP forwarding in the kernel. See [Layer 3 VPN](protocol.md#layer-3-vpn).
 

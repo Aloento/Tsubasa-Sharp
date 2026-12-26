@@ -10,13 +10,62 @@ Tsubasa-Sharp is a self-hosted network tunnel for your own server. Run the relay
 
 *Desktop dashboard. The [Client guide](docs/en/client.md#desktop-app) describes profiles, capture modes and settings.*
 
+## Install
+
+Install the desktop app with one command. The bootstrap script resolves the latest stable release, downloads the matching archive and `SHA256SUMS`, verifies the SHA-256 checksum, and runs the bundled verified installer. Desktop installs are per-user and need no administrator rights.
+
+**Windows desktop (PowerShell):**
+
+```powershell
+irm https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install.ps1 | iex
+```
+
+**Linux desktop:**
+
+```sh
+curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install.sh | bash
+```
+
+**macOS desktop:**
+
+```sh
+curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install.zsh | zsh
+```
+
+To run the server side, choose one of these:
+
+**Windows server** (run in an already-elevated PowerShell; the installer creates the service):
+
+```powershell
+irm https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.ps1 | iex
+```
+
+**Linux server:**
+
+```sh
+curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.sh | sudo bash
+```
+
+**macOS server CLI** (Apple silicon, per-user; no daemon):
+
+```sh
+curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server.zsh | zsh
+```
+
+The macOS server script installs the CLI and a starter configuration under your user directories, prints the foreground `serve` command, and installs no launchd daemon; no `sudo` is required. The Windows server script needs an elevated shell. For localized server wrappers, use the `-zh-CN` files from the release; run them as downloaded files rather than piping the UTF-8 BOM script through `irm | iex`, for which the English wrapper above is the supported choice.
+
+To pin a release instead of following the latest stable one, export `TSUBASA_VERSION` in the shell that runs the script before the same command, for example `export TSUBASA_VERSION=0.4.0` for the Linux and macOS desktop commands and the macOS server CLI. For the `sudo` Linux one-liner use `curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.sh | sudo TSUBASA_VERSION=0.4.0 bash`. In PowerShell set `$env:TSUBASA_VERSION = '0.4.0'` before `irm`. Supply the version without a leading `v`; run scripts as files with `--version`/`-Version` instead of the environment variable if you prefer.
+
+Prefer a manual download? Pick the desktop archive for Windows x64/arm64, Linux x64/arm64 or macOS arm64 on [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest), unpack it, and run its bundled installer. Server CLI archives and checksums are on the same release. Scripts are not yet exercised on real Linux or macOS installation paths in CI, and the zsh scripts are not syntax-checked there; see [packaging](packaging/README.md) for the verification scope.
+
 ## What you can do
 
 - **Run your own relay.** The Windows installer registers an auto-start LocalSystem service; the Linux installer prepares a hardened systemd unit and signed rollout workflow. A standalone server CLI is available for every supported platform.
 - **Capture traffic on the desktop.** Choose **TUN**, **System proxy**, or **None**. A fresh TUN installation creates a local interface, applies routing and DNS policy, and terminates TCP with the bundled gVisor helper by default. A managed stack is the explicit alternative.
 - **Use local proxies or a TUN device from the CLI.** `socks5` exposes a mixed SOCKS5/HTTP listener on loopback, `tun` manages the system interface and its recovery journal, and `relay` forwards through an upstream relay. `client` and `server` expose the direct UDP tunnel.
 - **Select a carrier.** UDP is the baseline. Fake-TCP is available for relay, SOCKS5 and TUN sessions on Linux x64/arm64 and Windows x64. `auto` tries UDP, then fake-TCP where supported.
-- **Negotiate a hybrid post-quantum session.** Endpoints advertise ML-KEM-768 through CapPq and negotiate it opportunistically by default, with `off` and `require` policies. Look mode uses a hybrid X25519 + ML-KEM-768 handshake.
+- **Start from a working preset.** New profiles and `setup server` default to `recommended`: carrier `auto`, TLS-record outer obfuscation, FEC `16/0`, HARQ/reorder off and, on the server, a required hybrid ML-KEM session. `upstream-compatible` (alias `basic`) restores the previous baseline with obfuscation off and opportunistic post-quantum negotiation.
+- **Negotiate a hybrid post-quantum session.** Endpoints advertise ML-KEM-768 through CapPq; `off`, `auto` and `require` are available per command or server configuration. The recommended server setup requires the upgrade, while Look mode is inherently hybrid (X25519 + ML-KEM-768).
 - **Share and manage profiles.** The CLI `profile` commands and desktop app use the same on-disk catalog. Profiles store the name of a password environment variable, not the password. Share URIs and QR images contain the password in plaintext.
 - **Route selected traffic over IPv6.** Server and client listeners accept IPv6 literals and dual-stack wildcards. Normal TUN sessions on Windows and Linux have opt-in IPv6 alongside IPv4; the Layer 3 VPN mode is a separate raw-IP gateway feature.
 
@@ -24,16 +73,18 @@ Tsubasa-Sharp is a self-hosted network tunnel for your own server. Run the relay
 
 ## Server
 
-Download the archive for your platform from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest). Server versions exist for Windows x64/arm64, Linux x64/arm64, and macOS arm64. Windows and Linux include installer scripts in English and Simplified Chinese; macOS uses the server CLI archive with your own supervisor.
+Server versions exist for Windows x64/arm64, Linux x64/arm64, and macOS arm64. The Windows and Linux server installers exist in English and Simplified Chinese; macOS uses the server CLI archive with your own supervisor. Prefer a manual install? Download the server archive from [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest) and use its bundled installer.
 
 ```sh
-tsubasa-sharp setup server --port 443 --host vpn.example.com
+tsubasa-sharp setup server --host vpn.example.com --port 443
 tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json
 ```
 
-`setup server` generates a password, writes owner-only configuration where supported, and prints a secret share URI and terminal QR; it can also save them to files. Choose an address and port clients can reach and allow the traffic through your firewall and NAT. `setup server` does not configure a firewall or install a service. On Linux the default path is `/etc/tsubasa-sharp/server.json`; Windows and macOS default to a per-user path. The release installers create the system configuration for you.
+`setup server` uses the [recommended preset](docs/en/configuration.md#presets) by default: carrier `auto`, `obfsPrefix: tls`, FEC `16/0`, no Look name, and `postQuantum: require`, with profile name `recommended-v1`. It generates a password, writes owner-only configuration where supported, and prints a secret share URI and terminal QR; it can also save them to files. Choose an address and port clients can reach and allow the traffic through your firewall and NAT. `setup server` does not configure a firewall or install a service. On Linux the default path is `/etc/tsubasa-sharp/server.json`; Windows and macOS default to a per-user path. The release installers create the system configuration for you.
 
-`serve` reads a strict JSON relay configuration, accepts UDP and optionally fake-TCP on the same endpoint, and writes heartbeat state for `tsubasa-sharp status`. Optional settings enable hybrid post-quantum negotiation, a QUIC-like Look endpoint, or the Layer 3 raw-IP gateway. See [Server](docs/en/server.md) for installers, service operation, upgrades, and recovery.
+Clients must then offer hybrid post-quantum key exchange and the same TLS-record obfuscation. For older or non-matching clients, create the server with `tsubasa-sharp setup server --preset upstream-compatible --host vpn.example.com --port 443` (alias `--preset basic`), which writes obfuscation off and `postQuantum: auto`. `--pq off|auto|require` and `--transport auto|udp|fake-tcp` remain explicit overrides. To run the QUIC-like Look endpoint instead of outer obfuscation, add `--look-site HOST:PORT`; setup resolves the site but does not probe it, requires UDP-compatible transport and rejects the upstream-compatible preset or `--pq off`.
+
+`serve` reads a strict JSON relay configuration, accepts UDP and optionally fake-TCP on the same endpoint, and writes heartbeat state for `tsubasa-sharp status`. Optional settings enable a QUIC-like Look endpoint or the Layer 3 raw-IP gateway; hybrid post-quantum negotiation is controlled by `postQuantum`. See [Server](docs/en/server.md) for service operation, upgrades, rollback and recovery.
 
 ## Client
 
@@ -51,7 +102,11 @@ If an existing `capture.json` is empty, oversized, unreadable, malformed or cont
 
 The default TCP terminator for desktop TUN is the bundled `gvisor-helper`. The app locates it next to the executable, in a native runtime directory, through `TSUBASA_GVISOR_HELPER`, or on `PATH`. A missing helper is an error; TUN does not silently switch to the managed stack. Choose managed explicitly in Settings or with `--netstack managed`. The helper is not used by the Layer 3 VPN mode.
 
-The profile editor exposes carrier, upstream stream mode and Look name. Settings expose TUN fields including netstack, IPv6, rules and rule manifests, DNS transports, MTU, interface, relay address, system DNS servers, journal path, Linux DNS backend and Wintun options. Advanced CLI-only controls include an explicit helper path, password override, run duration, control events, and some rule and socket-protection tuning. TUN is not a kill switch. The desktop app does not expose the Layer 3 VPN mode.
+A new profile in the desktop editor starts from the recommended preset (`recommended-v1`, `127.0.0.1:443`, TLS-record obfuscation). The **Starting setup** selector offers **Recommended** and **Upstream-compatible** only while creating a profile; editing an existing profile hides it and never rewrites its settings. Choosing Upstream-compatible clears the Look host (the hint explains this) and applies the baseline while keeping what you typed for name, host, port, password, ID, environment variable and upstream streams. A recommended draft with a valid Look name turns TLS obfuscation off; fake-TCP is rejected. Name, host, port, server password, ID, environment variable, **UpstreamStreams** and **LookName** are editable. Only the common fields are shown at first; **Show/Hide advanced connection options** reveals the rest and expands automatically for non-default settings or validation errors.
+
+Importing a share whose ID already exists offers **Import as a copy (keep both)** as the primary action: the copy gets a new ID suffix (for example `-2`), a ` (copy)` display name and its own password, and the existing profile is left untouched. **Replace** is styled as a danger action. The active profile carries an **Active** badge and does not show a redundant **Set active** button.
+
+In **Settings**, TUN fields (netstack, IPv6, rules and rule manifests, DNS transports, MTU, interface, relay address, system DNS servers, journal path, Linux DNS backend and Wintun options) sit behind **Show/Hide advanced TUN options**. The section expands automatically when invalid stored preferences need attention and hides fields that the current platform does not support. Advanced CLI-only controls include an explicit helper path, password override, run duration, control events, and some rule and socket-protection tuning. TUN is not a kill switch. The desktop app does not expose the Layer 3 VPN mode.
 
 See [Client](docs/en/client.md#capture-modes) for operating details and the [Configuration guide](docs/en/configuration.md#desktop-capture-preferences) for persisted fields.
 
@@ -91,9 +146,12 @@ On macOS the installer's default prefix is `~/.local`, with the CLI command at `
 
 ### Upstream compatibility
 
-Tsubasa-Sharp is an independent implementation. Its defensible interoperability with upstream `tsubasa`/`yamabiko` is the **base v2 UDP datagram session**: X25519 + Argon2id pre-shared-key authentication, AES-GCM/TLV handshake, base DATA/FRAG/FEC/HARQ/reorder behavior, obfuscation with matching settings, and the hybrid ML-KEM exchange tested in both directions against pinned upstream binaries. This is not feature parity.
+Tsubasa-Sharp is an independent implementation, not feature parity with upstream. Measured on a clean loopback with pinned upstream `tsubasa` binaries (`808c8d6b`):
 
-The internal TSMS/1 stream protocol, relay UDP extension, Look mode, Layer 3 TSLV gateway, TUN behavior, multipath negotiation, and mobile options do not interoperate with upstream. Upstream-stream support is a separate CapStream implementation; timing behavior against upstream binaries is not established. Upstream adaptive FEC (`Rest`/`Wide`) is not implemented. Defaults differ: Tsubasa-Sharp leaves HARQ and reorder off unless configured. The adaptive FEC rule here is based on acknowledged delivery falling below 50%, not on an upstream strategy. See the full [compatibility matrix](docs/en/protocol.md#upstream-compatibility).
+- **Base v2 UDP session with ML-KEM, both directions.** An upstream client connects to our CLI server and our client connects to an upstream server, carrying a 2048-byte UDP echo through FRAG. Both runs require hybrid post-quantum key exchange; matched settings use UDP, one path, no obfuscation and baseline FEC/HARQ/reorder.
+- **CapStream (upstream streams) over UDP, both directions.** Our `UpstreamStreams` harness against an upstream `relay.NewServer` driver exchanges a 131072-byte TCP echo with negotiated capabilities `0x8`; the upstream `relay.Client` against our CLI relay negotiates `0x9` (PQ plus CapStream) and exchanges the same echo.
+
+These are real-binary loopback checks without added loss; they do not establish lossy or high-latency timing parity. Look/QUIC, fake-TCP, TUN, the relay UDP extension `0x100`, TSMS/1, multipath and the yamabiko harness are not measured as interoperable with upstream. Upstream adaptive FEC (`Rest`/`Wide`) is not implemented. The adaptive FEC rule here is based on acknowledged delivery falling below 50%, not on an upstream strategy. See the full [compatibility matrix](docs/en/protocol.md#upstream-compatibility) and the reproducible harness in [scripts/interop/upstream](scripts/interop/upstream/README.md).
 
 ### Security, signing, and limits
 

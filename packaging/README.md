@@ -59,7 +59,10 @@ Neither mobile app is distributed on an app store and neither has an in-app upda
 
 ## Verification and metadata files
 
+- `install.ps1`, `install.sh`, `install.zsh`: one-click desktop installers for Windows, Linux and macOS (see below).
+- `install-server.zsh`: one-click macOS arm64 server CLI installer (per-user, no service).
 - `install-server-en.ps1`, `install-server-zh-CN.ps1`, `install-server-en.sh`, `install-server-zh-CN.sh`: one-click server installers (see below).
+- At release time the bundle has 48 assets: platform archives, the four desktop/server bootstrap entry scripts above, the four localized server wrappers, mobile artifacts, verifier tools and signed metadata.
 - `SHA256SUMS`: SHA-256 of every other release asset.
 - `RELEASE-NOTES.md`, `README.txt`, `SIGNING.txt`: notes, bundle guide and exact signing scope.
 - `release-manifest.json`: unsigned bundle summary (11 platform artifacts in the default feed: five server, five desktop, one Android).
@@ -72,6 +75,25 @@ Neither mobile app is distributed on an app store and neither has an in-app upda
 Release signing uses `RELEASE_SIGNING_KEY_PEM` and `RELEASE_SIGNING_KEY_ID` when configured; otherwise the assemble job generates an ephemeral demo key and marks the bundle `Release signing mode: ephemeral-demo`. The private key never enters the bundle. Windows desktop executables are not Authenticode-signed. The macOS app is ad-hoc signed and not notarized. Both may trigger SmartScreen or Gatekeeper. No private keys or passwords are stored in this repository.
 
 The update library's default trust anchor pins only `tsubasa-demo-2026`; desktop Settings uses that built-in anchor and accepts no custom key. A feed produced with an ephemeral demo key does not verify against that anchor. CLI update commands can pin a matching ECDSA P-256 public-key PEM and key ID via paired options/environment variables. Never derive trust from a feed-supplied key or key ID. The byte-level format and verification order are in [UPDATE-CONTRACT.md](UPDATE-CONTRACT.md).
+
+## One-click installers
+
+The release root carries copy-paste bootstrap scripts. Each resolves the latest non-prerelease release through GitHub's `releases/latest` redirect (or uses `TSUBASA_VERSION` without a leading `v`), downloads the matching platform archive and release `SHA256SUMS`, verifies SHA-256, and then runs the installer bundled in the verified archive. A bootstrap can also be run against a downloaded archive.
+
+| Target | Command | Result |
+| --- | --- | --- |
+| Windows desktop | `irm https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install.ps1 \| iex` | Per-user desktop app, CLI and helper; no administrator rights. |
+| Linux desktop | `curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install.sh \| bash` | Per-user desktop app, CLI and helper. |
+| macOS desktop | `curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install.zsh \| zsh` | Per-user app bundle, CLI and helper. |
+| Windows server | `irm https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.ps1 \| iex` | Service install from an already-elevated PowerShell prompt. |
+| Linux server | `curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.sh \| sudo bash` | Seeds the versioned payload, creates config if missing, enables and starts the hardened systemd unit through rollout bootstrap. |
+| macOS server CLI | `curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server.zsh \| zsh` | Apple-silicon CLI and starter config under the user's directories; prints the foreground `serve` command. No launchd daemon and no `sudo`. |
+
+To pin a version, set `TSUBASA_VERSION` in the shell that runs the script. For Linux/macOS calls that is `export TSUBASA_VERSION=0.4.0` before the one-liner; the Linux server form must pass it through `sudo`, for example `curl -fsSL .../install-server-en.sh | sudo TSUBASA_VERSION=0.4.0 bash`. In PowerShell set `$env:TSUBASA_VERSION = '0.4.0'` before `irm ... | iex`. When a bootstrap is run as a file, `--version`/`-Version` are also accepted. Do not include a leading `v`.
+
+The Windows zh-CN server wrapper files carry a UTF-8 BOM. Run them as downloaded files; for a bare `irm ... | iex` invocation use `install-server-en.ps1`. The bootstrappers verify the archive against release `SHA256SUMS` before invoking the bundled verified installer; that installer performs the per-file checks again. `install.ps1`, `install-server-zh-CN.ps1` and `install-server-en.ps1` require PowerShell 5.1+; the shell wrappers require bash or zsh as named.
+
+Validation limits: `zsh` is not installed on every local CI runner, so the zsh scripts are skipped by syntax checking when it is absent. The one-click Linux and macOS install paths are not executed on those operating systems in this repository; CI exercises bootstrap logic through local fixture servers and syntax checks. Manual archive installers remain available for inspection and offline use (see per-platform files below).
 
 ## One-click server installers
 
