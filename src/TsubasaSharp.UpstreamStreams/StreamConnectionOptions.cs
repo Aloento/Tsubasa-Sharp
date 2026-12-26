@@ -17,8 +17,27 @@ public sealed class StreamConnectionOptions
     public int SendBuffer { get; init; } = StreamProtocol.DefaultSendBuffer;
     public int RetransmitMilliseconds { get; init; } = 200;
 
+    /// <summary>
+    /// True when the peer negotiated Cap312 and reads the latest compact stream-layer forms:
+    /// LAST/MEMBER tails, LREPAIR, brief member/repair forms, and extended TALLY trail reports.
+    /// The caller derives this from the session's negotiated capabilities; it is not advertised here.
+    /// </summary>
+    public bool Reads312 { get; init; }
+
+    /// <summary>
+    /// True when the peer reads the Cap310 report extensions (AGAIN). Cap312 implies this.
+    /// The caller derives this from the session's negotiated capabilities.
+    /// </summary>
+    public bool Reads310 { get; init; }
+
     /// <summary>Optional monotonic millisecond clock (defaults to Environment.TickCount64); used by Tick to age unacknowledged packets.</summary>
     public Func<long>? NowMilliseconds { get; init; }
+
+    /// <summary>
+    /// Optional send scheduler supplied for this connection. The default is a bounded latency-first
+    /// scheduler. Do not share a scheduler instance between connections if their path ids are unrelated.
+    /// </summary>
+    public IStreamSendScheduler? SendScheduler { get; init; }
 
     internal void Validate()
     {

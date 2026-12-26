@@ -187,11 +187,11 @@ public sealed class StreamConnectionCongestionTests
         ulong sentWithRepairs = connection.LastSentPacketNumber;
         Assert.True(sentWithRepairs > originalLast, "repairs should be emitted after the loss report");
 
-        // Next stays at the first original packet, but the named stripe is complete.
-        // This closes the stripe and credits repairs whose packet numbers are above Next.
+        // Next stays at the first original packet, but both the prompt OPEN stripe and the
+        // bulk stripe are complete. This credits repairs whose numbers are above Next.
         clock.Now = 300;
         DeliverTally(connection, sentWithRepairs, sentWithRepairs + 1, 1,
-            new[] { new TallyStripe(1, true, 0, 0) });
+            new[] { new TallyStripe(1, true, 0, 0), new TallyStripe(2, true, 0, 0), new TallyStripe(5, true, 0, 0) });
 
         Assert.Equal(PathLossKind.None, connection.LastLossKind);
         Assert.Equal(1, connection.LossSpellCount);

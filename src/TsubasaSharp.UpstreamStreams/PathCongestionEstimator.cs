@@ -150,6 +150,7 @@ public sealed class PathCongestionEstimator
     private int _randomLossEvents;
     private int _lossSpellCount;
     private bool _lossSpellActive;
+    private double _smoothedLossRate;
     private long _lastLossMilliseconds = long.MinValue / 4;
     private int _cleanReportsSinceLoss = 100;
     private bool _previousReportHadLoss;
@@ -184,6 +185,8 @@ public sealed class PathCongestionEstimator
     public long Round => _round;
     public int LossSpellCount => _lossSpellCount;
     public int RandomLossEventCount => _randomLossEvents;
+    /// <summary>Exponentially smoothed fraction of reported packets that were lost (0..1).</summary>
+    public double SmoothedLossFraction => _smoothedLossRate;
     public long RestartCount => _restartCount;
     public int BandwidthSampleCount => _bandwidthSampleCount;
     public int CycleIndex => _cycleIndex;
@@ -367,6 +370,12 @@ public sealed class PathCongestionEstimator
         long ackedBytes = Math.Max(0, observation.NewlyAckedBytes);
         int lostPackets = Math.Max(0, observation.LostPackets);
         long lostBytes = Math.Max(0, observation.LostBytes);
+        int observedPackets = ackedPackets + lostPackets;
+        if (observedPackets > 0)
+        {
+            double sampleLoss = lostPackets / (double)observedPackets;
+            _smoothedLossRate = _smoothedLossRate * 0.875 + sampleLoss * 0.125;
+        }
 
         double deliveryRate = 0;
         if (ackedBytes > 0)

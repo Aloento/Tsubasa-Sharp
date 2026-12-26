@@ -15,7 +15,7 @@ public readonly record struct StreamFecRepair(uint Seed, byte[] Coded);
 /// </summary>
 public static class StreamFec
 {
-    /// <summary>Largest source count a stream stripe can have: two halves for each of at most 256 members.</summary>
+    /// <summary>Largest source count the GF(256) block supports; a whole-symbol stream stripe uses at most 256.</summary>
     public const int MaxSources = StreamProtocol.StripeMax * 2;
 
     /// <summary>Bytes each source symbol carries ahead of its payload.</summary>
