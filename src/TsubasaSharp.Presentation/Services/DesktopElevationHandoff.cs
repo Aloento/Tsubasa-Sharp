@@ -221,21 +221,33 @@ public sealed class DesktopElevationHandoffClient
                     // replaced inside the directory validated above.
                     File.Move(temporary, marker);
                 }
-                catch (IOException) when (File.Exists(marker))
+                catch (IOException)
                 {
-                    var existing = new FileInfo(marker);
-                    string content = existing.Length == DesktopElevationHandoff.ChallengeLength
-                        ? File.ReadAllText(marker, Encoding.ASCII).Trim()
-                        : string.Empty;
-                    if (!string.Equals(content, _challenge, StringComparison.Ordinal))
+                    if (File.Exists(marker))
                     {
+                        var existing = new FileInfo(marker);
+                        string content = existing.Length == DesktopElevationHandoff.ChallengeLength
+                            ? File.ReadAllText(marker, Encoding.ASCII).Trim()
+                            : string.Empty;
+                        if (string.Equals(content, _challenge, StringComparison.Ordinal))
+                        {
+                            try { File.Delete(temporary); } catch (Exception) { }
+                            _signaled = true;
+                            return true;
+                        }
                         File.Delete(marker);
-                        File.Move(temporary, marker);
                     }
-                    else
+                    else if (EntryExists(marker))
                     {
-                        try { File.Delete(temporary); } catch (Exception) { }
+                        // A directory or symlink named ready.txt can never be a valid readiness
+                        // proof. It lives only in this private handoff directory, so remove that
+                        // unexpected entry rather than letting it block every retry forever.
+                        if ((File.GetAttributes(marker) & FileAttributes.Directory) != 0)
+                            Directory.Delete(marker, recursive: true);
+                        else
+                            File.Delete(marker);
                     }
+                    File.Move(temporary, marker);
                 }
                 _signaled = true;
                 return true;
@@ -245,6 +257,23 @@ public sealed class DesktopElevationHandoffClient
                 try { File.Delete(temporary); } catch (Exception) { }
                 return false;
             }
+        }
+    }
+
+    private static bool EntryExists(string path)
+    {
+        try
+        {
+            _ = File.GetAttributes(path);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return false;
         }
     }
 }

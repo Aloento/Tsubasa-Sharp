@@ -5,7 +5,7 @@ namespace TsubasaSharp.Presentation;
 /// privilege boundary so an elevated child (UAC or pkexec) reads and writes the same profiles,
 /// capture preferences and settings instead of the administrator/root profile's directory. The override
 /// is deliberately narrow: one dedicated environment variable on Linux, or one dedicated switch on
-/// Windows/macOS, never HOME or unrelated environment. Both sides use the helpers below; paths come only
+/// Windows, never HOME or unrelated environment. Both sides use the helpers below; paths come only
 /// from the parent's <see cref="AppPaths.DataDirectory"/>, never from an update feed or other input.
 /// </summary>
 public static class DesktopElevationDataPath

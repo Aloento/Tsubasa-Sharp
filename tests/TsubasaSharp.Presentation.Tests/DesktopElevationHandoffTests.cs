@@ -62,6 +62,45 @@ public sealed class DesktopElevationHandoffTests
     }
 
     [Fact]
+    public async Task DirectoryReadyMarker_IsReplacedByTheRealChild()
+    {
+        using var handoff = DesktopElevationHandoff.Create();
+        string directory = handoff.Arguments[1];
+        DesktopElevationHandoff.ConsumeStartupArguments(new[] { handoff.Arguments[0], directory }, out DesktopElevationHandoffClient? client);
+        Assert.NotNull(client);
+        string marker = Path.Combine(directory, "ready.txt");
+        Directory.CreateDirectory(marker);
+        File.WriteAllText(Path.Combine(marker, "unexpected.txt"), "stale");
+        Assert.False(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromMilliseconds(120)));
+        Assert.True(client!.TrySignalReady());
+        Assert.True(File.Exists(marker));
+        Assert.False(Directory.Exists(marker));
+        Assert.True(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
+    public async Task DanglingSymlinkReadyMarker_IsReplacedByTheRealChild()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var handoff = DesktopElevationHandoff.Create();
+        string directory = handoff.Arguments[1];
+        DesktopElevationHandoff.ConsumeStartupArguments(new[] { handoff.Arguments[0], directory }, out DesktopElevationHandoffClient? client);
+        Assert.NotNull(client);
+        string marker = Path.Combine(directory, "ready.txt");
+        try
+        {
+            File.CreateSymbolicLink(marker, Path.Combine(directory, "missing-target"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or NotSupportedException)
+        {
+            return;
+        }
+        Assert.True(client!.TrySignalReady());
+        Assert.True(File.Exists(marker));
+        Assert.True(await handoff.WaitForReadyAsync(() => false, TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public void DuplicateSwitchWithMissingFirstValue_StripsEveryInternalOccurrence()
     {
         using var handoff = DesktopElevationHandoff.Create();
