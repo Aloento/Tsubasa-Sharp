@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using TsubasaSharp.Cli;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Dns;
@@ -457,6 +459,51 @@ public sealed partial class CliServerProductTests
                 throw;
             }
             return 0;
+        }
+    }
+
+    [Fact]
+    public async Task Tun_Subprocess_OpenStdinWithStopFlag_DoesNotBlockPreparationFailure()
+    {
+        string executable = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "TsubasaSharp.Cli.exe" : "TsubasaSharp.Cli");
+        Assert.True(File.Exists(executable), $"CLI host not found next to the test assembly: {executable}");
+        string missing = Path.Combine(Path.GetTempPath(), "tsubasa-tun-missing-" + Guid.NewGuid().ToString("N") + ".json");
+        var info = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+        info.ArgumentList.Add("tun");
+        info.ArgumentList.Add("--profile");
+        info.ArgumentList.Add(missing);
+        info.ArgumentList.Add("--stop-on-stdin-eof");
+        using Process process = Process.Start(info) ?? throw new InvalidOperationException("failed to spawn the CLI process");
+        try
+        {
+            // Deliberately keep the stdin pipe open: Console.In.ReadAsync blocks synchronously on
+            // redirected console input in the BCL. A configuration failure must still exit promptly.
+            Task exit = process.WaitForExitAsync();
+            try { await exit.WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (TimeoutException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+                throw new Xunit.Sdk.XunitException("TUN process blocked on standard input before reporting a configuration failure.");
+            }
+            string stderr = await process.StandardError.ReadToEndAsync();
+            Assert.NotEqual(0, process.ExitCode);
+            Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (Exception) { }
+            }
         }
     }
 

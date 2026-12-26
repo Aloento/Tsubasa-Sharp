@@ -186,7 +186,7 @@ internal static class TunCommand
         // The watcher owns its read cancellation. Awaiting its disposal on every exit (including
         // preparation failures) prevents in-process callers from leaking a pending stdin read.
         await using StdinStopWatcher? stdinWatcher = parsed.StopOnStdinEof
-            ? new StdinStopWatcher(standardInput ?? Console.In, cancellationToken)
+            ? new StdinStopWatcher(standardInput ?? Console.In, cancellationToken, useBlockingConsoleReader: standardInput is null)
             : null;
         CancellationToken operationToken = stdinWatcher?.Token ?? cancellationToken;
         using TunPreparedHost prepared = await PrepareAsync(parsed, operationToken, resolveHost, environment).ConfigureAwait(false);
@@ -308,20 +308,53 @@ internal static class TunCommand
         private readonly CancellationTokenSource _readCancellation = new();
         private readonly CancellationTokenSource _sessionCancellation;
         private readonly Task _watch;
+        private readonly bool _useBlockingConsoleReader;
+        private int _cancelRequested;
 
-        public StdinStopWatcher(TextReader input, CancellationToken outer)
+        public StdinStopWatcher(TextReader input, CancellationToken outer, bool useBlockingConsoleReader)
         {
             _sessionCancellation = CancellationTokenSource.CreateLinkedTokenSource(outer);
-            _watch = WatchStandardInputEofAsync(input, _sessionCancellation, _readCancellation.Token);
+            _useBlockingConsoleReader = useBlockingConsoleReader;
+            _watch = useBlockingConsoleReader
+                // Console.In.ReadAsync is the base synchronous TextReader read on redirected pipes: it
+                // blocks its caller and ignores the token before returning a Task. Start the blocking
+                // read on the thread pool so preparation and teardown are never held behind stdin.
+                ? Task.Run(() => WatchBlockingConsoleInput(input))
+                : WatchStandardInputEofAsync(input, _sessionCancellation, _readCancellation.Token);
         }
 
         public CancellationToken Token => _sessionCancellation.Token;
 
+        private void WatchBlockingConsoleInput(TextReader input)
+        {
+            try
+            {
+                char[] buffer = new char[256];
+                while (Volatile.Read(ref _cancelRequested) == 0)
+                {
+                    if (input.Read(buffer, 0, buffer.Length) <= 0) break;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+            if (Volatile.Read(ref _cancelRequested) != 0) return;
+            try { _sessionCancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
         public async ValueTask DisposeAsync()
         {
+            Interlocked.Exchange(ref _cancelRequested, 1);
             await _readCancellation.CancelAsync().ConfigureAwait(false);
-            try { await _watch.ConfigureAwait(false); }
-            catch (OperationCanceledException) { }
+            if (!_useBlockingConsoleReader)
+            {
+                try { await _watch.ConfigureAwait(false); }
+                catch (OperationCanceledException) { }
+            }
+            // A blocking console read can only finish when the OS delivers EOF or data. It runs on a
+            // pool background task and is abandoned on other exit paths; the CLI process can exit, and
+            // it never cancels the session after this watcher is disposed.
             _sessionCancellation.Dispose();
             _readCancellation.Dispose();
         }
