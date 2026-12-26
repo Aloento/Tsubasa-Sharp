@@ -23,7 +23,7 @@ public sealed class PostQuantumNegotiationTests
     [Fact]
     public void AdvertisedCapabilities_NormalizesCapPqByPolicy()
     {
-        const ulong baseCaps = ProtocolV2.CapStream | ProtocolV2.CapDatagram | RelayDatagramCapabilityForTest;
+        const ulong baseCaps = ProtocolV2.CapStream | ProtocolV2.CapDatagram | RelayDatagramProtocol.Capability;
         Assert.Equal(baseCaps, PostQuantumNegotiation.AdvertisedCapabilities(baseCaps | PqCaps, PostQuantumPolicy.Disabled));
         Assert.Equal(baseCaps, PostQuantumNegotiation.AdvertisedCapabilities(baseCaps, PostQuantumPolicy.Opportunistic));
         Assert.Equal(baseCaps | PqCaps, PostQuantumNegotiation.AdvertisedCapabilities(baseCaps | PqCaps, PostQuantumPolicy.Opportunistic));
@@ -32,8 +32,6 @@ public sealed class PostQuantumNegotiationTests
         Assert.Equal(0UL, PostQuantumNegotiation.AdvertisedCapabilities(0, PostQuantumPolicy.Opportunistic));
         Assert.Throws<ArgumentOutOfRangeException>(() => PostQuantumNegotiation.AdvertisedCapabilities(baseCaps, (PostQuantumPolicy)99));
     }
-
-    private const ulong RelayDatagramCapabilityForTest = 1UL << 8;
 
     [Fact]
     public void Disabled_NeverAdvertisesCapPqEvenWhenItIsInTheSuppliedCapabilities()

@@ -60,8 +60,8 @@ public readonly struct RelayDatagramPacket
 /// </remarks>
 public static class RelayDatagramProtocol
 {
-    /// <summary>Handshake capability bit value (0x100, bit 8) advertising relay UDP datagram extension v1.</summary>
-    public const ulong Capability = 1UL << 8;
+    /// <summary>Handshake capability bit value (private bit 33) advertising relay UDP datagram extension v1.</summary>
+    public const ulong Capability = 1UL << 33;
 
     /// <summary>Outer tunnel frame type carrying relay UDP extension packets (0x10, distinct from STREAM 0x0F).</summary>
     public const byte FrameType = 0x10;

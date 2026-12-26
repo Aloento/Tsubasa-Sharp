@@ -15,7 +15,7 @@ public static class L3VpnProtocol
     public const byte Version = 1;
 
     /// <summary>Relay capability advertised by both peers when an Layer 3 VPN gateway is available.</summary>
-    public const ulong Capability = 1UL << 9;
+    public const ulong Capability = 1UL << 34;
 
     /// <summary>Reserved stream target that selects the gateway instead of an outbound TCP dial.</summary>
     public const string StreamHost = "l3-vpn.tsubasa.invalid";

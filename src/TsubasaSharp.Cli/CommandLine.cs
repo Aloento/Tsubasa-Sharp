@@ -85,9 +85,9 @@ internal static class CommandLine
         writer.WriteLine("system-proxy enable requires --endpoint HOST:PORT and keeps the ledger until disable or recover; socks5 --system-proxy applies its bound listener (mixed mode) and http --system-proxy applies its bound HTTP-capable listener once ready, and both restore the original settings on exit.");
         writer.WriteLine("");
         writer.WriteLine("Relay/socks5 provide local proxy servers: relay terminates a v2 UDP or fake-TCP session and negotiates");
-        writer.WriteLine("either upstream Tsubasa streams (CapStream 0x8) or the TSMS/1 multiplexer (CapTsm 0x1000), plus");
+        writer.WriteLine("either upstream Tsubasa streams (CapStream 0x8) or the TSMS/1 multiplexer (private CapTsm), plus");
         writer.WriteLine("the post-quantum key exchange CapPq 0x1 by default and the optional authenticated UDP datagram extension");
-        writer.WriteLine("(0x100). In upstream mode, streams use the upstream Tsubasa stream protocol; in TSMS/1 mode they");
+        writer.WriteLine("(a private high-bit capability). In upstream mode, streams use the upstream Tsubasa stream protocol; in TSMS/1 mode they");
         writer.WriteLine("are carried in STREAM (0x0f) frames. socks5 binds one mixed no-auth port by default for");
         writer.WriteLine("SOCKS5 CONNECT and HTTP proxy clients; http binds an HTTP-only no-auth port by default (CONNECT, absolute-form HTTP/1.x, keep-alive, chunked bodies and Upgrade/101 passthrough).");
         writer.WriteLine("--protocol mixed|http|socks5 selects the accepted protocol on either command, relaying through that session.");
@@ -190,8 +190,8 @@ internal static class CommandLine
         writer.WriteLine("Usage: tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--pq off|auto|require] [--look quic --look-site HOST:PORT [--look-shape PATH]]");
         writer.WriteLine("");
         writer.WriteLine("Binds --listen for v2 relay sessions (password PSK; negotiates either CapStream 0x8 for the upstream");
-        writer.WriteLine("Tsubasa stream layer or CapTsm 0x1000 for TSMS/1, CapPq 0x1 post-quantum exchange by default, plus");
-        writer.WriteLine("the optional authenticated UDP datagram extension 0x100). Upstream streams use the upstream Tsubasa");
+        writer.WriteLine("Tsubasa stream layer or private CapTsm for TSMS/1, CapPq 0x1 post-quantum exchange by default, plus");
+        writer.WriteLine("the optional authenticated UDP datagram extension using a private high bit). Upstream streams use the upstream Tsubasa");
         writer.WriteLine("stream protocol; TSMS/1 streams are decoded from STREAM frames. Each accepted stream is opened as a");
         writer.WriteLine("TCP connection to its target, and relay datagrams are forwarded to their destination.");
         writer.WriteLine("Domain names are resolved on this relay. No outer FEC or reorder. With --pq off CapPq is not advertised.");
@@ -220,7 +220,7 @@ internal static class CommandLine
         writer.WriteLine("");
         writer.WriteLine("Binds --listen TCP as one mixed no-auth SOCKS5 + HTTP proxy port by default: the first byte 0x05");
         writer.WriteLine("selects SOCKS5 CONNECT; HTTP proxy clients can send absolute-form http:// requests or");
-        writer.WriteLine("CONNECT host:port tunnels. Streams use the TSMS/1 multiplexer (CapTsm 0x1000) over a v2");
+        writer.WriteLine("CONNECT host:port tunnels. Streams use the TSMS/1 multiplexer (private CapTsm) over a v2");
         writer.WriteLine("UDP or fake-TCP session by default; a profile with upstreamStreams=true selects the upstream");
         writer.WriteLine("Tsubasa stream layer (CapStream 0x8) instead. CapPq 0x1 is advertised by default; target host names are resolved");
         writer.WriteLine("only by the relay. SOCKS5 supports IPv4, IPv6 and domain CONNECT targets and RFC 1928");

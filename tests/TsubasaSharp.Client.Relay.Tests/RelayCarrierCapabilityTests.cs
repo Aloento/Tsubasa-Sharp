@@ -57,6 +57,28 @@ public sealed class RelayCarrierCapabilityTests
     }
 
     [Fact]
+    public void PrivateCapabilities_StayAboveUpstream312Bits_InEveryCarrierMode()
+    {
+        const ulong upstreamLowBits = 0xffffUL;
+        Assert.Equal(0UL, (ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability) & upstreamLowBits);
+        var modes = new[]
+        {
+            new RelayStreamClientOptions(),
+            new RelayStreamClientOptions { UseUpstreamStreams = true },
+            new RelayStreamClientOptions { L3Datagrams = new TunnelDatagramRailOptions() },
+        };
+        foreach (RelayStreamClientOptions options in modes)
+        {
+            foreach (CarrierKind carrier in new[] { CarrierKind.Udp, CarrierKind.FakeTcp })
+            {
+                bool upstream = RelayStreamClient.RequiredCapabilities(options, carrier) == ProtocolV2.CapStream;
+                ulong expectedPublic = ProtocolV2.CapPq | (upstream ? ProtocolV2.CapStream : 0UL);
+                Assert.Equal(expectedPublic, RelayStreamClient.OfferedCapabilities(options, carrier) & upstreamLowBits);
+            }
+        }
+    }
+
+    [Fact]
     public void UdpAndFakeTcp_UseUpstreamStreams_OfferCapStreamWithoutL3()
     {
         var options = new RelayStreamClientOptions { UseUpstreamStreams = true };

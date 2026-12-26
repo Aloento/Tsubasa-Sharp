@@ -106,17 +106,17 @@ public sealed class RelayStreamClient : IAsyncDisposable
     /// <summary>True when the live client uses the upstream Tsubasa reliable stream protocol rather than TSMS/1.</summary>
     public bool UsesUpstreamStreams => _upstream is not null;
 
-    /// <summary>True when both peers negotiated <see cref="RelayDatagramProtocol.Capability"/> (0x100, relay UDP datagram extension v1).</summary>
+    /// <summary>True when both peers negotiated <see cref="RelayDatagramProtocol.Capability"/> (private bit 33, relay UDP datagram extension v1).</summary>
     public bool SupportsRelayDatagram => (NegotiatedCapabilities & RelayDatagramProtocol.Capability) == RelayDatagramProtocol.Capability;
 
     /// <summary>Best-effort UDP flow CLOSE notifications dropped because the close pump was stalled and its bounded queue filled.</summary>
     public long DroppedUdpCloseNotifications => _udp.DroppedCloseFrames;
 
-    /// <summary>True when both peers negotiated the opt-in Layer 3 VPN stream capability (bit 9).</summary>
+    /// <summary>True when both peers negotiated the opt-in Layer 3 VPN stream capability (private bit 34).</summary>
     public bool SupportsL3Vpn => (NegotiatedCapabilities & L3VpnProtocol.Capability) == L3VpnProtocol.Capability;
 
     /// <summary>
-    /// True when this client offered <see cref="RelayStreamClientOptions.L3Datagrams"/> (private bit 13)
+    /// True when this client offered <see cref="RelayStreamClientOptions.L3Datagrams"/> (private bit 35)
     /// and the relay negotiated it. A false value means no raw-IP rail exists; higher layers must not
     /// substitute a reliable TSMS stream for raw IP and may select their managed fallback.
     /// </summary>

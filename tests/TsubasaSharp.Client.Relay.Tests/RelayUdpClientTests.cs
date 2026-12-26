@@ -23,7 +23,7 @@ public sealed class RelayUdpClientTests
 
         Assert.True(client.SupportsRelayDatagram);
         Assert.Equal(BothCapabilities, client.NegotiatedCapabilities);
-        Assert.Equal(0x100UL, RelayDatagramProtocol.Capability);
+        Assert.Equal(0x200000000UL, RelayDatagramProtocol.Capability);
         Assert.Equal(0x10, RelayDatagramProtocol.FrameType);
 
         RelayUdpFlow flow = await client.OpenUdpAsync("127.0.0.1", echo.EndPoint.Port);

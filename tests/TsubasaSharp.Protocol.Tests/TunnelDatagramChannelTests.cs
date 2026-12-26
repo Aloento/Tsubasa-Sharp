@@ -191,12 +191,13 @@ public sealed class TunnelDatagramChannelTests
     }
 
     [Fact]
-    public void Capability_IsPrivateBit13_AndRailClassificationIsExplicit()
+    public void Capability_IsPrivateBit35_AndRailClassificationIsExplicit()
     {
-        Assert.Equal(1UL << 13, TunnelDatagramProtocol.Capability);
-        Assert.Equal(0x2000UL, TunnelDatagramProtocol.Capability);
+        Assert.Equal(1UL << 35, TunnelDatagramProtocol.Capability);
+        Assert.Equal(0x800000000UL, TunnelDatagramProtocol.Capability);
         Assert.Equal(0UL, TunnelDatagramProtocol.Capability & ProtocolV2.CapTsm);
         Assert.Equal(0UL, TunnelDatagramProtocol.Capability & L3VpnProtocol.Capability);
+        Assert.Equal(0UL, (ProtocolV2.CapTsm | RelayDatagramProtocol.Capability | L3VpnProtocol.Capability | TunnelDatagramProtocol.Capability) & 0xffffUL);
         Assert.NotEqual(TunnelDatagramProtocol.Capability, TunnelDatagramProtocol.Capability & L3VpnProtocol.Capability);
         Assert.Equal(MaximumPacket, TunnelDatagramProtocol.MaxDatagramBytes);
         Assert.Equal(MaximumPacket, TunnelDatagramChannel.MaxDatagramBytes);

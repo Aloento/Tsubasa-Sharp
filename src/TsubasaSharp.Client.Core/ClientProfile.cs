@@ -84,7 +84,7 @@ public sealed record ClientProfile
 
     /// <summary>
     /// Use the upstream Tsubasa reliable stream protocol (capability <c>0x08</c>) for relay stream
-    /// sessions instead of TsubasaSharp TSMS/1 (capability <c>0x1000</c>). Omitted JSON values default to false.
+    /// sessions instead of TsubasaSharp TSMS/1 (private capability <see cref="TsubasaSharp.Crypto.ProtocolV2.CapTsm"/>). Omitted JSON values default to false.
     /// </summary>
     public bool UpstreamStreams { get; init; }
 
