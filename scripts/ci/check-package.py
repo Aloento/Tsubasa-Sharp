@@ -909,10 +909,19 @@ def check_release_installers(repo_root: Path, chk: Findings) -> str | None:
         require(rel, "SHA256SUMS", "sha256sum", "releases", "install.sh", "server.json", "systemctl", "--archive", "--rid", "--version", "--no-service")
     require("packaging/install-server/install-server-zh-CN.sh", "安装")
     for rel in ("packaging/install-server/install-server-en.ps1", "packaging/install-server/install-server-zh-CN.ps1"):
-        require(rel, "SHA256SUMS", "Get-FileHash", "Expand-Archive", "install-server.ps1", "ArchivePath", "releases")
+        require(rel, "SHA256SUMS", "Get-FileHash", "Expand-Archive", "install-server.ps1", "ArchivePath", "releases", "NoService", "Alias('NoTask')", "NoTask = $NoService")
     require("packaging/install-server/install-server-zh-CN.ps1", "安装")
-    require("packaging/windows/server/install-server.ps1", "Register-ScheduledTask", "Tsubasa-Sharp Server", "server.json", "SHA256SUMS", "install-server.ps1")
-    require("packaging/windows/server/uninstall-server.ps1", "Unregister-ScheduledTask", "Tsubasa-Sharp Server")
+    require(
+        "packaging/windows/server/install-server.ps1",
+        "TsubasaSharpServer", "New-Service", "StartupType Automatic", "--windows-service", "Export-ScheduledTask",
+        "Unregister-ScheduledTask", "failureflag", "restart/5000/restart/15000/restart/60000", "Test-IsAdministrator",
+        "Set-ServiceFileAcl", "Wait-TsubasaServiceHealthy", "NoService", "server.json", "SHA256SUMS", "install-server.ps1",
+    )
+    require(
+        "packaging/windows/server/uninstall-server.ps1",
+        "TsubasaSharpServer", "sc.exe delete", "sc.exe stop", "Unregister-ScheduledTask", "Remove-TsubasaService",
+        "programDataRoot", "localAppData", "PurgeConfig", "server.json",
+    )
     require("packaging/windows/README.txt", "tsubasa-sharp-client-", "install-server-en.ps1", "BUILD-INFO.txt")
     require("packaging/macos/README.txt", "tsubasa-sharp-client-", "install.zsh", "TsubasaSharp.app")
     require("packaging/linux/CLIENT-README.txt", "TsubasaSharp.App.Avalonia", "install.sh", "uninstall.sh")

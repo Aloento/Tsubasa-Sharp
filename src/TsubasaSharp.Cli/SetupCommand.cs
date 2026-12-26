@@ -178,7 +178,8 @@ internal static class SetupCommand
 
         try
         {
-            CliSecureFile.WriteAtomic(configPath, config.Serialize() + "\n", overwrite: options.Force);
+            CliSecureFile.WriteAtomic(configPath, config.Serialize() + "\n", overwrite: options.Force,
+                aclPolicy: CliFileAclPolicy.ServerConfig);
         }
         catch (CliOperationException ex)
         {

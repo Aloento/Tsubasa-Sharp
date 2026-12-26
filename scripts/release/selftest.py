@@ -885,6 +885,181 @@ def build_release_provided_key_and_env_validation():
 
 
 @test
+def windows_server_service_installer_contract():
+    packaging = package_desktop.PACKAGING_DIR
+    installer_path = packaging / "windows" / "server" / "install-server.ps1"
+    uninstaller_path = packaging / "windows" / "server" / "uninstall-server.ps1"
+    wrapper_paths = [packaging / "install-server" / name for name in ("install-server-en.ps1", "install-server-zh-CN.ps1")]
+    scripts = {path: path.read_bytes() for path in [installer_path, uninstaller_path] + wrapper_paths}
+    for path, raw in scripts.items():
+        assert b"\r" not in raw, f"{path.name}: installer scripts must use LF line endings"
+        decoded = raw.decode("utf-8-sig")
+        assert "TODO" not in decoded and "FIXME" not in decoded, path.name
+    installer = scripts[installer_path].decode("utf-8")
+    uninstaller = scripts[uninstaller_path].decode("utf-8")
+    for needle in (
+        "[Alias('NoTask')]",
+        "[switch]$NoService",
+        "$ServiceName = 'TsubasaSharpServer'",
+        "-StartupType Automatic",
+        "New-Service",
+        "Export-ScheduledTask",
+        "Unregister-ScheduledTask",
+        "Restore-PreviousService -PreviousService $previousService",
+        "Register-ScheduledTask -TaskName $TaskName -Xml $legacyTaskXml",
+        "restart/5000/restart/15000/restart/60000",
+        "'failureflag', $ServiceName, '1'",
+        "'reset=', '86400'",
+        "sc.exe description",
+        "*S-1-5-18:(OI)(CI)F",
+        "*S-1-5-32-544:(OI)(CI)F",
+        "Set-ServiceFileAcl -Path $ConfigPath",
+        "$migrationConfigSource",
+        "Wait-TsubasaServiceHealthy",
+        "requires an elevated PowerShell prompt",
+    ):
+        assert needle in installer, "install-server.ps1 is missing " + needle
+    binary_line = next(line.strip() for line in installer.splitlines() if line.strip().startswith("$binaryPath = "))
+    assert binary_line == """$binaryPath = '"' + $exe + '" serve --windows-service --config "' + $ConfigPath + '" --state-file "' + $stateFile + '"'"""
+    admin_gate = installer.index("if (-not $NoService -and -not (Test-IsAdministrator))")
+    checksum_verify = installer.index("if (-not $SkipVerify) { Test-BundleChecksums")
+    assert admin_gate < checksum_verify, "admin check must run before bundle verification and file changes"
+    for forbidden in ("New-NetFirewallRule", "Set-NetFirewallRule", "Remove-NetFirewallRule", "netsh"):
+        assert forbidden not in installer, forbidden
+    for needle in (
+        "$ServiceName = 'TsubasaSharpServer'",
+        "sc.exe stop $ServiceName",
+        "sc.exe delete $ServiceName",
+        "Unregister-ScheduledTask -TaskName $TaskName",
+        "Remove-TsubasaService",
+        "Remove-LegacyTask",
+        "StartsWith('.incoming-')",
+        "StartsWith('.backup-')",
+        "$isServiceInstallDir = $InstallDir.Equals($serviceInstallDir, [StringComparison]::OrdinalIgnoreCase)",
+        "if (($isServiceInstallDir -or $null -ne $existingService) -and -not (Test-IsAdministrator))",
+        "$PurgeConfig",
+        "Refusing to uninstall: $InstallDir has no Tsubasa-Sharp server marker",
+    ):
+        assert needle in uninstaller, "uninstall-server.ps1 is missing " + needle
+    for path in wrapper_paths:
+        wrapper = scripts[path].decode("utf-8-sig")
+        for needle in ("[Alias('NoTask')]", "[switch]$NoService", "NoTask = $NoService"):
+            assert needle in wrapper, f"{path.name} is missing {needle}"
+
+    powershell = _powershell_prefix()
+    if not powershell:
+        raise _SkipTest("PowerShell is unavailable")
+
+    def quoted(value):
+        return "'" + str(value).replace("'", "''") + "'"
+
+    parse = (
+        "$files = @(" + ", ".join(quoted(path) for path in scripts) + "); $failed = $false; "
+        "foreach ($f in $files) { $tokens = $null; $parseErrors = $null; "
+        "[System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$parseErrors) | Out-Null; "
+        "foreach ($parseError in $parseErrors) { Write-Output ('PARSE ' + $f + ': ' + $parseError.Message); $failed = $true } }; "
+        "if ($failed) { exit 1 }"
+    )
+    parsed = _run_command(powershell + ["-Command", parse])
+    assert parsed.returncode == 0, parsed.stdout + parsed.stderr
+
+
+@test
+def windows_server_installer_noservice_roundtrip_and_elevation_gate():
+    if os.name != "nt":
+        return
+    powershell = _powershell_prefix()
+    if not powershell:
+        raise _SkipTest("PowerShell is unavailable")
+    probe_command = (
+        "$t = Get-ScheduledTask -TaskName 'Tsubasa-Sharp Server' -ErrorAction SilentlyContinue; "
+        "$s = Get-Service -Name 'TsubasaSharpServer' -ErrorAction SilentlyContinue; "
+        "$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); "
+        "[ordered]@{ task = ($null -ne $t); service = ($null -ne $s); admin = $admin } | ConvertTo-Json -Compress"
+    )
+
+    def probe():
+        result = _run_command(powershell + ["-Command", probe_command])
+        assert result.returncode == 0, result.stdout + result.stderr
+        return json.loads(result.stdout.strip())
+
+    before = probe()
+    if before["task"] or before["service"]:
+        return
+    packaging = package_desktop.PACKAGING_DIR / "windows" / "server"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        bundle = root / "bundle"
+        bundle.mkdir()
+        for name in ("install-server.ps1", "uninstall-server.ps1"):
+            shutil.copyfile(packaging / name, bundle / name)
+        (bundle / "tsubasa-sharp.exe").write_bytes(b"test server payload\n")
+        (bundle / "VERSION").write_text("9.9.9\n", encoding="utf-8")
+        (bundle / "SHA256SUMS").write_text("", encoding="utf-8")
+
+        def seed(name):
+            target = root / name
+            target.mkdir()
+            config = target / "server.json"
+            config.write_text('{"version":1,"password":"keep-me"}\n', encoding="utf-8")
+            return target, config
+
+        def run_installer(target, config, *flags):
+            return _run_command(powershell + [
+                "-File", str(bundle / "install-server.ps1"), "-InstallDir", str(target),
+                "-ConfigPath", str(config), "-SkipVerify",
+            ] + list(flags))
+
+        def run_uninstaller(target, *flags):
+            return _run_command(powershell + [
+                "-File", str(target / "uninstall-server.ps1"), "-InstallDir", str(target),
+            ] + list(flags))
+
+        if not before["admin"]:
+            blocked_target = root / "needs-elevation"
+            blocked_config = root / "needs-elevation.json"
+            blocked_config.write_text('{"version":1}\n', encoding="utf-8")
+            blocked = run_installer(blocked_target, blocked_config)
+            assert blocked.returncode != 0, "service installation must not silently succeed without elevation"
+            assert "requires an elevated PowerShell prompt" in (blocked.stdout + blocked.stderr), blocked.stdout + blocked.stderr
+            assert not blocked_target.exists(), "non-admin service attempt created files"
+            assert blocked_config.read_text(encoding="utf-8") == '{"version":1}\n'
+
+        target, config = seed("keep-config")
+        original = config.read_text(encoding="utf-8")
+        result = run_installer(target, config, "-NoTask", "-Force")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert config.read_text(encoding="utf-8") == original
+        assert (target / "current" / "tsubasa-sharp.exe").read_bytes() == b"test server payload\n"
+        assert (target / "current" / "install-server.ps1").is_file()
+        assert (target / ".tsubasa-server-marker").is_file()
+        assert (target / "state").is_dir() and not (target / "state" / "status.json").exists()
+        assert "Windows service not registered (-NoService)" in result.stdout, result.stdout
+        after = probe()
+        assert after["task"] is False and after["service"] is False, "NoService registered a service or Scheduled Task"
+
+        (target / ".incoming-leftover").mkdir()
+        (target / ".incoming-leftover" / "file").write_text("x", encoding="utf-8")
+        (target / ".backup-leftover").mkdir()
+        (target / ".backup-leftover" / "file").write_text("x", encoding="utf-8")
+        removed = run_uninstaller(target)
+        assert removed.returncode == 0, removed.stdout + removed.stderr
+        assert config.is_file() and config.read_text(encoding="utf-8") == original
+        assert not (target / "current").exists() and not (target / "state").exists()
+        for gone in ("install-server.ps1", "uninstall-server.ps1", ".tsubasa-server-marker", ".incoming-leftover", ".backup-leftover"):
+            assert not (target / gone).exists(), gone
+
+        reinstalled = run_installer(target, config, "-NoService", "-Force")
+        assert reinstalled.returncode == 0, reinstalled.stdout + reinstalled.stderr
+        purged = run_uninstaller(target, "-PurgeConfig")
+        assert purged.returncode == 0, purged.stdout + purged.stderr
+        assert not config.exists()
+        assert not target.exists(), "uninstaller did not remove the empty install directory"
+        final = probe()
+        assert final["task"] is False and final["service"] is False, "NoService changed the host services"
+
+
+@test
 def server_installer_powershell_wrappers_forward_skip_verify():
     packaging = package_desktop.PACKAGING_DIR
     for name in ("install-server-en.ps1", "install-server-zh-CN.ps1"):
@@ -903,7 +1078,7 @@ def server_installer_powershell_wrappers_forward_skip_verify():
             archive = case_dir / archive_name
             inner = "\n".join([
                 "param([string]$InstallDir = '', [int]$Port = 443, [switch]$NoTask, [switch]$NoStart, [string]$Listen = '', [string]$HostName = '', [switch]$SkipVerify)",
-                "$value = [ordered]@{ SkipVerify = [bool]$SkipVerify; Port = $Port }",
+                "$value = [ordered]@{ SkipVerify = [bool]$SkipVerify; Port = $Port; NoService = [bool]$NoTask; NoStart = [bool]$NoStart }",
                 "if ($env:TSB_TEST_RECORD) { $value | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:TSB_TEST_RECORD -Encoding UTF8 }",
             ])
             with zipfile.ZipFile(archive, "w") as client:
@@ -921,7 +1096,7 @@ def server_installer_powershell_wrappers_forward_skip_verify():
             good = _run_command(base, env=env)
             assert good.returncode == 0, f"{name}: {good.stdout}\n{good.stderr}"
             seen = json.loads(record.read_text(encoding="utf-8-sig"))
-            assert seen["SkipVerify"] is False and seen["Port"] == 443, (name, seen)
+            assert seen == {"SkipVerify": False, "Port": 443, "NoService": True, "NoStart": True}, (name, seen)
             sums_path.unlink()
             record.unlink()
             bad = _run_command(base, env=env)
@@ -930,7 +1105,13 @@ def server_installer_powershell_wrappers_forward_skip_verify():
             skipped = _run_command(base + ["-SkipVerify"], env=env)
             assert skipped.returncode == 0, f"{name}: {skipped.stdout}\n{skipped.stderr}"
             seen = json.loads(record.read_text(encoding="utf-8-sig"))
-            assert seen["SkipVerify"] is True, (name, seen)
+            assert seen["SkipVerify"] is True and seen["NoService"] is True and seen["NoStart"] is True, (name, seen)
+            service_only = [argument for argument in base if argument not in ("-NoTask", "-NoStart")] + ["-NoService", "-SkipVerify"]
+            explicit = _run_command(service_only, env=env)
+            assert explicit.returncode == 0, f"{name}: {explicit.stdout}\n{explicit.stderr}"
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen == {"SkipVerify": True, "Port": 443, "NoService": True, "NoStart": False}, (name, seen)
+
 
 @test
 def server_installer_posix_wrappers_forward_skip_verify_and_refuse_existing_rollout():

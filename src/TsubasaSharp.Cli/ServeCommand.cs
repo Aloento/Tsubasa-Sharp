@@ -6,19 +6,32 @@ using TsubasaSharp.Obfs;
 
 namespace TsubasaSharp.Cli;
 
-internal sealed record ServeOptions(string ConfigPath, string StateFile);
+internal sealed record ServeOptions(string ConfigPath, string StateFile, bool WindowsService = false);
 
 /// <summary>
 /// Runs the real relay (UDP and/or fake-TCP according to the config transport) from a strict server config.
 /// The running state file is written only after
 /// the relay has bound its listener, is refreshed every five seconds, and is replaced by stopped on
-/// cancellation/fault. No GUI or service-manager integration is involved.
+/// cancellation/fault. Foreground execution is the default; on Windows, --windows-service instead hands
+/// the same relay loop to the Service Control Manager via <see cref="WindowsServiceHost"/>.
 /// </summary>
 internal static class ServeCommand
 {
     public static async Task<int> RunAsync(string[] args, CancellationToken cancellationToken)
     {
         ServeOptions options = Parse(args);
+        if (options.WindowsService)
+        {
+            if (!OperatingSystem.IsWindows())
+                throw new CliOperationException("E_WINDOWS_SERVICE_UNSUPPORTED",
+                    "serve --windows-service is supported only on Windows.");
+            return await WindowsServiceHost.RunAsync(options, cancellationToken).ConfigureAwait(false);
+        }
+        return await RunRelayAsync(options, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<int> RunRelayAsync(ServeOptions options, CancellationToken cancellationToken, Action? onRunning = null)
+    {
         ServerConfigFile config = ServerConfigFile.Load(options.ConfigPath);
 
         // Mode 'relay' is the plain v2 stream relay: it does not carry FEC, HARQ or reorder.
@@ -84,6 +97,7 @@ internal static class ServeCommand
             }
 
             CliLog.Info("serve", $"running listen={config.ListenText} state={options.StateFile}");
+            onRunning?.Invoke();
 
             Exception? heartbeatFailure = null;
             Task heartbeat = RunHeartbeatAsync(options.StateFile, config.ListenText, linked.Token,
@@ -139,6 +153,7 @@ internal static class ServeCommand
     {
         string? configPath = null;
         string? stateFile = null;
+        bool windowsService = false;
         for (int i = 0; i < args.Length; i++)
         {
             string raw = args[i];
@@ -162,6 +177,11 @@ internal static class ServeCommand
                     if (stateFile is not null) throw new CommandLineException("--state-file may be specified only once");
                     stateFile = FullPath(TakeValue(), "--state-file");
                     break;
+                case "--windows-service":
+                    if (inline is not null) throw new CommandLineException("--windows-service takes no value");
+                    if (windowsService) throw new CommandLineException("--windows-service may be specified only once");
+                    windowsService = true;
+                    break;
                 default:
                     throw new CommandLineException(option.StartsWith('-', StringComparison.Ordinal)
                         ? "unknown option for serve"
@@ -170,15 +190,18 @@ internal static class ServeCommand
         }
 
         if (configPath is null) throw new CommandLineException("missing required option --config PATH");
-        return new ServeOptions(configPath, stateFile ?? Path.GetFullPath(StatusCommand.DefaultStateFilePath()));
+        return new ServeOptions(configPath, stateFile ?? Path.GetFullPath(StatusCommand.DefaultStateFilePath()), windowsService);
     }
 
     public static void WriteHelp(TextWriter writer)
     {
-        writer.WriteLine("Usage: tsubasa-sharp serve --config PATH [--state-file PATH]");
+        writer.WriteLine("Usage: tsubasa-sharp serve --config PATH [--state-file PATH] [--windows-service]");
         writer.WriteLine("");
         writer.WriteLine("Loads a strict v1 server configuration (schema tsubasa-sharp.server.config), derives the PSK with Argon2id,");
-        writer.WriteLine("configures optional OBFS, and runs the relay until Ctrl+C. It does not require a GUI or administrator privileges.");
+        writer.WriteLine("configures optional OBFS, and runs the relay until Ctrl+C on the console. The console command needs no GUI or");
+        writer.WriteLine("administrator privileges. --windows-service runs the same relay under the Windows Service Control Manager instead");
+        writer.WriteLine("of a console; it must be launched by the SCM and is installed by the Windows server installer.");
+        writer.WriteLine("");
         writer.WriteLine("Deterministic config mode is 'relay'. The fields are schema, version, mode, transport (optional; absent means auto),");
         writer.WriteLine("listen{host,port}, advertise{host,port}, name, password, fecGeneration, fecRepairs, harq, reorder, and");
         writer.WriteLine("obfsPrefix (off|tls|random); unknown, duplicate, missing, or out-of-range fields are rejected without echoing config contents.");
@@ -189,13 +212,16 @@ internal static class ServeCommand
         writer.WriteLine("authenticated UDP datagram extension, optional OBFS, and service state file.");
         writer.WriteLine("Relay mode serves TSMS/1 streams and the authenticated UDP datagram extension; it does not apply outer FEC, HARQ or reorder,");
         writer.WriteLine("so fecGeneration=16/fecRepairs=0/harq=false/reorder=false is required and other values are rejected (E_SERVE_PROFILE_UNSUPPORTED).");
+        writer.WriteLine("The service reports START_PENDING during initialization and RUNNING only after running state is published, accepts");
+        writer.WriteLine("stop and shutdown, cancels the relay, writes stopped state, and reports STOPPED with a service-specific exit code");
+        writer.WriteLine("on failure. It writes a diagnostic log named serve.log next to the state file.");
         writer.WriteLine("");
         writer.WriteLine("Service state uses schema tsubasa-sharp.service-state v1 and the same fields read by 'tsubasa-sharp status'.");
-        writer.WriteLine("Running state is written only after the listener is bound, refreshed every 5 seconds, and replaced by stopped on Ctrl+C.");
-        writer.WriteLine("Running state includes pid, processStartTimeUtc and listen, with health=unknown. A state-file write failure stops the relay");
-        writer.WriteLine("and is reported as an error; it never reports running after a failed write. Default state path: platform default for status.");
-        writer.WriteLine("This command does not install/start a system service, probe look-site, or manage TUN. No password or share URI is logged.");
-        writer.WriteLine("Exit codes: 0 normal Ctrl+C shutdown, 1 config/listen/state/runtime failure, 2 usage error.");
+        writer.WriteLine("Running state is written only after the listener is bound, refreshed every 5 seconds, and replaced by stopped on Ctrl+C");
+        writer.WriteLine("or service stop. Running state includes pid, processStartTimeUtc and listen, with health=unknown. A state-file write");
+        writer.WriteLine("failure stops the relay and is reported as an error; it never reports running after a failed write. Default state path:");
+        writer.WriteLine("platform default for status. This command does not install/start a system service, probe look-site, or manage TUN.");
+        writer.WriteLine("No password or share URI is logged. Exit codes: 0 normal shutdown, 1 config/listen/state/runtime failure, 2 usage error.");
     }
 
     private static async Task RunHeartbeatAsync(string stateFile, string listen, CancellationToken cancellationToken, Action<Exception> onFailure)

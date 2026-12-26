@@ -53,7 +53,7 @@ internal static class ServiceStateFile
     {
         try
         {
-            CliSecureFile.WriteAtomic(path, json + "\n", overwrite: true);
+            CliSecureFile.WriteAtomic(path, json + "\n", overwrite: true, aclPolicy: CliFileAclPolicy.ServiceState);
         }
         catch (CliOperationException ex)
         {
