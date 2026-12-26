@@ -34,9 +34,14 @@ public sealed class RelayStreamClientOptions
     /// <summary>
     /// Carrier policy. <see cref="CarrierSelectionMode.Auto"/> (the default) tries UDP first, then fake-TCP when the
     /// capability probe succeeds (Linux x64/arm64 raw sockets with RST suppression, or Windows x64 with the WinDivert
-    /// driver and an elevated process), and falls back to UDP until the overall handshake deadline.
+    /// driver and an elevated process), and falls back to UDP until the overall handshake deadline. When both the
+    /// client and relay negotiate the private live-carrier capability, auto also measures delivered bytes both ways
+    /// per decision window, probes liveness with authenticated encrypted frames, and migrates the same session
+    /// between UDP and fake-TCP on sustained evidence. Auto UDP handshakes with default stream options offer both
+    /// CapStream and CapTsm; the relay selects the upstream stream protocol when it supports both.
     /// <see cref="CarrierSelectionMode.Udp"/> uses only UDP. <see cref="CarrierSelectionMode.FakeTcp"/>
     /// uses only fake-TCP and fails when the platform, privilege, or IPv4 endpoint requirement is not met.
+    /// Fixed modes never migrate.
     /// </summary>
     public CarrierSelectionMode Carrier { get; init; } = CarrierSelectionMode.Auto;
 

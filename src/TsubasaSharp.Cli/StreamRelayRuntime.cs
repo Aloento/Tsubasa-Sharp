@@ -395,7 +395,7 @@ internal static class StreamRelayRuntime
         bool l3DatagramEnabled = vpnGateway is not null && l3DatagramHandler is not null;
         ulong relayCapabilities = RelayCapabilities | (vpnGateway is null ? 0 : L3VpnProtocol.Capability) |
             (l3DatagramEnabled ? TunnelDatagramProtocol.Capability : 0);
-        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, relayCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
+        HandshakeResponder? responder = null;
         var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
         void RemovePeer(RelayPeer peer)
@@ -473,6 +473,12 @@ internal static class StreamRelayRuntime
                 }
             }
 
+            // Live carrier migration is offered only when both datagram listeners exist. It is
+            // a private opt-in capability; fixed UDP, fixed fake-TCP, IPv6 and look sessions do
+            // not advertise it and keep their original single-carrier behavior.
+            ulong liveCapabilities = relayCapabilities |
+                (wire is not null && fake is not null ? RelayLiveCarrierProtocol.Capability : 0);
+            responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, liveCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
             IPEndPoint boundEndPoint = wire is not null
                 ? (IPEndPoint)wire.LocalEndPoint!
                 : new IPEndPoint(listen.Address, fake!.Port);
@@ -557,7 +563,7 @@ internal static class StreamRelayRuntime
                     lock (peers) peers.TryGetValue(sid, out peer);
                     if (peer is not null && lookShaper.TryUnwrap(datagram, out byte[] inner))
                     {
-                        peer.HandleWireDatagram(inner);
+                        peer.HandleWireDatagram(inner, lookSend, remote);
                         return;
                     }
                 }
@@ -590,7 +596,7 @@ internal static class StreamRelayRuntime
                     try
                     {
                         lock (responderGate)
-                            accepted = responder.Accept(datagram);
+                            accepted = responder!.Accept(datagram);
                     }
                     catch (Exception ex)
                     {
@@ -657,7 +663,7 @@ internal static class StreamRelayRuntime
                     uint sid = BinaryPrimitives.ReadUInt32BigEndian(datagram);
                     RelayPeer? peer;
                     lock (peers) peers.TryGetValue(sid, out peer);
-                    peer?.HandleWireDatagram(datagram);
+                    peer?.HandleWireDatagram(datagram, send, remote);
                 }
             }
 
@@ -756,6 +762,10 @@ internal static class StreamRelayRuntime
     internal static bool IsFakeTcpHandshakeAllowed(ulong offeredCapabilities, bool l3DatagramEnabled)
     {
         if ((offeredCapabilities & ProtocolV2.CapTsm) == 0) return true;
+        // Auto mode dual-offers CapStream and CapTsm on its UDP probe so the relay can pick the
+        // upstream stream protocol (it prefers CapStream whenever negotiated). That is still a
+        // CapStream handshake, never TSMS/1, and is allowed on fake-TCP.
+        if ((offeredCapabilities & ProtocolV2.CapStream) != 0) return true;
         return l3DatagramEnabled &&
             (offeredCapabilities & TunnelDatagramProtocol.Capability) == TunnelDatagramProtocol.Capability &&
             (offeredCapabilities & L3VpnProtocol.Capability) == L3VpnProtocol.Capability;
@@ -869,8 +879,9 @@ internal static class StreamRelayRuntime
     private sealed class RelayPeer
     {
         private readonly Session _session;
-        private readonly IPEndPoint _clientEndpoint;
-        private readonly Action<byte[], IPEndPoint> _sendWire;
+        private readonly object _routeGate = new();
+        private IPEndPoint _clientEndpoint;
+        private Action<byte[], IPEndPoint> _sendWire;
         private readonly StreamMux? _mux;
         private readonly StreamConnection? _upstream;
         private readonly LinkReportTracker? _linkReports;
@@ -918,7 +929,7 @@ internal static class StreamRelayRuntime
                     if (fields.Length != 0) frame = TunnelFrameCodec.JoinFields(frame, fields);
                 }
                 byte[] wire = session.Send(frame);
-                sendWire(wire, clientEndpoint);
+                SendActiveWire(wire);
             };
             if (useUpstream)
             {
@@ -940,7 +951,7 @@ internal static class StreamRelayRuntime
                 _udp = new RelayDatagramServerSession(
                     session,
                     clientEndpoint,
-                    sendWire,
+                    (wire, _) => SendActiveWire(wire),
                     options: relayDatagramOptions,
                     log: message => CliLog.Info("relay", $"session {sessionId:x8}: {message}"));
             }
@@ -958,10 +969,28 @@ internal static class StreamRelayRuntime
             }
         }
 
+        private void SendActiveWire(byte[] wire)
+        {
+            Action<byte[], IPEndPoint> send;
+            IPEndPoint endpoint;
+            lock (_routeGate)
+            {
+                send = _sendWire;
+                endpoint = _clientEndpoint;
+            }
+            send(wire, endpoint);
+        }
+
+        private static void SendOnIncoming(byte[] wire, Action<byte[], IPEndPoint>? send, IPEndPoint? endpoint)
+        {
+            if (send is null || endpoint is null) return;
+            send(wire, endpoint);
+        }
+
         private void SendL3Wire(byte[] sealedWire)
         {
             // The shared datagram sender sealed this wire datagram with the peer Session.
-            _sendWire(sealedWire, _clientEndpoint);
+            SendActiveWire(sealedWire);
         }
 
         public Task Completion { get; private set; } = Task.CompletedTask;
@@ -977,7 +1006,7 @@ internal static class StreamRelayRuntime
             try { _abort.Cancel(); } catch (ObjectDisposedException) { }
         }
 
-        public void HandleWireDatagram(ReadOnlySpan<byte> datagram)
+        public void HandleWireDatagram(ReadOnlySpan<byte> datagram, Action<byte[], IPEndPoint>? replySend = null, IPEndPoint? replyEndpoint = null)
         {
             if (_postQuantum is not null && !_postQuantum.IsComplete)
             {
@@ -1001,7 +1030,7 @@ internal static class StreamRelayRuntime
                     return;
                 }
                 if (Volatile.Read(ref _exchangeFailed) != 0) return;
-                foreach (byte[] reply in exchange.Replies) _sendWire(reply, _clientEndpoint);
+                foreach (byte[] reply in exchange.Replies) SendActiveWire(reply);
                 if (_postQuantum.IsComplete)
                     CliLog.Info("relay", $"session {_session.SessionId:x8}: post-quantum exchange complete; phase-1 keys installed");
                 return;
@@ -1021,11 +1050,18 @@ internal static class StreamRelayRuntime
                     if (reportFields.Length != 0)
                     {
                         byte[] answer = _session.Send(TunnelFrameCodec.BuildNone(fields: reportFields), opened.Header.Path);
-                        _sendWire(answer, _clientEndpoint);
+                        SendActiveWire(answer);
                     }
                 }
                 ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(openedPlaintext);
                 if (!parsed.Success || parsed.Split is null) return;
+                if (parsed.Split.Type == RelayLiveCarrierProtocol.FrameType &&
+                    RelayLiveCarrierProtocol.TryParse(parsed.Split.FrameBytes, out byte liveKind, out uint liveSequence))
+                {
+                    if ((_session.NegotiatedCapabilities & RelayLiveCarrierProtocol.Capability) == RelayLiveCarrierProtocol.Capability)
+                        HandleLiveCarrierControl(liveKind, liveSequence, replySend, replyEndpoint);
+                    return;
+                }
                 // A cancelled peer task disposes its session while the listener loop may already be
                 // delivering this datagram. Receiving and its autoreplies then race disposal; drop the
                 // in-flight datagram instead of faulting the listener during shutdown.
@@ -1055,6 +1091,27 @@ internal static class StreamRelayRuntime
             catch (ObjectDisposedException)
             {
                 return;
+            }
+        }
+
+        private void HandleLiveCarrierControl(byte kind, uint sequence, Action<byte[], IPEndPoint>? replySend, IPEndPoint? replyEndpoint)
+        {
+            if (kind == RelayLiveCarrierProtocol.SwitchRequest)
+            {
+                if (replySend is null || replyEndpoint is null) return;
+                lock (_routeGate)
+                {
+                    _sendWire = replySend;
+                    _clientEndpoint = new IPEndPoint(replyEndpoint.Address, replyEndpoint.Port);
+                }
+                byte[] ack = _session.Send(RelayLiveCarrierProtocol.Build(RelayLiveCarrierProtocol.SwitchAck, sequence));
+                SendOnIncoming(ack, replySend, replyEndpoint);
+                CliLog.Info("relay", $"session {_session.SessionId:x8}: live carrier route switched to {replyEndpoint}");
+            }
+            else if (kind == RelayLiveCarrierProtocol.PingRequest)
+            {
+                byte[] reply = _session.Send(RelayLiveCarrierProtocol.Build(RelayLiveCarrierProtocol.PingReply, sequence));
+                SendOnIncoming(reply, replySend, replyEndpoint);
             }
         }
 
@@ -1167,7 +1224,7 @@ internal static class StreamRelayRuntime
                     if (dueFields.Length != 0)
                     {
                         byte[] due = _session.Send(TunnelFrameCodec.BuildNone(fields: dueFields), _lastLinkPath);
-                        _sendWire(due, _clientEndpoint);
+                        SendActiveWire(due);
                     }
                     try { _upstream!.Tick(); }
                     catch (ObjectDisposedException) { break; }

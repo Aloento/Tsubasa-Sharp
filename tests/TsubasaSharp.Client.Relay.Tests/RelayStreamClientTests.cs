@@ -333,8 +333,10 @@ public sealed class RelayStreamClientTests
         byte[] psk = RelayTestData.NewPsk();
         await using var relay = new LoopbackRelay(psk, capabilities: ProtocolV2.CapStream);
 
+        // Fixed UDP retains the strict TSMS/1 requirement; auto mode now prefers the upstream
+        // reliable stream protocol when both peers know it (see RelayLiveCarrierTests).
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+            () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk, options: new RelayStreamClientOptions { Carrier = CarrierSelectionMode.Udp }).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.Contains("TSMS/1", ex.Message, StringComparison.Ordinal);
         Assert.Contains("negotiated=0x0", ex.Message, StringComparison.Ordinal);
     }
