@@ -68,6 +68,7 @@ REQUIRED_FILES = (
     "scripts/release/package_cli.py",
     "scripts/release/package_desktop.py",
     "scripts/release/package_ios.py",
+    "scripts/release/ios_sign.py",
     "scripts/release/p256.py",
     "scripts/release/release_schema.py",
     "scripts/release/rollout_manifest.py",
@@ -89,6 +90,12 @@ EXPECTED_SECRETS = (
     "ANDROID_KEY_PASSWORD",
     "RELEASE_SIGNING_KEY_PEM",
     "RELEASE_SIGNING_KEY_ID",
+    "IOS_SIGNING_P12_BASE64",
+    "IOS_SIGNING_P12_PASSWORD",
+    "IOS_SIGNING_KEYCHAIN_PASSWORD",
+    "IOS_TEAM_ID",
+    "IOS_APP_PROVISIONING_PROFILE_BASE64",
+    "IOS_EXTENSION_PROVISIONING_PROFILE_BASE64",
 )
 MARKER_RE = re.compile(r"\b[MGL][0-9]+\b")
 
@@ -384,10 +391,93 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check("xcode-select --switch /Applications/Xcode_27.3.app" in ios_runs, "iOS job selects Xcode 27.3 for the .NET 11 iOS SDK")
     report.check("dotnet workload install ios" in ios_runs, "iOS job installs the .NET iOS workload")
     report.check("net11.0-ios" in ios_runs and "ios-arm64" in ios_runs, "iOS job publishes for net11.0-ios / ios-arm64")
-    report.check("EnableCodeSigning=false" in ios_runs and "codesign --force --deep --sign -" in ios_runs, "iOS job builds unsigned and ad-hoc signs locally without Apple credentials")
+    ios_steps = steps_of(ios)
+    ios_step_names = [str(step.get("name")) for step in ios_steps]
+    ios_by_name = {str(step.get("name")): step for step in ios_steps}
+    gate = "steps.apple_signing.outputs.apple_signed == 'true'"
+    ios_secrets = (
+        "IOS_SIGNING_P12_BASE64", "IOS_SIGNING_P12_PASSWORD", "IOS_SIGNING_KEYCHAIN_PASSWORD",
+        "IOS_TEAM_ID", "IOS_APP_PROVISIONING_PROFILE_BASE64", "IOS_EXTENSION_PROVISIONING_PROFILE_BASE64",
+    )
+    detect = ios_by_name.get("Detect optional Apple Developer signing secrets", {})
+    detect_env = detect.get("env") or {}
+    report.check(
+        detect.get("id") == "apple_signing" and "scripts/release/ios_sign.py detect" in str(detect.get("run", ""))
+        and all(name in detect_env and ("secrets." + name) in str(detect_env[name]) for name in ios_secrets),
+        "iOS job detects all six optional Apple Developer signing secrets",
+    )
+    report.check(
+        str((ios.get("outputs") or {}).get("apple_signed")) == "${{ steps.apple_signing.outputs.apple_signed }}",
+        "iOS job exports whether the Apple Developer-signed IPA was produced",
+    )
+    adhoc_step = ios_by_name.get("Publish, ad-hoc sign and package iOS IPA", {})
+    adhoc_run = str(adhoc_step.get("run", ""))
+    report.check(
+        bool(adhoc_step) and "if" not in adhoc_step and "EnableCodeSigning=false" in adhoc_run
+        and "codesign --force --deep --sign -" in adhoc_run and "scripts/release/package_ios.py" in adhoc_run
+        and "--signing apple" not in adhoc_run,
+        "iOS job always builds the credential-free ad-hoc IPA via package_ios.py",
+    )
+    prepare_step = ios_by_name.get("Prepare Apple Developer signing identity (optional)", {})
+    prepare_env = prepare_step.get("env") or {}
+    report.check(
+        str(prepare_step.get("if", "")).strip() == gate
+        and "scripts/release/ios_sign.py prepare" in str(prepare_step.get("run", ""))
+        and "--github-env \"$GITHUB_ENV\"" in str(prepare_step.get("run", ""))
+        and all(name in prepare_env and ("secrets." + name) in str(prepare_env[name]) for name in ios_secrets),
+        "iOS job imports the optional Apple Developer identity and profiles only when all secrets are configured",
+    )
+    signed_step = ios_by_name.get("Publish, sign and package Apple Developer iOS IPA", {})
+    signed_run = str(signed_step.get("run", ""))
+    signed_tokens = (
+        "-p:EnableCodeSigning=true", "-p:CodesignRequireProvisioningProfile=true",
+        '-p:CodesignKey="$TSUBASA_IOS_SIGNING_IDENTITY"',
+        '-p:CodesignKeychain="$TSUBASA_IOS_SIGNING_KEYCHAIN"',
+        '-p:TsubasaIosAppProvision="$TSUBASA_IOS_APP_PROFILE_UUID"',
+        '-p:TsubasaIosExtensionProvision="$TSUBASA_IOS_EXTENSION_PROFILE_UUID"',
+        '-p:ApplicationDisplayVersion="$VERSION"',
+        '-p:ApplicationVersion="$BUILD_NUMBER"',
+        "--signing apple --team-id \"$TSUBASA_IOS_TEAM_ID\"",
+        "--signing-metadata \"$TSUBASA_IOS_SIGNING_METADATA\"",
+        "--output-dir artifacts/release/ios-applesigned",
+    )
+    report.check(
+        str(signed_step.get("if", "")).strip() == gate and all(token in signed_run for token in signed_tokens)
+        and "-p:CodesignProvision=" not in signed_run and "-p:CodesignEntitlements=" not in signed_run
+        and "codesign --force" not in signed_run and "codesign --deep" not in signed_run
+        and "PlistBuddy" not in signed_run and "secrets." not in json.dumps(signed_step.get("env") or {}),
+        "iOS Apple Developer publish signs host app and extension with their own profiles and packages without post-signing edits",
+    )
+    signed_upload = next(
+        (step for step in upload_steps(ios) if str((step.get("with") or {}).get("name")) == "release-ios-applesigned"),
+        None,
+    )
+    report.check(
+        signed_upload is not None and str(signed_upload.get("if", "")).strip() == gate
+        and str((signed_upload.get("with") or {}).get("path")) == "artifacts/release/ios-applesigned/",
+        "iOS job uploads the Apple Developer-signed IPA as a separate gated artifact",
+    )
+    cleanup_step = ios_by_name.get("Remove ephemeral Apple signing material", {})
+    cleanup_condition = str(cleanup_step.get("if", ""))
+    cleanup_run = str(cleanup_step.get("run", ""))
+    report.check(
+        "always()" in cleanup_condition and gate in cleanup_condition
+        and "security delete-keychain" in cleanup_run and "mobileprovision" in cleanup_run
+        and "rm -rf \"$work\"" in cleanup_run,
+        "iOS job removes the ephemeral keychain, profiles and signing material even after failure",
+    )
+    for earlier, later in (
+        ("Publish, ad-hoc sign and package iOS IPA", "Prepare Apple Developer signing identity (optional)"),
+        ("Prepare Apple Developer signing identity (optional)", "Publish, sign and package Apple Developer iOS IPA"),
+        ("Publish, sign and package Apple Developer iOS IPA", "Upload Apple Developer-signed iOS artifact"),
+        ("Upload Apple Developer-signed iOS artifact", "Remove ephemeral Apple signing material"),
+    ):
+        report.check(
+            earlier in ios_step_names and later in ios_step_names and ios_step_names.index(earlier) < ios_step_names.index(later),
+            "iOS job orders %s before %s" % (earlier, later),
+        )
     report.check("scripts/release/package_ios.py" in ios_runs, "iOS job packages the IPA via package_ios.py")
     report.check("release-ios" in upload_names(ios), "iOS job uploads artifact release-ios", "got %r" % upload_names(ios))
-    report.check("secrets." not in ios_full, "iOS job needs no Apple signing secrets")
 
     assemble_runs = run_text(assemble)
     report.check("scripts/release/build_release.py" in assemble_runs, "assemble job calls build_release.py")
@@ -407,6 +497,7 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check({"meta", "cli", "desktop", "android", "ios"} <= needed, "assemble waits for meta, cli, desktop, android and ios jobs", "needs=%r" % (needs,))
     report.check("gh release view" in assemble_runs and "release create" in assemble_runs and "gh release upload" in assemble_runs and "--clobber" in assemble_runs, "assemble job creates or reuses the GitHub Release and uploads assets with --clobber")
     report.check("--notes-file" in assemble_runs and "RELEASE-NOTES.md" in assemble_runs, "GitHub Release uses the generated release notes")
+    report.check("needs.ios.outputs.apple_signed" in assemble_full and "--require-ios-apple-signing" in assemble_runs, "assemble job requires Apple Developer-signed iOS evidence when the iOS job produced it")
     report.check("needs.meta.outputs.channel" in assemble_full and "--prerelease" in assemble_runs
                  and "edit_args+=(--prerelease)" in assemble_runs and "isPrerelease" in assemble_runs,
                  "non-stable releases are created and edited as GitHub prereleases")
@@ -436,7 +527,7 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
         "release-cli-" + rid for rid in RIDS
     } | {
         "release-desktop-" + rid for rid in RIDS
-    } | {"release-android", "release-ios"} | {
+    } | {"release-android", "release-ios", "release-ios-applesigned"} | {
         "gvisor-helper-" + rid for rid in helper_rids
     }
     all_upload_steps = []
@@ -467,7 +558,7 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check(not bad_retention, "release handoff artifacts use 1-3 day retention-days", "got %r" % (bad_retention,))
 
     release_secrets = set(re.findall(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)", job_text(wf)))
-    report.check(set(EXPECTED_SECRETS) <= release_secrets, "release workflow references the six documented secret names", "found: " + ", ".join(sorted(release_secrets)))
+    report.check(set(EXPECTED_SECRETS) <= release_secrets, "release workflow references all documented secret names", "found: " + ", ".join(sorted(release_secrets)))
     unexpected = sorted(release_secrets - set(EXPECTED_SECRETS))
     report.check(not unexpected, "release workflow uses no undocumented secrets", "unexpected: " + ", ".join(unexpected))
     all_runs = "\n".join(run_text(job(jobs, name)) for name in jobs)
@@ -737,6 +828,7 @@ def check_release_tooling(report: Report, root: Path) -> None:
     try:
         import android_sign  # type: ignore
         import build_release  # type: ignore
+        import ios_sign  # type: ignore
         import package_cli  # type: ignore
         import package_desktop  # type: ignore
         import package_ios  # type: ignore
@@ -760,6 +852,22 @@ def check_release_tooling(report: Report, root: Path) -> None:
     report.check(build_release.android_apk_name("1.2.3") == "tsubasa-sharp-android-1.2.3-universal.apk", "Android APK asset name is versioned and universal")
     report.check(build_release.android_certificate_names("1.2.3") == ("tsubasa-sharp-android-1.2.3-universal.cert.pem", "tsubasa-sharp-android-1.2.3-universal.cert.der"), "Android certificate asset names are versioned")
     report.check(build_release.ios_ipa_name("1.2.3") == "tsubasa-sharp-ios-1.2.3-selfsigned.ipa", "iOS IPA asset name is versioned and self-signed")
+    report.check(build_release.ios_applesigned_ipa_name("1.2.3") == "tsubasa-sharp-ios-1.2.3-applesigned.ipa", "Apple Developer-signed iOS IPA name is versioned and distinct from the self-signed IPA")
+    report.check(
+        package_ios.ios_ipa_filename("1.2.3") == build_release.ios_ipa_name("1.2.3")
+        and package_ios.ios_ipa_filename("1.2.3", "apple") == build_release.ios_applesigned_ipa_name("1.2.3"),
+        "package_ios emits the selfsigned or applesigned name for the selected signing mode",
+    )
+    report.check(
+        tuple(ios_sign.SIGNING_MODES) == ("adhoc", "apple")
+        and len(ios_sign.REQUIRED_SIGNING_ENV) == 6 and set(ios_sign.REQUIRED_SIGNING_ENV) <= set(EXPECTED_SECRETS),
+        "ios_sign defines ad-hoc and Apple modes driven by the six documented signing secrets",
+    )
+    report.check(
+        build_release.IOS_APPLE_SIGNED_INPUT == "release-ios-applesigned"
+        and build_release.IOS_SIGNING_EVIDENCE == "ios-signing.json" == package_ios.APPLE_EVIDENCE_FILENAME,
+        "Apple Developer-signed iOS handoff uses its own artifact directory and signing evidence file",
+    )
     report.check(package_ios.IPA_PREFIX == "Payload/TsubasaSharp.App.app/", "iOS IPA uses a single Payload/TsubasaSharp.App.app prefix", "got %r" % package_ios.IPA_PREFIX)
     report.check(build_release.IOS_BUNDLE_ID == "io.github.aloento.tsubasharp" and package_desktop.BUNDLE_ID == "io.github.aloento.tsubasharp" and package_ios.BUNDLE_ID == "io.github.aloento.tsubasharp", "bundle id is consistent across iOS, macOS and release metadata")
     report.check(build_release.NOTES_FILE == "RELEASE-NOTES.md", "release notes file is RELEASE-NOTES.md")
@@ -770,12 +878,60 @@ def check_release_tooling(report: Report, root: Path) -> None:
         "Android client includes a VPN-service tunnel engine" in notes and "no production tunnel engine" not in notes and "embeds a Network Extension packet-tunnel provider" in notes and "shared-UI preview" not in notes and "self-signed IPA cannot activate the extension" in notes,
         "release notes distinguish the Android VpnService client from the ad-hoc signed iOS build and its signing limits",
     )
+    apple_stub = {
+        "file": build_release.ios_applesigned_ipa_name("1.2.3"),
+        "teamId": "AB12CD34EF",
+        "identity": "Apple Distribution: Example (AB12CD34EF)",
+        "evidence": "ios-signing.json",
+    }
+    apple_notes = build_release._notes_markdown(
+        version="1.2.3", commit="0" * 40, channel="stable", mode=build_release.MODE_PROVIDED,
+        android_mode=build_release.MODE_DEMO, ios_apple=apple_stub,
+    )
+    report.check(
+        apple_stub["file"] in apple_notes and "AB12CD34EF" in apple_notes
+        and "ios-signing.json" in apple_notes and "Android client includes a VPN-service tunnel engine" in apple_notes
+        and "self-signed IPA cannot activate the extension" in apple_notes,
+        "release notes list the Apple Developer-signed IPA with its team and evidence while keeping the Android caveat",
+    )
+    apple_readme = build_release._readme_text(
+        version="1.2.3", commit="0" * 40, channel="stable",
+        published_at="2026-01-01T00:00:00Z", generated_at="2026-01-01T00:00:00Z", ios_apple=apple_stub,
+    )
+    report.check(
+        apple_stub["file"] in apple_readme and "ios-signing.json" in apple_readme and build_release.ios_ipa_name("1.2.3") in apple_readme,
+        "README lists both iOS IPA assets and the signing evidence when Apple Developer signing is configured",
+    )
+    android_stub = {"mode": build_release.MODE_DEMO, "certSha256": "0" * 64, "certSha256Fingerprint": ":".join(["00"] * 32)}
+    adhoc_signing = build_release._signing_text(
+        version="1.2.3", commit="0" * 40, mode=build_release.MODE_PROVIDED, key_id="test-key",
+        public_sha="0" * 64, android=android_stub,
+    )
+    apple_signing = build_release._signing_text(
+        version="1.2.3", commit="0" * 40, mode=build_release.MODE_PROVIDED, key_id="test-key",
+        public_sha="0" * 64, android=android_stub, ios_apple=apple_stub,
+    )
+    report.check(
+        "ad-hoc" in adhoc_signing and "applesigned" not in adhoc_signing
+        and "Apple Developer-signed IPA (optional):" in apple_signing and apple_stub["file"] in apple_signing
+        and "ios-signing.json" in apple_signing,
+        "SIGNING.txt records the Apple Developer-signed IPA only when it was produced",
+    )
+    report.check(
+        "--require-ios-apple-signing" in build_release.build_parser().format_help(),
+        "build_release CLI can require the Apple Developer-signed iOS artifact",
+    )
     cli_help = package_cli.build_parser().format_help() if hasattr(package_cli, "build_parser") else ""
     report.check("--extra-file" in cli_help or "--extra-file" in read_text(release_dir / "package_cli.py"), "package_cli exposes --extra-file")
     android_src = read_text(release_dir / "android_sign.py")
     report.check("tsubasa-sharp-android-{version}-universal" in android_src, "android_sign produces the versioned universal APK base name")
     selftest_src = read_text(release_dir / "selftest.py")
     report.check("package_ios" in selftest_src and "ios_ipa_layout_has_single_payload_prefix" in selftest_src, "selftest covers the iOS IPA layout")
+    report.check(
+        "ios_sign_profile_validation_and_keychain_preparation" in selftest_src
+        and "ios_apple_signed_packaging_and_release" in selftest_src,
+        "selftest covers Apple Developer signing validation, preparation and the signed IPA release path",
+    )
     report.check("build_release_ephemeral_bundle_and_installers" in selftest_src, "selftest covers the assembled release bundle and installer scripts")
 
 

@@ -41,6 +41,8 @@
     <!-- Network Extension and App Groups entitlements are applied only when code signing is enabled.
          An ad-hoc build has no provisioning profile that grants Network Extension, so it cannot start a tunnel. -->
     <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false'">Platforms/iOS/Entitlements.plist</CodesignEntitlements>
+    <!-- Provisioning profile UUID (from the host app profile secret) selected for the signed host app. -->
+    <CodesignProvision Condition="'$(TsubasaIosAppProvision)' != ''">$(TsubasaIosAppProvision)</CodesignProvision>
   </PropertyGroup>
 
   <ItemGroup>
@@ -105,5 +107,10 @@
     <Compile Remove="Program.cs" />
     <!-- The packet-tunnel extension is a separate project; only the host app sources belong here. -->
     <Compile Include="Platforms/iOS/**/*.cs" Exclude="Platforms/iOS/Extension/**/*.cs" />
+    <!-- Info.plist keys otherwise take precedence over the ApplicationDisplayVersion and ApplicationVersion
+         properties. Manifest entries keep the host app and its embedded extension at the same version at
+         compile time, so an Apple Developer-signed bundle is never modified after it is sealed. -->
+    <AppManifestEntry Include="CFBundleShortVersionString" Type="String" Value="$(ApplicationDisplayVersion)" Condition="'$(ApplicationDisplayVersion)' != ''" />
+    <AppManifestEntry Include="CFBundleVersion" Type="String" Value="$(ApplicationVersion)" Condition="'$(ApplicationVersion)' != ''" />
   </ItemGroup>
 </Project>

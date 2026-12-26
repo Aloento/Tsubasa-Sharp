@@ -13,6 +13,8 @@
     <!-- Network Extension and App Groups entitlements are applied only when code signing is enabled.
          An ad-hoc build has no provisioning profile that grants Network Extension, so it cannot start a tunnel. -->
     <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false'">Entitlements.plist</CodesignEntitlements>
+    <!-- Provisioning profile UUID (from the extension profile secret) selected for this app extension. -->
+    <CodesignProvision Condition="'$(TsubasaIosExtensionProvision)' != ''">$(TsubasaIosExtensionProvision)</CodesignProvision>
     <!-- Entitlements.plist sits at the project root, so the Apple SDK would otherwise select it
          automatically even for an ad-hoc build whose signing has no provisioning profile. -->
     <EnableDefaultCodesignEntitlements>false</EnableDefaultCodesignEntitlements>
@@ -25,6 +27,13 @@
     <Compile Include="..\Shared\IosTunnelConstants.cs" Link="Shared\IosTunnelConstants.cs" />
     <Compile Include="..\Shared\IosTunnelConfiguration.cs" Link="Shared\IosTunnelConfiguration.cs" />
     <Compile Include="..\Shared\IosTunnelSecretStore.cs" Link="Shared\IosTunnelSecretStore.cs" />
+  </ItemGroup>
+
+  <!-- Mirror the host app display version and build number from the publish properties; the
+       extension Info.plist carries fixed values that would otherwise win over those properties. -->
+  <ItemGroup>
+    <AppManifestEntry Include="CFBundleShortVersionString" Type="String" Value="$(ApplicationDisplayVersion)" Condition="'$(ApplicationDisplayVersion)' != ''" />
+    <AppManifestEntry Include="CFBundleVersion" Type="String" Value="$(ApplicationVersion)" Condition="'$(ApplicationVersion)' != ''" />
   </ItemGroup>
 
   <!-- The extension reuses the shared TUN data plane, DNS/rules/routing and relay client instead of a copy. -->

@@ -581,10 +581,12 @@ jobs:
           retention-days: 3
 
   ios:
-    name: iOS self-signed IPA
+    name: iOS IPAs (ad-hoc and optional Apple Developer signing)
     needs: meta
     runs-on: xcode-27
     timeout-minutes: 60
+    outputs:
+      apple_signed: ${{ steps.apple_signing.outputs.apple_signed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -607,6 +609,20 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      # The six Apple signing secrets are optional. All six enable the Apple Developer-signed
+      # IPA; none keeps the credential-free ad-hoc IPA. A partial set fails this step.
+      - name: Detect optional Apple Developer signing secrets
+        id: apple_signing
+        shell: bash
+        env:
+          IOS_SIGNING_P12_BASE64: ${{ secrets.IOS_SIGNING_P12_BASE64 }}
+          IOS_SIGNING_P12_PASSWORD: ${{ secrets.IOS_SIGNING_P12_PASSWORD }}
+          IOS_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.IOS_SIGNING_KEYCHAIN_PASSWORD }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
+          IOS_EXTENSION_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_EXTENSION_PROVISIONING_PROFILE_BASE64 }}
+        run: python3 scripts/release/ios_sign.py detect --github-output "$GITHUB_OUTPUT"
 
       - name: Cache NuGet packages
         uses: actions/cache@v4
@@ -700,6 +716,81 @@ jobs:
             --app-dir "$app" --version "$VERSION" \
             --output-dir artifacts/release/ios --commit "$COMMIT"
 
+      - name: Prepare Apple Developer signing identity (optional)
+        if: steps.apple_signing.outputs.apple_signed == 'true'
+        shell: bash
+        env:
+          IOS_SIGNING_P12_BASE64: ${{ secrets.IOS_SIGNING_P12_BASE64 }}
+          IOS_SIGNING_P12_PASSWORD: ${{ secrets.IOS_SIGNING_P12_PASSWORD }}
+          IOS_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.IOS_SIGNING_KEYCHAIN_PASSWORD }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
+          IOS_EXTENSION_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_EXTENSION_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/ios_sign.py prepare \
+            --work-dir "$RUNNER_TEMP/tsubasa-ios-signing" \
+            --github-env "$GITHUB_ENV" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Publish, sign and package Apple Developer iOS IPA
+        if: steps.apple_signing.outputs.apple_signed == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          COMMIT: ${{ needs.meta.outputs.commit }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          : "${TSUBASA_IOS_SIGNING_IDENTITY:?signing identity is missing}"
+          : "${TSUBASA_IOS_SIGNING_KEYCHAIN:?signing keychain is missing}"
+          : "${TSUBASA_IOS_SIGNING_METADATA:?signing metadata is missing}"
+          : "${TSUBASA_IOS_APP_PROFILE_UUID:?host app provisioning profile is missing}"
+          : "${TSUBASA_IOS_EXTENSION_PROFILE_UUID:?extension provisioning profile is missing}"
+          : "${TSUBASA_IOS_TEAM_ID:?Apple team identifier is missing}"
+          out="artifacts/release/ios-applesigned-publish"
+          rm -rf "$out"
+          # AppManifestEntry items bake both bundle versions in at compile time. The signed
+          # bundle is never edited afterwards: no plist rewrite and no ad-hoc codesign here.
+          # TsubasaIosAppProvision and TsubasaIosExtensionProvision select CodesignProvision
+          # per project. CodesignProvision and CodesignEntitlements are not passed globally,
+          # so the embedded extension keeps its own provisioning profile and entitlements.
+          dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj \
+            -c Release -f net11.0-ios -r ios-arm64 --self-contained true --no-restore \
+            -p:TsubasaMobile=true -p:EnableCodeSigning=true \
+            -p:CodesignRequireProvisioningProfile=true \
+            -p:Version="$VERSION" \
+            -p:SourceRevisionId="$COMMIT" \
+            -p:ApplicationDisplayVersion="$VERSION" \
+            -p:ApplicationVersion="$BUILD_NUMBER" \
+            -p:CodesignKey="$TSUBASA_IOS_SIGNING_IDENTITY" \
+            -p:CodesignKeychain="$TSUBASA_IOS_SIGNING_KEYCHAIN" \
+            -p:TsubasaIosAppProvision="$TSUBASA_IOS_APP_PROFILE_UUID" \
+            -p:TsubasaIosExtensionProvision="$TSUBASA_IOS_EXTENSION_PROFILE_UUID" \
+            -o "$out" --nologo
+          published_ipa="$(find "$out" -maxdepth 1 -type f -name '*.ipa' | head -n 1)"
+          if [ -z "$published_ipa" ] || [ ! -f "$published_ipa" ]; then
+            echo "iOS publish produced no .ipa package under $out" >&2
+            find "$out" -maxdepth 3 -print >&2 || true
+            exit 1
+          fi
+          extract="artifacts/release/ios-applesigned-extract"
+          rm -rf "$extract"
+          mkdir -p "$extract"
+          ditto -x -k "$published_ipa" "$extract"
+          app="$(find "$extract/Payload" -maxdepth 1 -type d -name '*.app' | head -n 1)"
+          if [ -z "$app" ] || [ ! -d "$app" ]; then
+            echo "iOS publish package has no Payload/*.app bundle" >&2
+            find "$extract" -maxdepth 3 -print >&2 || true
+            exit 1
+          fi
+          echo "Built signed app bundle: $app"
+          python3 scripts/release/package_ios.py \
+            --app-dir "$app" --version "$VERSION" \
+            --signing apple --team-id "$TSUBASA_IOS_TEAM_ID" \
+            --signing-metadata "$TSUBASA_IOS_SIGNING_METADATA" \
+            --output-dir artifacts/release/ios-applesigned --commit "$COMMIT"
+
       - name: Upload iOS artifact
         uses: actions/upload-artifact@v4
         with:
@@ -707,6 +798,37 @@ jobs:
           path: artifacts/release/ios/
           if-no-files-found: error
           retention-days: 3
+
+      - name: Upload Apple Developer-signed iOS artifact
+        if: steps.apple_signing.outputs.apple_signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios-applesigned
+          path: artifacts/release/ios-applesigned/
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Remove ephemeral Apple signing material
+        if: always() && steps.apple_signing.outputs.apple_signed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/tsubasa-ios-signing"
+          if [ -d "$work" ]; then
+            for keychain in "$work/ios-signing.keychain" "$work/ios-signing.keychain-db"; do
+              if [ -f "$keychain" ]; then
+                security delete-keychain "$keychain" || rm -f "$keychain"
+              fi
+            done
+            rm -rf "$work"
+          fi
+          for directory in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            for profile in "${TSUBASA_IOS_APP_PROFILE_UUID:-}" "${TSUBASA_IOS_EXTENSION_PROFILE_UUID:-}"; do
+              if [ -n "$profile" ]; then
+                rm -f "$directory/$profile.mobileprovision"
+              fi
+            done
+          done
 
   assemble:
     name: Assemble bundle and publish GitHub Release
@@ -739,17 +861,23 @@ jobs:
           PUBLISHED_AT: ${{ needs.meta.outputs.published_at }}
           RELEASE_SIGNING_KEY_PEM: ${{ secrets.RELEASE_SIGNING_KEY_PEM }}
           RELEASE_SIGNING_KEY_ID: ${{ secrets.RELEASE_SIGNING_KEY_ID }}
+          IOS_APPLE_SIGNED: ${{ needs.ios.outputs.apple_signed }}
         run: |
           set -euo pipefail
-          python3 scripts/release/build_release.py \
-            --version "$VERSION" --commit "$COMMIT" --channel "$CHANNEL" \
-            --release-input artifacts/release-input \
-            --output-dir "artifacts/release/tsubasa-sharp-release-$VERSION" \
-            --published-at "$PUBLISHED_AT" \
-            --workflow "${{ github.workflow }}" \
-            --run-id "${{ github.run_id }}" \
-            --run-attempt "${{ github.run_attempt }}" \
+          args=(
+            --version "$VERSION" --commit "$COMMIT" --channel "$CHANNEL"
+            --release-input artifacts/release-input
+            --output-dir "artifacts/release/tsubasa-sharp-release-$VERSION"
+            --published-at "$PUBLISHED_AT"
+            --workflow "${{ github.workflow }}"
+            --run-id "${{ github.run_id }}"
+            --run-attempt "${{ github.run_attempt }}"
             --ref "${{ github.ref }}"
+          )
+          if [ "${IOS_APPLE_SIGNED:-false}" = "true" ]; then
+            args+=(--require-ios-apple-signing)
+          fi
+          python3 scripts/release/build_release.py "${args[@]}"
 
       - name: Independently verify signed documents and checksums
         shell: bash

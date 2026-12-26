@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import base64
+import datetime as dt
 import hashlib
 import json
 import os
@@ -39,6 +41,7 @@ import android_sign
 import archive_utils
 import build_release
 import canonical_json
+import ios_sign
 import package_cli
 import package_desktop
 import package_ios
@@ -571,6 +574,366 @@ def ios_ipa_layout_has_single_payload_prefix():
             exc = assert_raises(package_ios.PackagingError, package_ios.package_ios, app_dir=stage, version=VERSION, output_dir=root / "out")
             assert "macOS host" in str(exc)
 
+
+IOS_TEAM_ID = "AB12CD34EF"
+IOS_CERTIFICATE_BYTES = b"fake-apple-distribution-certificate"
+IOS_CERTIFICATE_SHA1 = hashlib.sha1(IOS_CERTIFICATE_BYTES).hexdigest().upper()
+IOS_IDENTITY_NAME = f"Apple Distribution: Tsubasa Example ({IOS_TEAM_ID})"
+IOS_PROFILE_UUIDS = {
+    "app": "11111111-1111-4111-8111-111111111111",
+    "extension": "22222222-2222-4222-8222-222222222222",
+}
+
+
+def _fake_apple_profile(role: str) -> dict:
+    bundle_id = ios_sign.EXTENSION_BUNDLE_ID if role == "extension" else ios_sign.APP_BUNDLE_ID
+    expires = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + dt.timedelta(days=365)
+    profile = {
+        "Name": f"Tsubasa {role} Distribution",
+        "UUID": IOS_PROFILE_UUIDS[role],
+        "TeamIdentifier": [IOS_TEAM_ID],
+        "Entitlements": {
+            "application-identifier": f"{IOS_TEAM_ID}.{bundle_id}",
+            "com.apple.developer.team-identifier": IOS_TEAM_ID,
+            "get-task-allow": False,
+            "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
+            "com.apple.security.application-groups": [ios_sign.APP_GROUP],
+        },
+        "ExpirationDate": expires,
+        "DeveloperCertificates": [IOS_CERTIFICATE_BYTES],
+    }
+    if role == "extension":
+        profile["ProvisionedDevices"] = ["00008110-000000000000001E"]
+    return profile
+
+
+def _fake_apple_metadata() -> dict:
+    profiles = {
+        role: ios_sign.profile_metadata(_fake_apple_profile(role), role=role, team_id=IOS_TEAM_ID)
+        for role in ios_sign.SIGNING_ROLES
+    }
+    return {
+        "schema": ios_sign.PREPARE_SCHEMA,
+        "schemaVersion": ios_sign.SCHEMA_VERSION,
+        "mode": ios_sign.MODE_APPLE,
+        "teamId": IOS_TEAM_ID,
+        "identity": {"sha1": IOS_CERTIFICATE_SHA1, "name": IOS_IDENTITY_NAME},
+        "provisioningProfiles": profiles,
+    }
+
+
+def _fake_signed_ios_app(root: Path, build: str = "77") -> tuple[Path, Path, dict]:
+    app = root / "signed-app"
+    app.mkdir()
+    (app / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": package_ios.BUNDLE_ID,
+        "CFBundleDisplayName": package_ios.APP_DISPLAY_NAME,
+        "CFBundleExecutable": package_ios.APP_BINARY,
+        "CFBundleShortVersionString": VERSION,
+        "CFBundleVersion": build,
+    }))
+    (app / package_ios.APP_BINARY).write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+    _write_fake_ios_extension(app, VERSION, build=build)
+    metadata = _fake_apple_metadata()
+    for role, bundle in (("app", app), ("extension", app / "PlugIns" / package_ios.EXTENSION_BUNDLE_NAME)):
+        # Plain plist bytes stand in for a CMS-wrapped profile; decode_profile_file is patched in tests.
+        (bundle / "embedded.mobileprovision").write_bytes(plistlib.dumps(_fake_apple_profile(role)))
+    metadata_path = root / "ios-signing-metadata.json"
+    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    return app, metadata_path, metadata
+
+
+def _fake_apple_codesign(arguments, action):
+    def completed(stdout="", stderr=""):
+        return subprocess.CompletedProcess(["codesign", *arguments], 0, stdout, stderr)
+
+    if arguments[0] == "--verify":
+        return completed()
+    bundle = Path(arguments[-1])
+    extension = bundle.suffix == ".appex"
+    bundle_id = ios_sign.EXTENSION_BUNDLE_ID if extension else ios_sign.APP_BUNDLE_ID
+    if "--entitlements" in arguments:
+        entitlements = {
+            "application-identifier": f"{IOS_TEAM_ID}.{bundle_id}",
+            "com.apple.developer.team-identifier": IOS_TEAM_ID,
+            "get-task-allow": False,
+            "com.apple.developer.networking.networkextension": ["packet-tunnel-provider"],
+            "com.apple.security.application-groups": [ios_sign.APP_GROUP],
+        }
+        return completed(stdout=plistlib.dumps(entitlements).decode("utf-8"))
+    details = "\n".join([
+        f"Identifier={bundle_id}",
+        f"Authority={IOS_IDENTITY_NAME}",
+        "Authority=Apple Worldwide Developer Relations Certification Authority",
+        "Authority=Apple Root CA",
+        f"TeamIdentifier={IOS_TEAM_ID}",
+        "Sealed Resources version=2",
+    ])
+    return completed(stderr=details + "\n")
+
+
+@contextlib.contextmanager
+def _fake_apple_signing_host():
+    original_platform = sys.platform
+    original_require = package_ios._require_macos_tools
+    original_codesign = package_ios._run_codesign
+    original_decode = ios_sign.decode_profile_file
+    sys.platform = "darwin"
+    package_ios._require_macos_tools = lambda *names: None
+    package_ios._run_codesign = _fake_apple_codesign
+    ios_sign.decode_profile_file = lambda path, *, run=None: plistlib.loads(Path(path).read_bytes())
+    try:
+        yield
+    finally:
+        sys.platform = original_platform
+        package_ios._require_macos_tools = original_require
+        package_ios._run_codesign = original_codesign
+        ios_sign.decode_profile_file = original_decode
+
+
+@test
+def ios_sign_profile_validation_and_keychain_preparation():
+    app_profile = _fake_apple_profile("app")
+    extension_profile = _fake_apple_profile("extension")
+    app_meta = ios_sign.profile_metadata(app_profile, role="app", team_id=IOS_TEAM_ID)
+    extension_meta = ios_sign.profile_metadata(extension_profile, role="extension", team_id=IOS_TEAM_ID)
+    assert app_meta["bundleId"] == ios_sign.APP_BUNDLE_ID and extension_meta["bundleId"] == ios_sign.EXTENSION_BUNDLE_ID
+    assert app_meta["distribution"] == "app-store" and extension_meta["distribution"] == "ad-hoc"
+    assert app_meta["uuid"] == IOS_PROFILE_UUIDS["app"] and app_meta["expiresAt"].endswith("Z")
+    assert app_meta["developerCertificateSha1"] == [IOS_CERTIFICATE_SHA1]
+    assert ios_sign.signing_mode({}) == "adhoc"
+    secrets = {name: "configured" for name in ios_sign.REQUIRED_SIGNING_ENV}
+    secrets[ios_sign.ENV_TEAM_ID] = IOS_TEAM_ID
+    assert ios_sign.signing_mode(secrets) == "apple"
+    partial = dict(secrets)
+    partial.pop(ios_sign.ENV_P12_PASSWORD)
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.signing_mode, partial)
+    assert ios_sign.ENV_P12_PASSWORD in str(exc) and "all six or none" in str(exc)
+    assert_raises(ios_sign.IOSSigningError, ios_sign.signing_mode, {**secrets, ios_sign.ENV_TEAM_ID: "short"})
+    assert ios_sign.decode_base64_secret(" Zm9v\n", "test") == b"foo"
+    assert_raises(ios_sign.IOSSigningError, ios_sign.decode_base64_secret, "%%%", "test")
+
+    bad = copy.deepcopy(app_profile)
+    bad["ExpirationDate"] = dt.datetime(2020, 1, 1)
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.profile_metadata, bad, role="app", team_id=IOS_TEAM_ID)
+    assert "expired" in str(exc)
+    bad = copy.deepcopy(app_profile)
+    del bad["Entitlements"][ios_sign.NETWORK_EXTENSION_ENTITLEMENT]
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.profile_metadata, bad, role="app", team_id=IOS_TEAM_ID)
+    assert "networkextension" in str(exc)
+    bad = copy.deepcopy(app_profile)
+    bad["Entitlements"][ios_sign.APP_GROUPS_ENTITLEMENT] = ["group.example.other"]
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.profile_metadata, bad, role="app", team_id=IOS_TEAM_ID)
+    assert "App Group" in str(exc)
+    bad = copy.deepcopy(app_profile)
+    bad["Entitlements"][ios_sign.GET_TASK_ALLOW_ENTITLEMENT] = True
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.profile_metadata, bad, role="app", team_id=IOS_TEAM_ID)
+    assert "development profile" in str(exc)
+    bad = copy.deepcopy(app_profile)
+    bad["TeamIdentifier"] = ["ZZZZZZZZZZ"]
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.profile_metadata, bad, role="app", team_id=IOS_TEAM_ID)
+    assert "does not belong" in str(exc)
+    bad = copy.deepcopy(app_profile)
+    bad["Entitlements"]["application-identifier"] = f"{IOS_TEAM_ID}.io.github.aloento.other"
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.profile_metadata, bad, role="app", team_id=IOS_TEAM_ID)
+    assert "application-identifier" in str(exc)
+    bad = copy.deepcopy(extension_profile)
+    bad["UUID"] = "not-a-uuid"
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.profile_metadata, bad, role="extension", team_id=IOS_TEAM_ID)
+    assert "UUID" in str(exc)
+
+    identity_output = "\n".join([
+        f'  1) {IOS_CERTIFICATE_SHA1} "{IOS_IDENTITY_NAME}"',
+        f'  2) {"B" * 40} "Apple Development: Other ({IOS_TEAM_ID})" (CSSMERR_TP_NOT_TRUSTED)',
+        "     2 valid identities found",
+    ])
+    parsed = ios_sign.parse_keychain_identities(identity_output)
+    assert parsed == [(IOS_CERTIFICATE_SHA1, IOS_IDENTITY_NAME)]
+    assert ios_sign.select_signing_identity(parsed, [IOS_CERTIFICATE_SHA1]) == (IOS_CERTIFICATE_SHA1, IOS_IDENTITY_NAME)
+    exc = assert_raises(ios_sign.IOSSigningError, ios_sign.select_signing_identity, parsed, ["D" * 40])
+    assert "Apple Distribution" in str(exc)
+    preferred = ios_sign.select_signing_identity(
+        [(IOS_CERTIFICATE_SHA1, "Apple Development: Example"), (IOS_CERTIFICATE_SHA1, IOS_IDENTITY_NAME)],
+        [IOS_CERTIFICATE_SHA1],
+    )
+    assert preferred == (IOS_CERTIFICATE_SHA1, IOS_IDENTITY_NAME)
+
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        environment = {
+            ios_sign.ENV_P12_BASE64: base64.b64encode(b"fake-p12").decode("ascii"),
+            ios_sign.ENV_P12_PASSWORD: "p12-secret",
+            ios_sign.ENV_KEYCHAIN_PASSWORD: "keychain-secret",
+            ios_sign.ENV_TEAM_ID: IOS_TEAM_ID,
+            ios_sign.ENV_APP_PROFILE_BASE64: base64.b64encode(plistlib.dumps(app_profile)).decode("ascii"),
+            ios_sign.ENV_EXTENSION_PROFILE_BASE64: base64.b64encode(plistlib.dumps(extension_profile)).decode("ascii"),
+        }
+        commands = []
+
+        def fake_run(command, action):
+            commands.append(command)
+            if command[:3] == ["security", "cms", "-D"]:
+                return Path(command[-1]).read_text(encoding="utf-8")
+            if command[:2] == ["security", "create-keychain"]:
+                Path(command[-1]).write_text("fake keychain\n", encoding="utf-8")
+                return ""
+            if command[:2] == ["security", "find-identity"]:
+                return f'  1) {IOS_CERTIFICATE_SHA1} "{IOS_IDENTITY_NAME}"\n     1 valid identities found\n'
+            return ""
+
+        work = root / "signing"
+        assert_raises(
+            ios_sign.IOSSigningError, ios_sign.prepare_signing,
+            work_dir=work, github_env=root / "empty-env", env={}, home=root / "home",
+            platform_name="darwin", run=fake_run,
+        )
+        metadata = ios_sign.prepare_signing(
+            work_dir=work, github_env=root / "github_env", github_output=root / "github_output",
+            env=environment, home=root / "home", platform_name="darwin", run=fake_run,
+        )
+        assert metadata["identity"] == {"sha1": IOS_CERTIFICATE_SHA1, "name": IOS_IDENTITY_NAME}
+        assert metadata["provisioningProfiles"]["app"]["uuid"] == IOS_PROFILE_UUIDS["app"]
+        assert metadata["provisioningProfiles"]["extension"]["distribution"] == "ad-hoc"
+        assert (work / "ios-signing-metadata.json").is_file()
+        assert any(
+            command[:3] == ["security", "import", str(work / "signing-certificate.p12")]
+            and "-k" in command and str(work / "ios-signing.keychain") in command
+            for command in commands
+        )
+        assert any(command[:2] == ["security", "set-key-partition-list"] for command in commands)
+        env_text = (root / "github_env").read_text(encoding="utf-8")
+        assert f"{ios_sign.ENV_SIGNING_IDENTITY}<<" in env_text and IOS_CERTIFICATE_SHA1 in env_text
+        assert str(work / "ios-signing.keychain") in env_text
+        assert str(work / "ios-signing-metadata.json") in env_text
+        assert environment[ios_sign.ENV_APP_PROFILE_BASE64] not in env_text
+        assert "p12-secret" not in env_text and "keychain-secret" not in env_text
+        for profile_uuid in IOS_PROFILE_UUIDS.values():
+            for relative in (
+                "Library/Developer/Xcode/UserData/Provisioning Profiles",
+                "Library/MobileDevice/Provisioning Profiles",
+            ):
+                assert (root / "home" / relative / (profile_uuid + ".mobileprovision")).is_file()
+        assert IOS_PROFILE_UUIDS["app"] in (root / "github_output").read_text(encoding="utf-8")
+        exc = assert_raises(
+            ios_sign.IOSSigningError, ios_sign.prepare_signing,
+            work_dir=work, github_env=root / "github_env-2", env=environment, home=root / "home",
+            platform_name="darwin", run=fake_run,
+        )
+        assert "existing" in str(exc)
+
+
+@test
+def ios_apple_signed_packaging_and_release():
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        app, metadata_path, metadata = _fake_signed_ios_app(root)
+        out = root / "signed-out"
+        with _fake_apple_signing_host():
+            ipa = package_ios.package_ios(
+                app_dir=app, version=VERSION, output_dir=out, commit=COMMIT,
+                signing="apple", team_id=IOS_TEAM_ID, metadata_path=metadata_path,
+            )
+        assert ipa.name == build_release.ios_applesigned_ipa_name(VERSION)
+        sidecar = Path(str(ipa) + ".sha256")
+        digest = hashlib.sha256(ipa.read_bytes()).hexdigest()
+        assert sidecar.is_file() and archive_utils.verify_sha256_sidecar(ipa) == digest
+        evidence_path = out / package_ios.APPLE_EVIDENCE_FILENAME
+        evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+        normalized = ios_sign.validate_apple_evidence(evidence, version=VERSION, ipa=ipa.name, ipa_sha256=digest)
+        assert normalized["teamId"] == IOS_TEAM_ID and normalized["identity"]["sha1"] == IOS_CERTIFICATE_SHA1
+        assert normalized["entitlements"]["app"]["com.apple.security.application-groups"] == [ios_sign.APP_GROUP]
+        assert normalized["signatures"]["extension"]["identifier"] == ios_sign.EXTENSION_BUNDLE_ID
+        assert normalized["provisioningProfiles"]["app"]["uuid"] == IOS_PROFILE_UUIDS["app"]
+        with zipfile.ZipFile(ipa) as archive:
+            names = set(archive.namelist())
+            prefix = package_ios.IPA_PREFIX
+            assert prefix + "embedded.mobileprovision" in names
+            assert prefix + "PlugIns/" + package_ios.EXTENSION_BUNDLE_NAME + "/embedded.mobileprovision" in names
+            assert all(name.startswith(prefix) for name in names)
+        tampered = copy.deepcopy(evidence)
+        tampered["ipaSha256"] = "0" * 64
+        exc = assert_raises(ios_sign.IOSSigningError, ios_sign.validate_apple_evidence, tampered, version=VERSION, ipa=ipa.name, ipa_sha256=digest)
+        assert "ipaSha256" in str(exc)
+        tampered = copy.deepcopy(evidence)
+        tampered["entitlements"]["extension"][ios_sign.APP_GROUPS_ENTITLEMENT] = []
+        assert_raises(ios_sign.IOSSigningError, ios_sign.validate_apple_evidence, tampered, version=VERSION, ipa=ipa.name, ipa_sha256=digest)
+        tampered = copy.deepcopy(evidence)
+        tampered["signatures"]["app"]["adhoc"] = True
+        assert_raises(ios_sign.IOSSigningError, ios_sign.validate_apple_evidence, tampered, version=VERSION, ipa=ipa.name, ipa_sha256=digest)
+        tampered = copy.deepcopy(evidence)
+        tampered["checks"]["codesignVerified"] = False
+        assert_raises(ios_sign.IOSSigningError, ios_sign.validate_apple_evidence, tampered, version=VERSION, ipa=ipa.name, ipa_sha256=digest)
+        wrong_uuid = copy.deepcopy(metadata)
+        wrong_uuid["provisioningProfiles"]["extension"]["uuid"] = "33333333-3333-4333-8333-333333333333"
+        wrong_path = root / "wrong-metadata.json"
+        wrong_path.write_text(json.dumps(wrong_uuid), encoding="utf-8")
+        with _fake_apple_signing_host():
+            exc = assert_raises(
+                package_ios.PackagingError, package_ios.package_ios, app_dir=app, version=VERSION,
+                output_dir=root / "wrong-out", commit=COMMIT, signing="apple", team_id=IOS_TEAM_ID,
+                metadata_path=wrong_path,
+            )
+        assert "33333333-3333-4333-8333-333333333333" in str(exc)
+        assert_raises(package_ios.PackagingError, package_ios.package_ios, app_dir=app, version=VERSION, output_dir=root / "x1", signing="apple", metadata_path=metadata_path)
+        assert_raises(package_ios.PackagingError, package_ios.package_ios, app_dir=app, version=VERSION, output_dir=root / "x2", signing="apple", team_id=IOS_TEAM_ID, metadata_path=metadata_path, verify_signature=False)
+        assert_raises(package_ios.PackagingError, package_ios.package_ios, app_dir=app, version=VERSION, output_dir=root / "x3", signing="apple", team_id=IOS_TEAM_ID)
+        assert_raises(package_ios.PackagingError, package_ios.package_ios, app_dir=app, version=VERSION, output_dir=root / "x4", team_id=IOS_TEAM_ID)
+
+        inputs = _make_fake_release_input(root)
+        apple_dir = inputs / build_release.IOS_APPLE_SIGNED_INPUT
+        apple_dir.mkdir()
+        shutil.copyfile(ipa, apple_dir / ipa.name)
+        shutil.copyfile(sidecar, apple_dir / sidecar.name)
+        shutil.copyfile(evidence_path, apple_dir / package_ios.APPLE_EVIDENCE_FILENAME)
+        assembled = root / "assembled-apple"
+        with env_overrides(RELEASE_SIGNING_KEY_PEM=None, RELEASE_SIGNING_KEY_ID=None):
+            summary = build_release.build_release(
+                version=VERSION, commit=COMMIT, channel="beta", release_input=inputs, output_dir=assembled,
+                published_at=PUBLISHED, generated_at=GENERATED, require_ios_apple_signing=True,
+            )
+        assert summary["ios_signing_modes"] == ["adhoc", "apple"]
+        assert summary["ios_applesigned_ipa"] == ipa.name and summary["ios_ipa"] == build_release.ios_ipa_name(VERSION)
+        assert summary["artifacts"] == 11 and summary["feed_assets"] == 11
+        bundle = json.loads((assembled / build_release.BUNDLE_FILE).read_text(encoding="utf-8"))
+        release_schema.validate_release_bundle(bundle)
+        assert bundle["iosSigning"]["modes"] == ["adhoc", "apple"]
+        assert bundle["iosSigning"]["apple"]["file"] == ipa.name and bundle["iosSigning"]["apple"]["teamId"] == IOS_TEAM_ID
+        assert bundle["iosSigning"]["apple"]["evidence"] == "ios-signing.json"
+        assert bundle["iosSigning"]["adhoc"]["file"] == build_release.ios_ipa_name(VERSION)
+        feed = json.loads((assembled / build_release.FEED_FILE).read_text(encoding="utf-8"))
+        assert not any(asset["platform"] == "ios" for asset in bundle["artifacts"] + feed["assets"])
+        assert (assembled / ipa.name).read_bytes() == ipa.read_bytes() and (assembled / "ios-signing.json").is_file()
+        archive_utils.verify_sha256sums(assembled)
+        notes = (assembled / build_release.NOTES_FILE).read_text(encoding="utf-8")
+        assert ipa.name in notes and IOS_TEAM_ID in notes and "ios-signing.json" in notes
+        assert build_release.ios_ipa_name(VERSION) in notes
+        readme = (assembled / "README.txt").read_text(encoding="utf-8")
+        assert ipa.name in readme and "ios-signing.json" in readme
+        signing_text = (assembled / "SIGNING.txt").read_text(encoding="utf-8")
+        assert "Apple Developer-signed IPA (optional):" in signing_text and ipa.name in signing_text
+        bad_inputs = root / "bad-apple-input"
+        shutil.copytree(inputs, bad_inputs)
+        bad_evidence_path = bad_inputs / build_release.IOS_APPLE_SIGNED_INPUT / "ios-signing.json"
+        bad_evidence = json.loads(bad_evidence_path.read_text(encoding="utf-8"))
+        bad_evidence["ipaSha256"] = "0" * 64
+        bad_evidence_path.write_text(json.dumps(bad_evidence), encoding="utf-8")
+        with env_overrides(RELEASE_SIGNING_KEY_PEM=None, RELEASE_SIGNING_KEY_ID=None):
+            exc = assert_raises(
+                build_release.ReleaseError, build_release.build_release,
+                version=VERSION, commit=COMMIT, channel="beta", release_input=bad_inputs,
+                output_dir=root / "bad-assembled", published_at=PUBLISHED, generated_at=GENERATED,
+                require_ios_apple_signing=True,
+            )
+        assert "ios-signing.json" in str(exc)
+        shutil.rmtree(apple_dir)
+        with env_overrides(RELEASE_SIGNING_KEY_PEM=None, RELEASE_SIGNING_KEY_ID=None):
+            exc = assert_raises(
+                build_release.ReleaseError, build_release.build_release,
+                version=VERSION, commit=COMMIT, channel="beta", release_input=inputs,
+                output_dir=root / "missing-assembled", published_at=PUBLISHED, generated_at=GENERATED,
+                require_ios_apple_signing=True,
+            )
+        assert "release-ios-applesigned" in str(exc)
 
 @test
 def android_signing_preconditions_and_env_output():

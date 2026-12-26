@@ -346,9 +346,43 @@ def validate_update_feed(document: Any, *, require_signature: bool = True) -> No
 
 
 _BUNDLE_REQUIRED = ("schema", "schemaVersion", "version", "commit", "channel", "publishedAt", "generatedAt", "artifacts")
-_BUNDLE_OPTIONAL = ("signing", "androidSigning", "source")
+_BUNDLE_OPTIONAL = ("signing", "androidSigning", "iosSigning", "source")
 _BUNDLE_ARTIFACT_REQUIRED = ("kind", "platform", "file", "sha256", "size")
 _BUNDLE_ARTIFACT_OPTIONAL = ("rid", "abis")
+
+
+_IOS_SIGNING_MODES = (["adhoc"], ["adhoc", "apple"])
+_IOS_TEAM_ID_RE = re.compile(r"^[A-Z0-9]{10}$")
+
+
+def _validate_ios_signing(value: Any) -> None:
+    where = "bundle manifest.iosSigning"
+    signing = _require_object(value, where)
+    _require_keys(signing, ("modes", "adhoc"), ("apple",), where)
+    modes = signing["modes"]
+    if not isinstance(modes, list) or not all(isinstance(mode, str) for mode in modes):
+        raise SchemaError(f"{where}.modes must be an array of strings")
+    if modes not in _IOS_SIGNING_MODES:
+        raise SchemaError(f"{where}.modes must be ['adhoc'] or ['adhoc', 'apple']")
+    adhoc = _require_object(signing["adhoc"], f"{where}.adhoc")
+    _require_keys(adhoc, ("file", "sha256"), (), f"{where}.adhoc")
+    validate_relative_path(adhoc["file"], f"{where}.adhoc.file")
+    validate_sha256(adhoc["sha256"], f"{where}.adhoc.sha256")
+    if "apple" in signing:
+        if "apple" not in modes:
+            raise SchemaError(f"{where}.apple requires modes to list 'apple'")
+        apple = _require_object(signing["apple"], f"{where}.apple")
+        _require_keys(apple, ("file", "sha256", "teamId", "evidence"), (), f"{where}.apple")
+        validate_relative_path(apple["file"], f"{where}.apple.file")
+        validate_sha256(apple["sha256"], f"{where}.apple.sha256")
+        if not apple["file"].endswith("-applesigned.ipa"):
+            raise SchemaError(f"{where}.apple.file must name an applesigned IPA")
+        validate_relative_path(apple["evidence"], f"{where}.apple.evidence")
+        team_id = _require_string(apple["teamId"], f"{where}.apple.teamId")
+        if not _IOS_TEAM_ID_RE.fullmatch(team_id):
+            raise SchemaError(f"{where}.apple.teamId must be a 10-character Apple Developer team identifier")
+    elif "apple" in modes:
+        raise SchemaError(f"{where}.modes lists 'apple' without an apple signing record")
 
 
 def validate_release_bundle(document: Any) -> None:
@@ -391,3 +425,5 @@ def validate_release_bundle(document: Any) -> None:
         if "abis" in artifact:
             if not isinstance(artifact["abis"], list) or not all(isinstance(a, str) for a in artifact["abis"]):
                 raise SchemaError(f"{where}.abis must be an array of strings")
+    if "iosSigning" in document:
+        _validate_ios_signing(document["iosSigning"])
