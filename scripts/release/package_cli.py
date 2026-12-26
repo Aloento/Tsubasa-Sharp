@@ -199,9 +199,6 @@ def _copy_publish_files(publish_dir: Path, stage_dir: Path, rid: str) -> tuple[s
         target_main.chmod(0o755)
         # Archive permissions come from the staged file mode. Do not rely on the publish directory
         # keeping execute bits: downloaded CI artifacts are unpacked by a different host tool.
-        helper = stage_dir / "gvisor-helper"
-        if helper.is_file():
-            helper.chmod(0o755)
     return source_main.name, destination_name
 
 

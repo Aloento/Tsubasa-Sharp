@@ -71,7 +71,7 @@ Prefer a manual download? Pick the desktop archive for Windows x64/arm64, Linux 
 ## What you can do
 
 - **Run your own relay.** The Windows installer registers an auto-start LocalSystem service; the Linux installer prepares a hardened systemd unit and signed rollout workflow. A standalone server CLI is available for every supported platform.
-- **Capture traffic on the desktop.** Choose **TUN**, **System proxy**, or **None**. A fresh TUN installation creates a local interface, applies routing and DNS policy, and terminates TCP with the bundled gVisor helper by default. A managed stack is the explicit alternative.
+- **Capture traffic on the desktop.** Choose **TUN**, **System proxy**, or **None**. A fresh TUN installation creates a local interface, applies routing and DNS policy, and terminates TCP with the built-in in-process managed netstack.
 - **Use local proxies or a TUN device from the CLI.** `socks5` exposes a mixed SOCKS5/HTTP listener on loopback, `tun` manages the system interface and its recovery journal, and `relay` forwards through an upstream relay. `client` and `server` expose the direct UDP tunnel.
 - **Select a carrier.** UDP is the baseline. Fake-TCP is available for relay, SOCKS5 and TUN sessions on Linux x64/arm64 and Windows x64. `auto` tries UDP, then fake-TCP where supported.
 - **Start from a working preset.** New profiles and `setup server` default to `recommended`: carrier `auto`, TLS-record outer obfuscation, FEC `16/0`, HARQ/reorder off and, on the server, a required hybrid ML-KEM session. `upstream-compatible` (alias `basic`) restores the previous baseline with obfuscation off and opportunistic post-quantum negotiation.
@@ -108,15 +108,15 @@ In **Settings**, choose the capture mode:
 - **System proxy** updates the proxy settings your platform exposes and restores them through a journal. It covers only applications that honor those settings and does not carry UDP.
 - **None** starts the local engine without changing routing or system proxy state.
 
-If an existing `capture.json` is empty, oversized, unreadable, malformed or contains invalid values, the app warns and refuses Start/Restart until you save valid options or select a capture mode. It does not silently fall back to defaults, plaintext UDP or system proxy capture. Capture transitions are serialized: changing modes during a start or retrying after a readiness timeout waits for the previous helper to exit and clean up before another backend starts.
+If an existing `capture.json` is empty, oversized, unreadable, malformed or contains invalid values, the app warns and refuses Start/Restart until you save valid options or select a capture mode. It does not silently fall back to defaults, plaintext UDP or system proxy capture. Capture transitions are serialized: changing modes during a start or retrying after a readiness timeout waits for the previous TUN child process to exit and clean up before another backend starts.
 
-The default TCP terminator for desktop TUN is the bundled `gvisor-helper`. The app locates it next to the executable, in a native runtime directory, through `TSUBASA_GVISOR_HELPER`, or on `PATH`. A missing helper is an error; TUN does not silently switch to the managed stack. Choose managed explicitly in Settings or with `--netstack managed`. The helper is not used by the Layer 3 VPN mode.
+The TUN data plane is always the built-in in-process managed netstack. No external helper binary or process is used, and no netstack selection is exposed in Settings or the CLI. Layer 3 VPN uses the same managed netstack.
 
 A new profile in the desktop editor starts from the recommended preset (`recommended-v1`, `127.0.0.1:443`, TLS-record obfuscation). The **Starting setup** selector offers **Recommended** and **Upstream-compatible** only while creating a profile; editing an existing profile hides it and never rewrites its settings. Choosing Upstream-compatible clears the Look host (the hint explains this) and applies the baseline while keeping what you typed for name, host, port, password, ID, environment variable and upstream streams. A recommended draft with a valid Look name turns TLS obfuscation off; fake-TCP is rejected. Name, host, port, server password, ID, environment variable, **UpstreamStreams** and **LookName** are editable. Only the common fields are shown at first; **Show/Hide advanced connection options** reveals the rest and expands automatically for non-default settings or validation errors.
 
 Importing a share whose ID already exists offers **Import as a copy (keep both)** as the primary action: the copy gets a new ID suffix (for example `-2`), a ` (copy)` display name and its own password, and the existing profile is left untouched. **Replace** is styled as a danger action. The active profile carries an **Active** badge and does not show a redundant **Set active** button.
 
-In **Settings**, TUN fields (netstack, IPv6, rules and rule manifests, DNS transports, MTU, interface, relay address, system DNS servers, journal path, Linux DNS backend and Wintun options) sit behind **Show/Hide advanced TUN options**. The section expands automatically when invalid stored preferences need attention and hides fields that the current platform does not support. Advanced CLI-only controls include an explicit helper path, password override, run duration, control events, and some rule and socket-protection tuning. TUN is not a kill switch. The desktop app does not expose the Layer 3 VPN mode.
+In **Settings**, TUN fields (IPv6, rules and rule manifests, DNS transports, MTU, interface, relay address, system DNS servers, journal path, Linux DNS backend and Wintun options) sit behind **Show/Hide advanced TUN options**. The section expands automatically when invalid stored preferences need attention and hides fields that the current platform does not support. Advanced CLI-only controls include a password override, run duration, control events, and some rule and socket-protection tuning. TUN is not a kill switch. The desktop app does not expose the Layer 3 VPN mode.
 
 See [Client](docs/en/client.md#capture-modes) for operating details and the [Configuration guide](docs/en/configuration.md#desktop-capture-preferences) for persisted fields.
 
@@ -138,7 +138,7 @@ tsubasa-sharp profile use office
 tsubasa-sharp socks5 --profile /path/to/TsubasaSharp/profiles/office.profile.json --listen 127.0.0.1:1080
 ```
 
-`socks5` accepts SOCKS5 CONNECT and limited HTTP proxy requests. Its listener has no authentication of its own, so keep it on loopback. `profile use` only updates the active pointer; commands that take `--profile` need the profile JSON file path. For example, after the `profile use office` above, run `tsubasa-sharp tun --profile /path/to/TsubasaSharp/profiles/office.profile.json` to create the local interface with the gVisor helper by default. Use `--carrier auto|udp|fake-tcp`, `--pq off|auto|require`, and `--look quic --look-name NAME` where applicable. `client` and `server` provide a direct UDP tunnel with optional multipath (`--paths`, `--carry`). `doctor --recovery` adds a read-only check for a pending tunnel journal or system-proxy ledger. Commands, flags and JSON contracts are in the [CLI Reference](docs/en/cli.md).
+`socks5` accepts SOCKS5 CONNECT and limited HTTP proxy requests. Its listener has no authentication of its own, so keep it on loopback. `profile use` only updates the active pointer; commands that take `--profile` need the profile JSON file path. For example, after the `profile use office` above, run `tsubasa-sharp tun --profile /path/to/TsubasaSharp/profiles/office.profile.json` to create the local interface using the built-in in-process managed netstack. Use `--carrier auto|udp|fake-tcp`, `--pq off|auto|require`, and `--look quic --look-name NAME` where applicable. `client` and `server` provide a direct UDP tunnel with optional multipath (`--paths`, `--carry`). `doctor --recovery` adds a read-only check for a pending tunnel journal or system-proxy ledger. Commands, flags and JSON contracts are in the [CLI Reference](docs/en/cli.md).
 
 On macOS the installer's default prefix is `~/.local`, with the CLI command at `~/.local/bin/tsubasa-sharp`. The installed app finds that default CLI outside its bundle. If you install with a custom `--prefix`, start the app with `TSUBASA_CLI_PATH` pointing to the installed CLI executable. See [Environment variables](docs/en/configuration.md#environment-variables).
 
@@ -147,8 +147,7 @@ On macOS the installer's default prefix is `~/.local`, with the CLI command at `
 | Component | Release builds | Scope and requirements |
 | --- | --- | --- |
 | Server `serve` / `setup server` | Windows x64/arm64, Linux x64/arm64, macOS arm64 | Standalone CLI on all three OSes; service installers for Windows and Linux |
-| Desktop app | Windows x64/arm64, Linux x64/arm64, macOS arm64 | TUN on all three OSes with elevation; bundled gVisor helpers for six RIDs |
-| TUN helper | win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, osx-arm64 | Go binary; default TCP terminator for normal TUN only, not Layer 3 VPN |
+| Desktop app | Windows x64/arm64, Linux x64/arm64, macOS arm64 | TUN on all three OSes with elevation; built-in in-process managed netstack |
 | Fake-TCP | Linux x64/arm64; Windows x64 | Linux raw sockets and scoped RST suppression; Windows x64 uses WinDivert and needs Administrator. Not available on Windows arm64 or macOS. |
 | Android | Universal APK, arm64-v8a and x86_64 | Real `VpnService` engine; device runtime not validated here |
 | iOS | arm64 ad-hoc signed IPA, optional Apple-signed build | App extension included; stock use needs paid-team signing; runtime not validated here |
@@ -184,14 +183,14 @@ These are real-binary loopback checks without added loss; they do not establish 
 | [Configuration](docs/en/configuration.md) | Server JSON, profiles, capture preferences, sharing, TUN rules and journals |
 | [Protocol](docs/en/protocol.md) | Handshake, post-quantum upgrade, streams, carriers, Look, Layer 3, compatibility |
 | [Security & Privacy](docs/en/security.md) | Trust boundaries, secrets, privileges, signing, reporting |
-| [Development](docs/en/development.md) | Toolchains, helper build, tests, CI and release workflow |
+| [Development](docs/en/development.md) | Toolchains, builds, tests, CI and release workflow |
 | [Operations & Troubleshooting](docs/en/operations.md) | Diagnostics, services, TUN recovery, upgrades, failure modes |
 
 Packaging details are in [packaging/README.md](packaging/README.md) and the [update feed contract](packaging/UPDATE-CONTRACT.md). Third-party components and licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ## Build from source
 
-Building requires the .NET SDK pinned in [`global.json`](global.json) (11.0.101), Git, and the native toolchain for the target. The gVisor helper uses Go 1.27.5. Android and iOS need the .NET mobile workloads; iOS publishing needs macOS and Xcode.
+Building requires the .NET SDK pinned in [`global.json`](global.json) (11.0.101), Git, and the native toolchain for the target. Android and iOS need the .NET mobile workloads; iOS publishing needs macOS and Xcode.
 
 ```sh
 git clone https://github.com/Aloento/Tsubasa-Sharp.git
@@ -201,7 +200,7 @@ dotnet build TsubasaSharp.slnx -c Release --no-restore
 dotnet test TsubasaSharp.slnx -c Release --no-build --no-restore
 ```
 
-Run the desktop app with `dotnet run --project src/TsubasaSharp.App.Avalonia -c Release` and the CLI with `dotnet run --project src/TsubasaSharp.Cli -c Release -- --help`. Release archives include the Go helper built from `native/gvisor-helper`; rebuild it with `scripts/native/build-gvisor-helper.sh` when changing the helper. See [Development](docs/en/development.md) for per-platform dependencies, test scopes, CI impact selection and packaging.
+Run the desktop app with `dotnet run --project src/TsubasaSharp.App.Avalonia -c Release` and the CLI with `dotnet run --project src/TsubasaSharp.Cli -c Release -- --help`. See [Development](docs/en/development.md) for per-platform dependencies, test scopes, CI impact selection and packaging.
 
 ## License
 

@@ -6,7 +6,6 @@ This archive is the NativeAOT CLI for Windows (win-x64 or win-arm64). The same e
 Archive contents:
 
   tsubasa-sharp.exe        server / CLI executable
-  gvisor-helper.exe        default TCP helper for local TUN clients
   wintun.dll               official Wintun 0.14.1 driver DLL (both Windows RIDs)
   wintun\LICENSE.txt, wintun\PROVENANCE.txt
   install-server.ps1       Windows service installer
@@ -14,7 +13,7 @@ Archive contents:
   README.txt               this file
   VERSION, BUILD-INFO.txt, SHA256SUMS
 
-On win-x64 the archive also carries WinDivert 2.2.2 files (WinDivert.dll, WinDivert64.sys, LICENSE.WinDivert, NOTICE.WinDivert). They support the optional Windows x64 fake-TCP carrier for relay/client sessions. The server itself does not need the gVisor helper; it is included because this archive also serves as a client CLI. The helper is located next to the executable by a local TUN client.
+On win-x64 the archive also carries WinDivert 2.2.2 files (WinDivert.dll, WinDivert64.sys, LICENSE.WinDivert, NOTICE.WinDivert). They support the optional Windows x64 fake-TCP carrier for relay/client sessions.
 
 One-click install (already-elevated PowerShell 5.1+):
 

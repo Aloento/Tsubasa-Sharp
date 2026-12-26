@@ -102,7 +102,7 @@ fake-TCP 在 Linux 上需要 `CAP_NET_RAW` 与 `CAP_NET_ADMIN`（或 root）以�
 
 用上方一键命令 `curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server-en.sh | sudo bash`，或使用中文包装器 `install-server-zh-CN.sh`。包装器解析最新稳定版归档、先校验 `SHA256SUMS`，再通过 `sudo bash` 运行归档内经过校验的 `install.sh`，随后完成初始的 `rollout bootstrap`。解包后的归档内还提供 `install.sh`、`uninstall.sh` 与 systemd 单元：
 
-- 直接运行 `install.sh` 只准备文件与配置，不启用、不启动服务，也不执行 rollout。它校验归档的 `SHA256SUMS`，在 `/usr/local/lib/tsubasa-sharp/releases/<VERSION>` 放置版本目录（`tsubasa-sharp` 与可执行的 `gvisor-helper` 并列，供默认 gVisor TUN 定位），把 `current` 链接指向它，并在 `/usr/local/bin/tsubasa-sharp` 建立入口。`--skip-verify` 会同时跳过对辅助程序的校验。
+- 直接运行 `install.sh` 只准备文件与配置，不启用、不启动服务，也不执行 rollout。它校验归档的 `SHA256SUMS`，在 `/usr/local/lib/tsubasa-sharp/releases/<VERSION>` 安装 `tsubasa-sharp`，把 `current` 链接指向它，并在 `/usr/local/bin/tsubasa-sharp` 建立入口。`--skip-verify` 会跳过该二进制的 SHA-256 校验。
 - 一键包装脚本还会调用 `rollout bootstrap --version <VERSION> --release-dir <path>`：写入 rollout 状态、以原子方式更新 `current`，启动 `tsubasa-sharp.service` 并做健康检查。之后可以用 `systemctl status tsubasa-sharp` 与日志查看运行情况。
 - 服务单元的 `ExecStart` 固定指向 `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`，不写死版本目录。升级与回滚由带签名的 rollout 命令原子地切换指针，不直接覆盖正在运行的版本。
 - 单元保留 `CAP_NET_BIND_SERVICE`（绑定低于 1024 的端口）、`CAP_NET_RAW` 与 `CAP_NET_ADMIN`（fake-TCP），地址族允许 IPv4、IPv6 与 `AF_NETLINK`（供 iptables/nft 设置作用域受限的 RST 抑制规则），并设置 `NoNewPrivileges`、`ProtectSystem=strict`。由于 `/etc/tsubasa-sharp/server.json` 通常为 root 所有且模式为 `0600`，服务以默认的 root 身份运行；它是受限的中继服务，不是通用的 root 权限服务。只有 `/run/tsubasa-sharp` 是产品可写路径，日志进入 systemd journal。

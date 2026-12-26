@@ -39,8 +39,6 @@ internal sealed record TunCliOptions(
     string? DnsServerName = null,
     bool DnsSpecified = false,
     string? RuleManifestPath = null,
-    TunNetstack Netstack = TunNetstack.Gvisor,
-    string? GvisorHelperPath = null,
     bool EnableIpv6 = false,
     bool Control = false,
     bool L3Vpn = false,
@@ -84,20 +82,18 @@ internal static class TunCommand
         writer.WriteLine("      [--linux-dns-backend resolvectl|resolvconf] [--system-dns IP[,IP]] [--run-seconds N]");
         writer.WriteLine("      [--dns-protocol udp|tcp|doh|dot] [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]");
         writer.WriteLine("      [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]");
-        writer.WriteLine("      [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]");
+        writer.WriteLine("      [--ipv6]");
         writer.WriteLine("      [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]");
         writer.WriteLine("      [--pq off|auto|require]");
         writer.WriteLine("      [--stop-on-stdin-eof]");
         writer.WriteLine("--control writes newline-delimited JSON events on stdout instead of human status lines:");
-        writer.WriteLine("ready (command=tun, interface, netstack, ipv6, server), periodic stats (timestampMs,");
+        writer.WriteLine("ready (command=tun, interface, ipv6, server), periodic stats (timestampMs,");
         writer.WriteLine("activeConnections, totalConnections, bytesUp, bytesDown) and stopped. Logs and errors stay on stderr.");
         writer.WriteLine("");
         writer.WriteLine("Starts an elevated, foreground TUN session from a version-1 client profile.");
-        writer.WriteLine("TCP is terminated by the gVisor netstack helper by default (--netstack gvisor); the helper");
-        writer.WriteLine("is located next to the executable, via --gvisor-helper PATH, or via TSUBASA_GVISOR_HELPER.");
-        writer.WriteLine("--netstack managed uses the in-process managed TCP terminator instead; it is never selected");
-        writer.WriteLine("implicitly when the gVisor helper is missing. --ipv6 enables IPv6 packet handling (TCP through");
-        writer.WriteLine("gVisor, UDP NAT and DNS) and IPv6 DNS answers; it requires OS IPv6 routes supplied by the platform.");
+        writer.WriteLine("TCP is terminated by the built-in in-process managed netstack (IPv4 and IPv6); no external helper");
+        writer.WriteLine("process is used. --ipv6 enables IPv6 packet handling (TCP, UDP NAT and DNS) and IPv6 DNS answers;");
+        writer.WriteLine("it requires OS IPv6 routes supplied by the platform.");
         writer.WriteLine("--ipv6 disables fake-IP and resolves real A/AAAA through the configured resolver in both PROXY and");
         writer.WriteLine("DIRECT policy tiers, so the default MATCH,PROXY works. Flow routing cannot recover a domain from a");
         writer.WriteLine("real IP, so non-MATCH PROXY rules are refused with --ipv6; non-MATCH REJECT rules remain accepted.");
@@ -124,7 +120,7 @@ internal static class TunCommand
         writer.WriteLine("IPv4/IPv6 packets (TCP, UDP and ICMP echo to gateway-owned addresses) over the authenticated");
         writer.WriteLine("relay stream; the server gateway's network allowlists govern forwarding. --l3-address selects");
         writer.WriteLine("the client IPv4 identity (default 10.111.222.1); --ipv6 plus --l3-ipv6-address selects the optional");
-        writer.WriteLine("IPv6 identity. Layer 3 mode uses the managed netstack and disables fake-IP, rules and the in-process");
+        writer.WriteLine("IPv6 identity. Layer 3 mode disables fake-IP, rules and the in-process");
         writer.WriteLine("DNS interceptor; OS DNS remains on the configured bypass unless --system-dns selects another sink.");
         writer.WriteLine("TCP and UDP are forwarded. PROXY UDP uses the authenticated, capability-negotiated relay");
         writer.WriteLine("datagram extension and fails that flow closed if the relay does not negotiate or rejects it;");
@@ -207,7 +203,6 @@ internal static class TunCommand
                     : string.Empty;
                 control.WriteReady(
                     activeInterface,
-                    prepared.Options.Netstack == TunNetstack.Gvisor ? "gvisor" : "managed",
                     prepared.Options.EnableIpv6,
                     server);
             }
@@ -254,10 +249,7 @@ internal static class TunCommand
         }
         catch (TunnelHostException ex)
         {
-            if (ex.Code == TunnelHostErrorCode.GvisorHelperUnavailable)
-                stderr.WriteLine($"tsubasa-sharp: E_TUN_GVISOR_HELPER: {ex.InnerException?.Message ?? ex.Message}");
-            else
-                stderr.WriteLine(FormatRunFailure(ex));
+            stderr.WriteLine(FormatRunFailure(ex));
             exitCode = 1;
         }
         catch (ArgumentException ex)
@@ -404,12 +396,8 @@ internal static class TunCommand
         environment ??= static name => Environment.GetEnvironmentVariable(name);
         if (!Enum.IsDefined(parsed.LinuxDnsBackend))
             throw new CommandLineException("--linux-dns-backend: unknown value. Expected resolvectl or resolvconf.");
-        if (!Enum.IsDefined(parsed.Netstack))
-            throw new CommandLineException("--netstack: unknown value. Expected gvisor or managed.");
         if (!Enum.IsDefined(parsed.PostQuantum))
             throw new CommandLineException("--pq: unknown value. Expected off, auto or require.");
-        if (parsed.Netstack == TunNetstack.Managed && !string.IsNullOrEmpty(parsed.GvisorHelperPath))
-            throw new CommandLineException("--gvisor-helper is only valid with --netstack gvisor");
         if (parsed.LinuxDnsBackend == LinuxDnsBackend.ResolvConf && !OperatingSystem.IsLinux())
             throw new CommandLineException("--linux-dns-backend resolvconf is only supported on Linux. No tunnel was started.");
         platform ??= OperatingSystem.IsLinux()
@@ -623,8 +611,6 @@ internal static class TunCommand
                 EnableFakeIp = !parsed.EnableIpv6 && !parsed.L3Vpn,
                 EnableIpv6 = parsed.EnableIpv6,
                 EnableL3Vpn = parsed.L3Vpn,
-                Netstack = parsed.L3Vpn ? TunNetstack.Managed : parsed.Netstack,
-                GvisorHelperPath = parsed.L3Vpn ? null : parsed.GvisorHelperPath,
                 RelayClientFactory = RelayClientFactory,
                 ProxyUdpTransport = parsed.L3Vpn ? null : RelayProxyUdpTransport.FromRelayClient(cancellationToken2 =>
                     RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: cancellationToken2)),
@@ -931,8 +917,6 @@ internal static class TunCommand
         string linuxDnsBackendText = "resolvectl";
         string? systemDnsText = null;
         int? runSeconds = null;
-        string? netstackText = null;
-        string? gvisorHelperPath = null;
         bool enableIpv6 = false;
         bool control = false;
         bool stopOnStdinEof = false;
@@ -1025,11 +1009,8 @@ internal static class TunCommand
                     runSeconds = parsedRunSeconds;
                     break;
                 case "--netstack":
-                    netstackText = TakeValue();
-                    break;
                 case "--gvisor-helper":
-                    gvisorHelperPath = TakeValue();
-                    break;
+                    throw new CommandLineException($"{name}: this option was removed. The TUN data plane is always the built-in in-process managed netstack; no external helper process is used. No tunnel was started.");
                 case "--ipv6":
                     if (inline is not null) throw new CommandLineException("--ipv6 takes no value");
                     enableIpv6 = true;
@@ -1072,31 +1053,14 @@ internal static class TunCommand
         if (journalPath is not null && journalPath.Length == 0) throw new CommandLineException("--journal requires a non-empty path");
         if (wintunDll is not null && wintunDll.Length == 0) throw new CommandLineException("--wintun-dll requires a non-empty path");
         if (password is not null && password.Length == 0) throw new CommandLineException("--password: value must not be empty");
-        TunNetstack netstack = TunNetstack.Gvisor;
-        if (netstackText is not null)
-        {
-            netstack = netstackText.ToLowerInvariant() switch
-            {
-                "gvisor" => TunNetstack.Gvisor,
-                "managed" => TunNetstack.Managed,
-                _ => throw new CommandLineException($"--netstack: expected gvisor or managed, got '{netstackText}'"),
-            };
-        }
-        if (gvisorHelperPath is not null && gvisorHelperPath.Length == 0)
-            throw new CommandLineException("--gvisor-helper requires a non-empty path");
-        if (netstack == TunNetstack.Managed && gvisorHelperPath is not null)
-            throw new CommandLineException("--gvisor-helper is only valid with --netstack gvisor");
         if (!l3Vpn && (l3Address is not null || l3Ipv6Address is not null))
             throw new CommandLineException("--l3-address and --l3-ipv6-address require --l3-vpn");
         if (l3Vpn)
         {
             if (rulesPath is not null || ruleManifestPath is not null)
                 throw new CommandLineException("--l3-vpn uses gateway network allowlists and cannot be combined with --rules or --rule-manifest");
-            if (netstackText is not null && netstack != TunNetstack.Managed)
-                throw new CommandLineException("--l3-vpn uses the managed data plane; omit --netstack or pass --netstack managed");
             if (l3Ipv6Address is not null && !enableIpv6)
                 throw new CommandLineException("--l3-ipv6-address requires --ipv6");
-            netstack = TunNetstack.Managed;
         }
 
         DnsTransportProtocol dnsProtocol;
@@ -1193,7 +1157,7 @@ internal static class TunCommand
             linuxDnsBackend, systemDnsServers, runSeconds,
             DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
             DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified,
-            RuleManifestPath: ruleManifestPath, Netstack: netstack, GvisorHelperPath: gvisorHelperPath, EnableIpv6: enableIpv6, Control: control,
+            RuleManifestPath: ruleManifestPath, EnableIpv6: enableIpv6, Control: control,
             L3Vpn: l3Vpn, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address, PostQuantum: postQuantum, StopOnStdinEof: stopOnStdinEof);
     }
 

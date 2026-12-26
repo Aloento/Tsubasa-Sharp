@@ -141,10 +141,10 @@ public sealed class TunPipeline : ITcpPacketSink
     }
 
     /// <summary>
-    /// Starts only the UDP NAT reply pumps and waits until cancellation. Used when an embedder
-    /// owns device reads (the gVisor sidecar path): feed validated non-TCP packets to
-    /// <see cref="ProcessPacketAsync"/> and TCP packets to the external terminator. May be called
-    /// once and is mutually exclusive with <see cref="RunAsync"/>.
+    /// Starts only the UDP NAT reply pumps and waits until cancellation. Used by an embedder that
+    /// owns packet I/O (for example the Layer 3 userspace forwarder): feed validated non-TCP packets
+    /// to <see cref="ProcessPacketAsync"/>. May be called once and is mutually exclusive with
+    /// <see cref="RunAsync"/>.
     /// </summary>
     public async ValueTask RunNatAsync(CancellationToken cancellationToken = default)
     {
@@ -171,65 +171,6 @@ public sealed class TunPipeline : ITcpPacketSink
             try { linked.Cancel(); } catch (ObjectDisposedException) { }
         }
     }
-
-    /// <summary>
-    /// Gatekeeper for the gVisor sidecar path: validates one packet read from the device and
-    /// reports whether it is a TCP segment the external terminator must handle. Packets it returns
-    /// false for must be passed to <see cref="ProcessPacketAsync"/> (which records the input
-    /// counter). Parsing errors, IPv6-disabled, fragmented and protected-destination packets are
-    /// consumed here, counted and dropped. Valid TCP segments are counted as delegated and never
-    /// reach the in-process terminator.
-    /// </summary>
-    public bool TryAcceptExternalTcp(ReadOnlyMemory<byte> packet)
-    {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (!IpPacketCodec.TryParse(packet.Span, out var ip, out var error, _options.VerifyIpv4HeaderChecksum))
-        {
-            Counters.RecordPacketIn(packet.Length);
-            Counters.RecordDrop(MapParseError(error));
-            return true;
-        }
-
-        if (ip.Version == IpVersion.IPv6 && !_options.AllowIpv6)
-        {
-            Counters.RecordPacketIn(packet.Length);
-            Counters.RecordDrop(DropReason.Ipv6Disabled);
-            return true;
-        }
-
-        if (ip.IsFragmented)
-        {
-            Counters.RecordPacketIn(packet.Length);
-            Counters.RecordDrop(DropReason.Fragmented);
-            return true;
-        }
-
-        if (!_options.AllowProtectedDestinations && ProtectedDestination.IsProtected(ip.Destination))
-        {
-            Counters.RecordPacketIn(packet.Length);
-            Counters.RecordDrop(DropReason.Protected);
-            return true;
-        }
-
-        if (ip.Protocol != IpProtocol.Tcp)
-            return false;
-
-        Counters.RecordPacketIn(packet.Length);
-        if (!TcpCodec.TryParse(packet.Span, ip, out _, out error, _options.VerifyTransportChecksums))
-        {
-            Counters.RecordDrop(MapParseError(error));
-            return true;
-        }
-
-        Counters.RecordTcpDelegated();
-        return true;
-    }
-
-    /// <summary>Records a device read failure for an embedder that drives device reads (gVisor path).</summary>
-    public void RecordDeviceReadFailure() => Counters.RecordDeviceReadError();
-
-    /// <summary>Records one malformed input packet for an embedder that drives device reads (gVisor path).</summary>
-    public void RecordMalformedInput() => Counters.RecordDrop(DropReason.Malformed);
 
     /// <summary>
     /// Processes one inbound (from the application's point of view: outbound) IP packet. Intended

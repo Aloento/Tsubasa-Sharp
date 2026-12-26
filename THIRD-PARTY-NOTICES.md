@@ -16,7 +16,6 @@ This file summarizes the third-party components, data sets, and reference materi
 | VpnHood.Net.TcpStack, VpnHood.Net.TcpStack.Abstractions, VpnHood.Net.Packets, VpnHood.Net.Toolkit | 9.1.908 | TCP/IP stack used by the TUN implementation | LGPL-2.1-only | [src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj](src/TsubasaSharp.TcpStack/TsubasaSharp.TcpStack.csproj) and the package metadata |
 | Microsoft.Extensions.Configuration, Microsoft.Extensions.Configuration.Binder, Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.Logging, Microsoft.Extensions.Logging.Configuration, Microsoft.Extensions.Logging.Console, Microsoft.Extensions.Options.ConfigurationExtensions | 11.0.1 | Configuration, dependency injection, logging, and options support brought in with the TUN TCP stack | MIT | Transitive package metadata of VpnHood.Net.TcpStack 9.1.908 |
 | .NET SDK and .NET runtime | SDK 11.0.101 (pinned in `global.json`); runtime 11.0.1 | Build and run prerequisite. The SDK and runtime are not bundled in this repository. | MIT | [global.json](global.json); the license shipped with your .NET installation |
-| gVisor helper (bundled native executable) | Go 1.27.5; `gvisor.dev/gvisor v0.0.0-20261010064756-cd110d9dec04`, `github.com/google/btree v1.1.2`, `golang.org/x/exp v0.0.0-20250711185948-6ae5c78190dc`, `golang.org/x/sys v0.50.0`, `golang.org/x/time v0.15.0`; checked-in binaries under `native/<rid>/gvisor-helper[.exe]` | Default TCP terminator for normal desktop TUN sessions, not used by the Layer 3 VPN or mobile managed stacks; built for win-x64, win-arm64, linux-x64, linux-arm64, osx-x64, and osx-arm64 | gVisor: Apache-2.0; `github.com/google/btree`: Apache-2.0; `golang.org/x/exp`, `golang.org/x/sys`, `golang.org/x/time`: BSD-3-Clause | [native/gvisor-helper/go.mod](native/gvisor-helper/go.mod); [native/gvisor-helper/licenses](native/gvisor-helper/licenses) |
 | Wintun | 0.14.1 | Windows TUN driver DLL; unmodified official prebuilt `wintun.dll` is bundled for win-x64 and win-arm64 in Windows CLI, desktop and server archives | Wintun Prebuilt Binaries License (WireGuard LLC) | `native/win-x64/wintun/LICENSE.txt` and `native/win-arm64/wintun/LICENSE.txt`; provenance in [native/PROVENANCE.md](native/PROVENANCE.md) and per-RID `wintun/PROVENANCE.txt` |
 
 AWS-LC, Wintun and WinDivert are distributed only as prebuilt binaries together with the unchanged or required license and notice files; see [native/PROVENANCE.md](native/PROVENANCE.md) for per-file sizes, hashes, and build or release provenance. Wintun is the unmodified official prebuilt `wintun.dll` for win-x64 and win-arm64 with its upstream license; no separate driver binary is included. WinDivert's source is available from its project; its unmodified binaries and license are redistributed next to the win-x64 executables under the LGPLv3 option. Avalonia and the VpnHood packages bring their own transitive dependencies at restore time; consult each package's metadata for those components.
@@ -51,7 +50,7 @@ These tools are not part of the runtime and are not redistributed with the produ
 | xunit | 2.9.3 | Test framework | Apache-2.0 |
 | xunit.runner.visualstudio | 3.1.5 | Test runner adapter | Apache-2.0 |
 | Microsoft.NET.Test.Sdk | 18.13.0 | `dotnet test` host | MIT |
-| Go toolchain | 1.27.5 (declared in `native/gvisor-helper/go.mod`) | Building the gVisor helper | BSD-3-Clause |
+| Go toolchain | Current stable | Building the pinned upstream binaries and Go stream drivers for the optional interoperability harness | BSD-3-Clause |
 | Python | 3.12 for CI and release workflows | Data conversion, packaging, documentation and release validation scripts. The scripts use the standard library; `check-release.py` also parses workflow YAML with PyYAML, installed by the workflows. | PSF License Version 2 |
 
 ## Full license texts
@@ -59,7 +58,6 @@ These tools are not part of the runtime and are not redistributed with the produ
 - Tsubasa-Sharp itself: [LICENSE](LICENSE) (GNU AGPL v3.0 only).
 - AWS-LC: `LICENSE.aws-lc` and `NOTICE.aws-lc` in each directory under `native/`.
 - WinDivert: [native/win-x64/LICENSE.WinDivert](native/win-x64/LICENSE.WinDivert) (LGPLv3/GPLv3/GPLv2 texts) and [native/win-x64/NOTICE.WinDivert](native/win-x64/NOTICE.WinDivert).
-- gVisor helper: `native/gvisor-helper/licenses/LICENSE.gvisor`, `LICENSE.github.com-google-btree`, `LICENSE.golang.org-x-exp`, `LICENSE.golang.org-x-sys`, and `LICENSE.golang.org-x-time`.
 - Wintun: `native/win-x64/wintun/LICENSE.txt` and `native/win-arm64/wintun/LICENSE.txt` (the upstream Prebuilt Binaries License); provenance in `native/PROVENANCE.md` and per-RID `wintun/PROVENANCE.txt`.
 - Rule data: files under `data/rule-data/licenses/`.
 - AWS-LC notices: `native/PROVENANCE.md` and per-RID files under `native/`.

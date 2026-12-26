@@ -29,7 +29,7 @@ public sealed class TunnelHostLifecycleTests
     }
 
     [Fact]
-    public async Task Managed_netstack_starts_without_gvisor_helper_and_disposes_device_on_stop()
+    public async Task Managed_in_process_data_plane_starts_without_external_helper_and_disposes_device_on_stop()
     {
         using var folder = new TempFolder();
         var device = new FakeTunDevice();
@@ -46,8 +46,6 @@ public sealed class TunnelHostLifecycleTests
             Platform = platform,
             DeviceFactory = _ => device,
             JournalPath = folder.JournalPath,
-            Netstack = TunNetstack.Managed,
-            GvisorHelperPath = null,
         };
         await using var host = new TunnelHost(options);
 

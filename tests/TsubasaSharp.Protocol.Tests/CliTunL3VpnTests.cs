@@ -31,14 +31,12 @@ public sealed partial class CliServerProductTests
         Assert.True(options.EnableIpv6);
         Assert.Equal(1280, options.Mtu);
         Assert.False(options.EnableFakeIp);
-        Assert.Equal(TunNetstack.Managed, options.Netstack);
         Assert.Null(options.RuleEngine);
         Assert.Null(options.RuleText);
         Assert.Null(options.DnsTransportConfig);
         Assert.Null(options.DnsInterceptor);
         Assert.Null(options.DnsResolver);
         Assert.Null(options.ProxyUdpTransport);
-        Assert.Null(options.GvisorHelperPath);
         Assert.Null(options.DnsPolicyRules);
         Assert.Equal(DnsPolicyAction.Direct, options.DnsPolicyDefaultAction);
         Assert.NotNull(options.RelayClientFactory);
@@ -61,7 +59,7 @@ public sealed partial class CliServerProductTests
         (string[] Extra, string Expected)[] cases =
         [
             (new[] { "--l3-vpn", "--rules", Path.Combine(dir.Path, "rules.txt") }, "cannot be combined with --rules"),
-            (new[] { "--l3-vpn", "--netstack", "gvisor" }, "managed data plane"),
+            (new[] { "--l3-vpn", "--netstack", "gvisor" }, "this option was removed"),
             (new[] { "--l3-vpn", "--l3-ipv6-address", "fd44::2" }, "requires --ipv6"),
             (new[] { "--l3-vpn", "--dns-protocol", "tcp" }, "only --dns-protocol udp"),
             (new[] { "--l3-vpn", "--l3-address", "fd44::2" }, "expected a unicast IPv4"),

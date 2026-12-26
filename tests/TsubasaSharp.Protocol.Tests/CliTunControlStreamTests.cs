@@ -13,7 +13,7 @@ public sealed class CliTunControlStreamTests
         var writer = new StringWriter();
         using (var stream = new TunControlStream(writer))
         {
-            stream.WriteReady("tsubasa0", "gvisor", true, "127.0.0.1:443");
+            stream.WriteReady("tsubasa0", true, "127.0.0.1:443");
             stream.WriteStats(123456789, 2, 7, 1024, 2048);
             stream.WriteStopped();
         }
@@ -26,7 +26,7 @@ public sealed class CliTunControlStreamTests
         Assert.Equal("ready", ready.RootElement.GetProperty("event").GetString());
         Assert.Equal("tun", ready.RootElement.GetProperty("command").GetString());
         Assert.Equal("tsubasa0", ready.RootElement.GetProperty("interface").GetString());
-        Assert.Equal("gvisor", ready.RootElement.GetProperty("netstack").GetString());
+        Assert.False(ready.RootElement.TryGetProperty("netstack", out _));
         Assert.True(ready.RootElement.GetProperty("ipv6").GetBoolean());
         Assert.Equal("127.0.0.1:443", ready.RootElement.GetProperty("server").GetString());
 
@@ -62,7 +62,6 @@ public sealed class CliTunControlStreamTests
 
         TunCliOptions control = TunCommand.Parse(["--profile", "profile.json", "--control"]);
         Assert.True(control.Control);
-        Assert.Equal(TunNetstack.Gvisor, control.Netstack);
 
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--control=true"]));
     }

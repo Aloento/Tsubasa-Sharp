@@ -692,8 +692,6 @@
                                     Command="{Binding ToggleCaptureAdvancedCommand}" AutomationProperties.Name="{Binding CaptureAdvancedToggleLabel}" />
                             <StackPanel Spacing="10" IsVisible="{Binding IsCaptureAdvancedOpen}">
                                 <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.OptionsTitle}" />
-                                <CheckBox IsChecked="{Binding UseManagedNetstack, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.ManagedNetstack}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.ManagedNetstackHint}" />
                                 <CheckBox IsChecked="{Binding EnableIpv6, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.Ipv6}" />
                                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.Ipv6Hint}" />
 

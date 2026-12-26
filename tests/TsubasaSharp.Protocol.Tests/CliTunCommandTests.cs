@@ -387,24 +387,31 @@ public sealed partial class CliServerProductTests
     }
 
     [Fact]
-    public void Tun_Parse_DefaultsToGvisor_AndMapsNetstackIpv6AndHelperOptions()
+    public void Tun_Parse_DefaultsToManagedDataPlane_AndRejectsRemovedNetstackOptions()
     {
         TunCliOptions defaults = TunCommand.Parse(["--profile", "profile.json"]);
-        Assert.Equal(TunNetstack.Gvisor, defaults.Netstack);
-        Assert.Null(defaults.GvisorHelperPath);
         Assert.False(defaults.EnableIpv6);
 
-        TunCliOptions managed = TunCommand.Parse(["--profile", "profile.json", "--netstack", "managed"]);
-        Assert.Equal(TunNetstack.Managed, managed.Netstack);
-        Assert.Null(managed.GvisorHelperPath);
-
-        TunCliOptions ipv6 = TunCommand.Parse(["--profile", "profile.json", "--netstack", "gvisor", "--gvisor-helper", "C:/tools/gvisor-helper.exe", "--ipv6"]);
-        Assert.Equal(TunNetstack.Gvisor, ipv6.Netstack);
-        Assert.Equal("C:/tools/gvisor-helper.exe", ipv6.GvisorHelperPath);
+        TunCliOptions ipv6 = TunCommand.Parse(["--profile", "profile.json", "--ipv6"]);
         Assert.True(ipv6.EnableIpv6);
 
-        Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "lwip"]));
-        Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--netstack", "managed", "--gvisor-helper", "helper"]));
+        (string[] Args, string Option)[] removed =
+        [
+            (new[] { "--netstack", "gvisor" }, "--netstack"),
+            (new[] { "--netstack", "managed" }, "--netstack"),
+            (new[] { "--netstack=lwip" }, "--netstack"),
+            (new[] { "--gvisor-helper", "C:/tools/gvisor-helper.exe" }, "--gvisor-helper"),
+            (new[] { "--gvisor-helper=helper" }, "--gvisor-helper"),
+        ];
+        foreach ((string[] extra, string option) in removed)
+        {
+            string[] args = new[] { "--profile", "profile.json" }.Concat(extra).ToArray();
+            CommandLineException ex = Assert.Throws<CommandLineException>(() => TunCommand.Parse(args));
+            Assert.Contains(option + ": this option was removed", ex.Message, StringComparison.Ordinal);
+            Assert.Contains("built-in in-process managed netstack", ex.Message, StringComparison.Ordinal);
+            Assert.Contains("No tunnel was started", ex.Message, StringComparison.Ordinal);
+        }
+
         Assert.Throws<CommandLineException>(() => TunCommand.Parse(["--profile", "profile.json", "--ipv6", "true"]));
     }
 

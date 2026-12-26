@@ -20,7 +20,6 @@ public sealed class CapturePreferencesTests : IDisposable
         CapturePreferences loaded = Store.Load();
         Assert.Equal(ClientCaptureMode.Tun, loaded.Mode);
         Assert.Equal(OperatingSystem.IsWindows(), loaded.CreateWintunAdapter);
-        Assert.False(loaded.UseManagedNetstack);
         Assert.False(loaded.EnableIpv6);
         Assert.Equal(string.Empty, loaded.RulesPath);
         Assert.Equal(string.Empty, loaded.DnsServers);
@@ -33,7 +32,6 @@ public sealed class CapturePreferencesTests : IDisposable
         {
             Mode = ClientCaptureMode.SystemProxy,
             CreateWintunAdapter = true,
-            UseManagedNetstack = true,
             EnableIpv6 = true,
             RulesPath = " /etc/tsubasa/rules.json ",
             DnsServers = " 1.1.1.1; 1.0.0.1 "
@@ -43,7 +41,6 @@ public sealed class CapturePreferencesTests : IDisposable
         CapturePreferences loaded = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json")).Load();
         Assert.Equal(ClientCaptureMode.SystemProxy, loaded.Mode);
         Assert.True(loaded.CreateWintunAdapter);
-        Assert.True(loaded.UseManagedNetstack);
         Assert.True(loaded.EnableIpv6);
         Assert.Equal("/etc/tsubasa/rules.json", loaded.RulesPath);
         Assert.Equal("1.1.1.1,1.0.0.1", loaded.DnsServers);
@@ -64,7 +61,6 @@ public sealed class CapturePreferencesTests : IDisposable
         CapturePreferences? disabled = CapturePreferencesJson.TryDeserialize("{\"version\":1,\"mode\":\"tun\",\"createWintunAdapter\":false,\"useManagedNetstack\":true}");
         Assert.NotNull(disabled);
         Assert.False(disabled!.CreateWintunAdapter);
-        Assert.True(disabled.UseManagedNetstack);
 
         CapturePreferences? legacy = CapturePreferencesJson.TryDeserialize("{\"version\":1,\"mode\":\"tun\"}");
         Assert.NotNull(legacy);
@@ -196,7 +192,6 @@ public sealed class CapturePreferencesTests : IDisposable
         File.WriteAllText(Store.FilePath, "{\"version\":1,\"mode\":\"tun\",\"useManagedNetstack\":true,\"enableIpv6\":true,\"rulesPath\":\"/etc/rules.json\",\"dnsServers\":\"1.1.1.1\"}");
         CapturePreferences loaded = Store.Load();
         Assert.Equal(ClientCaptureMode.Tun, loaded.Mode);
-        Assert.True(loaded.UseManagedNetstack);
         Assert.True(loaded.EnableIpv6);
         Assert.Equal("/etc/rules.json", loaded.RulesPath);
         Assert.Equal("1.1.1.1", loaded.DnsServers);
@@ -536,7 +531,6 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         var (service, _, tun, _, _, store) = Create();
         var next = service.Preferences with
         {
-            UseManagedNetstack = false,
             EnableIpv6 = true,
             RulesPath = " /tmp/rules.json ",
             DnsServers = "1.1.1.1; 9.9.9.9",
@@ -692,7 +686,6 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.Equal(service.Preferences.CreateWintunAdapter, settings.CreateWintunAdapter);
         Assert.Equal(OperatingSystem.IsWindows(), settings.IsWintunAdapterOptionAvailable);
         settings.CreateWintunAdapter = false;
-        settings.UseManagedNetstack = true;
         settings.EnableIpv6 = true;
         settings.RulesPath = "  /tmp/rules.json  ";
         settings.DnsServers = " 9.9.9.9 ; 1.0.0.1 ";
@@ -701,7 +694,6 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.False(settings.HasCaptureError);
         CapturePreferences saved = store.Load();
         Assert.False(saved.CreateWintunAdapter);
-        Assert.True(saved.UseManagedNetstack);
         Assert.True(saved.EnableIpv6);
         Assert.Equal("/tmp/rules.json", saved.RulesPath);
         Assert.Equal("9.9.9.9,1.0.0.1", saved.DnsServers);
@@ -874,7 +866,6 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
             settings.WintunDllPath = " /opt/wintun/wintun.dll ";
             settings.CreateWintunAdapter = true;
             settings.UseResolvconfBackend = true;
-            settings.UseManagedNetstack = true;
 
             Assert.True(await settings.SaveCaptureOptionsAsync());
             Assert.True(settings.CaptureSaved);
@@ -883,7 +874,6 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
 
         CapturePreferences saved = store.Load();
         Assert.Equal(ClientCaptureMode.Tun, saved.Mode);
-        Assert.True(saved.UseManagedNetstack);
         Assert.Equal(TunDnsTransport.Dot, saved.DnsTransport);
         Assert.Equal("dns.google", saved.DotHost);
         Assert.Equal(8853, saved.DotPort);
@@ -915,7 +905,6 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.Equal("/var/lib/tsubasa/journal.json", reloaded.JournalPath);
         Assert.Equal("/opt/wintun/wintun.dll", reloaded.WintunDllPath);
         Assert.Equal(OperatingSystem.IsWindows(), reloaded.CreateWintunAdapter);
-        Assert.True(reloaded.UseManagedNetstack);
         Assert.Equal(OperatingSystem.IsLinux(), reloaded.UseResolvconfBackend);
         await service.DisposeAsync();
         await restarted.DisposeAsync();
@@ -1233,47 +1222,40 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     private static async Task EmitReadyAsync(RecordingEngineHost host)
     {
         await WaitUntilAsync(() => host.Process is not null, "engine process launch");
-        host.Process!.Emit("{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"tsubasa0\",\"netstack\":\"gvisor\",\"ipv6\":false,\"server\":\"127.0.0.1:443\"}");
+        host.Process!.Emit("{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"tsubasa0\",\"ipv6\":false,\"server\":\"127.0.0.1:443\"}");
     }
 
     [Fact]
-    public void BuildArguments_UsesGvisorByDefault_AndForwardsIpv6RulesAndDns()
+    public void BuildArguments_UsesManagedByDefault_AndForwardsIpv6RulesAndDns()
     {
         var cli = new ClientCliExecutable { FileName = "/bin/tsubasa-sharp", LeadingArguments = Array.Empty<string>(), ResolvedPath = "/bin/tsubasa-sharp" };
         var prefs = new CapturePreferences { EnableIpv6 = true, RulesPath = " /etc/rules.json ", DnsServers = "1.1.1.1; 9.9.9.9" };
         IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", prefs, OSPlatform.Windows);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--create-adapter", "--ipv6", "--rules", "/etc/rules.json", "--dns", "1.1.1.1,9.9.9.9" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--create-adapter", "--ipv6", "--rules", "/etc/rules.json", "--dns", "1.1.1.1,9.9.9.9" }, args);
 
         IReadOnlyList<string> windowsMinimal = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = true }, OSPlatform.Windows);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--create-adapter" }, windowsMinimal);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--create-adapter" }, windowsMinimal);
         Assert.DoesNotContain("--ipv6", windowsMinimal);
 
         IReadOnlyList<string> existingAdapter = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = false }, OSPlatform.Windows);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" }, existingAdapter);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof" }, existingAdapter);
 
         IReadOnlyList<string> linux = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = true }, OSPlatform.Linux);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" }, linux);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof" }, linux);
 
         IReadOnlyList<string> defaultArgs = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", CapturePreferences.Default);
         Assert.Equal(OperatingSystem.IsWindows(), defaultArgs.Contains("--create-adapter"));
         Assert.DoesNotContain("--ipv6", defaultArgs);
-
-        IReadOnlyList<string> managed = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { UseManagedNetstack = true }, OSPlatform.Windows);
-        Assert.Contains("managed", managed);
-        Assert.DoesNotContain("gvisor", managed);
-        Assert.Contains("--create-adapter", managed);
     }
 
     [Fact]
-    public async Task Start_ForwardsAdapterCreationOption_IndependentlyOfNetstack()
+    public async Task Start_ForwardsAdapterCreationOption_IndependentlyOfDataPlane()
     {
         var (service, host) = Create(preferences: new CapturePreferences { CreateWintunAdapter = true });
         await service.StartAsync(Profile);
         await EmitReadyAsync(host);
         ClientEngineStartInfo start = host.LastStart!;
         Assert.Equal(OperatingSystem.IsWindows(), start.Arguments.Contains("--create-adapter"));
-        Assert.Contains("gvisor", start.Arguments);
-        Assert.DoesNotContain("managed", start.Arguments);
         await service.StopAsync();
         await service.DisposeAsync();
 
@@ -1286,14 +1268,12 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_ManagedNetstack_StillRequestsAdapterCreationOnWindows()
+    public async Task Start_DefaultDataPlane_RequestsAdapterCreationOnWindows()
     {
-        var (service, host) = Create(preferences: new CapturePreferences { UseManagedNetstack = true, CreateWintunAdapter = true });
+        var (service, host) = Create(preferences: new CapturePreferences { CreateWintunAdapter = true });
         await service.StartAsync(Profile);
         await EmitReadyAsync(host);
         ClientEngineStartInfo start = host.LastStart!;
-        Assert.Contains("managed", start.Arguments);
-        Assert.DoesNotContain("gvisor", start.Arguments);
         Assert.Equal(OperatingSystem.IsWindows(), start.Arguments.Contains("--create-adapter"));
         await service.StopAsync();
         await service.DisposeAsync();
@@ -1303,7 +1283,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     public void BuildArguments_TcpDns_ForwardsPlainDnsAndProtocol()
     {
         string[] args = TunArguments(new CapturePreferences { DnsTransport = TunDnsTransport.Tcp, DnsServers = " 1.1.1.1 ; 9.9.9.9 " });
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns", "1.1.1.1,9.9.9.9", "--dns-protocol", "tcp" }, args);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--dns", "1.1.1.1,9.9.9.9", "--dns-protocol", "tcp" }, args);
     }
 
     [Fact]
@@ -1321,7 +1301,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         });
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof",
             "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query",
             "--dns-bootstrap", "1.1.1.1,1.0.0.1", "--dns-server-name", "tls.dns.example",
         }, args);
@@ -1345,7 +1325,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         });
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof",
             "--dns-protocol", "dot", "--dot-host", "8.8.8.8", "--dot-port", "8853",
             "--dns-bootstrap", "8.8.8.8,8.8.4.4", "--dns-server-name", "dns.google",
         }, withPort);
@@ -1353,7 +1333,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.DoesNotContain("--dns", withPort);
 
         string[] defaultPort = TunArguments(new CapturePreferences { DnsTransport = TunDnsTransport.Dot, DotHost = "dns.google" });
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor", "--dns-protocol", "dot", "--dot-host", "dns.google" }, defaultPort);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--dns-protocol", "dot", "--dot-host", "dns.google" }, defaultPort);
     }
 
     [Fact]
@@ -1371,30 +1351,29 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         };
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof",
             "--rule-manifest", "/etc/tsubasa/manifest.json", "--relay-ip", "198.51.100.7",
             "--mtu", "1380", "--interface", "tsubasa7", "--system-dns", "10.111.222.2",
             "--linux-dns-backend", "resolvconf", "--journal", "/var/lib/tsubasa/journal.json",
         }, TunArguments(prefs));
 
         Assert.Equal(
-            new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" },
+            new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof" },
             TunArguments(new CapturePreferences { Mtu = 1400, InterfaceName = "tsubasa0", LinuxDnsBackend = TunLinuxDnsBackend.Resolvectl }));
     }
 
     [Fact]
-    public void BuildArguments_ManagedNetstack_WithEncryptedDns_ComposesFlags()
+    public void BuildArguments_ForwardsIpv6AndEncryptedDns()
     {
         string[] args = TunArguments(new CapturePreferences
         {
-            UseManagedNetstack = true,
             EnableIpv6 = true,
             DnsTransport = TunDnsTransport.Doh,
             DohUrl = "https://dns.example/dns-query",
         });
         Assert.Equal(new[]
         {
-            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "managed", "--ipv6",
+            "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--ipv6",
             "--dns-protocol", "doh", "--doh-url", "https://dns.example/dns-query",
         }, args);
     }
@@ -1414,7 +1393,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     {
         ClientCliExecutable cli = TestCli;
         string[] macDefault = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { InterfaceName = "utun" }, OSPlatform.OSX).ToArray();
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof", "--netstack", "gvisor" }, macDefault);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--stop-on-stdin-eof" }, macDefault);
 
         string[] platformDefault = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", CapturePreferences.DefaultForPlatform(OSPlatform.OSX), OSPlatform.OSX).ToArray();
         Assert.DoesNotContain("--interface", platformDefault);
@@ -1451,7 +1430,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_LaunchesTunControlHelper_WithPasswordOnlyInEnvironment_AndBecomesProtected()
+    public async Task Start_LaunchesTunControlProcess_WithPasswordOnlyInEnvironment_AndBecomesProtected()
     {
         var (service, host) = Create();
         ClientSessionSnapshot initial = await service.StartAsync(Profile);
@@ -1475,7 +1454,8 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.Equal("--profile", start.Arguments[1]);
         Assert.Equal(start.ProfilePath, start.Arguments[2]);
         Assert.Contains("--control", start.Arguments);
-        Assert.Equal(new[] { "--netstack", "gvisor" }, start.Arguments.SkipWhile(a => a != "--netstack").Take(2).ToArray());
+        Assert.DoesNotContain("--netstack", start.Arguments);
+        Assert.DoesNotContain("gvisor", start.Arguments);
         string passwordVariable = start.PasswordEnvironmentVariable;
         Assert.False(string.IsNullOrWhiteSpace(passwordVariable));
         Assert.Equal("test-secret-password", start.PasswordValue);
@@ -1505,12 +1485,11 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_ForwardsSavedTunOptionsToHelper()
+    public async Task Start_ForwardsSavedTunOptionsToEngine()
     {
         var prefs = new CapturePreferences
         {
             EnableIpv6 = true,
-            UseManagedNetstack = true,
             RulesPath = "/etc/tsubasa/rules.json",
             DnsServers = "9.9.9.9; 1.0.0.1",
         };
@@ -1519,7 +1498,6 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         await EmitReadyAsync(host);
         ClientEngineStartInfo start = host.LastStart!;
         Assert.Contains("--ipv6", start.Arguments);
-        Assert.Contains("managed", start.Arguments);
         Assert.Equal("/etc/tsubasa/rules.json", start.Arguments[start.Arguments.ToList().IndexOf("--rules") + 1]);
         Assert.Equal("9.9.9.9,1.0.0.1", start.Arguments[start.Arguments.ToList().IndexOf("--dns") + 1]);
         await service.StopAsync();
@@ -1527,7 +1505,7 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_ForwardsAdvancedTunOptionsToHelper()
+    public async Task Start_ForwardsAdvancedTunOptionsToEngine()
     {
         var prefs = new CapturePreferences
         {

@@ -232,7 +232,7 @@ payload="$WORK/payload"
 mkdir -p "$payload"
 tar -xzf "$WORK/$asset" -C "$payload" || die "could not unpack $asset"
 if [ "$SKIP_VERIFY" -ne 1 ]; then verify_payload "$payload"; fi
-for required in tsubasa-sharp gvisor-helper VERSION; do
+for required in tsubasa-sharp VERSION; do
   [ -f "$payload/$required" ] || die "the archive does not contain $required: $asset"
 done
 [ -x "$payload/tsubasa-sharp" ] || die "the archive tsubasa-sharp is not executable: $asset"

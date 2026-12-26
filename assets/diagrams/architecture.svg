@@ -70,8 +70,8 @@
     <rect x="362" y="446" width="250" height="66" rx="12" class="chip"/>
     <text x="378" y="474" class="chip-title">Key exchange &amp; framing</text>
     <text x="378" y="494" class="chip-text">X25519 + ML-KEM-768 · AEAD v2</text>
-    <text x="362" y="525" class="note">TUN TCP helper: gVisor (default) or managed.</text>
-    <text x="362" y="541" class="note">Layer 3 VPN: managed netstack, CLI gateway.</text>
+    <text x="362" y="525" class="note">TUN data plane: in-process managed netstack.</text>
+    <text x="362" y="541" class="note">Layer 3 VPN: same managed netstack, CLI gateway.</text>
     <text x="362" y="557" class="note">Offline rules: geosite · geoip · rulesets</text>
   </g>
 

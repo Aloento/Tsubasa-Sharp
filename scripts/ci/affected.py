@@ -34,9 +34,7 @@ APP_PROJECT = "src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj"
 CLI_PROJECT = "src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj"
 CRYPTO_PROJECT = "src/TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj"
 RULES_PROJECT = "src/TsubasaSharp.Rules/TsubasaSharp.Rules.csproj"
-COMPONENTS = ("core", "desktop", "android", "ios", "gvisor", "docs", "checks")
-GVISOR_SCRIPT = "scripts/native/build-gvisor-helper.sh"
-GVISOR_HELPER_NAMES = frozenset({"gvisor-helper", "gvisor-helper.exe"})
+COMPONENTS = ("core", "desktop", "android", "ios", "docs", "checks")
 WINTUN_RIDS = frozenset({"win-x64", "win-arm64"})
 WINDIVERT_FILES = frozenset({
     "native/win-x64/WinDivert.dll", "native/win-x64/WinDivert64.sys",
@@ -377,69 +375,47 @@ def _is_pure_docs_path(path: str) -> bool:
     return path in DOC_ROOT_FILES
 
 
-def _is_gvisor_helper_file(path: str) -> bool:
-    if path.startswith("native/gvisor-helper/"):
-        return True
-    parts = path.split("/")
-    return (
-        len(parts) == 3
-        and parts[0] == "native"
-        and parts[2] in GVISOR_HELPER_NAMES
-        and parts[1].startswith(("win-", "linux-", "osx-"))
-    )
-
-
 def _is_wintun_file(path: str) -> bool:
     parts = path.split("/")
     return len(parts) >= 4 and parts[0] == "native" and parts[1] in WINTUN_RIDS and parts[2] == "wintun"
 
 
-def _classify_file(path: str, graph: Graph) -> Tuple[bool, Set[str], bool, bool]:
-    """Return (is_docs_input, graph seeds, force_full_coverage, gvisor_helper_input)."""
+def _classify_file(path: str, graph: Graph) -> Tuple[bool, Set[str], bool]:
+    """Return (is_docs_input, graph seeds, force_full_coverage)."""
     docs = _is_docs_input(path)
     seeds: Set[str] = set()
     if _is_build_root(path):
-        return docs, seeds, True, False
-    if path == GVISOR_SCRIPT:
-        return docs, seeds, False, True
-    if _is_gvisor_helper_file(path):
-        # The helper is bundled by the CLI and desktop app, and Tun.Runtime tests
-        # exercise its locator; mobile heads do not ship or use it.
-        if CLI_PROJECT not in graph.projects:
-            return docs, seeds, True, True
-        seeds.add(CLI_PROJECT)
-        seeds.add(APP_TARGET_NODES["desktop"])
-        return docs, seeds, False, True
+        return docs, seeds, True
     if _is_wintun_file(path):
         # The official Windows Wintun payload is shipped by both the CLI and desktop
-        # bundles. It is Windows-only and unrelated to the gVisor helper build.
+        # bundles. It is Windows-only.
         if CLI_PROJECT not in graph.projects:
-            return docs, seeds, True, False
+            return docs, seeds, True
         seeds.add(CLI_PROJECT)
         seeds.add(APP_TARGET_NODES["desktop"])
-        return docs, seeds, False, False
+        return docs, seeds, False
     if path in WINDIVERT_FILES:
         # WinDivert is the Windows x64 fake-TCP receive/inject payload. Only the
-        # CLI and desktop app ship it; mobile heads and the gVisor helper do not.
+        # CLI and desktop app ship it; mobile heads do not.
         if CLI_PROJECT not in graph.projects:
-            return docs, seeds, True, False
+            return docs, seeds, True
         seeds.add(CLI_PROJECT)
         seeds.add(APP_TARGET_NODES["desktop"])
-        return docs, seeds, False, False
+        return docs, seeds, False
     if path.startswith("native/"):
         if CRYPTO_PROJECT in graph.projects:
             seeds.add(CRYPTO_PROJECT)
-            return docs, seeds, False, False
-        return docs, seeds, True, False
+            return docs, seeds, False
+        return docs, seeds, True
     if path.startswith("data/"):
         if RULES_PROJECT in graph.projects:
             seeds.add(RULES_PROJECT)
-            return docs, seeds, False, False
-        return docs, seeds, True, False
+            return docs, seeds, False
+        return docs, seeds, True
     if path.startswith("scripts/") or path.startswith(".github/") or path in IGNORED_ROOT_FILES:
-        return docs, seeds, False, False
+        return docs, seeds, False
     if path.startswith("packaging/") or _is_pure_docs_path(path):
-        return docs, seeds, False, False
+        return docs, seeds, False
     owner = _owner_of(path, graph)
     if owner == APP_PROJECT or (owner is not None and owner in graph.connected_projects):
         if owner == APP_PROJECT:
@@ -452,8 +428,8 @@ def _classify_file(path: str, graph: Graph) -> Tuple[bool, Set[str], bool, bool]
                     seeds.update(consumers)
         else:
             seeds.add(owner)
-        return docs, seeds, False, False
-    return docs, seeds, True, False
+        return docs, seeds, False
+    return docs, seeds, True
 
 
 def _propagate(seeds: Iterable[str], graph: Graph) -> Set[str]:
@@ -493,13 +469,11 @@ def compute(
     graph = graph or load_graph(root)
     files = normalize_changed_paths(changed_files)
     docs = False
-    gvisor = False
     seeds: Set[str] = set()
     force_full = False
     for path in files:
-        file_docs, file_seeds, file_full, file_gvisor = _classify_file(path, graph)
+        file_docs, file_seeds, file_full = _classify_file(path, graph)
         docs = docs or file_docs
-        gvisor = gvisor or file_gvisor
         seeds.update(file_seeds)
         force_full = force_full or file_full
     if force_full:
@@ -512,7 +486,6 @@ def compute(
         "desktop": APP_TARGET_NODES["desktop"] in affected,
         "android": APP_TARGET_NODES["android"] in affected,
         "ios": APP_TARGET_NODES["ios"] in affected,
-        "gvisor": gvisor,
         "docs": docs,
         "checks": True,
     }

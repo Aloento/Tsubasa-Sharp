@@ -117,9 +117,6 @@ internal static class TunnelDataPlaneComposer
             DnsInterceptor = interceptor,
             PipelineOptions = pipelineOptions,
             TcpTerminatorOptions = options.TcpTerminatorOptions,
-            GvisorNetstack = !l3Mode && options.Netstack == TunNetstack.Gvisor
-                ? new GvisorNetstackOptions { HelperPath = options.GvisorHelperPath, Mtu = options.Mtu }
-                : null,
             SocketProtector = resolvedProtector,
             DirectTcpConnector = options.DirectTcpConnector,
             ProxyTcpConnector = options.ProxyTcpConnector,

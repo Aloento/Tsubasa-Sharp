@@ -145,21 +145,12 @@ public sealed class TunnelHostOptions
     public VpnHoodTcpTerminatorOptions? TcpTerminatorOptions { get; init; }
 
     /// <summary>
-    /// TCP terminator for this session. Defaults to the external gVisor netstack helper. The
-    /// in-process managed VpnHood terminator is used only when set explicitly to Managed.
-    /// </summary>
-    public TunNetstack Netstack { get; init; } = TunNetstack.Gvisor;
-
-    /// <summary>
-    /// Opt in to the raw IP Layer 3 tunnel instead of the proxy pipeline. Requires Managed netstack
-    /// (netstack is unused), EnableFakeIp=false, RelayClientFactory and no router/rules/DNS
-    /// interceptor or legacy flow transports. Packet admission is enforced by the server gateway,
-    /// not by local rule or destination filters; the default remains false.
+    /// Opt in to the raw IP Layer 3 tunnel instead of the proxy pipeline. Requires
+    /// EnableFakeIp=false, RelayClientFactory and no router/rules/DNS interceptor or legacy flow
+    /// transports. Packet admission is enforced by the server gateway, not by local rule or
+    /// destination filters; the default remains false.
     /// </summary>
     public bool EnableL3Vpn { get; init; }
-
-    /// <summary>Explicit gVisor helper executable. Null uses the environment, application directory, native/ and PATH lookup.</summary>
-    public string? GvisorHelperPath { get; init; }
 
     public IClock? Clock { get; init; }
 
@@ -242,8 +233,6 @@ public sealed class TunnelHostOptions
         {
             if (EnableFakeIp)
                 throw new ArgumentException("EnableL3Vpn requires EnableFakeIp=false: raw IP packets bypass fake-IP allocation.", nameof(EnableFakeIp));
-            if (Netstack != TunNetstack.Managed)
-                throw new ArgumentException("EnableL3Vpn uses the managed data plane and requires Netstack=Managed.", nameof(Netstack));
             if (RelayClientFactory is null)
                 throw new ArgumentException("EnableL3Vpn requires RelayClientFactory for the authenticated relay stream.", nameof(RelayClientFactory));
             if (ProxyTcpConnector is not null || DirectTcpConnector is not null || DirectUdpTransport is not null || ProxyUdpTransport is not null)
@@ -252,8 +241,6 @@ public sealed class TunnelHostOptions
                 throw new ArgumentException("EnableL3Vpn does not use flow routing rules; omit Router, RuleEngine, RuleText, RuntimeState and RoutingStateProvider.", nameof(EnableL3Vpn));
             if (DnsResolver is not null || DnsInterceptor is not null || DnsTransportConfig is not null)
                 throw new ArgumentException("EnableL3Vpn does not use the in-process DNS interceptor or transport stack; omit DnsResolver, DnsInterceptor and DnsTransportConfig.", nameof(EnableL3Vpn));
-            if (GvisorHelperPath is not null)
-                throw new ArgumentException("EnableL3Vpn uses Netstack=Managed and does not accept GvisorHelperPath.", nameof(GvisorHelperPath));
         }
 
         TunnelHostValidation.ValidateDnsServers(DnsServers, nameof(DnsServers));
@@ -299,10 +286,6 @@ public sealed class TunnelHostOptions
             throw new ArgumentOutOfRangeException(nameof(RoutingMode), RoutingMode, "Unknown routing mode.");
         if (!Enum.IsDefined(LinuxDnsBackend))
             throw new ArgumentOutOfRangeException(nameof(LinuxDnsBackend), LinuxDnsBackend, "Unknown Linux DNS backend.");
-        if (!Enum.IsDefined(Netstack))
-            throw new ArgumentOutOfRangeException(nameof(Netstack), Netstack, "Unknown TCP terminator stack.");
-        if (Netstack == TunNetstack.Managed && !string.IsNullOrWhiteSpace(GvisorHelperPath))
-            throw new ArgumentException("GvisorHelperPath is only valid when Netstack is Gvisor.", nameof(GvisorHelperPath));
         if (LinuxDnsBackend != LinuxDnsBackend.Resolvectl && !OperatingSystem.IsLinux())
             throw new ArgumentException("LinuxDnsBackend other than Resolvectl is only supported on Linux.", nameof(LinuxDnsBackend));
 

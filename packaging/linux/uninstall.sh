@@ -17,7 +17,6 @@ SELF=${0##*/}
 
 SERVICE_NAME=tsubasa-sharp.service
 BINARY_NAME=tsubasa-sharp
-HELPER_NAME=gvisor-helper
 LIB_ROOT_REL=/usr/local/lib/tsubasa-sharp
 RELEASES_REL=$LIB_ROOT_REL/releases
 CURRENT_LINK_REL=$LIB_ROOT_REL/current
@@ -42,7 +41,7 @@ installed Tsubasa-Sharp Linux server files:
   /etc/systemd/system/tsubasa-sharp.service
   /usr/local/bin/tsubasa-sharp                 (only an installer-created symlink)
   /usr/local/lib/tsubasa-sharp/current         (only when it points into package or rollout releases)
-  /usr/local/lib/tsubasa-sharp/releases/<ver>/tsubasa-sharp, gvisor-helper and VERSION
+  /usr/local/lib/tsubasa-sharp/releases/<ver>/tsubasa-sharp and VERSION
                                                (seed payloads; a version directory is removed only when empty)
   /usr/local/lib/tsubasa-sharp/uninstall.sh
   /usr/local/lib/tsubasa-sharp/                (only when empty)
@@ -255,7 +254,7 @@ elif [[ -d "$RELEASES_DIR" ]]; then
       warn "left unexpected entry in $RELEASES_REL: ${version_dir##*/}"
       continue
     fi
-    for owned_name in "$BINARY_NAME" "$HELPER_NAME" VERSION; do
+    for owned_name in "$BINARY_NAME" VERSION; do
       if [[ -f "$version_dir/$owned_name" || -L "$version_dir/$owned_name" ]]; then
         rm -f -- "$version_dir/$owned_name" || die "could not remove seed payload file: $RELEASES_REL/${version_dir##*/}/$owned_name"
       fi

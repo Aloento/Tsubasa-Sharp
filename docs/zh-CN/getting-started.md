@@ -75,8 +75,8 @@ curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/ins
 ## 环境要求
 
 - **服务端**：Windows x64/arm64、Linux x64/arm64 或 macOS arm64。需要客户端能通过 IPv4 或 IPv6 访问你选择的监听地址与端口。Windows 与 Linux 提供服务一键脚本；macOS 提供当前用户 CLI 脚本，没有自动化守护进程。
-- **桌面客户端**：Windows x64/arm64、Linux x64/arm64 或 macOS arm64。TUN 捕获需要管理员/root 权限，以及随发布包提供的 gVisor netstack 辅助程序。
-- **命令行客户端**：对应 RID 的 `tsubasa-sharp` 可执行文件。使用 TUN 时还需要同一发布包中的 `gvisor-helper`。
+- **桌面客户端**：Windows x64/arm64、Linux x64/arm64 或 macOS arm64。TUN 捕获需要管理员/root 权限；数据面使用内置的进程内托管 netstack，不需要外部辅助程序。
+- **命令行客户端**：对应 RID 的 `tsubasa-sharp` 可执行文件。TUN 数据面已内置在 CLI 中，不需要额外文件。
 - **移动客户端**：Android APK，或由你自己的 Apple 签名构建的 iOS 应用（需要 Network Extension 与 App Groups 授权）。
 
 ## 启动服务端
@@ -106,12 +106,12 @@ tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json
 
 ## 连接桌面客户端
 
-1. 用上方一键命令安装，或从 [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest) 手动下载对应平台的桌面应用并解压。发布包中已经包含平台对应的 gVisor 辅助程序。
+1. 用上方一键命令安装，或从 [GitHub Releases](https://github.com/Aloento/Tsubasa-Sharp/releases/latest) 手动下载对应平台的桌面应用并解压。发布包不需要也不包含单独的 TUN 数据面辅助程序。
 2. 在**配置档案**页面新建配置档案。新档案从**初始方案**中的**推荐**（默认）开始：名称 `recommended-v1`、初始地址 `127.0.0.1:443`、载体自动、TLS 记录混淆、FEC 16/0、HARQ 与重排关闭、默认无 Look 主机名。填写实际服务器地址、端口和密码环境变量名；如果服务端使用兼容上游的基线，把初始方案切到**兼容上游版本**，它会清除 Look 主机名并关闭混淆。推荐方案配合合法 Look 主机名时也会自动关闭混淆。
 3. 名称、服务器地址、端口与口令等常用字段直接显示；“初始方案”只对新建档案可见，编辑既有档案时隐藏且不会静默覆盖。其余字段位于**显示高级连接选项**后；设置 ID、环境变量、FEC、HARQ/重排、载体、`upstreamStreams` 或 `lookName`，或出现校验错误时，高级区域会自动展开。也可以导入分享 URI/二维码；ID 已存在时，**另存为新档案（保留两者）**会分配带后缀的新 ID 与自己的口令并保留原档案，替换则是明确的危险操作。
-4. 在**设置**中确认**捕获方式**。全新安装默认是 **TUN**（在支持的平台可用）；接口、MTU、DNS、规则与适配器选项收在**显示高级 TUN 选项**后，已保存的首选项无效时会自动展开。如果当前环境没有可用的提升权限途径，或暂时不想修改系统路由，可以选**系统代理**或**无**。
+4. 在**设置**中确认**捕获方式**。全新安装默认是 **TUN**（在支持的平台可用）；接口、MTU、DNS、规则与适配器选项收在**显示高级 TUN 选项**后，已保存的首选项无效时会自动展开。TUN 始终使用内置的进程内托管 netstack，不需要单独的数据面辅助程序，也没有 netstack 选择。如果当前环境没有可用的提升权限途径，或暂时不想修改系统路由，可以选**系统代理**或**无**。
 5. 在仪表盘点击**启动**。使用 TUN 时，系统会请求提升权限：Windows 显示 UAC 提示，Linux 尝试 `pkexec`（失败时提示在终端用 `sudo` 启动应用），macOS 显示系统管理员授权对话框。桌面应用在提升权限的子进程中仍使用你当前用户的数据目录，因此配置档案、恢复日志与更新暂存都留在原位置。
-6. 启动失败时，界面和日志会指出原因。若提示找不到 gVisor 辅助程序，确认发布包中的 `gvisor-helper` 可执行文件位于应用旁或对应的 `native/<RID>/` 目录；也可以改用**托管 netstack**。辅助程序缺失是硬错误，不会自动改用托管栈。
+6. 启动失败时，界面和日志会指出原因。若现有 `capture.json` 无效，设置页会警告，启动会失败且不会应用捕获或回退到其他模式；保存有效选项即可修复文件。
 
 完整说明见[客户端](client.md)。
 
@@ -147,11 +147,11 @@ tsubasa-sharp socks5 --profile /path/to/profiles/office.json
 # 另一个终端中通过代理访问
 curl --proxy socks5h://127.0.0.1:1080 https://example.com
 
-# TUN：默认使用 gVisor 辅助程序；需要提升权限
-sudo tsubasa-sharp tun --profile /path/to/profiles/office.json --netstack gvisor
+# TUN：使用内置进程内托管 netstack；需要提升权限
+sudo tsubasa-sharp tun --profile /path/to/profiles/office.json
 ```
 
-`socks5` 的密码来自配置档案引用的环境变量，或通过命令行选项提供。`tun` 会自动定位可执行文件旁的辅助程序；在源码工作区或自定义安装中，可以用 `--gvisor-helper PATH` 指定，或设置 `TSUBASA_GVISOR_HELPER`。`--netstack managed` 使用内置托管栈。使用 `--run-seconds` 可限定运行时长；正常退出或收到取消信号时，TUN 会恢复路由与 DNS 设置。所有命令与输出格式见 [CLI 参考](cli.md)。
+`socks5` 的密码来自配置档案引用的环境变量，或通过命令行选项提供。`tun` 始终使用内置的进程内托管 netstack，不需要外部辅助程序。使用 `--run-seconds` 可限定运行时长；正常退出或收到取消信号时，TUN 会恢复路由与 DNS 设置。所有命令与输出格式见 [CLI 参考](cli.md)。
 
 ## 移动应用
 

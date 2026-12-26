@@ -21,7 +21,7 @@
 
 ## 只读恢复检查与离线诊断
 
-`tsubasa-sharp doctor` 在离线状态下检查平台能力、gVisor 辅助程序、Wintun、fake-TCP 等，并把运行时才能判断的项目放入 `notRun`；`--check` 只报告，不提示或修复。可用 `--profile PATH` 验证配置档案，用 `--listen HOST:PORT` 与 `--transport udp|tcp` 检查该地址在检查时能否绑定。
+`tsubasa-sharp doctor` 在离线状态下检查平台能力、Wintun、fake-TCP 等，并把运行时才能判断的项目放入 `notRun`；`--check` 只报告，不提示或修复。可用 `--profile PATH` 验证配置档案，用 `--listen HOST:PORT` 与 `--transport udp|tcp` 检查该地址在检查时能否绑定。
 
 ### `doctor --recovery`
 
@@ -59,11 +59,11 @@ tsubasa-sharp doctor --recovery [--data-dir PATH] [--json]
 ## TUN 启动失败与恢复
 
 1. **权限**：Windows 用管理员并随包提供 Wintun；Linux 需要 root 或 `CAP_NET_ADMIN`，直连保护另需 `CAP_NET_RAW`；macOS 需要 root 或系统网络授权。GUI 在缺少提升时不会静默降级。
-2. **gVisor 辅助程序**：默认 TUN 使用 gVisor。检查版本目录、桌面可执行文件旁、`native/<RID>/`、`TSUBASA_GVISOR_HELPER` 或 `PATH` 中是否有匹配当前 RID 的 `gvisor-helper`（Windows 为 `.exe`）。找不到是硬错误，不会改用托管栈；用 `--gvisor-helper PATH` 指定，或安装/构建当前 RID 的辅助程序。`--netstack managed` 是显式的替代选择。
-3. **捕获首选项损坏**：按上一节修复 `capture.json`；设置页的“保存”或重新选择捕获模式会写回有效文件。捕获模式切换是串行的：在启动期间切换模式、在受限启动期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的辅助程序；重试会等上一个辅助程序退出并清理。
+2. **TUN 宿主启动失败**：普通 TUN 始终使用内置的进程内托管 netstack，不依赖外部辅助程序，也没有 netstack 选择；检查 TUN 宿主进程的启动错误与日志、运行时配置和平台权限。
+3. **捕获首选项损坏**：按上一节修复 `capture.json`，旧版 `useManagedNetstack`/`netstack` 字段会被忽略并在归一化时丢弃；设置页的“保存”或重新选择捕获模式会写回有效文件。捕获模式切换是串行的：在启动期间切换模式、在受限启动期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的 TUN 子进程；重试会等上一个 TUN 子进程退出并清理。
 4. **被中断的会话**：进入 TUN 前写入恢复日志；正常退出、失败或取消都会恢复，下一次启动发现遗留日志会先恢复。恢复失败会保留日志并报 `E_TUN_STOP_FAILED` 或 `E_TUN_RESTORE_PENDING`。用 `doctor --recovery` 看记录状态；在确认没有活动捕获后重启应用让其恢复，或按日志里的接口、路由与 DNS 信息手动核对。不要把待恢复记录当作可以随意删除的缓存。
 5. **DNS 与路由残留**：Linux 的 `resolvectl` 与 `resolvconf` 后端由 `--linux-dns-backend` 选择；macOS 通过 `networksetup` 恢复所有启用网络服务的 DNS。若进程被强制杀死，系统不会自动撤销已经写入的路由与 DNS；重启应用或重新启动捕获会先完成恢复。
-6. **gVisor 与托管栈的选择**：GUI 的“托管 netstack”或 `--netstack managed` 使用进程内 TCP 栈；默认不是它。原始 IP 三层 VPN（`tun --l3-vpn`）只用托管栈、拒绝 `upstreamStreams=true` 的配置档案，且需要服务端启用 `vpn` 网关与允许网段。
+6. **TUN 数据面**：普通 TUN 与原始 IP 三层 VPN（`tun --l3-vpn`）都始终使用内置的进程内托管 netstack；三层 VPN 拒绝 `upstreamStreams=true` 的配置档案，且需要服务端启用 `vpn` 网关与允许网段。
 
 ## 系统代理恢复
 
@@ -88,7 +88,7 @@ tsubasa-sharp system-proxy recover [--data-dir DIR] [--json]
 
 - **Android**：数据面引擎只按配置档案 ID 从目录解析密码，不会回退到另一个同显示名称的档案。界面中切换选择或配置档案后，旧密码提示会失效，避免把口令输入给错误档案。
 - **iOS**：应用到扩展的密码保存在共享 App Groups 钥匙串，删除配置档案会移除对应条目；应用回到前台时通过单一串行入口接管已在运行的隧道，避免重复建立。扩展启动需要 Apple 签发的 Network Extension 能力与 App Groups 及对应配置描述文件；ad-hoc 或自签名 IPA 无法启动扩展。
-- 不支持 fake-TCP、系统代理捕获或自定义规则文件；iOS 也不使用 gVisor 辅助程序。Android、iOS 仍需要系统 VPN 授权；拒绝授权或系统撤销 VPN 后，应用不能建立隧道。
+- 不支持 fake-TCP、系统代理捕获或自定义规则文件；Android、iOS 仍需要系统 VPN 授权；拒绝授权或系统撤销 VPN 后，应用不能建立隧道。
 
 ## 收集诊断信息
 

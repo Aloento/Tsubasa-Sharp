@@ -5,7 +5,7 @@ namespace TsubasaSharp.Cli;
 
 /// <summary>
 /// Writes the newline-delimited JSON control stream for <c>tun --control</c>. Human-readable logs stay on
-/// stderr. Version 1 events are: <c>ready</c> (command=tun, interface, netstack, ipv6, server); <c>stats</c>
+/// stderr. Version 1 events are: <c>ready</c> (command=tun, interface, ipv6, server); <c>stats</c>
 /// (timestampMs, activeConnections, totalConnections, bytesUp, bytesDown — aggregate counters from the TUN
 /// data plane, where bytes are IP packet bytes); and <c>stopped</c>. No payload, rule text, key or
 /// credential is ever written. Each event is one flushed line.
@@ -23,13 +23,11 @@ internal sealed class TunControlStream : IDisposable
         _writer = writer;
     }
 
-    public void WriteReady(string interfaceName, string netstack, bool ipv6, string server)
+    public void WriteReady(string interfaceName, bool ipv6, string server)
     {
         WriteLine(string.Concat(
             "{\"v\":1,\"event\":\"ready\",\"command\":\"tun\",\"interface\":\"",
             JsonEncodedText.Encode(interfaceName).ToString(),
-            "\",\"netstack\":\"",
-            JsonEncodedText.Encode(netstack).ToString(),
             "\",\"ipv6\":",
             ipv6 ? "true" : "false",
             ",\"server\":\"",

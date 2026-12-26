@@ -129,9 +129,6 @@ def _build_macos_app(publish: Path, app: Path, version: str, build_number: str) 
     if not executable.is_file():
         raise PackagingError(f"publish directory is missing {APP_BINARY}")
     executable.chmod(0o755)
-    helper = macos / "gvisor-helper"
-    if helper.is_file():
-        helper.chmod(0o755)
     for library in macos.glob("*.dylib"):
         library.chmod(0o755)
     (contents / "Info.plist").write_bytes(make_info_plist(version, build_number))
@@ -168,7 +165,7 @@ def _stage_client(
         for source in _copy_installer(rid):
             shutil.copyfile(source, stage / Path(source).name)
         required = (
-            "app/" + APP_BINARY + ".exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe",
+            "app/" + APP_BINARY + ".exe", "cli/tsubasa-sharp.exe",
             "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt",
             "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt",
             "install.ps1", "uninstall.ps1", "README.txt",
@@ -190,7 +187,7 @@ def _stage_client(
             shutil.copyfile(source, stage / target_name)
             if target_name.endswith(".sh"):
                 (stage / target_name).chmod(0o755)
-        required = (APP_BINARY, "gvisor-helper", "cli/tsubasa-sharp", "cli/gvisor-helper", "install.sh", "uninstall.sh", "README.txt")
+        required = (APP_BINARY, "cli/tsubasa-sharp", "install.sh", "uninstall.sh", "README.txt")
     else:
         if cli_archive is None:
             raise PackagingError("a macOS client bundle needs --cli-archive (the matching server archive)")
@@ -206,8 +203,7 @@ def _stage_client(
         required = (
             "TsubasaSharp.app/Contents/Info.plist",
             "TsubasaSharp.app/Contents/MacOS/" + APP_BINARY,
-            "TsubasaSharp.app/Contents/MacOS/gvisor-helper",
-            "cli/tsubasa-sharp", "cli/gvisor-helper", "install.zsh", "uninstall.zsh", "README.txt",
+            "cli/tsubasa-sharp", "install.zsh", "uninstall.zsh", "README.txt",
         )
     for relative in required:
         if not (stage / relative).is_file():
@@ -219,15 +215,14 @@ def _stage_client(
         reject_wintun_payload(stage / "app", rid)
         reject_wintun_payload(stage / "cli", rid)
     if rid.startswith("linux-") or rid.startswith("osx-"):
-        # Unix tar archives derive execute bits from the staged file modes. The GUI executable,
-        # the CLI and the helpers may arrive from artifact storage without them; restore all four.
+        # Unix tar archives derive execute bits from the staged file modes. The GUI executable
+        # and the CLI may arrive from artifact storage without them; restore both.
         if rid.startswith("linux-"):
-            executables = [APP_BINARY, "cli/tsubasa-sharp", "gvisor-helper", "cli/gvisor-helper"]
+            executables = [APP_BINARY, "cli/tsubasa-sharp"]
         else:
             macos_app = "Contents/MacOS"
             executables = [
                 f"{BUNDLE_NAME}/{macos_app}/{APP_BINARY}", "cli/tsubasa-sharp",
-                f"{BUNDLE_NAME}/{macos_app}/gvisor-helper", "cli/gvisor-helper",
             ]
         for relative in executables:
             (stage / relative).chmod(0o755)
@@ -278,12 +273,6 @@ def package_desktop(
         raise PackagingError(f"publish directory does not contain {main_name}")
     verify_binary_magic(main_binary, rid)
     verify_self_contained_publish(publish)
-    helper_name = "gvisor-helper.exe" if rid.startswith("win-") else "gvisor-helper"
-    if not (publish / helper_name).is_file():
-        raise PackagingError(
-            f"desktop publish output is missing the gVisor netstack helper ({helper_name}); "
-            f"the app build must copy native/{rid}/{helper_name} next to the app"
-        )
     require_windivert_payload(publish, rid)
     cli_path: Path | None = None
     if cli_archive is not None:
