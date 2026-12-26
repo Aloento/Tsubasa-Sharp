@@ -817,7 +817,7 @@ public sealed class ShareUiTests : IDisposable
             Assert.Equal(ShellPage.Nodes, shell.CurrentPage);
             Assert.True(shell.Nodes.IsEditorOpen);
             Assert.True(shell.Nodes.IsEditorNew);
-            Assert.Equal(ClientProfile.DefaultLossy.Name, shell.Nodes.EditorName);
+            Assert.Equal(ClientPresets.DefaultProfileName(ClientPreset.Recommended), shell.Nodes.EditorName);
 
             shell.Nodes.EditorName = "my-manual-profile";
             shell.Navigate(ShellPage.Dashboard);

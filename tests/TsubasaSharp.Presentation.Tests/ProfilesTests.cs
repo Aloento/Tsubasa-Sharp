@@ -176,16 +176,17 @@ public sealed class ProfilesTests
         Assert.False(f.Vm.IsEditorIdReadOnly);
         Assert.Equal(f.Loc[LocKeys.NodesEditorNewTitle], f.Vm.EditorTitle);
         Assert.Equal(string.Empty, f.Vm.EditorId);
-        ClientProfile defaults = ClientProfile.DefaultLossy;
+        ClientProfile defaults = ClientPresets.Create(ClientPreset.Recommended, "127.0.0.1", 443);
+        Assert.Equal("recommended-v1", defaults.Name);
         Assert.Equal(defaults.Name, f.Vm.EditorName);
         Assert.Equal(defaults.ServerHost, f.Vm.EditorServerHost);
         Assert.Equal("443", f.Vm.EditorServerPort);
         Assert.Equal(defaults.PasswordEnvironmentVariable, f.Vm.EditorPasswordEnv);
         Assert.Equal("16", f.Vm.EditorFecGeneration);
-        Assert.Equal("8", f.Vm.EditorFecRepairs);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
         Assert.False(f.Vm.EditorHarq);
         Assert.False(f.Vm.EditorReorder);
-        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal(ObfsPrefix.Tls, f.Vm.SelectedObfs.Value);
         Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
         Assert.True(f.Vm.SaveEditorCommand.CanExecute(null));
 
@@ -215,8 +216,8 @@ public sealed class ProfilesTests
         Assert.Equal("work", f.Vm.ActiveId);
         Assert.Equal("work", await f.Catalog.GetActiveIdAsync());
         ClientProfile saved = await f.Catalog.ReadAsync("work");
-        Assert.Equal(ClientProfile.DefaultLossy with { Name = "Work node", ServerHost = "node.example", ServerPort = 8443, PasswordEnvironmentVariable = "WORK_PASSWORD", FecGeneration = 12, FecRepairs = 4, Harq = true, Reorder = true, ObfsPrefix = ObfsPrefix.Tls, Carrier = CarrierSelectionMode.FakeTcp }, saved);
-        Assert.Equal(defaults, ClientProfile.DefaultLossy);
+        Assert.Equal(defaults with { Name = "Work node", ServerHost = "node.example", ServerPort = 8443, PasswordEnvironmentVariable = "WORK_PASSWORD", FecGeneration = 12, FecRepairs = 4, Harq = true, Reorder = true, ObfsPrefix = ObfsPrefix.Tls, Carrier = CarrierSelectionMode.FakeTcp }, saved);
+        Assert.Equal(8, ClientProfile.DefaultLossy.FecRepairs);
     }
 
     [Fact]
@@ -913,6 +914,7 @@ public sealed class ProfilesTests
         f.Vm.EditorPasswordEnv = "OFFICE_PASSWORD";
         f.Vm.EditorUpstreamStreams = true;
         f.Vm.EditorLookName = "  edge.example.com  ";
+        f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Off);
         Assert.True(f.Vm.EditorUsesAdvancedOptions);
         Assert.False(f.Vm.IsAdvancedEditorOpen);
 
@@ -992,11 +994,12 @@ public sealed class ProfilesTests
     }
 
     [Fact]
-    public async Task Edit_StandardProfileKeepsAdvancedCollapsed_AndExoticProfileRevealsSavedValues()
+    public async Task Edit_RecommendedProfileKeepsAdvancedCollapsed_AndOtherProfilesRevealSavedValues()
     {
         using var f = new Fixture();
         await SeedAsync(f,
-            ("plain", TestData.Profile(name: "Plain")),
+            ("plain", ClientPresets.Create(ClientPreset.Recommended, "plain.example", 443, name: "Plain")),
+            ("legacy", ClientPresets.Create(ClientPreset.UpstreamCompatible, "legacy.example", 443, name: "Legacy")),
             ("custom", TestData.Profile(name: "Custom") with
             {
                 PasswordEnvironmentVariable = "CUSTOM_PASSWORD",
@@ -1011,8 +1014,23 @@ public sealed class ProfilesTests
 
         f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "plain");
         f.Vm.BeginEditSelected();
+        Assert.False(f.Vm.ShowPresetSelector);
+        Assert.False(f.Vm.IsPresetSelectorEnabled);
         Assert.False(f.Vm.IsAdvancedEditorOpen);
         Assert.False(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.Equal(ObfsPrefix.Tls, f.Vm.SelectedObfs.Value);
+        f.Vm.CancelEditor();
+
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "legacy");
+        f.Vm.BeginEditSelected();
+        Assert.False(f.Vm.ShowPresetSelector);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
         f.Vm.CancelEditor();
 
         f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "custom");
@@ -1026,5 +1044,351 @@ public sealed class ProfilesTests
         Assert.True(f.Vm.EditorReorder);
         Assert.True(f.Vm.EditorUpstreamStreams);
         Assert.Equal("edge.example.com", f.Vm.EditorLookName);
+    }
+
+    [Theory]
+    [InlineData(LocalizationService.ChineseSimplified)]
+    [InlineData(LocalizationService.English)]
+    public void PresetSelector_NewEditor_IsLocalizedAndDefaultsToRecommended(string language)
+    {
+        using var f = new Fixture(language: language);
+        f.Vm.BeginCreate();
+
+        Assert.True(f.Vm.ShowPresetSelector);
+        Assert.True(f.Vm.IsPresetSelectorEnabled);
+        Assert.Equal([ClientPreset.Recommended, ClientPreset.UpstreamCompatible], f.Vm.PresetOptions.Select(o => o.Value));
+        PresetOptionViewModel recommended = f.Vm.PresetOptions[0];
+        PresetOptionViewModel upstream = f.Vm.PresetOptions[1];
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetRecommended], recommended.Label);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetRecommendedHint], recommended.Hint);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetUpstreamCompatible], upstream.Label);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetUpstreamCompatibleHint], upstream.Hint);
+        Assert.Same(recommended, f.Vm.SelectedPreset);
+        Assert.Equal(recommended.Hint, f.Vm.SelectedPresetHint);
+
+        string previousLabel = recommended.Label;
+        string otherLanguage = language == LocalizationService.English
+            ? LocalizationService.ChineseSimplified
+            : LocalizationService.English;
+        f.Loc.SetLanguage(otherLanguage);
+
+        Assert.NotEqual(previousLabel, recommended.Label);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetRecommended], recommended.Label);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetRecommendedHint], recommended.Hint);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetUpstreamCompatible], upstream.Label);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorPresetUpstreamCompatibleHint], upstream.Hint);
+        Assert.Equal(recommended.Hint, f.Vm.SelectedPresetHint);
+    }
+
+    [Fact]
+    public async Task Create_RecommendedDefaults_PersistAndReopenCollapsed()
+    {
+        using var f = new Fixture();
+        await f.Vm.LoadAsync();
+        f.Vm.BeginCreate();
+
+        ClientPresetSettings expectedDefaults = ClientPresets.Resolve(ClientPreset.Recommended);
+        Assert.Same(f.Vm.PresetOptions[0], f.Vm.SelectedPreset);
+        Assert.Equal(ClientPreset.Recommended, f.Vm.SelectedPreset.Value);
+        Assert.Equal("recommended-v1", f.Vm.EditorName);
+        Assert.Equal(ClientPresets.DefaultProfileName(ClientPreset.Recommended), f.Vm.EditorName);
+        Assert.Equal("127.0.0.1", f.Vm.EditorServerHost);
+        Assert.Equal("443", f.Vm.EditorServerPort);
+        Assert.Equal("TSUBASA_PASSWORD", f.Vm.EditorPasswordEnv);
+        Assert.Equal(expectedDefaults.FecGeneration.ToString(), f.Vm.EditorFecGeneration);
+        Assert.Equal(expectedDefaults.FecRepairs.ToString(), f.Vm.EditorFecRepairs);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.False(f.Vm.EditorHarq);
+        Assert.False(f.Vm.EditorReorder);
+        Assert.Equal(ObfsPrefix.Tls, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
+        Assert.Equal(string.Empty, f.Vm.EditorLookName);
+        Assert.False(f.Vm.EditorUpstreamStreams);
+        Assert.False(f.Vm.IsAdvancedEditorOpen);
+        Assert.False(f.Vm.EditorUsesAdvancedOptions);
+
+        f.Vm.EditorServerHost = "node.example";
+        await f.Vm.SaveEditorAsync();
+
+        Assert.False(f.Vm.IsEditorOpen);
+        Assert.False(f.Vm.ShowPresetSelector);
+        Assert.False(f.Vm.IsPresetSelectorEnabled);
+        ClientProfile expected = ClientPresets.Create(ClientPreset.Recommended, "node.example", 443);
+        ClientProfile saved = await f.Catalog.ReadAsync("recommended-v1");
+        Assert.Equal(expected, saved);
+        Assert.Equal("recommended-v1", await f.Catalog.GetActiveIdAsync());
+        Assert.NotNull(f.Vm.SelectedProfile);
+
+        f.Vm.BeginEditSelected();
+        Assert.False(f.Vm.IsEditorNew);
+        Assert.False(f.Vm.ShowPresetSelector);
+        Assert.False(f.Vm.IsPresetSelectorEnabled);
+        Assert.False(f.Vm.IsAdvancedEditorOpen);
+        Assert.False(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal("recommended-v1", f.Vm.EditorName);
+        Assert.Equal("node.example", f.Vm.EditorServerHost);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.Equal(ObfsPrefix.Tls, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
+    }
+
+    [Fact]
+    public async Task PresetSelection_UpstreamCompatible_ResetsProtocolKeepsUserFieldsAndPersists()
+    {
+        using var f = new Fixture();
+        await f.Vm.LoadAsync();
+        f.Vm.BeginCreate();
+        f.Vm.EditorId = "office";
+        f.Vm.EditorName = "My Office";
+        f.Vm.EditorServerHost = "office.example";
+        f.Vm.EditorServerPort = "8443";
+        f.Vm.EditorPassword = "office-secret";
+        f.Vm.EditorPasswordEnv = "OFFICE_PASSWORD";
+        f.Vm.EditorUpstreamStreams = true;
+        f.Vm.ToggleAdvancedEditor();
+        f.Vm.EditorFecGeneration = "12";
+        f.Vm.EditorFecRepairs = "4";
+        f.Vm.EditorHarq = true;
+        f.Vm.EditorReorder = true;
+        f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Random);
+        f.Vm.SelectedCarrier = f.Vm.CarrierOptions.Single(o => o.Value == CarrierSelectionMode.FakeTcp);
+        f.Vm.EditorLookName = "edge.example.com";
+
+        PresetOptionViewModel upstream = f.Vm.PresetOptions.Single(o => o.Value == ClientPreset.UpstreamCompatible);
+        f.Vm.SelectedPreset = upstream;
+
+        Assert.Same(upstream, f.Vm.SelectedPreset);
+        Assert.Equal(ClientPreset.UpstreamCompatible, f.Vm.SelectedPreset.Value);
+        Assert.Equal(upstream.Hint, f.Vm.SelectedPresetHint);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.False(f.Vm.EditorHarq);
+        Assert.False(f.Vm.EditorReorder);
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
+        Assert.Equal(string.Empty, f.Vm.EditorLookName);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        // Unrelated optional settings and every connection field remain in the draft.
+        Assert.True(f.Vm.EditorUpstreamStreams);
+        Assert.Equal("OFFICE_PASSWORD", f.Vm.EditorPasswordEnv);
+        Assert.Equal("office", f.Vm.EditorId);
+        Assert.Equal("My Office", f.Vm.EditorName);
+        Assert.Equal("office.example", f.Vm.EditorServerHost);
+        Assert.Equal("8443", f.Vm.EditorServerPort);
+        Assert.Equal("office-secret", f.Vm.EditorPassword);
+        Assert.Equal(0, f.Hooked.SaveCalls);
+        Assert.Empty(f.Vm.Profiles);
+
+        await f.Vm.SaveEditorAsync();
+
+        Assert.False(f.Vm.IsEditorOpen);
+        ClientProfile saved = await f.Catalog.ReadAsync("office");
+        ClientProfile expected = ClientPresets.Create(
+            ClientPreset.UpstreamCompatible,
+            "office.example",
+            8443,
+            name: "My Office",
+            passwordEnvironmentVariable: "OFFICE_PASSWORD") with { UpstreamStreams = true };
+        Assert.Equal(expected, saved);
+        Assert.Equal(ObfsPrefix.Off, saved.ObfsPrefix);
+        Assert.Null(saved.LookName);
+    }
+
+    [Fact]
+    public async Task PresetSelection_RecommendedWithLookName_ClearsObfsAndPersistsLook()
+    {
+        using var f = new Fixture();
+        await f.Vm.LoadAsync();
+        f.Vm.BeginCreate();
+        PresetOptionViewModel recommended = f.Vm.PresetOptions.Single(o => o.Value == ClientPreset.Recommended);
+        PresetOptionViewModel upstream = f.Vm.PresetOptions.Single(o => o.Value == ClientPreset.UpstreamCompatible);
+        f.Vm.SelectedPreset = upstream;
+        f.Vm.EditorId = "office-look";
+        f.Vm.EditorName = "Office Look";
+        f.Vm.EditorServerHost = "node.example";
+        f.Vm.EditorServerPort = "8443";
+        f.Vm.EditorPasswordEnv = "LOOK_PASSWORD";
+        f.Vm.ToggleAdvancedEditor();
+        f.Vm.EditorFecGeneration = "12";
+        f.Vm.EditorFecRepairs = "8";
+        f.Vm.EditorHarq = true;
+        f.Vm.EditorReorder = true;
+        f.Vm.EditorUpstreamStreams = true;
+        f.Vm.SelectedCarrier = f.Vm.CarrierOptions.Single(o => o.Value == CarrierSelectionMode.FakeTcp);
+        f.Vm.EditorLookName = "  edge.example.com  ";
+
+        f.Vm.SelectedPreset = recommended;
+
+        Assert.Same(recommended, f.Vm.SelectedPreset);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.False(f.Vm.EditorHarq);
+        Assert.False(f.Vm.EditorReorder);
+        // A nonblank look name takes precedence over the recommended TLS obfuscation.
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
+        Assert.Equal("edge.example.com", f.Vm.EditorLookName);
+        Assert.False(f.Vm.HasLookNameError);
+        Assert.Equal("Office Look", f.Vm.EditorName);
+        Assert.Equal("node.example", f.Vm.EditorServerHost);
+        Assert.Equal("8443", f.Vm.EditorServerPort);
+        Assert.Equal("LOOK_PASSWORD", f.Vm.EditorPasswordEnv);
+        Assert.True(f.Vm.EditorUpstreamStreams);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.EditorUsesAdvancedOptions);
+
+        await f.Vm.SaveEditorAsync();
+
+        Assert.False(f.Vm.IsEditorOpen);
+        ClientProfile saved = await f.Catalog.ReadAsync("office-look");
+        ClientProfile expected = ClientPresets.Create(
+            ClientPreset.Recommended,
+            "node.example",
+            8443,
+            name: "Office Look",
+            passwordEnvironmentVariable: "LOOK_PASSWORD",
+            lookName: "edge.example.com") with { UpstreamStreams = true };
+        Assert.Equal(expected, saved);
+        Assert.Equal(ObfsPrefix.Off, saved.ObfsPrefix);
+        Assert.Equal("edge.example.com", saved.LookName);
+        Assert.Equal(CarrierSelectionMode.Auto, saved.Carrier);
+
+        f.Vm.BeginEditSelected();
+        Assert.False(f.Vm.ShowPresetSelector);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal("edge.example.com", f.Vm.EditorLookName);
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+    }
+
+    [Fact]
+    public async Task Create_RecommendedTypingLookName_TurnsObfsOffAndManualObfsStillFailsValidation()
+    {
+        using var f = new Fixture();
+        await f.Vm.LoadAsync();
+        f.Vm.BeginCreate();
+        f.Vm.ToggleAdvancedEditor();
+
+        f.Vm.EditorLookName = "  edge.example.com  ";
+
+        Assert.Equal(ClientPreset.Recommended, f.Vm.SelectedPreset.Value);
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.EditorUsesAdvancedOptions);
+        Assert.False(f.Vm.HasLookNameError);
+
+        // Typing a look name is convenient, but manually selecting a conflicting obfuscation
+        // prefix afterwards is still an explicit, validated draft choice.
+        f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Tls);
+        await f.Vm.SaveEditorAsync();
+
+        Assert.True(f.Vm.IsEditorOpen);
+        Assert.True(f.Vm.HasLookNameError);
+        Assert.Equal(f.Loc[LocKeys.NodesErrorLookNameObfs], f.Vm.LookNameErrorText);
+        Assert.Equal(0, f.Hooked.SaveCalls);
+
+        f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Off);
+        await f.Vm.SaveEditorAsync();
+
+        Assert.False(f.Vm.IsEditorOpen);
+        ClientProfile saved = await f.Catalog.ReadAsync("recommended-v1");
+        Assert.Equal("edge.example.com", saved.LookName);
+        Assert.Equal(ObfsPrefix.Off, saved.ObfsPrefix);
+        Assert.Equal(ClientPresets.Create(ClientPreset.Recommended, "127.0.0.1", 443, lookName: "edge.example.com"), saved);
+    }
+
+    [Fact]
+    public async Task PresetSelection_RecommendedWithInvalidLook_ShowsErrorAndBlocksSaveUntilFixed()
+    {
+        using var f = new Fixture();
+        await f.Vm.LoadAsync();
+        f.Vm.BeginCreate();
+        f.Vm.SelectedPreset = f.Vm.PresetOptions.Single(o => o.Value == ClientPreset.UpstreamCompatible);
+        f.Vm.EditorServerHost = "node.example";
+        f.Vm.ToggleAdvancedEditor();
+        f.Vm.EditorLookName = "bad name";
+
+        f.Vm.SelectedPreset = f.Vm.PresetOptions.Single(o => o.Value == ClientPreset.Recommended);
+
+        Assert.Equal(ClientPreset.Recommended, f.Vm.SelectedPreset.Value);
+        Assert.Equal("bad name", f.Vm.EditorLookName);
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.HasLookNameError);
+        Assert.Equal(f.Loc[LocKeys.NodesErrorLookName], f.Vm.LookNameErrorText);
+
+        await f.Vm.SaveEditorAsync();
+
+        Assert.True(f.Vm.IsEditorOpen);
+        Assert.True(f.Vm.HasLookNameError);
+        Assert.Equal(0, f.Hooked.SaveCalls);
+        Assert.Empty(f.Vm.Profiles);
+
+        f.Vm.EditorLookName = "edge.example.com";
+        await f.Vm.SaveEditorAsync();
+
+        Assert.False(f.Vm.IsEditorOpen);
+        Assert.False(f.Vm.HasLookNameError);
+        ClientProfile saved = await f.Catalog.ReadAsync("recommended-v1");
+        Assert.Equal("edge.example.com", saved.LookName);
+        Assert.Equal(ObfsPrefix.Off, saved.ObfsPrefix);
+    }
+
+    [Fact]
+    public async Task Edit_ExistingProfiles_HidesPresetSelector_AndIgnoresAttemptsToApplyPreset()
+    {
+        using var f = new Fixture();
+        await SeedAsync(f,
+            ("recommended", ClientPresets.Create(ClientPreset.Recommended, "new.example", 443, name: "New")),
+            ("legacy", ClientPresets.Create(ClientPreset.UpstreamCompatible, "legacy.example", 443, name: "Legacy")));
+        await f.Vm.LoadAsync();
+        PresetOptionViewModel recommended = f.Vm.PresetOptions.Single(o => o.Value == ClientPreset.Recommended);
+        PresetOptionViewModel upstream = f.Vm.PresetOptions.Single(o => o.Value == ClientPreset.UpstreamCompatible);
+
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "recommended");
+        f.Vm.BeginEditSelected();
+        Assert.False(f.Vm.IsEditorNew);
+        Assert.False(f.Vm.ShowPresetSelector);
+        Assert.False(f.Vm.IsPresetSelectorEnabled);
+        Assert.Same(recommended, f.Vm.SelectedPreset);
+        Assert.False(f.Vm.IsAdvancedEditorOpen);
+        Assert.False(f.Vm.EditorUsesAdvancedOptions);
+
+        f.Vm.SelectedPreset = upstream;
+
+        Assert.Same(recommended, f.Vm.SelectedPreset);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.Equal(ObfsPrefix.Tls, f.Vm.SelectedObfs.Value);
+        Assert.Equal(CarrierSelectionMode.Auto, f.Vm.SelectedCarrier.Value);
+        Assert.False(f.Vm.EditorHarq);
+        Assert.False(f.Vm.EditorReorder);
+        f.Vm.CancelEditor();
+
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "legacy");
+        f.Vm.BeginEditSelected();
+        Assert.False(f.Vm.ShowPresetSelector);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+
+        f.Vm.SelectedPreset = upstream;
+
+        Assert.Same(recommended, f.Vm.SelectedPreset);
+        Assert.Equal(ObfsPrefix.Off, f.Vm.SelectedObfs.Value);
+        Assert.Equal("16", f.Vm.EditorFecGeneration);
+        Assert.Equal("0", f.Vm.EditorFecRepairs);
+        Assert.Equal(0, f.Hooked.SaveCalls);
+        Assert.Equal(ClientPresets.Create(ClientPreset.UpstreamCompatible, "legacy.example", 443, name: "Legacy"), await f.Catalog.ReadAsync("legacy"));
     }
 }

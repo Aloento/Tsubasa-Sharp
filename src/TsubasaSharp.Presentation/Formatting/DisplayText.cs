@@ -71,6 +71,18 @@ public static class DisplayText
 
     public static string CarrierLabel(LocalizationService loc, CarrierSelectionMode carrier) => loc[CarrierKey(carrier)];
 
+    public static string PresetLabelKey(ClientPreset preset) => preset switch
+    {
+        ClientPreset.UpstreamCompatible => LocKeys.NodesEditorPresetUpstreamCompatible,
+        _ => LocKeys.NodesEditorPresetRecommended,
+    };
+
+    public static string PresetHintKey(ClientPreset preset) => preset switch
+    {
+        ClientPreset.UpstreamCompatible => LocKeys.NodesEditorPresetUpstreamCompatibleHint,
+        _ => LocKeys.NodesEditorPresetRecommendedHint,
+    };
+
     public static string OnOff(LocalizationService loc, bool value) =>
         loc[value ? LocKeys.CommonOn : LocKeys.CommonOff];
 

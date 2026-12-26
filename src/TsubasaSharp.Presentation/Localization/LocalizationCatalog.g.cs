@@ -519,6 +519,12 @@ public static class LocalizationCatalog
         (LocKeys.NodesErrorLookName, "QUIC Look 主机名必须是有效的 DNS 主机名（例如 example.com），不能是 IP 地址。", "QUIC look host name must be a valid DNS host name, such as example.com, not an IP address."),
         (LocKeys.NodesErrorLookNameObfs, "启用 QUIC Look 主机名时，混淆前缀必须设为“关闭”。", "Obfuscation prefix must be Off when a QUIC look host name is set."),
         (LocKeys.NodesErrorLookNameCarrier, "启用 QUIC Look 主机名时，不能选择 fake-TCP 传输载体。", "The fake-TCP carrier cannot be used with a QUIC look host name."),
+        (LocKeys.NodesEditorPreset, "初始方案", "Starting setup"),
+        (LocKeys.NodesEditorPresetHint, "为这个新档案选择初始方案。它会填入协议选项，并保留你填写的名称、服务器地址、端口和口令。", "Choose a starting setup for this new profile. It fills the protocol options and keeps the name, server address, port, and password you entered."),
+        (LocKeys.NodesEditorPresetRecommended, "推荐", "Recommended"),
+        (LocKeys.NodesEditorPresetRecommendedHint, "为不稳定网络启用 TLS 混淆，FEC 修复数为 0。适用于按推荐方案创建的服务器。", "Turns on TLS obfuscation with zero FEC repairs for unreliable networks. Use it with servers created using the recommended setup."),
+        (LocKeys.NodesEditorPresetUpstreamCompatible, "兼容上游版本", "Upstream-compatible"),
+        (LocKeys.NodesEditorPresetUpstreamCompatibleHint, "关闭混淆，并清除 QUIC Look 主机名。适用于未启用 TLS 混淆的服务器。", "Turns off obfuscation and clears the QUIC look host name. Use it with servers that have not enabled TLS obfuscation."),
     ];
 
     public static readonly IReadOnlyDictionary<string, string> ChineseSimplified = Build(useEnglish: false);
