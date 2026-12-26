@@ -97,4 +97,25 @@ public sealed class RelayCarrierCapabilityTests
             Assert.Equal(ProtocolV2.CapStream | ProtocolV2.CapPq, offered);
         }
     }
+
+    [Fact]
+    public void UseCap312_IsOptIn_AndAddsOnlyTheUnmasked312Bit()
+    {
+        var defaultOptions = new RelayStreamClientOptions();
+        var optedIn = new RelayStreamClientOptions { UseCap312 = true };
+        foreach (CarrierKind carrier in new[] { CarrierKind.Udp, CarrierKind.FakeTcp })
+        {
+            foreach (bool auto in new[] { false, true })
+            {
+                ulong baseline = RelayStreamClient.OfferedCapabilities(defaultOptions, carrier, auto);
+                ulong with312 = RelayStreamClient.OfferedCapabilities(optedIn, carrier, auto);
+                Assert.Equal(0UL, baseline & ProtocolV2.Cap312);
+                Assert.Equal(baseline | ProtocolV2.Cap312, with312);
+                Assert.Equal(0UL, (with312 & ProtocolV2.Cap312) & TsubasaSharp.Crypto.ProtocolV2.PrivateCapabilitiesMask);
+                Assert.Equal(RelayStreamClient.RequiredCapabilities(defaultOptions, carrier), RelayStreamClient.RequiredCapabilities(optedIn, carrier));
+            }
+        }
+        Assert.False(defaultOptions.UseCap312);
+        Assert.False(new RelayStreamClientOptions { UseUpstreamStreams = true }.UseCap312);
+    }
 }

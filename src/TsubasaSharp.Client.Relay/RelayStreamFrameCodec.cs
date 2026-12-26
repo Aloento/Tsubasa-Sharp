@@ -8,13 +8,13 @@ internal static class RelayStreamFrameCodec
 {
     private const int StreamHeaderSize = 7;
 
-    public static byte[] BuildStreamFrame(ReadOnlySpan<byte> packet)
+    public static byte[] BuildStreamFrame(ReadOnlySpan<byte> packet, uint token = 0)
     {
         if (packet.Length > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(packet), "STREAM payload exceeds 65535 bytes");
         var frame = new byte[StreamHeaderSize + packet.Length];
         frame[0] = (byte)TunnelFrameType.Stream;
         BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(1), (ushort)packet.Length);
-        BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(3), 0);
+        BinaryPrimitives.WriteUInt32BigEndian(frame.AsSpan(3), token);
         packet.CopyTo(frame.AsSpan(StreamHeaderSize));
         return frame;
     }

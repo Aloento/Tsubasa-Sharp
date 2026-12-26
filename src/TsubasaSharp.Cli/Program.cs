@@ -341,8 +341,8 @@ internal static class Program
                 if (options.Command == "server")
                     return await ServerRuntime.RunAsync(options.Listen, options.Target!, psk, cts.Token, options.FecRepairs, options.FecGeneration, options.Harq, obfs, options.Reorder, options.AdaptiveFec, options.PostQuantum);
                 if (options.Command is "socks5" or "http")
-                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs: obfs, control: options.Control, carrier: options.Carrier, systemProxy: options.SystemProxy, systemProxyDataDirectory: options.SystemProxyDataDirectory, useUpstreamStreams: options.UpstreamStreams, postQuantum: options.PostQuantum, lookName: options.LookName, protocol: options.Protocol, commandName: options.Command, proxyUsername: options.ProxyUsername, proxyPassphrase: options.ProxyPassphrase);
-                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier, options.PostQuantum, options.LookSite, options.LookShape);
+                    return await StreamRelayRuntime.RunSocks5Async(options.Listen, options.Target!, psk, cts.Token, obfs: obfs, control: options.Control, carrier: options.Carrier, systemProxy: options.SystemProxy, systemProxyDataDirectory: options.SystemProxyDataDirectory, useUpstreamStreams: options.UpstreamStreams, postQuantum: options.PostQuantum, lookName: options.LookName, protocol: options.Protocol, commandName: options.Command, proxyUsername: options.ProxyUsername, proxyPassphrase: options.ProxyPassphrase, cap312: options.Cap312);
+                return await StreamRelayRuntime.RunRelayAsync(options.Listen, psk, cts.Token, obfs, options.Carrier, options.PostQuantum, options.LookSite, options.LookShape, cap312: options.Cap312);
             }
             catch (CliOperationException ex)
             {

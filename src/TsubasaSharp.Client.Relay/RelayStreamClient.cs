@@ -64,6 +64,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
                   (options.L3Datagrams is not null ? TunnelDatagramProtocol.Capability : 0));
         if (!upstream && autoSelection && options.Carrier == CarrierSelectionMode.Auto && options.LookName is null)
             offer |= RelayLiveCarrierProtocol.Capability;
+        if (options.UseCap312)
+            offer |= ProtocolV2.Cap312;
         return offer;
     }
 
@@ -71,6 +73,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private readonly Session _session;
     private readonly IPEndPoint _remoteEndPoint;
     private readonly ObfsCodec? _obfs;
+    private readonly bool _useShortObfs;
+    private readonly ShortStreamEnvelope _shortEnvelope;
+    private readonly uint _streamToken;
     private readonly TimeProvider _timeProvider;
     private readonly object _dispatchGate = new();
     private readonly SemaphoreSlim _switchGate = new(1, 1);
@@ -113,6 +118,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
         _wire = wire;
         _session = session;
         _obfs = obfs;
+        bool cap312 = session.Has(ProtocolV2.Cap312);
+        _useShortObfs = obfs is not null && cap312;
+        _shortEnvelope = new ShortStreamEnvelope(session);
         _timeProvider = timeProvider;
         _remoteEndPoint = new IPEndPoint(remoteEndPoint.Address, remoteEndPoint.Port);
         _activeWireStop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
@@ -122,6 +130,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
             ? new StreamConnection(new StreamConnectionOptions { IsClient = true }, SendMuxPacket)
             : null;
         _mux = _upstream is null ? new StreamMux(SendMuxPacket, muxOptions) : null;
+        _streamToken = _upstream is not null && cap312 && !session.Has(ProtocolV2.CapCarry)
+            ? (uint)RandomNumberGenerator.GetInt32(1, int.MaxValue)
+            : 0;
         _udp = new RelayDatagramClient(SendOuterFrame, udpOptions, timeProvider);
         if (l3DatagramOptions is not null &&
             (session.NegotiatedCapabilities & TunnelDatagramProtocol.Capability) == TunnelDatagramProtocol.Capability)
@@ -147,6 +158,9 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     /// <summary>Capabilities negotiated by both peers. Always includes <see cref="ProtocolV2.CapTsm"/> or <see cref="ProtocolV2.CapStream"/> on a live client.</summary>
     public ulong NegotiatedCapabilities { get; }
+
+    /// <summary>True when both peers negotiated <see cref="ProtocolV2.Cap312"/> (short session headers and frame forms).</summary>
+    public bool SupportsCap312 => (NegotiatedCapabilities & ProtocolV2.Cap312) == ProtocolV2.Cap312;
 
     /// <summary>True when the live client uses the upstream Tsubasa reliable stream protocol rather than TSMS/1.</summary>
     public bool UsesUpstreamStreams => _upstream is not null;
@@ -428,8 +442,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
             catch (SocketException ex) when (IsTransientUdpError(ex.SocketErrorCode))
             {
             }
-            var shaper = new QuicLookDataShaper(psk, client: true);
             Session session = look.DetachSession();
+            var shaper = new QuicLookDataShaper(psk, client: true, shortHeaders: session.Has(ProtocolV2.Cap312));
             var wire = new QuicLookDataRelayWire(udpWire, shaper);
             look.Dispose();
             look = null;
@@ -893,6 +907,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private void SendMuxPacket(ReadOnlyMemory<byte> packet)
     {
+        if (_upstream is not null && _streamToken != 0)
+        {
+            _shortEnvelope.RecordSentToken(_streamToken);
+            SendOuterFrame(RelayStreamFrameCodec.BuildStreamFrame(packet.Span, _streamToken));
+            return;
+        }
         SendOuterFrame(RelayStreamFrameCodec.BuildStreamFrame(packet.Span));
     }
 
@@ -937,7 +957,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private void SendSealedLocked(byte[] sealedFrame)
     {
         IRelayWireTransport wire = _wire;
-        byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
+        byte[] wireData = WrapOuter(_obfs, _useShortObfs, sealedFrame);
         try
         {
             wire.Send(wireData);
@@ -1005,13 +1025,13 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 ReadOnlySpan<byte> wirePayload = buffer.AsSpan(0, n);
                 if (_obfs is not null)
                 {
-                    if (!_obfs.TryUnwrap(wirePayload, out byte[] unwrapped)) continue;
+                    if (!TryUnwrapOuter(_obfs, _useShortObfs, wirePayload, out byte[] unwrapped)) continue;
                     wirePayload = unwrapped;
                 }
 
                 SessionOpenResult opened = _session.Open(wirePayload);
                 if (opened.Status != SessionOpenStatus.Ok || opened.Plaintext is null) continue;
-                ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(opened.Plaintext);
+                ParsedPlaintext parsed = _shortEnvelope.Parse(opened.Plaintext);
                 if (!parsed.Success || parsed.Split is null) continue;
                 if (parsed.Split.Type == RelayLiveCarrierProtocol.FrameType &&
                     RelayLiveCarrierProtocol.TryParse(parsed.Split.FrameBytes, out byte controlKind, out uint controlSequence))
@@ -1028,6 +1048,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
                     else if (_l3Rail is not null && TunnelDatagramProtocol.IsRailFrame(parsed.Split.FrameBytes))
                     {
                         _l3Rail.RouteOpenedPlaintext(opened.Plaintext);
+                    }
+                    else if (ShortStreamEnvelope.TryGetShortStreamPayload(parsed, out ReadOnlySpan<byte> shortPayload))
+                    {
+                        if (_upstream is not null) _upstream.ReceivePacket(shortPayload);
                     }
                     else if (RelayStreamFrameCodec.TryGetStreamPayload(parsed.Split.FrameBytes, out ReadOnlySpan<byte> payload))
                     {
@@ -1152,7 +1176,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             if (Volatile.Read(ref _disposed) != 0 || _stop.IsCancellationRequested) throw new ObjectDisposedException(nameof(RelayStreamClient));
             byte[] sealedFrame = _session.Send(plaintextFrame);
-            byte[] wireData = _obfs is null ? sealedFrame : _obfs.Wrap(sealedFrame);
+            byte[] wireData = WrapOuter(_obfs, _useShortObfs, sealedFrame);
             wire.Send(wireData);
         }
     }
@@ -1516,6 +1540,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private static async ValueTask CompletePostQuantumAsync(IRelayWireTransport wire, Session session, ObfsCodec? obfs, RelayStreamClientOptions options, CancellationToken ct)
     {
         TimeProvider time = options.TimeProvider;
+        bool shortObfs = obfs is not null && session.Has(ProtocolV2.Cap312);
         var driver = new PostQuantumInitiatorDriver(session);
         var buffer = new byte[UdpBufferSize];
         TimeSpan limit = options.HandshakeTimeout == Timeout.InfiniteTimeSpan
@@ -1529,7 +1554,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         long nextTick = time.GetTimestamp() + tickTicks;
         try
         {
-            SendPostQuantumFlight(wire, obfs, driver.Start());
+            SendPostQuantumFlight(wire, obfs, shortObfs, driver.Start());
             while (!driver.IsComplete)
             {
                 ct.ThrowIfCancellationRequested();
@@ -1539,7 +1564,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 long remainingTicks = nextTick - time.GetTimestamp();
                 if (remainingTicks <= 0)
                 {
-                    SendPostQuantumFlight(wire, obfs, driver.Tick());
+                    SendPostQuantumFlight(wire, obfs, shortObfs, driver.Tick());
                     nextTick = time.GetTimestamp() + tickTicks;
                     continue;
                 }
@@ -1571,13 +1596,13 @@ public sealed class RelayStreamClient : IAsyncDisposable
                 ReadOnlySpan<byte> response = buffer.AsSpan(0, n);
                 if (obfs is not null)
                 {
-                    if (!obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
+                    if (!TryUnwrapOuter(obfs, shortObfs, response, out byte[] unwrapped)) continue;
                     response = unwrapped;
                 }
                 PostQuantumInboundResult result = driver.HandleWireDatagram(response);
                 if (result.IsRejected)
                     throw new InvalidOperationException("post-quantum key exchange failed: " + result.Error);
-                SendPostQuantumFlight(wire, obfs, result.Replies);
+                SendPostQuantumFlight(wire, obfs, shortObfs, result.Replies);
             }
         }
         catch (OperationCanceledException) when (deadline.Fired && !ct.IsCancellationRequested)
@@ -1590,13 +1615,13 @@ public sealed class RelayStreamClient : IAsyncDisposable
         }
     }
 
-    private static void SendPostQuantumFlight(IRelayWireTransport wire, ObfsCodec? obfs, IReadOnlyList<byte[]> datagrams)
+    private static void SendPostQuantumFlight(IRelayWireTransport wire, ObfsCodec? obfs, bool shortObfs, IReadOnlyList<byte[]> datagrams)
     {
         foreach (byte[] datagram in datagrams)
         {
             try
             {
-                wire.Send(obfs is null ? datagram : obfs.Wrap(datagram));
+                wire.Send(WrapOuter(obfs, shortObfs, datagram));
             }
             catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
             {
@@ -1607,6 +1632,12 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private static bool IsTransientUdpError(SocketError error) =>
         error is SocketError.ConnectionReset or SocketError.ConnectionRefused;
+
+    private static byte[] WrapOuter(ObfsCodec? obfs, bool shortObfs, byte[] packet) =>
+        obfs is null ? packet : shortObfs ? obfs.WrapShort(packet) : obfs.Wrap(packet);
+
+    private static bool TryUnwrapOuter(ObfsCodec obfs, bool shortObfs, ReadOnlySpan<byte> datagram, out byte[] packet) =>
+        shortObfs ? obfs.TryUnwrapShort(datagram, out packet) : obfs.TryUnwrap(datagram, out packet);
 
     private sealed class DeadlineState
     {
