@@ -159,10 +159,12 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
     [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]
     [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]
     [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]
-    [--pq off|auto|require]
+    [--stop-on-stdin-eof] [--pq off|auto|require]
 ```
 
 以前台进程创建系统隧道。`--profile PATH` 是配置档案文件路径，提供服务器、载体、混淆、密码环境变量、`upstreamStreams` 与 `lookName`；配置档案缺失或无效、规则错误或选项不合法时会在创建设备或修改系统状态前失败。
+
+`--stop-on-stdin-eof` 选择在标准输入到达 EOF 时请求正常取消。桌面辅助程序会传入该开关，关闭它传给子进程的 stdin 即触发清理。未带该开关时，关闭或重定向的 stdin 会被忽略，自动化会继续运行直到收到取消信号或 `--run-seconds` 到期。
 
 ### 本地 TCP 栈与 IPv6
 
@@ -200,6 +202,8 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
 
 `--control` 在标准输出写 NDJSON：`ready`（`command=tun`、`interface`、`netstack`、`ipv6`、`server`）、周期性 `stats`（`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`）与 `stopped`；日志与错误在标准错误。错误码包括 `E_TUN_RULES_UNREADABLE`、`E_TUN_RULE_DATA_INVALID`、`E_TUN_RULES_INVALID`、`E_TUN_RULES_UNSUPPORTED`、`E_TUN_RELAY_ADDRESS`、`E_TUN_OPTIONS_INVALID`、`E_TUN_RUN_FAILED`、`E_TUN_STOP_FAILED`、`E_TUN_RESTORE_PENDING`。退出码 0 表示干净停止，1 表示运行错误，2 表示用法错误。
 
+桌面端停止时若辅助程序以非零退出码或未知退出码结束，或者超时，界面会显示“错误”并明确说明恢复未获确认，不再宣称路由和 DNS 已恢复；保留的恢复日志必须按运维流程处理，不能直接假设系统已清理。
+
 ## `upgrade` / `rollback` / `rollout`
 
 ```text
@@ -219,9 +223,11 @@ tsubasa-sharp update check    [--feed URL] [--channel CHANNEL] [--asset-kind cli
 tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--public-key FILE --key-id ID] [--updates-dir DIR] [--json]
 ```
 
-检查并暂存由 **ECDSA P-256 / SHA-256** 签名的更新源（schema `tsubasa.update-feed` 版本 1）。签名信封为 `{algorithm, keyId, value}`，签名针对规范化 JSON；验证失败的字段不会被信任。更新源地址来自 `--feed` 或 `TSUBASA_UPDATE_FEED`，必须是绝对 HTTPS URL，输出不会回显 URL 或响应体；**CLI 没有内置地址，也不会在启动时联网**。频道未指定时取 `TSUBASA_UPDATE_CHANNEL`，再默认为 `stable`。频道来自 `--channel` 或 `TSUBASA_UPDATE_CHANNEL`；非稳定频道在桌面端必须显式提供更新源。信任锚可用 `--public-key FILE` + `--key-id ID`，或成对使用环境变量 `TSUBASA_UPDATE_PUBLIC_KEY`（公钥文件路径）与 `TSUBASA_UPDATE_KEY_ID`。默认信任库只固定发布构建使用的演示密钥 ID `tsubasa-demo-2026`，仓库不包含生产签名密钥；要用自己的更新源，请提供自己的公钥与密钥 ID。更新源还可规定最低版本 `minVersion`，目标版本必须更新才可下载。
+检查并暂存由 **ECDSA P-256 / SHA-256** 签名的更新源（schema `tsubasa.update-feed` 版本 1）。签名信封为 `{algorithm, keyId, value}`，签名针对规范化 JSON；验证失败的字段不会被信任。更新源地址来自 `--feed` 或 `TSUBASA_UPDATE_FEED`，必须是绝对 HTTPS URL，输出不会回显 URL 或响应体；**CLI 没有内置地址，也不会在启动时联网**。频道未指定时取 `TSUBASA_UPDATE_CHANNEL`，再默认为 `stable`。频道来自 `--channel` 或 `TSUBASA_UPDATE_CHANNEL`；桌面端选择非稳定频道时必须同时显式提供更新源。信任锚可用 `--public-key FILE` + `--key-id ID`，或成对使用环境变量 `TSUBASA_UPDATE_PUBLIC_KEY`（公钥文件路径）与 `TSUBASA_UPDATE_KEY_ID`。默认信任库只固定发布构建使用的演示密钥 ID `tsubasa-demo-2026`，仓库不包含生产签名密钥；要用自己的更新源，请提供自己的公钥与密钥 ID。更新源还可规定最低版本 `minVersion`，目标版本必须更新才可下载。更新源与资产请求的 HTTPS 重定向分别校验；资产相对路径始终相对配置的逻辑更新源目录解析，不能取重定向后的目标地址。`assets[].file` 必须是无查询串、片段或百分号转义的安全相对路径，解析后的地址必须仍位于该目录内；更新源 `version` 与 `minVersion` 拒绝 SemVer 构建元数据。
 
-`download` 只在签名验证通过且资源哈希匹配后把资产**暂存**到更新目录（默认是当前用户本地应用数据目录下的 `TsubasaSharp/updates`，`--updates-dir` 可覆盖），从不安装、执行或解包资产，也从不自动回滚。桌面应用的“设置”可以用官方更新源检查版本并暂存已验证的桌面归档，随后显示暂存路径与“打开文件夹”，仍需用户手动处理。桌面应用不会在启动时自动检查，也没有定时轮询或自动安装；移动端没有应用内更新器。
+`download` 只在签名验证通过且资源哈希匹配后把资产**暂存**到更新目录（默认是当前用户本地应用数据目录下的 `TsubasaSharp/updates`，`--updates-dir` 可覆盖），从不安装、执行或解包资产，也从不自动回滚。每次尝试使用唯一的资产文件名，先发布新资产而不覆盖旧资产，再以原子替换 `state.json` 作为提交点；提交前失败或取消会保留原有暂存条目，提交后删除被替代旧资产是尽力而为，清理失败可能留下不再引用的文件；同一暂存条目的并发下载没有串行化。移除句柄只有在 `state.json` 仍指向同一资产文件、摘要、大小、来源 URI、时间与变体时才有效，过期句柄的移除是无操作并返回 `false`，不会删除较新的状态或遗留其资产。桌面应用的“设置”可以用官方更新源检查版本并暂存已验证的桌面归档，随后显示暂存路径与“打开文件夹”，仍需用户手动处理。桌面应用不会在启动时自动检查，也没有定时轮询或自动安装；移动端没有应用内更新器。
+
+`update check` 的 JSON schema 为 `tsubasa-sharp.update.check`，`update download` 为 `tsubasa-sharp.update.stage`，版本均为 1。下载成功退出码为 0（`staged`、`upToDate` 或 `noReleaseForPlatform`），错误或取消为 1，用法错误为 2；输出不会回显 URL 或响应体。
 
 ## `system-proxy`
 

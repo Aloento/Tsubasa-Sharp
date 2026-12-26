@@ -28,7 +28,7 @@ and client integration.
   source of trust and never a URL or file name inside the feed.
 - Key distribution: the release workflow takes the private key only from the
   GitHub Actions secret `RELEASE_SIGNING_KEY_PEM` (a PKCS#8 or SEC1 P-256 PEM),
-  with `RELEASE_SIGNING_KEY_ID` naming it. No private key belongs in the repo.
+  with `RELEASE_SIGNING_KEY_ID` naming it; setting only one of the pair fails the build and a provided key is never assigned an invented key id. No private key belongs in the repo.
   The matching public key is exported as `release-signing-public.pem` in each
   bundle. When the secret is absent the workflow generates an **ephemeral demo
   key** for that run (`signing.mode = "ephemeral-demo"`); that public key is
@@ -97,7 +97,7 @@ Top-level properties (required unless marked optional):
 | --- | --- |
 | `schema` | `"tsubasa.update-feed"` |
 | `schemaVersion` | integer `1` |
-| `channel` | lowercase `[a-z0-9][a-z0-9-]{0,31}`; workflow emits `stable`, `beta` or `nightly` |
+| `channel` | lowercase `[a-z0-9][a-z0-9-]{0,31}`; this repository's workflow emits `stable` or `beta` |
 | `version` | release version, SemVer 2.0.0 without build metadata, at most 64 characters |
 | `commit` | 7–40 lowercase hex source revision |
 | `publishedAt` | UTC timestamp `YYYY-MM-DDTHH:MM:SSZ` |
@@ -164,7 +164,7 @@ https://updates.example.com/tsubasa-sharp/<channel>/<file>        # each asset i
 
 - `GET` feed URL: exact signed `update-feed.json` bytes, `Content-Type: application/json; charset=utf-8`; channels are separate paths.
 - Asset URL: the directory of the **configured** logical feed URL joined with `assets[].file`; bytes must match `size` and `sha256`. A feed redirect target is never used as the asset base: GitHub, for example, redirects a feed request to a short-lived signed CDN object URL whose derived sibling paths do not exist. Asset requests start from the stable configured directory and follow their own policy-checked redirects.
-- URL join rule: `<configured-feed-directory>/<file>`, no absolute URLs in the feed, no query strings, no path normalization beyond a safe relative name. `VerifiedUpdateFeed.FeedUri` is the configured logical URI even after a feed redirect.
+- URL join rule: `<configured-feed-directory>/<file>`, no absolute URLs in the feed, no query strings, no path normalization beyond a safe relative name. `VerifiedUpdateFeed.FeedUri` is the configured logical URI even after a feed redirect. Asset file names must be safe relative paths without percent escapes, query strings or fragments, and the joined URL must stay within the configured feed directory; feed `version` and `minVersion` reject SemVer build metadata.
 - Required transport: HTTPS with certificate validation, bounded response size (feed ≤ 256 KiB; asset bounded by expected `size`), and manual policy-checked redirects (301/302/303/307/308). The default redirect limit is 5 hops (configurable from 0 to 20 in the client). An HTTPS redirect may cross origins, for example from a release feed to a CDN or GitHub asset host; every hop is revalidated. Embedded user-info is rejected, and any redirect from HTTPS to plain HTTP is rejected, even when loopback HTTP is enabled for tests.
 - Caching: `latest.json` should be short-lived (`Cache-Control: no-cache` or a few minutes); assets are immutable per version and may be cached for long periods. ETag / If-None-Match is an optimisation only; cached feeds still need signature verification every time.
 - Publication is atomic in effect: upload assets first, then the feed; never replace a feed before all referenced assets return the right bytes.

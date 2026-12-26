@@ -33,16 +33,18 @@ Tsubasa-Sharp 提供桌面 GUI、Android、iOS 与命令行四种客户端形态
 
 TUN 子进程使用与 GUI 相同的捕获设置。GUI 会把 `--netstack gvisor|managed`、`--ipv6`、规则与 DNS 选项等传给 `tun`。GUI **不提供** `--gvisor-helper`、`--l3-vpn`、`--pq`、`--run-seconds` 或明文密码参数：辅助程序按可执行文件位置自动定位，后量子使用会话默认值（`auto`），原始 IP 三层 VPN 仅通过 CLI 使用。TUN 子进程同样不接受通过 `--password` 覆盖密码。应用不提供切断系统网络的“断开开关（kill switch）”。
 
+GUI 还会传入 `--control` 与 `--stop-on-stdin-eof`。停止捕获时应用关闭辅助程序的 stdin 请求清理；只有辅助程序以退出码 0 结束时才显示已停止并宣称路由与 DNS 已恢复。非零或未知退出码，或者停止超时，会显示“错误”并明确说明恢复未获确认，不再宣称已清理；若恢复日志仍保留，必须先按运维流程恢复，才能假设流量已绕开隧道。
+
 ### TUN 的运行方式与权限
 
 `tun` 创建隧道接口、配置路由与 DNS，然后启动数据面。桌面 GUI 缺少提升权限时不会静默降级：
 
 - **Windows**：通过 UAC `runas` 启动提升的 TUN 子进程。隧道接口由 Wintun 提供，`wintun.dll` 随发布包放在可执行文件旁，也可以设置 DLL 路径。默认创建自己的 Wintun 适配器并在退出时移除；关闭“创建适配器”后会附着到已有适配器。直接访问目标需要 Windows 的套接字保护（`IP_UNICAST_IF`/`IPV6_UNICAST_IF` 与上游绑定）。
 - **Linux**：优先通过 `pkexec` 提权并保留经过清理的环境变量；`pkexec` 不可用时提示在终端用 `sudo` 启动应用。需要 root 或 `CAP_NET_ADMIN`、`iproute2` 以及 `resolvectl`（或改用 `resolvconf` 后端）。规则中的直连或 `MATCH,DIRECT` 需要 `CAP_NET_RAW` 以使用 `SO_BINDTODEVICE` 保护上游套接字；没有该能力时会在启动 TUN 前拒绝相应规则。
-- **macOS**：需要 root 或系统网络权限。应用通过 utun 控制套接字创建接口，用 `ifconfig`、`route` 与 `networksetup` 接管接口、路由与所有启用的网络服务的 DNS，并在退出时恢复。默认接口名是 `utun`，由内核选择 `utunN`；也可以指定显式的 `utunN`。
+- **macOS**：需要 root 或系统网络权限。应用通过 utun 控制套接字创建接口，用 `ifconfig`、`route` 与 `networksetup` 接管接口、路由与所有启用的网络服务的 DNS，并在退出时恢复。默认接口名是 `utun`，由内核选择 `utunN`；也可以指定显式规范的 `utunN`（`utun0` 到 `utun65534`，不能有前导零），`auto` 也可接受。读取 macOS 首选项时会把旧版默认值 `tsubasa0` 迁移为 `utun`；其他非法接口名会在保存或启动校验时于提权前被拒绝。
 - **提权后的数据目录**：提升权限的子进程通过环境变量与交接信息继续使用发起用户的数据目录，避免以 root 或管理员身份运行时读写另一个用户的配置档案、恢复日志与更新暂存。
 
-进入 TUN 前，应用记录恢复日志（原路由、DNS 与平台状态），在正常退出、异常退出或再次启动时恢复或续做恢复。具体恢复流程见[运维与故障排查](operations.md)。
+进入 TUN 前，应用记录恢复日志（原路由、DNS 与平台状态），在正常退出、异常退出或再次启动时恢复或续做恢复。只有辅助程序干净退出（退出码 0）时界面才报告已停止并恢复；其他退出或超时会明确显示恢复未获确认。具体恢复流程见[运维与故障排查](operations.md)。
 
 ### gVisor netstack 辅助程序与托管栈
 
