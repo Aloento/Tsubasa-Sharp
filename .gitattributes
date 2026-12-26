@@ -1,1 +1,4 @@
 data/rule-data/** text eol=lf
+packaging/**/*.ps1 text eol=lf
+packaging/**/*.sh text eol=lf
+packaging/**/*.zsh text eol=lf
