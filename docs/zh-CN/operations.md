@@ -30,7 +30,7 @@ Tsubasa-Sharp 把防火墙、DNS 与操作系统服务管理留给您和您的�
 - **提权与辅助程序：** 未以管理员/root 运行时 `tun` 会失败，GUI 会提供“以管理员身份重启”（Windows UAC、Linux pkexec；macOS 没有 TUN 主机实现，不提供捕获提权）；操作系统提权提示未在本地验证。缺少 gVisor 辅助程序时返回 `E_TUN_GVISOR_HELPER`，不会静默回退：把辅助程序放到可执行文件旁的 `native/<rid>/`、用 `--gvisor-helper` 或 `TSUBASA_GVISOR_HELPER` 指定，或显式使用 `--netstack managed`。
 - **Windows** 需要已有的 Wintun 适配器与兼容的 `wintun.dll`（在应用目录、加载路径或用 `--wintun-dll PATH` 指定），或 `--create-adapter`；**Linux** 需要 `CAP_NET_ADMIN`（或 root）、iproute2、`resolvectl`（默认；`--linux-dns-backend resolvconf` 可改），直连规则还需要 `CAP_NET_RAW`。系统 DNS 指向隧道内接收地址（默认隧道地址 +1）；`--system-dns` 可覆盖，但必须是隧道子网内的可用主机地址。
 - **规则被拒绝：** `tun` 只接受域名规则、GEOSITE/仅域名 RULE-SET 与末尾 MATCH；`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME` 与含 `DOMAIN-REGEX` 的 GEOSITE 会被拒绝（`E_TUN_RULES_UNSUPPORTED` / `E_TUN_RULE_DATA_INVALID`）。`DIRECT`（含 `MATCH,DIRECT`）只在平台套接字保护器可用时运行。
-- **DNS 与 IPv6：** `--dns` 与 DoH/DoT 不能同时使用；DoH/DoT 校验证书与主机名且没有明文回退。`--ipv6` 需要操作系统 IPv6 路由，默认隧道 IPv6 地址 `fd00:111:222::1`/126；TUN fake-IP 与 `--ipv6` 互斥（`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP）。
+- **DNS 与 IPv6：** `--dns` 与 DoH/DoT 不能同时使用；DoH/DoT 校验证书与主机名且没有明文回退。`--ipv6` 需要操作系统 IPv6 路由，默认隧道 IPv6 地址 `fd00:111:222::1`/126；TUN fake-IP 与 `--ipv6` 互斥（`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP）；`--ipv6` 同时配置直接与代理 DNS 层返回真实 A/AAAA 记录，拒绝非 MATCH 的 `PROXY` 规则，非 MATCH 的 `REJECT` 只在 DNS 层生效。
 - **移动端崩溃：** Android 通过系统 VPN 机制管理接口，卸载或撤销 VPN 授权会移除它；iOS 通过系统 Network Extension 管理，但发布的 ad-hoc IPA 无法激活扩展。
 - **桌面系统代理账本：** 如果系统代理指向失效的本地端口，重新启动 GUI 并打开设置以触发恢复；如果恢复仍未运行，在操作系统网络设置中还原原始代理设置。损坏或来源不明的 `system-proxy-ledger.json` 会被保留，而不是被覆盖。
 - **只读查看恢复文件：** `tsubasa-sharp doctor --json --recovery [--data-dir PATH]` 只检查本地恢复日志/代理账本，不修改或恢复它们，也不验证实时路由、DNS 或系统代理。有效文件返回 `E_DOCTOR_RECOVERY_PENDING`（活动会话结束后应消失）；损坏或不可读则分别报告并提示保留文件。

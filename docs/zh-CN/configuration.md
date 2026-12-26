@@ -167,7 +167,7 @@ tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs
 
 `--rule-manifest PATH` 指向本地哈希校验的规则数据包，提供 GEOSITE 与仅域名 RULE-SET 数据集，不下载数据；缺失/不可读为 `E_TUN_RULES_UNREADABLE`，非法/被篡改/不支持为 `E_TUN_RULE_DATA_INVALID`，都在修改系统状态前校验。规则文件上限 1 MiB。
 
-DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-protocol tcp` 或 DoH/DoT 可选，DoH/DoT 始终校验证书与主机名且无明文回退。`--dns` 不能与 DoH/DoT 合用；`--doh-url`/`--dot-host` 隐含协议；`--dns-bootstrap` 固定解析器 IPv4 地址并加入绕过；`--dns-server-name` 设置 SNI/Host；没有引导地址时主机名在修改路由前解析一次。代理 DNS 使用 fake-IP，由中继解析真实地址；`--system-dns` 可覆盖写入系统的隧道内 DNS 接收地址（默认隧道地址 +1）。IPv6 TUN 默认地址 `fd00:111:222::1`、前缀长度 126；`--ipv6` 与 TUN fake-IP 不能同时启用，`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP。
+DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-protocol tcp` 或 DoH/DoT 可选，DoH/DoT 始终校验证书与主机名且无明文回退。`--dns` 不能与 DoH/DoT 合用；`--doh-url`/`--dot-host` 隐含协议；`--dns-bootstrap` 固定解析器 IPv4 地址并加入绕过；`--dns-server-name` 设置 SNI/Host；没有引导地址时主机名在修改路由前解析一次。代理 DNS 使用 fake-IP，由中继解析真实地址；`--system-dns` 可覆盖写入系统的隧道内 DNS 接收地址（默认隧道地址 +1）。IPv6 TUN 默认地址 `fd00:111:222::1`、前缀长度 126；`--ipv6` 与 TUN fake-IP 不能同时启用，`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP，并同时配置直接与代理 DNS 层返回真实 A/AAAA 记录。该模式下非 MATCH 的 `PROXY` 规则会被拒绝；非 MATCH 的 `REJECT` 只停止 DNS 应答，不能重新关联后续真实 IP 流。
 
 恢复日志（`--journal PATH`）记录修改前的路由、DNS、代理设置与 TUN 状态，供异常退出后的恢复使用。schema 2 保存 IPv6 相关设置；读取 schema 1 日志时 IPv6 视为关闭。`rollout` 的 `status`/`recover` 与 TUN 恢复见[运维与故障排查](operations.md)。
 
@@ -177,7 +177,7 @@ DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-p
 | --- | --- | --- |
 | `TSUBASA_PASSWORD` | 客户端命令、默认配置档案变量 | 省略 `--password` 时提供隧道密码；在连接时读取 |
 | `TSUBASA_GVISOR_HELPER` | `tun` | gVisor 辅助程序路径，先于应用目录查找 |
-| `TSUBASA_CLI_PATH` | 桌面 GUI | 在找不到随包 CLI 时显式指定 CLI 位置 |
+| `TSUBASA_CLI_PATH` | 桌面 GUI | 显式指定 CLI 位置；macOS 默认前缀安装会自动发现，自定义 `--prefix` 安装需设置它 |
 | `TSUBASA_UPDATE_FEED` | `update`；桌面设置 | 已签名更新源 URL，等同于 `--feed`。CLI 没有默认值；桌面设置默认使用最新官方 GitHub Release 更新源 |
 | `TSUBASA_UPDATE_CHANNEL` | `update`；桌面设置 | 省略 `--channel` 时的通道（`stable`）；也覆盖桌面设置的通道。桌面端非 `stable` 通道必须显式设置 `TSUBASA_UPDATE_FEED`。 |
 | `TSUBASA_UPDATE_PUBLIC_KEY`、`TSUBASA_UPDATE_KEY_ID` | 仅 `update` | 自定义发布公钥路径与本地密钥 ID；必须成对设置，CLI 标志优先 |
