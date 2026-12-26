@@ -55,7 +55,7 @@ tsubasa-sharp serve --config server.json --state-file state.json
 1. 下载与你的操作系统和 CPU 匹配的桌面客户端归档包，解压后运行安装脚本：Windows 为 `install.ps1`，Linux 为 `./install.sh`，macOS 为 `zsh install.zsh`。然后启动 TsubasaSharp 应用。
 2. 打开**配置档案**页。导入服务端给出的分享 URI（`tsubasa-sharp://v1/share?...`），或新建配置档案并填写服务器主机、端口与密码。拓扑与端口必须与 `server.json` 中的 `advertise` 一致。
 3. 密码可以直接在掩码框中输入，也可以通过配置档案指定的环境变量提供（默认 `TSUBASA_PASSWORD`）。配置档案文件只保存环境变量名，不保存密码；保存的密码也不会写入磁盘。
-4. 在仪表盘选择配置档案并点击 **Start**。首次启动的默认捕获方式是 TUN；如果你只想先验证本地引擎，可在**设置**中改为**系统代理**或**无**。
+4. 在仪表盘选择配置档案并点击 **Start**。Windows 与 Linux 的全新安装默认捕获方式是 TUN；macOS 没有 TUN 宿主，全新安装默认使用系统代理，设置页隐藏 TUN 选项并给出说明。如果你只想先验证本地引擎，可在**设置**中改为**系统代理**或**无**。
 5. 如果选择了 TUN 且应用没有管理员/root 权限，仪表盘或设置页会提示失败，并提供 **Restart as administrator**（以管理员身份重启）按钮；确认操作系统提示后应用会以提权身份重启，再次点击 Start 即可。
 6. 停止会话后 TUN 会恢复之前的路由、DNS 与恢复日志状态；系统代理模式会恢复之前的代理设置。
 
@@ -65,7 +65,7 @@ tsubasa-sharp serve --config server.json --state-file state.json
 
 | 模式 | 作用 | 权限与平台 |
 | --- | --- | --- |
-| **TUN**（新安装默认） | 创建虚拟网卡，把应用流量送入内置数据面；TCP 默认由 gVisor 辅助程序终结，UDP 与 DNS 由主进程处理。 | 需要管理员/root；仅 Windows 与 Linux。macOS 没有宿主 TUN 适配器，请选其它模式。 |
+| **TUN**（Windows/Linux 新安装默认） | 创建虚拟网卡，把应用流量送入内置数据面；TCP 默认由 gVisor 辅助程序终结，UDP 与 DNS 由主进程处理。 | 需要管理员/root；仅 Windows 与 Linux。macOS 没有宿主 TUN 适配器，请选其它模式。 |
 | **系统代理** | 把操作系统代理设置指向本地混合代理，只影响遵守系统代理的应用。 | 无需提权；Windows、Linux、macOS。停止时恢复原设置。 |
 | **无** | 只启动本地引擎与监听器，由你自行把应用指向本地代理或使用 CLI。 | 无需提权；所有桌面平台。 |
 
@@ -73,9 +73,10 @@ tsubasa-sharp serve --config server.json --state-file state.json
 
 - **受管 netstack 回退**（默认关闭）：显式启用后，用进程内的 managed 终结器代替 gVisor 辅助程序；不启用时缺少辅助程序会直接失败，不会静默回退。
 - **启用 IPv6**：默认关闭；启用后 TUN 处理 IPv6 流量与 IPv6 DNS 应答，需要操作系统提供 IPv6 路由。
-- **规则路径**与 **DNS 服务器列表**：对应 `tun --rules PATH` 与 `tun --dns IP[,IP]`。
+- **规则路径**：对应 `tun --rules PATH`。
+- **DNS 设置**：协议可选 UDP、DoH 或 DoT，对应端点及可选的引导 IPv4 地址、TLS 服务器名随模式显示；明文 TCP 与自定义 DoT 端口仅在 CLI 提供。当前启用的加密设置无效时，保存会显示本地化错误且不写入配置。
 
-捕获方式或 TUN 选项只有在没有正在连接或已连接的会话时才能修改；点击保存后立即持久化，并在下一次 Start 或重启会话时生效。GUI 不提供 DoH/DoT、DNS 引导地址、服务器名、`--rule-manifest`、`--journal`、`--create-adapter`、`--wintun-dll`、`--linux-dns-backend`、`--relay-ip`、`--mtu`、`--interface`、`--run-seconds`、`--system-dns` 与辅助程序路径等高级 CLI 选项；部分校验错误会以 CLI 标准错误输出的末尾文本呈现。这些选项请使用 `tun` 命令。
+捕获方式或 TUN 选项只有在没有正在连接或已连接的会话时才能修改；点击保存后立即持久化，并在下一次 Start 或重启会话时生效。GUI 不提供 `--rule-manifest`、`--journal`、`--create-adapter`、`--wintun-dll`、`--linux-dns-backend`、`--relay-ip`、`--mtu`、`--interface`、`--run-seconds`、`--system-dns` 与辅助程序路径等高级 CLI 选项；其它部分校验错误会以 CLI 标准错误输出的末尾文本呈现。这些选项请使用 `tun` 命令。
 
 ## 使用 CLI 客户端
 

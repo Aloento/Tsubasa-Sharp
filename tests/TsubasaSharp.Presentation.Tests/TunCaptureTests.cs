@@ -59,7 +59,7 @@ public sealed class CapturePreferencesTests : IDisposable
         Assert.True(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.Windows).CreateWintunAdapter);
         Assert.False(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.Linux).CreateWintunAdapter);
         Assert.False(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.OSX).CreateWintunAdapter);
-        Assert.Equal(ClientCaptureMode.SystemProxy, CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.OSX).Mode);
+        Assert.Equal(ClientCaptureMode.Tun, CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.OSX).Mode);
 
         CapturePreferences? disabled = CapturePreferencesJson.TryDeserialize("{\"version\":1,\"mode\":\"tun\",\"createWintunAdapter\":false,\"useManagedNetstack\":true}");
         Assert.NotNull(disabled);
@@ -155,7 +155,7 @@ public sealed class CapturePreferencesTests : IDisposable
 
         string json = File.ReadAllText(Store.FilePath);
         Assert.Contains("\"version\":1", json);
-        Assert.Contains("\"dnsTransport\":\"dot\"", json);
+        Assert.Contains("\"dnsProtocol\":\"dot\"", json);
         Assert.Contains("\"linuxDnsBackend\":\"resolvconf\"", json);
         Assert.Contains("\"mtu\":1360", json);
 
@@ -542,7 +542,7 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
 
         var macStore = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "mac-capture.json"));
         var mac = new CaptureModeSessionService(new FakeSession(), control, new FakeSession(), macStore, new Elevation(), platform: OSPlatform.OSX);
-        Assert.Equal(ClientCaptureMode.SystemProxy, mac.Preferences.Mode);
+        Assert.Equal(ClientCaptureMode.Tun, mac.Preferences.Mode);
         Assert.False(mac.Preferences.CreateWintunAdapter);
         await mac.DisposeAsync();
     }
@@ -569,6 +569,63 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.Equal(1, elevation.Requests);
         elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Success);
         Assert.True((await service.RequestElevationAsync()).Succeeded);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RequestElevation_InvokesHandoffCallbackOnlyAfterAnElevatedChildSignalled()
+    {
+        var store = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json"));
+        var elevation = new Elevation();
+        int handoffs = 0;
+        var service = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, elevation,
+            onElevationHandoffCompleted: () => handoffs++);
+
+        Assert.False((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(0, handoffs);
+
+        elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Success);
+        Assert.True((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(1, handoffs);
+
+        elevation.IsElevated = true;
+        Assert.True((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(1, handoffs);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task RequestElevation_ConcurrentControllersShareOnePromptAndOneHandoff()
+    {
+        var store = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json"));
+        var elevation = new Elevation();
+        int handoffs = 0;
+        var service = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, elevation,
+            onElevationHandoffCompleted: () => handoffs++);
+        var prompt = new TaskCompletionSource<ElevationRequestResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        elevation.OnRequest = () => prompt.Task;
+
+        Task<ElevationRequestResult> first = service.RequestElevationAsync();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        ElevationRequestResult cancelledWait = await service.RequestElevationAsync(cancelled.Token);
+        Task<ElevationRequestResult> second = service.RequestElevationAsync();
+
+        Assert.Equal(1, elevation.Requests);
+        Assert.False(cancelledWait.Succeeded);
+        Assert.False(first.IsCompleted);
+        Assert.False(second.IsCompleted);
+        Assert.Equal(0, handoffs);
+        prompt.SetResult(ElevationRequestResult.Success);
+        Assert.True((await first).Succeeded);
+        Assert.True((await second).Succeeded);
+        Assert.Equal(1, handoffs);
+
+        // Once the shared call settles, a later request is a new prompt.
+        elevation.OnRequest = () => Task.FromResult(ElevationRequestResult.Success);
+        Assert.True((await service.RequestElevationAsync()).Succeeded);
+        Assert.Equal(2, elevation.Requests);
+        Assert.Equal(2, handoffs);
         await service.DisposeAsync();
     }
 
@@ -743,18 +800,18 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         var (service, _, _, _, _, store) = Create();
         using (var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown))
         {
-            Assert.Equal(TunDnsTransport.Udp, settings.DnsTransport);
+            Assert.Equal(CaptureDnsProtocol.Udp, settings.DnsProtocol);
             Assert.Equal("1400", settings.MtuText);
             Assert.Equal("tsubasa0", settings.InterfaceName);
             Assert.Equal(string.Empty, settings.DotPortText);
-            Assert.False(settings.IsDnsTransportDoh);
-            Assert.False(settings.IsDnsTransportDot);
-            Assert.False(settings.IsDnsTransportEncrypted);
+            Assert.False(settings.IsDnsProtocolDoh);
+            Assert.False(settings.IsDnsProtocolDot);
+            Assert.False(settings.ShowEncryptedDnsOptions);
 
-            settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Dot);
-            Assert.True(settings.IsDnsTransportDot);
-            Assert.False(settings.IsDnsTransportDoh);
-            Assert.True(settings.IsDnsTransportEncrypted);
+            settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Dot);
+            Assert.True(settings.IsDnsProtocolDot);
+            Assert.False(settings.IsDnsProtocolDoh);
+            Assert.True(settings.ShowEncryptedDnsOptions);
 
             settings.DotHost = "  dns.google  ";
             settings.DotPortText = " 8853 ";
@@ -796,8 +853,8 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
 
         var restarted = new CaptureModeSessionService(new FakeSession(), new ProxyControl(), new FakeSession(), store, new Elevation());
         using var reloaded = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, restarted, AppInfo.Unknown);
-        Assert.Equal(TunDnsTransport.Dot, reloaded.DnsTransport);
-        Assert.True(reloaded.IsDnsTransportDot);
+        Assert.Equal(CaptureDnsProtocol.Dot, reloaded.DnsProtocol);
+        Assert.True(reloaded.IsDnsProtocolDot);
         Assert.Equal("dns.google", reloaded.DotHost);
         Assert.Equal("8853", reloaded.DotPortText);
         Assert.Equal("8.8.8.8,8.8.4.4", reloaded.DnsBootstrap);
@@ -821,9 +878,9 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
     {
         var (service, _, _, _, _, store) = Create();
         using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
-        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
-        Assert.True(settings.IsDnsTransportDoh);
-        Assert.False(settings.IsDnsTransportDot);
+        settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Doh);
+        Assert.True(settings.IsDnsProtocolDoh);
+        Assert.False(settings.IsDnsProtocolDot);
         settings.DohUrl = " https://dns.example/dns-query ";
         settings.DnsBootstrap = " 1.1.1.1 ";
         settings.DnsServerName = " tls.dns.example ";
@@ -875,23 +932,23 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.Contains("Relay IP", settings.CaptureErrorText);
         settings.RelayIp = string.Empty;
 
-        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
+        settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Doh);
         Assert.False(await settings.SaveCaptureOptionsAsync());
-        Assert.Contains("DoH URL", settings.CaptureErrorText);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsCaptureDnsInvalid], settings.CaptureErrorText);
         settings.DohUrl = "https://dns.example/dns-query";
         settings.DnsServerName = "dns.example:853";
         Assert.False(await settings.SaveCaptureOptionsAsync());
-        Assert.Contains("server name", settings.CaptureErrorText, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsCaptureDnsInvalid], settings.CaptureErrorText);
         settings.DnsServerName = string.Empty;
 
-        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Dot);
+        settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Dot);
         settings.DotHost = "dns.google";
         settings.DotPortText = "70000";
         Assert.False(await settings.SaveCaptureOptionsAsync());
         Assert.Contains("DoT port", settings.CaptureErrorText);
         settings.DotPortText = string.Empty;
 
-        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Udp);
+        settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Udp);
         settings.SystemDnsServers = "not-an-ip";
         Assert.False(await settings.SaveCaptureOptionsAsync());
         Assert.Contains("System DNS", settings.CaptureErrorText);
@@ -914,16 +971,16 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
     {
         var (service, _, _, _, _, store) = Create();
         using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
-        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
+        settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Doh);
         Assert.False(await settings.SaveCaptureOptionsAsync());
         Assert.True(settings.HasCaptureError);
 
-        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Udp);
+        settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Udp);
         Assert.True(await settings.SaveCaptureOptionsAsync());
         Assert.False(settings.HasCaptureError);
         Assert.Equal(TunDnsTransport.Udp, store.Load().DnsTransport);
 
-        settings.SelectedDnsTransportOption = settings.DnsTransportOptions.Single(o => o.Transport == TunDnsTransport.Doh);
+        settings.SelectedDnsProtocolOption = settings.DnsProtocolOptions.Single(o => o.Protocol == CaptureDnsProtocol.Doh);
         Assert.False(await settings.SaveCaptureOptionsAsync());
         Assert.True(settings.HasCaptureError);
         settings.DohUrl = "https://dns.example/dns-query";
@@ -933,16 +990,19 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
     }
 
     [Fact]
-    public void Settings_DnsTransportOptions_AreLocalizedAndRefreshedOnLanguageChange()
+    public void Settings_DnsProtocolOptions_AreLocalizedAndRefreshedOnLanguageChange()
     {
         var loc = new LocalizationService();
         loc.SetLanguage("zh-Hans");
         using var settings = new SettingsViewModel(loc, new InMemoryPreferences(), null, new FakeSession(), AppInfo.Unknown);
-        Assert.Equal(4, settings.DnsTransportOptions.Count);
-        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsCaptureDnsTransportUdp], settings.DnsTransportOptions[0].Label);
+        Assert.Equal(4, settings.DnsProtocolOptions.Count);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsCaptureDnsProtocolUdp], settings.DnsProtocolOptions[0].Label);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsCaptureDnsProtocolDoh], settings.DnsProtocolOptions[1].Label);
+        Assert.Equal(LocalizationCatalog.ChineseSimplified[LocKeys.SettingsCaptureDnsTransportTcp], settings.DnsProtocolOptions[3].Label);
         loc.SetLanguage("en-US");
-        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsCaptureDnsTransportUdp], settings.DnsTransportOptions[0].Label);
-        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsCaptureDnsTransportDoh], settings.DnsTransportOptions[2].Label);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsCaptureDnsProtocolUdp], settings.DnsProtocolOptions[0].Label);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsCaptureDnsProtocolDoh], settings.DnsProtocolOptions[1].Label);
+        Assert.Equal(LocalizationCatalog.English[LocKeys.SettingsCaptureDnsTransportTcp], settings.DnsProtocolOptions[3].Label);
     }
 }
 

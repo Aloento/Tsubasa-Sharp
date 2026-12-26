@@ -67,6 +67,6 @@ The CLI archives cover Windows x64, Windows arm64, Linux x64, Linux arm64, and m
 
 ## Validation scope
 
-Automated tests cover the protocol, cryptography, profiles, CLI parsing, packaging scripts, TUN host state machines with injected process runners, and desktop/mobile logic. The repository's checks do not include a live privileged route mutation test of the full TUN path on Windows or Linux, a physical-device Android VPN test, an iOS device/Xcode publish test for the extension, or Windows/macOS elevation prompt tests. Linux `pkexec` and macOS `osascript` elevation paths are not exercised locally. Treat the platform rows above as implementation and test coverage, not a field-validation claim.
+Automated tests cover the protocol, cryptography, profiles, CLI parsing, packaging scripts, TUN host state machines with injected process runners, and desktop/mobile logic. The repository's checks do not include a live privileged route mutation test of the full TUN path on Windows or Linux, a physical-device Android VPN test, an iOS device/Xcode publish test for the extension, or Windows/Linux elevation prompt tests. The Linux `pkexec` elevation path is not exercised locally; macOS has no TUN host or capture elevation. Treat the platform rows above as implementation and test coverage, not a field-validation claim.
 
 Start with [Getting Started](getting-started.md), or read [Security & Privacy](security.md) before exposing a server to the internet.

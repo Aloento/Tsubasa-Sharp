@@ -20,6 +20,9 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     private readonly ICapturePreferencesStore _store;
     private readonly ICaptureElevationService? _elevation;
     private readonly Action<Action> _dispatch;
+    private readonly Action? _onElevationHandoffCompleted;
+    private readonly object _elevationGate = new();
+    private Task<ElevationRequestResult>? _pendingElevation;
     private readonly OSPlatform _platform;
     private readonly SemaphoreSlim _mutationGate = new(1, 1);
     private readonly object _stateLock = new();
@@ -40,7 +43,8 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         ICaptureElevationService? elevation = null,
         Action<Action>? dispatch = null,
         TimeProvider? timeProvider = null,
-        OSPlatform? platform = null)
+        OSPlatform? platform = null,
+        Action? onElevationHandoffCompleted = null)
     {
         ArgumentNullException.ThrowIfNull(proxySession);
         ArgumentNullException.ThrowIfNull(proxyControl);
@@ -52,6 +56,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         _store = store;
         _elevation = elevation;
         _dispatch = dispatch ?? (static action => action());
+        _onElevationHandoffCompleted = onElevationHandoffCompleted;
         _time = timeProvider ?? TimeProvider.System;
         _platform = platform ?? CapturePreferences.CurrentPlatform;
 
@@ -307,8 +312,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             return Failure("Capture method is not supported on this platform.");
         if (_platform != OSPlatform.Linux && normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf)
             return Failure("The resolvconf Linux DNS backend is only supported on Linux.");
-        // Windows-only adapter creation is cleared on other platforms so a stored update can never
-        // make a Linux or macOS session pass a Windows-only flag. Unsupported values above still fail.
+        // Windows-only adapter creation and Linux-only resolver settings are cleared elsewhere.
         normalized = normalized.NormalizeForPlatform(_platform);
 
         await _mutationGate.WaitAsync(ct).ConfigureAwait(false);
@@ -350,11 +354,58 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
     {
         if (_elevation is null) return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
         if (_elevation.IsElevated) return ElevationRequestResult.Success;
-        try { return await _elevation.RequestElevationAsync(ct).ConfigureAwait(false); }
-        catch (OperationCanceledException) { return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed); }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or PlatformNotSupportedException)
+        TaskCompletionSource<ElevationRequestResult>? owner = null;
+        Task<ElevationRequestResult> pending;
+        lock (_elevationGate)
         {
-            return ElevationRequestResult.Failed(string.IsNullOrWhiteSpace(ex.Message) ? TunElevationMessages.LaunchFailed : ex.Message);
+            if (_pendingElevation is null || _pendingElevation.IsCompleted)
+            {
+                owner = new TaskCompletionSource<ElevationRequestResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _pendingElevation = owner.Task;
+            }
+            pending = _pendingElevation;
+        }
+        if (owner is not null) _ = CompleteElevationAsync(owner, ct);
+        try
+        {
+            // A second controller (Dashboard vs Settings) joins the in-flight OS prompt. Its
+            // cancellation stops only its own wait, not the shared prompt belonging to the caller
+            // that started it.
+            return await pending.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed); }
+    }
+
+    private async Task CompleteElevationAsync(TaskCompletionSource<ElevationRequestResult> completion, CancellationToken ct)
+    {
+        try
+        {
+            ElevationRequestResult result;
+            try
+            {
+                result = await _elevation!.RequestElevationAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { result = ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed); }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or PlatformNotSupportedException)
+            {
+                result = ElevationRequestResult.Failed(string.IsNullOrWhiteSpace(ex.Message) ? TunElevationMessages.LaunchFailed : ex.Message);
+            }
+            if (result.Succeeded)
+            {
+                // The elevated copy has opened its main window and reported readiness. Ask the desktop
+                // shell to retire this original instance so two windows cannot control capture at once.
+                // A shell callback failure must not turn a successful handoff into an apparent failure
+                // or leave the shared completion unresolved for every waiting controller.
+                try { _onElevationHandoffCompleted?.Invoke(); }
+                catch (Exception) { }
+            }
+            completion.TrySetResult(result);
+        }
+        catch (Exception ex)
+        {
+            // An unexpected fault must reach every waiter instead of leaving the shared prompt
+            // permanently pending. No operation remains to cancel at this point.
+            completion.TrySetException(ex);
         }
     }
 

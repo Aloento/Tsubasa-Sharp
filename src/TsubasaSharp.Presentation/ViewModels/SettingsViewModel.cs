@@ -35,25 +35,25 @@ public sealed class ThemeOptionViewModel : ObservableObject
     public override string ToString() => Label;
 }
 
-/// <summary>One DNS transport choice in the TUN settings combo box.</summary>
-public sealed class TunDnsTransportOptionViewModel : ObservableObject
+/// <summary>One DNS transport choice for the TUN capture settings card.</summary>
+public sealed class DnsProtocolOptionViewModel : ObservableObject
 {
     private readonly LocalizationService _loc;
 
-    public TunDnsTransportOptionViewModel(LocalizationService loc, TunDnsTransport transport)
+    public DnsProtocolOptionViewModel(LocalizationService loc, CaptureDnsProtocol protocol)
     {
         _loc = loc;
-        Transport = transport;
+        Protocol = protocol;
     }
 
-    public TunDnsTransport Transport { get; }
+    public CaptureDnsProtocol Protocol { get; }
 
-    public string Label => _loc[Transport switch
+    public string Label => _loc[Protocol switch
     {
-        TunDnsTransport.Udp => LocKeys.SettingsCaptureDnsTransportUdp,
-        TunDnsTransport.Tcp => LocKeys.SettingsCaptureDnsTransportTcp,
-        TunDnsTransport.Doh => LocKeys.SettingsCaptureDnsTransportDoh,
-        _ => LocKeys.SettingsCaptureDnsTransportDot,
+        CaptureDnsProtocol.Doh => LocKeys.SettingsCaptureDnsProtocolDoh,
+        CaptureDnsProtocol.Dot => LocKeys.SettingsCaptureDnsProtocolDot,
+        CaptureDnsProtocol.Tcp => LocKeys.SettingsCaptureDnsTransportTcp,
+        _ => LocKeys.SettingsCaptureDnsProtocolUdp,
     }];
 
     internal void RefreshLocalized() => RaisePropertyChanged(nameof(Label));
@@ -88,7 +88,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private ThemePreference _theme;
     private LocaleOption _selectedLanguageOption;
     private ThemeOptionViewModel _selectedThemeOption;
-    private TunDnsTransportOptionViewModel _selectedDnsTransportOption;
     private SystemProxyStateView _proxyState = SystemProxyStateView.UnsupportedView;
     private bool _proxyBusy;
     private SystemProxyCaptureFailure _controlFailure = SystemProxyCaptureFailure.None;
@@ -148,15 +147,15 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             new(loc, ThemePreference.System),
         ];
         _selectedThemeOption = ThemeOptions.First(o => o.Preference == _theme);
-        DnsTransportOptions =
-        [
-            new(loc, TunDnsTransport.Udp),
-            new(loc, TunDnsTransport.Tcp),
-            new(loc, TunDnsTransport.Doh),
-            new(loc, TunDnsTransport.Dot),
-        ];
-        _selectedDnsTransportOption = DnsTransportOptions[0];
         _selectedLanguageOption = LocalizationService.Locales.FirstOrDefault(l => l.Code == _loc.CurrentLanguage) ?? LocalizationService.Locales[0];
+        DnsProtocolOptions =
+        [
+            new(loc, CaptureDnsProtocol.Udp),
+            new(loc, CaptureDnsProtocol.Doh),
+            new(loc, CaptureDnsProtocol.Dot),
+            new(loc, CaptureDnsProtocol.Tcp),
+        ];
+        _selectedDnsProtocolOption = DnsProtocolOptions[0];
 
         ToggleProxyCommand = new AsyncRelayCommand(ToggleProxyAsync, () => CanToggleProxy);
         RefreshProxyCommand = new AsyncRelayCommand(RefreshProxyStatusAsync, () => _proxy is not null && !_proxyBusy && !IsProxyTransitioning && !IsSessionTransitioning);
@@ -173,25 +172,23 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             _enableIpv6 = capture.EnableIpv6;
             _rulesPath = capture.RulesPath;
             _dnsServers = capture.DnsServers;
-            _ruleManifestPath = capture.RuleManifestPath ?? string.Empty;
-            TunDnsTransport transport = Enum.IsDefined(capture.DnsTransport) ? capture.DnsTransport : TunDnsTransport.Udp;
-            _selectedDnsTransportOption = DnsTransportOptions.First(o => o.Transport == transport);
+            _dnsProtocol = Enum.IsDefined(capture.DnsProtocol) ? capture.DnsProtocol : CaptureDnsProtocol.Udp;
             _dohUrl = capture.DohUrl ?? string.Empty;
             _dotHost = capture.DotHost ?? string.Empty;
-            _dotPortText = capture.DotPort is int dotPort ? dotPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
             _dnsBootstrap = capture.DnsBootstrap ?? string.Empty;
             _dnsServerName = capture.DnsServerName ?? string.Empty;
+            _createWintunAdapter = capture.CreateWintunAdapter;
+            _ruleManifestPath = capture.RuleManifestPath ?? string.Empty;
+            _dotPortText = capture.DotPort is int dotPort ? dotPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
             _relayIp = capture.RelayIp ?? string.Empty;
-            int mtu = capture.Mtu is >= TunOptionValidation.MinimumMtu and <= TunOptionValidation.MaximumMtu
-                ? capture.Mtu
-                : TunOptionValidation.DefaultMtu;
-            _mtuText = mtu.ToString(CultureInfo.InvariantCulture);
+            _mtuText = (capture.Mtu is >= TunOptionValidation.MinimumMtu and <= TunOptionValidation.MaximumMtu
+                ? capture.Mtu : TunOptionValidation.DefaultMtu).ToString(CultureInfo.InvariantCulture);
             _interfaceName = string.IsNullOrWhiteSpace(capture.InterfaceName) ? TunOptionValidation.DefaultInterfaceName : capture.InterfaceName;
             _systemDnsServers = capture.SystemDnsServers ?? string.Empty;
             _useResolvconfBackend = capture.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf;
             _journalPath = capture.JournalPath ?? string.Empty;
-            _createWintunAdapter = capture.CreateWintunAdapter;
             _wintunDllPath = capture.WintunDllPath ?? string.Empty;
+            _selectedDnsProtocolOption = DnsProtocolOptions.First(o => o.Protocol == _dnsProtocol);
         }
 
         CheckForUpdatesCommand = new AsyncRelayCommand(CheckForUpdatesAsync, () => CanCheckForUpdates);
@@ -205,6 +202,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
 
     public IReadOnlyList<LocaleOption> LanguageOptions => LocalizationService.Locales;
     public IReadOnlyList<ThemeOptionViewModel> ThemeOptions { get; }
+    public IReadOnlyList<DnsProtocolOptionViewModel> DnsProtocolOptions { get; }
 
     public AsyncRelayCommand ToggleProxyCommand { get; }
     public AsyncRelayCommand RefreshProxyCommand { get; }
@@ -308,20 +306,22 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private bool _enableIpv6;
     private string _rulesPath = string.Empty;
     private string _dnsServers = string.Empty;
-    private string _ruleManifestPath = string.Empty;
+    private CaptureDnsProtocol _dnsProtocol = CaptureDnsProtocol.Udp;
     private string _dohUrl = string.Empty;
     private string _dotHost = string.Empty;
-    private string _dotPortText = string.Empty;
     private string _dnsBootstrap = string.Empty;
     private string _dnsServerName = string.Empty;
+    private bool _createWintunAdapter;
+    private string _ruleManifestPath = string.Empty;
+    private string _dotPortText = string.Empty;
     private string _relayIp = string.Empty;
     private string _mtuText = TunOptionValidation.DefaultMtu.ToString(CultureInfo.InvariantCulture);
     private string _interfaceName = TunOptionValidation.DefaultInterfaceName;
     private string _systemDnsServers = string.Empty;
     private bool _useResolvconfBackend;
     private string _journalPath = string.Empty;
-    private bool _createWintunAdapter;
     private string _wintunDllPath = string.Empty;
+    private DnsProtocolOptionViewModel _selectedDnsProtocolOption;
 
     public bool HasCaptureControl => _captureControl is not null;
     /// <summary>Whether this desktop platform has a TUN host; macOS offers system proxy or no capture only.</summary>
@@ -338,25 +338,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool HasCaptureError => !string.IsNullOrEmpty(_captureError);
     public string CaptureErrorText => _captureError ?? string.Empty;
     public bool CaptureSaved => _captureSaved;
-
-    /// <summary>
-    /// Whether the Windows TUN host creates its own Wintun adapter. The option is shown only on
-    /// Windows TUN; saved preferences on other platforms always carry false.
-    /// </summary>
-    public bool IsWintunAdapterOptionAvailable => IsTunAvailable && OperatingSystem.IsWindows();
-
-    public bool CreateWintunAdapter
-    {
-        get => _createWintunAdapter;
-        set
-        {
-            if (_createWintunAdapter == value) return;
-            _createWintunAdapter = value;
-            _captureSaved = false;
-            RaisePropertyChanged();
-            RaisePropertyChanged(nameof(CaptureSaved));
-        }
-    }
 
     public bool UseManagedNetstack
     {
@@ -412,39 +393,116 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         }
     }
 
-    public IReadOnlyList<TunDnsTransportOptionViewModel> DnsTransportOptions { get; }
-
-    public TunDnsTransportOptionViewModel SelectedDnsTransportOption
+    /// <summary>Selected TUN DNS transport; mirrored as an enum property and as a selector option.</summary>
+    public CaptureDnsProtocol DnsProtocol
     {
-        get => _selectedDnsTransportOption;
+        get => _dnsProtocol;
+        set => SetDnsProtocol(value);
+    }
+
+    /// <summary>Alias for <see cref="DnsProtocol"/> used by tests and imperative callers.</summary>
+    public CaptureDnsProtocol SelectedDnsProtocol
+    {
+        get => _dnsProtocol;
+        set => SetDnsProtocol(value);
+    }
+
+    public DnsProtocolOptionViewModel SelectedDnsProtocolOption
+    {
+        get => _selectedDnsProtocolOption;
         set
         {
-            if (value is null || value.Transport == _selectedDnsTransportOption.Transport) return;
-            _selectedDnsTransportOption = value;
-            _captureSaved = false;
-            RaisePropertyChanged();
-            RaisePropertyChanged(nameof(CaptureSaved));
-            RaisePropertyChanged(nameof(DnsTransport));
-            RaisePropertyChanged(nameof(IsDnsTransportDoh));
-            RaisePropertyChanged(nameof(IsDnsTransportDot));
-            RaisePropertyChanged(nameof(IsDnsTransportEncrypted));
+            if (value is not null) SetDnsProtocol(value.Protocol);
         }
     }
 
-    public TunDnsTransport DnsTransport => _selectedDnsTransportOption.Transport;
-    public bool IsDnsTransportDoh => DnsTransport == TunDnsTransport.Doh;
-    public bool IsDnsTransportDot => DnsTransport == TunDnsTransport.Dot;
-    public bool IsDnsTransportEncrypted => IsDnsTransportDoh || IsDnsTransportDot;
-    /// <summary>Linux-only controls are hidden elsewhere; the values stay on the view model so all heads share the XAML.</summary>
+    public bool IsDnsProtocolUdp => _dnsProtocol == CaptureDnsProtocol.Udp;
+    public bool IsDnsProtocolDoh => _dnsProtocol == CaptureDnsProtocol.Doh;
+    public bool IsDnsProtocolDot => _dnsProtocol == CaptureDnsProtocol.Dot;
+    public bool IsDnsProtocolTcp => _dnsProtocol == CaptureDnsProtocol.Tcp;
+    /// <summary>Plain UDP and plain TCP accept a comma-separated DNS server list; encrypted modes use their own endpoint fields.</summary>
+    public bool ShowDnsServers => IsDnsProtocolUdp || IsDnsProtocolTcp;
+    public bool ShowDohUrl => IsDnsProtocolDoh;
+    public bool ShowDotHost => IsDnsProtocolDot;
+    public bool ShowDotPort => IsDnsProtocolDot;
+    public bool ShowEncryptedDnsOptions => IsDnsProtocolDoh || IsDnsProtocolDot;
+    /// <summary>Linux-only controls are hidden elsewhere; values remain persisted so all heads share one XAML.</summary>
     public bool IsLinuxHost => OperatingSystem.IsLinux();
     public bool IsWindowsHost => OperatingSystem.IsWindows();
 
+    public string DohUrl
+    {
+        get => _dohUrl;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_dohUrl, next, StringComparison.Ordinal)) return;
+            _dohUrl = next;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public string DotHost
+    {
+        get => _dotHost;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_dotHost, next, StringComparison.Ordinal)) return;
+            _dotHost = next;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public string DnsBootstrap
+    {
+        get => _dnsBootstrap;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_dnsBootstrap, next, StringComparison.Ordinal)) return;
+            _dnsBootstrap = next;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public string DnsServerName
+    {
+        get => _dnsServerName;
+        set
+        {
+            string next = value ?? string.Empty;
+            if (string.Equals(_dnsServerName, next, StringComparison.Ordinal)) return;
+            _dnsServerName = next;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
+    public bool IsWintunAdapterOptionAvailable => IsTunAvailable && OperatingSystem.IsWindows();
+
+    public bool CreateWintunAdapter
+    {
+        get => _createWintunAdapter;
+        set
+        {
+            if (_createWintunAdapter == value) return;
+            _createWintunAdapter = value;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
     public string RuleManifestPath { get => _ruleManifestPath; set => SetCaptureField(ref _ruleManifestPath, value ?? string.Empty); }
-    public string DohUrl { get => _dohUrl; set => SetCaptureField(ref _dohUrl, value ?? string.Empty); }
-    public string DotHost { get => _dotHost; set => SetCaptureField(ref _dotHost, value ?? string.Empty); }
     public string DotPortText { get => _dotPortText; set => SetCaptureField(ref _dotPortText, value ?? string.Empty); }
-    public string DnsBootstrap { get => _dnsBootstrap; set => SetCaptureField(ref _dnsBootstrap, value ?? string.Empty); }
-    public string DnsServerName { get => _dnsServerName; set => SetCaptureField(ref _dnsServerName, value ?? string.Empty); }
     public string RelayIp { get => _relayIp; set => SetCaptureField(ref _relayIp, value ?? string.Empty); }
     public string MtuText { get => _mtuText; set => SetCaptureField(ref _mtuText, value ?? string.Empty); }
     public string InterfaceName { get => _interfaceName; set => SetCaptureField(ref _interfaceName, value ?? string.Empty); }
@@ -459,6 +517,27 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _captureSaved = false;
         RaisePropertyChanged(nameof(CaptureSaved));
         return true;
+    }
+
+    private void SetDnsProtocol(CaptureDnsProtocol protocol)
+    {
+        if (!Enum.IsDefined(protocol) || _dnsProtocol == protocol) return;
+        _dnsProtocol = protocol;
+        _selectedDnsProtocolOption = DnsProtocolOptions.First(o => o.Protocol == protocol);
+        _captureSaved = false;
+        RaisePropertyChanged(nameof(DnsProtocol));
+        RaisePropertyChanged(nameof(SelectedDnsProtocol));
+        RaisePropertyChanged(nameof(SelectedDnsProtocolOption));
+        RaisePropertyChanged(nameof(IsDnsProtocolUdp));
+        RaisePropertyChanged(nameof(IsDnsProtocolDoh));
+        RaisePropertyChanged(nameof(IsDnsProtocolDot));
+        RaisePropertyChanged(nameof(IsDnsProtocolTcp));
+        RaisePropertyChanged(nameof(ShowDnsServers));
+        RaisePropertyChanged(nameof(ShowDohUrl));
+        RaisePropertyChanged(nameof(ShowDotHost));
+        RaisePropertyChanged(nameof(ShowDotPort));
+        RaisePropertyChanged(nameof(ShowEncryptedDnsOptions));
+        RaisePropertyChanged(nameof(CaptureSaved));
     }
 
     public bool CanChangeCaptureMode => _captureControl is not null && !_captureBusy && !IsCaptureLive;
@@ -508,45 +587,78 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         NotifyCapture();
         try
         {
-            CapturePreferences next;
+            CapturePreferences next = _captureControl.Preferences with
+            {
+                UseManagedNetstack = _useManagedNetstack,
+                EnableIpv6 = _enableIpv6,
+                RulesPath = _rulesPath.Trim(),
+                DnsServers = _dnsServers.Trim(),
+                DnsProtocol = _dnsProtocol,
+                DohUrl = _dohUrl.Trim(),
+                DotHost = _dotHost.Trim(),
+                DotPort = ParseSelectedDotPort(),
+                DnsBootstrap = _dnsBootstrap.Trim(),
+                DnsServerName = _dnsServerName.Trim(),
+                CreateWintunAdapter = _createWintunAdapter,
+                RuleManifestPath = _ruleManifestPath.Trim(),
+                RelayIp = _relayIp.Trim(),
+                Mtu = TunOptionValidation.ParseMtu(_mtuText),
+                InterfaceName = _interfaceName.Trim(),
+                SystemDnsServers = _systemDnsServers.Trim(),
+                LinuxDnsBackend = IsLinuxHost && _useResolvconfBackend ? TunLinuxDnsBackend.Resolvconf : TunLinuxDnsBackend.Resolvectl,
+                JournalPath = _journalPath.Trim(),
+                WintunDllPath = _wintunDllPath.Trim(),
+            };
+            CapturePreferences normalized;
             try
             {
-                next = (_captureControl.Preferences with
-                {
-                    UseManagedNetstack = _useManagedNetstack,
-                    EnableIpv6 = _enableIpv6,
-                    RulesPath = _rulesPath.Trim(),
-                    RuleManifestPath = _ruleManifestPath.Trim(),
-                    DnsTransport = DnsTransport,
-                    DnsServers = _dnsServers.Trim(),
-                    DohUrl = _dohUrl.Trim(),
-                    DotHost = _dotHost.Trim(),
-                    DotPort = ParseSelectedDotPort(),
-                    DnsBootstrap = _dnsBootstrap.Trim(),
-                    DnsServerName = _dnsServerName.Trim(),
-                    RelayIp = _relayIp.Trim(),
-                    Mtu = TunOptionValidation.ParseMtu(_mtuText),
-                    InterfaceName = _interfaceName.Trim(),
-                    SystemDnsServers = _systemDnsServers.Trim(),
-                    LinuxDnsBackend = IsLinuxHost && _useResolvconfBackend ? TunLinuxDnsBackend.Resolvconf : TunLinuxDnsBackend.Resolvectl,
-                    JournalPath = _journalPath.Trim(),
-                    CreateWintunAdapter = _createWintunAdapter,
-                    WintunDllPath = _wintunDllPath.Trim(),
-                }).Normalize();
+                normalized = next.Normalize();
+            }
+            catch (ArgumentException ex) when (ex.ParamName is nameof(CapturePreferences.DohUrl) or nameof(CapturePreferences.DotHost) or nameof(CapturePreferences.DnsBootstrap) or nameof(CapturePreferences.DnsServerName))
+            {
+                _captureError = _loc[LocKeys.SettingsCaptureDnsInvalid];
+                return false;
             }
             catch (ArgumentException ex)
             {
                 _captureError = ex.Message;
                 return false;
             }
-            ClientCaptureControlResult result = await _captureControl.UpdateCapturePreferencesAsync(next).ConfigureAwait(true);
+            ClientCaptureControlResult result = await _captureControl.UpdateCapturePreferencesAsync(normalized).ConfigureAwait(true);
             if (!result.Succeeded)
             {
                 _captureError = result.ErrorMessage ?? _loc[LocKeys.SettingsCaptureErrorTitle];
                 return false;
             }
+            // Reflect the normalized values that were actually persisted (trimmed fields and
+            // comma-separated bootstrap addresses) without marking the form dirty.
+            _useManagedNetstack = normalized.UseManagedNetstack;
+            _enableIpv6 = normalized.EnableIpv6;
+            _rulesPath = normalized.RulesPath;
+            _dnsServers = normalized.DnsServers;
+            _dnsProtocol = normalized.DnsProtocol;
+            _dohUrl = normalized.DohUrl;
+            _dotHost = normalized.DotHost;
+            _dnsBootstrap = normalized.DnsBootstrap;
+            _dnsServerName = normalized.DnsServerName;
+            _createWintunAdapter = normalized.CreateWintunAdapter;
+            _ruleManifestPath = normalized.RuleManifestPath;
+            _dotPortText = normalized.DotPort is int normalizedPort ? normalizedPort.ToString(CultureInfo.InvariantCulture) : string.Empty;
+            _relayIp = normalized.RelayIp;
+            _mtuText = normalized.Mtu.ToString(CultureInfo.InvariantCulture);
+            _interfaceName = normalized.InterfaceName;
+            _systemDnsServers = normalized.SystemDnsServers;
+            _useResolvconfBackend = normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf;
+            _journalPath = normalized.JournalPath;
+            _wintunDllPath = normalized.WintunDllPath;
+            _selectedDnsProtocolOption = DnsProtocolOptions.First(o => o.Protocol == _dnsProtocol);
             _captureSaved = true;
             return true;
+        }
+        catch (ArgumentException ex)
+        {
+            _captureError = ex.Message;
+            return false;
         }
         catch (Exception ex)
         {
@@ -563,7 +675,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>Only the visible DoT port is validated strictly; an invalid draft is dropped while another transport is selected.</summary>
     private int? ParseSelectedDotPort()
     {
-        if (IsDnsTransportDot) return TunOptionValidation.ParseDotPort(_dotPortText);
+        if (IsDnsProtocolDot) return TunOptionValidation.ParseDotPort(_dotPortText);
         string trimmed = _dotPortText.Trim();
         return int.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is >= 1 and <= 65535
             ? port
@@ -1306,7 +1418,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         _selectedLanguageOption = LocalizationService.Locales.FirstOrDefault(l => l.Code == _loc.CurrentLanguage) ?? LocalizationService.Locales[0];
         foreach (ThemeOptionViewModel option in ThemeOptions)
             option.RefreshLocalized();
-        foreach (TunDnsTransportOptionViewModel option in DnsTransportOptions)
+        foreach (DnsProtocolOptionViewModel option in DnsProtocolOptions)
             option.RefreshLocalized();
         RaiseAllPropertiesChanged();
     }

@@ -1,31 +1,48 @@
 using System.Text;
 using System.Text.Json;
 using System.Runtime.InteropServices;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using TsubasaSharp.Client.Core;
 
 namespace TsubasaSharp.Presentation;
 
+/// <summary>DNS transport used by the desktop TUN capture host. Encrypted modes never fall back to plaintext.</summary>
+public enum CaptureDnsProtocol
+{
+    Udp = 0,
+    Tcp = 1,
+    Doh = 2,
+    Dot = 3,
+}
+
 /// <summary>
-/// Persisted capture preferences. <see cref="Mode"/> defaults to TUN where a TUN host exists (Windows/Linux)
-/// and to system proxy on macOS; the remaining fields configure that TUN session: netstack choice,
-/// IPv6, rules, interface and relay overrides, the upstream DNS transport and OS resolver integration.
-/// No credential, token or password is ever stored here. Fields that are not emitted for the selected
-/// DNS transport are still validated when they would be used and are kept so switching transports does
-/// not discard the other transport's settings. On Windows, <see cref="CreateWintunAdapter"/> defaults
-/// to true so the GUI TUN host creates and later removes its own adapter with the bundled wintun.dll.
+/// Persisted capture preferences. <see cref="Mode"/> defaults to TUN on Windows, Linux and macOS.
+/// The remaining fields configure the TUN session: netstack choice, IPv6, rules and interface options,
+/// upstream DNS (plain UDP/TCP or encrypted DoH/DoT), the Windows adapter and OS resolver integration.
+/// No credential, token or password is ever stored here.
 /// </summary>
 public sealed record CapturePreferences
 {
+    public const int MaximumDohUrlLength = 2048;
+    public const int MaximumDnsHostLength = 253;
+    public const int MaximumDnsBootstrapLength = 256;
+    public const int MaximumDnsServerNameLength = 253;
+    public const int MaximumDnsBootstrapCount = 8;
+
     public ClientCaptureMode Mode { get; init; } = ClientCaptureMode.Tun;
 
     /// <summary>
-    /// Ask the Windows TUN host to create its own Wintun adapter (and remove it when the device is
-    /// disposed) instead of attaching to an adapter that already exists. Defaults to true on Windows
-    /// and is cleared for other platforms; the CLI flag is <c>--create-adapter</c>.
+    /// Ask the Windows TUN host to create its own Wintun adapter and remove it when the device is
+    /// disposed. Defaults to true on Windows and is cleared for other platforms; CLI flag <c>--create-adapter</c>.
     /// </summary>
     public bool CreateWintunAdapter { get; init; } = true;
+
+    private TunDnsTransport _dnsTransport = TunDnsTransport.Udp;
+
+    /// <summary>DNS transport used by TUN, including plain TCP. Shares storage with <see cref="DnsProtocol"/>.</summary>
+    public TunDnsTransport DnsTransport { get => _dnsTransport; init => _dnsTransport = value; }
 
     /// <summary>Explicit fallback to the in-process managed TCP terminator; false selects the gVisor netstack helper.</summary>
     public bool UseManagedNetstack { get; init; }
@@ -36,31 +53,31 @@ public sealed record CapturePreferences
     /// <summary>Optional rules file passed to the CLI as <c>--rules</c>; empty selects the built-in router policy.</summary>
     public string RulesPath { get; init; } = string.Empty;
 
-    /// <summary>Optional local rule-data bundle manifest passed as <c>--rule-manifest</c>; empty uses only built-in data.</summary>
-    public string RuleManifestPath { get; init; } = string.Empty;
-
-    /// <summary>Upstream DNS transport; UDP is the command's default.</summary>
-    public TunDnsTransport DnsTransport { get; init; } = TunDnsTransport.Udp;
-
-    /// <summary>Optional comma/whitespace separated plain DNS server addresses passed to the CLI as <c>--dns</c> for UDP and TCP.</summary>
+    /// <summary>Optional comma/whitespace separated DNS server addresses passed to the CLI as <c>--dns</c>.</summary>
     public string DnsServers { get; init; } = string.Empty;
 
-    /// <summary>Absolute https DoH endpoint passed as <c>--doh-url</c> when <see cref="DnsTransport"/> is DoH.</summary>
+    /// <summary>DNS protocol view of <see cref="DnsTransport"/> used by the encrypted-DNS UI. DoH and DoT never fall back to plaintext.</summary>
+    public CaptureDnsProtocol DnsProtocol { get => (CaptureDnsProtocol)_dnsTransport; init => _dnsTransport = (TunDnsTransport)value; }
+
+    /// <summary>Absolute HTTPS DNS endpoint, used only when <see cref="DnsProtocol"/> is <see cref="CaptureDnsProtocol.Doh"/>.</summary>
     public string DohUrl { get; init; } = string.Empty;
 
-    /// <summary>DoT host name or IPv4 literal passed as <c>--dot-host</c> when <see cref="DnsTransport"/> is DoT.</summary>
+    /// <summary>DoT hostname or IPv4 address without a scheme or port, used only when the protocol is DoT.</summary>
     public string DotHost { get; init; } = string.Empty;
 
-    /// <summary>Optional DoT port passed as <c>--dot-port</c>; null keeps the command's default of 853.</summary>
-    public int? DotPort { get; init; }
-
-    /// <summary>Optional pinned IPv4 dial addresses for DoH/DoT, passed as <c>--dns-bootstrap</c>.</summary>
+    /// <summary>Optional comma-separated IPv4 bootstrap addresses (1..8) for DoH or DoT.</summary>
     public string DnsBootstrap { get; init; } = string.Empty;
 
-    /// <summary>Optional TLS and HTTP server name for DoH/DoT, passed as <c>--dns-server-name</c>.</summary>
+    /// <summary>Optional TLS server name (SNI/validation hostname) for DoH or DoT, without a port.</summary>
     public string DnsServerName { get; init; } = string.Empty;
 
-    /// <summary>Optional IPv4 relay override passed as <c>--relay-ip</c>; empty lets the command resolve the profile server.</summary>
+    /// <summary>Optional local rule-data bundle manifest passed as <c>--rule-manifest</c>.</summary>
+    public string RuleManifestPath { get; init; } = string.Empty;
+
+    /// <summary>Optional non-default DoT port passed as <c>--dot-port</c>; null uses 853.</summary>
+    public int? DotPort { get; init; }
+
+    /// <summary>Optional IPv4 relay override passed as <c>--relay-ip</c>.</summary>
     public string RelayIp { get; init; } = string.Empty;
 
     /// <summary>TUN interface MTU passed as <c>--mtu</c> when it differs from 1400.</summary>
@@ -69,19 +86,19 @@ public sealed record CapturePreferences
     /// <summary>TUN interface name passed as <c>--interface</c> when it differs from tsubasa0.</summary>
     public string InterfaceName { get; init; } = TunOptionValidation.DefaultInterfaceName;
 
-    /// <summary>Optional IPv4 system DNS sink passed as <c>--system-dns</c>; empty uses the command's tunnel peer default.</summary>
+    /// <summary>Optional IPv4 system DNS sink passed as <c>--system-dns</c>.</summary>
     public string SystemDnsServers { get; init; } = string.Empty;
 
     /// <summary>Linux OS-resolver backend passed as <c>--linux-dns-backend</c> when resolvconf is selected.</summary>
     public TunLinuxDnsBackend LinuxDnsBackend { get; init; } = TunLinuxDnsBackend.Resolvectl;
 
-    /// <summary>Optional recovery journal path passed as <c>--journal</c>; empty uses the host default.</summary>
+    /// <summary>Optional recovery journal path passed as <c>--journal</c>.</summary>
     public string JournalPath { get; init; } = string.Empty;
 
     /// <summary>Optional explicit wintun.dll path passed as <c>--wintun-dll</c>.</summary>
     public string WintunDllPath { get; init; } = string.Empty;
 
-    /// <summary>Default fresh-install preferences for this desktop OS. TUN is offered only on Windows and Linux.</summary>
+    /// <summary>Default fresh-install preferences for this desktop OS.</summary>
     public static CapturePreferences Default { get; } = DefaultForPlatform(CurrentPlatform);
 
     /// <summary>The desktop platform used to decide capture capabilities; tests may also supply a platform explicitly.</summary>
@@ -91,17 +108,14 @@ public sealed record CapturePreferences
         OperatingSystem.IsLinux() ? OSPlatform.Linux :
         OSPlatform.Create("Unknown");
 
-    /// <summary>Whether the platform has a TUN capture host. The macOS desktop client supports system proxy or no capture only.</summary>
+    /// <summary>Whether the platform has a TUN capture host (Windows, Linux or macOS).</summary>
     public static bool IsModeSupported(ClientCaptureMode mode, OSPlatform platform)
     {
         if (!Enum.IsDefined(mode)) return false;
-        return mode != ClientCaptureMode.Tun || platform == OSPlatform.Windows || platform == OSPlatform.Linux;
+        return mode != ClientCaptureMode.Tun || platform == OSPlatform.Windows || platform == OSPlatform.Linux || platform == OSPlatform.OSX;
     }
 
-    /// <summary>
-    /// Fresh-install default for a specific platform: TUN on Windows/Linux, system proxy on macOS.
-    /// The adapter-creation flag is enabled only on Windows, where Wintun is available.
-    /// </summary>
+    /// <summary>Fresh-install default: TUN where a host exists; adapter creation is enabled only on Windows.</summary>
     public static CapturePreferences DefaultForPlatform(OSPlatform platform) =>
         new()
         {
@@ -111,7 +125,7 @@ public sealed record CapturePreferences
 
     /// <summary>
     /// Validates and normalizes stored preferences for a platform, replacing an unsupported mode with
-    /// the platform default and clearing the Windows-only adapter-creation flag elsewhere.
+    /// the platform default and clearing Windows-only and Linux-only options on other platforms.
     /// </summary>
     public CapturePreferences NormalizeForPlatform(OSPlatform platform)
     {
@@ -119,34 +133,27 @@ public sealed record CapturePreferences
         return normalized with
         {
             Mode = IsModeSupported(normalized.Mode, platform) ? normalized.Mode : DefaultForPlatform(platform).Mode,
-            // resolvconf only exists on Linux; other platforms keep using the default resolvectl backend.
             LinuxDnsBackend = platform == OSPlatform.Linux ? normalized.LinuxDnsBackend : TunLinuxDnsBackend.Resolvectl,
             CreateWintunAdapter = platform == OSPlatform.Windows && normalized.CreateWintunAdapter,
         };
     }
 
-    /// <summary>
-    /// Returns a trimmed copy with normalized lists and defaults for empty text. Throws <see cref="ArgumentException"/>
-    /// for unsupported enum values and invalid advanced options; encrypted-DNS settings are validated only while
-    /// their transport is selected so an unused draft never blocks saving.
-    /// </summary>
+    /// <summary>Returns a trimmed, normalized copy and validates the active DNS protocol and advanced TUN options.</summary>
     public CapturePreferences Normalize()
     {
         if (!Enum.IsDefined(Mode))
             throw new ArgumentException("Unsupported capture mode.", nameof(Mode));
-        if (!Enum.IsDefined(DnsTransport))
-            throw new ArgumentException("Unsupported DNS transport.", nameof(DnsTransport));
+        if (!Enum.IsDefined(DnsProtocol))
+            throw new ArgumentException("Unsupported DNS protocol.", nameof(DnsProtocol));
         if (!Enum.IsDefined(LinuxDnsBackend))
             throw new ArgumentException("Unsupported Linux DNS backend.", nameof(LinuxDnsBackend));
         if (Mtu is < TunOptionValidation.MinimumMtu or > TunOptionValidation.MaximumMtu)
             throw new ArgumentException($"MTU must be an integer from {TunOptionValidation.MinimumMtu} to {TunOptionValidation.MaximumMtu}.", nameof(Mtu));
         if (DotPort is < 1 or > 65535)
             throw new ArgumentException("DoT port must be an integer from 1 to 65535.", nameof(DotPort));
-
         string interfaceName = (InterfaceName ?? string.Empty).Trim();
         if (!TunOptionValidation.IsValidInterfaceName(interfaceName))
             throw new ArgumentException("Interface name must start with an ASCII letter or digit, contain only ASCII letters, digits, '_', '.' or '-', and be at most 15 characters.", nameof(InterfaceName));
-
         string relayIp = (RelayIp ?? string.Empty).Trim();
         if (relayIp.Length > 0)
         {
@@ -155,53 +162,37 @@ public sealed record CapturePreferences
             relayIp = IPAddress.Parse(relayIp).ToString();
         }
 
+        string rules = (RulesPath ?? string.Empty).Trim();
+        string dnsServers = NormalizeDns(DnsServers);
         string dohUrl = (DohUrl ?? string.Empty).Trim();
         string dotHost = (DotHost ?? string.Empty).Trim();
-        string bootstrap = (DnsBootstrap ?? string.Empty).Trim();
+        string bootstrap = NormalizeDns(DnsBootstrap);
         string serverName = (DnsServerName ?? string.Empty).Trim();
-        if (DnsTransport is TunDnsTransport.Doh or TunDnsTransport.Dot)
+
+        if (DnsProtocol == CaptureDnsProtocol.Doh)
         {
-            bootstrap = TunOptionValidation.NormalizeIpv4List(bootstrap, "Bootstrap DNS", 8);
-            if (serverName.Length > 0 && !TunOptionValidation.IsValidDnsHostName(serverName))
-                throw new ArgumentException("TLS server name must be a DNS host name without a port or trailing dot.", nameof(DnsServerName));
+            ValidateDohUrl(dohUrl);
+            ValidateDnsBootstrap(bootstrap);
+            ValidateDnsServerName(serverName);
         }
-        if (DnsTransport == TunDnsTransport.Doh)
+        else if (DnsProtocol == CaptureDnsProtocol.Dot)
         {
-            if (!Uri.TryCreate(dohUrl, UriKind.Absolute, out Uri? endpoint) ||
-                !string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrEmpty(endpoint.Host) || !string.IsNullOrEmpty(endpoint.UserInfo) || !string.IsNullOrEmpty(endpoint.Fragment))
-            {
-                throw new ArgumentException("DoH URL must be an absolute https URL without user information or a fragment.", nameof(DohUrl));
-            }
-            if (IPAddress.TryParse(endpoint.DnsSafeHost, out IPAddress? endpointAddress) && endpointAddress.AddressFamily != AddressFamily.InterNetwork)
-                throw new ArgumentException("DoH URL host must be a DNS host name or an IPv4 address; the TUN command dials IPv4 addresses only.", nameof(DohUrl));
+            ValidateDotHost(dotHost);
+            ValidateDnsBootstrap(bootstrap);
+            ValidateDnsServerName(serverName);
         }
-        else if (DnsTransport == TunDnsTransport.Dot)
-        {
-            if (dotHost.Length == 0)
-                throw new ArgumentException("DoT requires a host name or IPv4 address.", nameof(DotHost));
-            if (dotHost.Contains('[') || dotHost.Contains(']'))
-                throw new ArgumentException("DoT host must be a DNS host name or an IPv4 address without a port or brackets.", nameof(DotHost));
-            if (IPAddress.TryParse(dotHost, out IPAddress? literal))
-            {
-                if (literal.AddressFamily != AddressFamily.InterNetwork)
-                    throw new ArgumentException("DoT host must be a DNS host name or an IPv4 address.", nameof(DotHost));
-            }
-            else if (!TunOptionValidation.IsValidDnsHostName(dotHost))
-            {
-                throw new ArgumentException("DoT host must be a DNS host name or an IPv4 address without a port or brackets.", nameof(DotHost));
-            }
-        }
+        // UDP ignores the dormant encrypted-DNS fields. They are preserved as drafts so switching
+        // protocols in the UI never silently discards the user's other-mode inputs.
 
         return this with
         {
-            RulesPath = NormalizePath(RulesPath, "Rules path"),
-            RuleManifestPath = NormalizePath(RuleManifestPath, "Rule manifest path"),
-            DnsServers = NormalizeDns(DnsServers),
+            RulesPath = rules,
+            DnsServers = dnsServers,
             DohUrl = dohUrl,
             DotHost = dotHost,
             DnsBootstrap = bootstrap,
             DnsServerName = serverName,
+            RuleManifestPath = NormalizePath(RuleManifestPath, "Rule manifest path"),
             RelayIp = relayIp,
             InterfaceName = interfaceName,
             SystemDnsServers = TunOptionValidation.NormalizeIpv4List(SystemDnsServers, "System DNS", 4),
@@ -223,7 +214,108 @@ public sealed record CapturePreferences
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
         string[] parts = text.Split([',', ';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return string.Join(',', parts);
+        return string.Join(',', parts.Distinct(StringComparer.Ordinal));
+    }
+
+    private void ValidateDohUrl(string value)
+    {
+        if (value.Length == 0 || value.Length > MaximumDohUrlLength ||
+            !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrEmpty(uri.Host) || uri.HostNameType == UriHostNameType.IPv6 ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !string.IsNullOrEmpty(uri.Fragment))
+        {
+            throw new ArgumentException(
+                $"DoH URL must be an absolute https URL without user info or a fragment (1..{MaximumDohUrlLength} characters).",
+                nameof(DohUrl));
+        }
+    }
+
+    private void ValidateDotHost(string value)
+    {
+        if (value.Length == 0 || value.Length > MaximumDnsHostLength)
+        {
+            throw new ArgumentException(
+                $"DoT host must be a hostname or IPv4 address without a scheme or port (1..{MaximumDnsHostLength} characters).",
+                nameof(DotHost));
+        }
+        if (IPAddress.TryParse(value, out IPAddress? literal))
+        {
+            if (literal.AddressFamily == AddressFamily.InterNetwork) return;
+            throw new ArgumentException(
+                "DoT host must be a hostname or IPv4 address; IPv6 endpoints are not supported by the desktop TUN DNS dialer.",
+                nameof(DotHost));
+        }
+        if (!IsDnsHostname(value))
+        {
+            throw new ArgumentException(
+                "DoT host must be a valid hostname or IPv4 address without a scheme or port.",
+                nameof(DotHost));
+        }
+    }
+
+    private void ValidateDnsBootstrap(string value)
+    {
+        if (value.Length == 0) return;
+        string[] parts = value.Split(',');
+        if (value.Length > MaximumDnsBootstrapLength || parts.Length is 0 or > MaximumDnsBootstrapCount)
+        {
+            throw new ArgumentException(
+                $"DNS bootstrap must contain 1..{MaximumDnsBootstrapCount} comma-separated IPv4 addresses.",
+                nameof(DnsBootstrap));
+        }
+        foreach (string part in parts)
+        {
+            if (!IPAddress.TryParse(part, out IPAddress? address) || address.AddressFamily != AddressFamily.InterNetwork)
+            {
+                throw new ArgumentException(
+                    $"DNS bootstrap must contain only IPv4 addresses (1..{MaximumDnsBootstrapCount}).",
+                    nameof(DnsBootstrap));
+            }
+        }
+    }
+
+    private void ValidateDnsServerName(string value)
+    {
+        if (value.Length == 0) return;
+        if (value.Length > MaximumDnsServerNameLength || IPAddress.TryParse(value, out _) || !IsDnsHostname(value))
+        {
+            throw new ArgumentException(
+                "DNS server name must be a valid hostname without a scheme or port.",
+                nameof(DnsServerName));
+        }
+    }
+
+    private static bool IsDnsHostname(string value)
+    {
+        if (value.EndsWith('.')) return false;
+        string candidate = value;
+        if (candidate.Length is 0 or > MaximumDnsHostLength) return false;
+        // A dotted number that is not a valid IPv4 literal is not a DNS hostname.
+        if (candidate.All(static c => char.IsAsciiDigit(c) || c == '.')) return false;
+        string ascii;
+        try
+        {
+            ascii = new IdnMapping().GetAscii(candidate);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        if (ascii.Length > MaximumDnsHostLength) return false;
+        string[] labels = ascii.Split('.');
+        foreach (string label in labels)
+        {
+            if (label.Length is 0 or > 63) return false;
+            if (!char.IsAsciiLetterOrDigit(label[0]) || !char.IsAsciiLetterOrDigit(label[^1])) return false;
+            for (int i = 0; i < label.Length; i++)
+            {
+                char c = label[i];
+                if (!(char.IsAsciiLetterOrDigit(c) || c == '-')) return false;
+            }
+        }
+        return true;
     }
 }
 
@@ -311,13 +403,13 @@ public static class CapturePreferencesJson
             writer.WriteStartObject();
             writer.WriteNumber("version", 1);
             writer.WriteString("mode", ToToken(normalized.Mode));
-            writer.WriteBoolean("createWintunAdapter", normalized.CreateWintunAdapter);
             writer.WriteBoolean("useManagedNetstack", normalized.UseManagedNetstack);
             writer.WriteBoolean("enableIpv6", normalized.EnableIpv6);
+            writer.WriteBoolean("createWintunAdapter", normalized.CreateWintunAdapter);
             writer.WriteString("rulesPath", normalized.RulesPath);
-            writer.WriteString("dnsServers", normalized.DnsServers);
             writer.WriteString("ruleManifestPath", normalized.RuleManifestPath);
-            writer.WriteString("dnsTransport", TunOptionValidation.ToToken(normalized.DnsTransport));
+            writer.WriteString("dnsServers", normalized.DnsServers);
+            writer.WriteString("dnsProtocol", ToToken(normalized.DnsProtocol));
             writer.WriteString("dohUrl", normalized.DohUrl);
             writer.WriteString("dotHost", normalized.DotHost);
             if (normalized.DotPort is int dotPort) writer.WriteNumber("dotPort", dotPort);
@@ -330,7 +422,6 @@ public static class CapturePreferencesJson
             writer.WriteString("systemDnsServers", normalized.SystemDnsServers);
             writer.WriteString("linuxDnsBackend", TunOptionValidation.ToToken(normalized.LinuxDnsBackend));
             writer.WriteString("journalPath", normalized.JournalPath);
-            writer.WriteBoolean("createWintunAdapter", normalized.CreateWintunAdapter);
             writer.WriteString("wintunDllPath", normalized.WintunDllPath);
             writer.WriteEndObject();
         }
@@ -368,24 +459,24 @@ public static class CapturePreferencesJson
                     _ => throw new FormatException("Unknown capture mode."),
                 };
             }
-            // Version 1 documents written before adapter creation existed omit this field. On Windows
-            // new Windows TUN sessions should create their own adapter; other platforms never use it.
-            bool createAdapter = ReadBoolean(root, "createWintunAdapter", CapturePreferences.DefaultForPlatform(CapturePreferences.CurrentPlatform).CreateWintunAdapter);
             bool managed = ReadBoolean(root, "useManagedNetstack", false);
             bool ipv6 = ReadBoolean(root, "enableIpv6", false);
+            // Version 1 files from before adapter creation omit this flag. New sessions on Windows
+            // create their own adapter; other platforms never use it.
+            bool createAdapter = ReadBoolean(root, "createWintunAdapter", CapturePreferences.DefaultForPlatform(CapturePreferences.CurrentPlatform).CreateWintunAdapter);
             string rules = ReadString(root, "rulesPath", string.Empty);
             string dns = ReadString(root, "dnsServers", string.Empty);
-            TunDnsTransport dnsTransport = TunDnsTransport.Udp;
-            if (root.TryGetProperty("dnsTransport", out JsonElement transportElement))
+            CaptureDnsProtocol dnsProtocol = CaptureDnsProtocol.Udp;
+            if (root.TryGetProperty("dnsProtocol", out JsonElement dnsProtocolElement) || root.TryGetProperty("dnsTransport", out dnsProtocolElement))
             {
-                if (transportElement.ValueKind != JsonValueKind.String) return null;
-                dnsTransport = transportElement.GetString() switch
+                if (dnsProtocolElement.ValueKind != JsonValueKind.String) return null;
+                dnsProtocol = dnsProtocolElement.GetString() switch
                 {
-                    "udp" => TunDnsTransport.Udp,
-                    "tcp" => TunDnsTransport.Tcp,
-                    "doh" => TunDnsTransport.Doh,
-                    "dot" => TunDnsTransport.Dot,
-                    _ => throw new FormatException("Unknown DNS transport."),
+                    "udp" => CaptureDnsProtocol.Udp,
+                    "tcp" => CaptureDnsProtocol.Tcp,
+                    "doh" => CaptureDnsProtocol.Doh,
+                    "dot" => CaptureDnsProtocol.Dot,
+                    _ => throw new FormatException("Unknown DNS protocol."),
                 };
             }
             TunLinuxDnsBackend linuxBackend = TunLinuxDnsBackend.Resolvectl;
@@ -399,6 +490,10 @@ public static class CapturePreferencesJson
                     _ => throw new FormatException("Unknown Linux DNS backend."),
                 };
             }
+            string dohUrl = ReadStringStrict(root, "dohUrl", string.Empty);
+            string dotHost = ReadStringStrict(root, "dotHost", string.Empty);
+            string dnsBootstrap = ReadStringStrict(root, "dnsBootstrap", string.Empty);
+            string dnsServerName = ReadStringStrict(root, "dnsServerName", string.Empty);
             return new CapturePreferences
             {
                 Mode = mode,
@@ -408,12 +503,12 @@ public static class CapturePreferencesJson
                 RulesPath = rules,
                 DnsServers = CapturePreferences.NormalizeDns(dns),
                 RuleManifestPath = ReadString(root, "ruleManifestPath", string.Empty),
-                DnsTransport = dnsTransport,
-                DohUrl = ReadString(root, "dohUrl", string.Empty),
-                DotHost = ReadString(root, "dotHost", string.Empty),
+                DnsProtocol = dnsProtocol,
+                DohUrl = dohUrl,
+                DotHost = dotHost,
                 DotPort = ReadOptionalInt(root, "dotPort"),
-                DnsBootstrap = ReadString(root, "dnsBootstrap", string.Empty),
-                DnsServerName = ReadString(root, "dnsServerName", string.Empty),
+                DnsBootstrap = dnsBootstrap,
+                DnsServerName = dnsServerName,
                 RelayIp = ReadString(root, "relayIp", string.Empty),
                 Mtu = ReadInt32(root, "mtu", TunOptionValidation.DefaultMtu),
                 InterfaceName = ReadString(root, "interfaceName", TunOptionValidation.DefaultInterfaceName),
@@ -449,12 +544,28 @@ public static class CapturePreferencesJson
             ? value
             : null;
 
+    private static string ReadStringStrict(JsonElement root, string name, string fallback)
+    {
+        if (!root.TryGetProperty(name, out JsonElement element)) return fallback;
+        if (element.ValueKind != JsonValueKind.String) throw new FormatException($"Property '{name}' must be a string.");
+        return element.GetString() ?? string.Empty;
+    }
+
     public static string ToToken(ClientCaptureMode mode) => mode switch
     {
         ClientCaptureMode.Tun => "tun",
         ClientCaptureMode.SystemProxy => "systemProxy",
         ClientCaptureMode.None => "none",
         _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+    };
+
+    public static string ToToken(CaptureDnsProtocol protocol) => protocol switch
+    {
+        CaptureDnsProtocol.Udp => "udp",
+        CaptureDnsProtocol.Tcp => "tcp",
+        CaptureDnsProtocol.Doh => "doh",
+        CaptureDnsProtocol.Dot => "dot",
+        _ => throw new ArgumentOutOfRangeException(nameof(protocol)),
     };
 }
 

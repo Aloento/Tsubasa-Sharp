@@ -61,14 +61,17 @@ internal sealed class DesktopElevationService : ICaptureElevationService
             return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
 
         string[] arguments = Environment.GetCommandLineArgs().Skip(1).ToArray();
+        DesktopElevationHandoff? handoff = null;
         try
         {
+            handoff = DesktopElevationHandoff.Create();
+            string[] launchArguments = arguments.Concat(handoff.Arguments).ToArray();
             if (OperatingSystem.IsWindows())
-                return RequestWindows(executable, arguments, _dataDirectory);
+                return await RequestWindowsAsync(executable, launchArguments, _dataDirectory, handoff, cancellationToken).ConfigureAwait(false);
             if (OperatingSystem.IsLinux())
-                return await RequestLinuxAsync(executable, arguments, _dataDirectory, cancellationToken).ConfigureAwait(false);
+                return await RequestLinuxAsync(executable, launchArguments, _dataDirectory, handoff, cancellationToken).ConfigureAwait(false);
             if (OperatingSystem.IsMacOS())
-                return await RequestMacOsAsync(executable, arguments, _dataDirectory, cancellationToken).ConfigureAwait(false);
+                return await RequestMacOsAsync(executable, launchArguments, _dataDirectory, handoff, cancellationToken).ConfigureAwait(false);
             return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
         }
         catch (OperationCanceledException)
@@ -79,9 +82,13 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         {
             return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed + " " + ex.Message);
         }
+        finally
+        {
+            handoff?.Dispose();
+        }
     }
 
-    private static ElevationRequestResult RequestWindows(string executable, string[] arguments, string dataDirectory)
+    private static async Task<ElevationRequestResult> RequestWindowsAsync(string executable, string[] arguments, string dataDirectory, DesktopElevationHandoff handoff, CancellationToken cancellationToken)
     {
         try
         {
@@ -94,9 +101,17 @@ internal sealed class DesktopElevationService : ICaptureElevationService
                 WorkingDirectory = AppContext.BaseDirectory,
             };
             using Process? started = Process.Start(startInfo);
-            return started is null
-                ? ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed)
-                : ElevationRequestResult.Success;
+            if (started is null) return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
+            // Process.Start returns once UAC has spawned the elevated copy, before its UI is ready.
+            // Keep this original window alive until the child opens its main window and signals us.
+            bool ready;
+            // No deadline: the original window remains the single interactive controller until
+            // the elevated copy opens or exits. A late window can therefore never outlive a
+            // timed-out parent while the original stays open beside it.
+            try { ready = await handoff.WaitForReadyAsync(() => started.HasExited, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) { TryStopPendingElevation(started); throw; }
+            if (ready) return ElevationRequestResult.Success;
+            return ElevationRequestResult.Failed(started.HasExited && started.ExitCode != 0 ? CancelledMessage : TunElevationMessages.LaunchFailed);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
         {
@@ -104,7 +119,7 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         }
     }
 
-    private static async Task<ElevationRequestResult> RequestLinuxAsync(string executable, string[] arguments, string dataDirectory, CancellationToken cancellationToken)
+    private static async Task<ElevationRequestResult> RequestLinuxAsync(string executable, string[] arguments, string dataDirectory, DesktopElevationHandoff handoff, CancellationToken cancellationToken)
     {
         string? pkexec = FindOnPath("pkexec");
         if (pkexec is null)
@@ -117,8 +132,8 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         {
             FileName = pkexec,
             UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
+            RedirectStandardOutput = false,
+            RedirectStandardError = false,
         };
         startInfo.ArgumentList.Add("env");
         // pkexec starts with a sanitized environment; forward only the desktop-session variables the
@@ -129,41 +144,55 @@ internal sealed class DesktopElevationService : ICaptureElevationService
         startInfo.ArgumentList.Add(executable);
         foreach (string argument in DesktopElevationDataPath.StripDataDirectoryArguments(arguments))
             startInfo.ArgumentList.Add(argument);
-        return await RunPromptAsync(startInfo, cancellationToken).ConfigureAwait(false);
+        using Process? child = Process.Start(startInfo);
+        if (child is null) return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
+        // pkexec stays alive for the lifetime of the elevated GUI, so waiting for this process to exit
+        // would keep the original window open for the whole session. Wait for the child's window-ready
+        // signal instead; an early exit still means the prompt was dismissed or the child failed to start.
+        bool ready;
+        try { ready = await handoff.WaitForReadyAsync(() => child.HasExited, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { TryStopPendingElevation(child); throw; }
+        if (ready) return ElevationRequestResult.Success;
+        return ElevationRequestResult.Failed(child.HasExited && child.ExitCode != 0 ? CancelledMessage : TunElevationMessages.LaunchFailed);
     }
 
-    private static async Task<ElevationRequestResult> RequestMacOsAsync(string executable, string[] arguments, string dataDirectory, CancellationToken cancellationToken)
+    private static async Task<ElevationRequestResult> RequestMacOsAsync(string executable, string[] arguments, string dataDirectory, DesktopElevationHandoff handoff, CancellationToken cancellationToken)
     {
-        if (!File.Exists("/usr/bin/osascript"))
+        const string osascript = "/usr/bin/osascript";
+        if (!File.Exists(osascript))
             return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
         string[] launchArguments = DesktopElevationDataPath.WithDataDirectoryArgument(arguments, dataDirectory);
-        string command = "do shell script " + AppleScriptQuote(ShellJoin(executable, launchArguments) + " >/dev/null 2>&1 &") + " with administrator privileges";
+        // do shell script keeps osascript alive while the elevated application runs. The app signals
+        // readiness through the same private handoff file used by the Windows and Linux launchers.
+        string command = "do shell script " + AppleScriptQuote(ShellJoin(executable, launchArguments)) + " with administrator privileges";
         var startInfo = new ProcessStartInfo
         {
-            FileName = "/usr/bin/osascript",
+            FileName = osascript,
             UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
+            RedirectStandardOutput = false,
+            RedirectStandardError = false,
         };
         startInfo.ArgumentList.Add("-e");
         startInfo.ArgumentList.Add(command);
-        return await RunPromptAsync(startInfo, cancellationToken).ConfigureAwait(false);
+        using Process? prompt = Process.Start(startInfo);
+        if (prompt is null) return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
+        bool ready;
+        try { ready = await handoff.WaitForReadyAsync(() => prompt.HasExited, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { TryStopPendingElevation(prompt); throw; }
+        if (ready) return ElevationRequestResult.Success;
+        return ElevationRequestResult.Failed(prompt.HasExited && prompt.ExitCode != 0 ? CancelledMessage : TunElevationMessages.LaunchFailed);
     }
 
-    private static async Task<ElevationRequestResult> RunPromptAsync(ProcessStartInfo startInfo, CancellationToken cancellationToken)
+    private static void TryStopPendingElevation(Process process)
     {
-        using Process? process = Process.Start(startInfo);
-        if (process is null)
-            return ElevationRequestResult.Failed(TunElevationMessages.LaunchFailed);
-        Task<string> errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        Task<string> outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        string output = (await outputTask.ConfigureAwait(false)).Trim();
-        string error = (await errorTask.ConfigureAwait(false)).Trim();
-        if (process.ExitCode == 0)
-            return ElevationRequestResult.Success;
-        string detail = error.Length > 0 ? error : output;
-        return ElevationRequestResult.Failed(detail.Length > 0 ? CancelledMessage + " " + detail : CancelledMessage);
+        try
+        {
+            if (!process.HasExited) process.Kill(entireProcessTree: true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or System.Security.SecurityException)
+        {
+            // The elevated process may already have exited or deny termination from the unelevated caller.
+        }
     }
 
     private static string? FindOnPath(string name)
@@ -194,9 +223,7 @@ internal sealed class DesktopElevationService : ICaptureElevationService
     {
         var builder = new System.Text.StringBuilder(ShellQuote(executable));
         foreach (string argument in arguments)
-        {
             builder.Append(' ').Append(ShellQuote(argument));
-        }
         return builder.ToString();
     }
 

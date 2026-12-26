@@ -122,19 +122,33 @@ tsubasa-sharp://v1/share?host=...&port=...&name=...&fecGeneration=...&fecRepairs
   "useManagedNetstack": false,
   "enableIpv6": false,
   "rulesPath": "",
-  "dnsServers": ""
+  "dnsServers": "",
+  "dnsProtocol": "udp",
+  "dohUrl": "",
+  "dotHost": "",
+  "dnsBootstrap": "",
+  "dnsServerName": ""
 }
 ```
 
 | 字段 | 含义 |
 | --- | --- |
-| `mode` | `tun`、`systemProxy` 或 `none`；全新安装缺省为 `tun` |
+| `mode` | Windows/Linux 缺省 `tun`，macOS 缺省 `systemProxy`；可选 `tun`、`systemProxy` 或 `none`。macOS 会把存储的 `tun` 归一化为 `systemProxy`，设置页隐藏 TUN 选项，其它选项保留 |
 | `useManagedNetstack` | 为 true 时用显式受管 netstack 代替默认的 gVisor 辅助程序 |
 | `enableIpv6` | 在 TUN 子进程中启用 IPv6 包处理与 IPv6 DNS 应答（仅 Windows/Linux） |
 | `rulesPath` | 规则文件路径；空值使用默认的 `MATCH,PROXY` 规则 |
-| `dnsServers` | 逗号分隔的上游 DNS 地址列表；空值使用 CLI 默认值 |
+| `dnsServers` | 仅在 UDP 模式下使用的逗号分隔上游 DNS 地址列表；空值使用 CLI 默认值；加密模式不传递该字段 |
+| `dnsProtocol` | `udp`（缺省；旧文件没有该字段时也按 UDP 读取）、`doh` 或 `dot`；明文 `tcp` 只能在 CLI 选择 |
+| `dohUrl` | DoH 端点，仅在 `dnsProtocol` 为 `doh` 时生效 |
+| `dotHost` | 不带协议方案或端口的 DoT 主机名或 IPv4 地址，仅在 `dnsProtocol` 为 `dot` 时生效；GUI 使用 CLI 默认端口 853 |
+| `dnsBootstrap` | 可选的 DoH/DoT 逗号分隔 IPv4 引导地址 |
+| `dnsServerName` | 可选的 DoH/DoT TLS 服务器名 |
 
-文件缺失、超过 16 KiB、不可读或格式错误时按缺省值（TUN）处理；保存时校验并原子写入。文件不含任何密码或凭据。GUI 只把上述选项传给 `tun` 子进程；DoH/DoT、引导地址、服务器名、规则清单、恢复日志、适配器创建、Wintun 路径、DNS 后端、relay IP、MTU、接口名与运行时长等高级选项只在 CLI 可用。捕获方式与 TUN 选项只能在会话未连接或未连接中时修改，保存后于下次**启动**生效。
+版本号仍为 1，旧文件缺少新字段时按 `dnsProtocol: udp` 与空的可选值读取。加密 DNS 字段在未启用时也会以修剪后的草稿保留在文件中，但只有当前启用协议的字段参与校验并传给 CLI。UDP 忽略加密草稿，只传递非空的 `dnsServers`；加密模式从不传递 `dnsServers` 或未启用协议模式的字段。
+
+当前启用的 DoH/DoT 设置会在 `Normalize`、保存与首选项更新时校验。DoH URL 必须是无 userinfo、无 `#` 片段的绝对 `https://` URL，长度为 1–2048 个字符，且端点不能是 IPv6 字面量。DoT 主机必须是不带协议方案或端口的主机名或 IPv4 字面量（拒绝 IPv6），长度 1–253 个字符。可选的引导地址文本必须是 1–8 个逗号分隔的 IPv4 地址，最多 256 个字符。可选服务器名必须是不带端口的主机名（不能是 IP 字面量），最多 253 个字符。JSON 语法错误、加密 DNS 字段类型错误、未知协议值或当前启用的加密 DNS 值无效时，`CapturePreferencesJson.TryDeserialize` 返回 null；`FileCapturePreferencesStore.Load` 会按上文回退到平台缺省值（Windows/Linux 为 TUN，macOS 为系统代理），不会把无效加密设置静默转换为 UDP。配置无效时，保存或更新会被拒绝，且不会覆盖之前的文件。
+
+文件缺失、超过 16 KiB、不可读或格式错误时按平台缺省值处理（Windows/Linux 为 TUN，macOS 为系统代理）；macOS 会把存储的 `tun` 归一化为 `systemProxy` 并保留其它选项。保存时校验并原子写入。文件不含任何密码或凭据。GUI 启动 `tun` 时先传 `--profile <临时配置档案> --control --netstack gvisor|managed`，按需传 `--ipv6` 与 `--rules PATH`，再按所选 DNS 模式追加参数：UDP 仅在列表非空时加 `--dns LIST`；DoH 加 `--dns-protocol doh --doh-url URL`；DoT 加 `--dns-protocol dot --dot-host HOST`。加密模式仅在非空时追加 `--dns-bootstrap LIST` 和 `--dns-server-name HOST`，从不传 `--dns` 或未启用协议模式的参数。GUI 没有明文 TCP 选择器，DoT 使用默认端口 853，没有 `--dot-port`。以下 TUN 选项仍只在 CLI 提供：规则清单、恢复日志、适配器创建、Wintun DLL 路径、Linux DNS 后端、relay IP、MTU、接口名、运行时长、系统 DNS 与 gVisor 辅助程序路径。未暴露的选项使用缺省值；其它部分校验错误仍以 CLI 标准错误输出的末尾文本呈现。捕获方式与 TUN 选项只能在会话未连接或未连接中时修改，保存后于下次**启动**生效。
 
 ## 系统代理捕获账本
 
@@ -165,11 +179,11 @@ DNS 由主进程拦截：默认 `--dns 1.1.1.1,9.9.9.9` 走明文 UDP；`--dns-p
 | `TSUBASA_GVISOR_HELPER` | `tun` | gVisor 辅助程序路径，先于应用目录查找 |
 | `TSUBASA_CLI_PATH` | 桌面 GUI | 在找不到随包 CLI 时显式指定 CLI 位置 |
 | `TSUBASA_UPDATE_FEED` | `update`；桌面设置 | 已签名更新源 URL，等同于 `--feed`。CLI 没有默认值；桌面设置默认使用最新官方 GitHub Release 更新源 |
-| `TSUBASA_UPDATE_CHANNEL` | `update`；桌面设置 | 省略 `--channel` 时的通道（`stable`）；也覆盖桌面设置的通道 |
+| `TSUBASA_UPDATE_CHANNEL` | `update`；桌面设置 | 省略 `--channel` 时的通道（`stable`）；也覆盖桌面设置的通道。桌面端非 `stable` 通道必须显式设置 `TSUBASA_UPDATE_FEED`。 |
 | `TSUBASA_UPDATE_PUBLIC_KEY`、`TSUBASA_UPDATE_KEY_ID` | 仅 `update` | 自定义发布公钥路径与本地密钥 ID；必须成对设置，CLI 标志优先 |
 | `TSUBASA_AEAD_BACKEND`、`TSUBASA_AEAD_LIBRARY_PATH` | 加密 | 设为 `bcl` 或 `builtin` 强制使用托管 AES-GCM 后端；或指向显式的 AWS-LC 库文件 |
 
-桌面**设置 → 更新**与上述 CLI 选项相互独立：用户点击**检查更新**时，它默认检查最新官方已签名更新源（stable 通道、desktop 产物），并且只使用仓库内置的 `UpdateTrustStore.Default` 演示密钥校验，没有自定义信任公钥输入。`TSUBASA_UPDATE_FEED` 与 `TSUBASA_UPDATE_CHANNEL` 可覆盖默认更新源和通道；公钥对只供 CLI 使用。桌面**下载更新**与 CLI `update download` 都会校验大小与 SHA-256，只暂存可取消的下载；两者都不解包、启动或安装。启动时不会运行更新请求。
+桌面**设置 → 更新**与上述 CLI 选项相互独立：用户点击**检查更新**时，它默认检查最新官方已签名更新源（stable 通道、desktop 产物），并且只使用仓库内置的 `UpdateTrustStore.Default` 演示密钥校验，没有自定义信任公钥输入。`TSUBASA_UPDATE_FEED` 与 `TSUBASA_UPDATE_CHANNEL` 可覆盖默认更新源和通道；非 `stable` 通道必须显式设置 `TSUBASA_UPDATE_FEED`，否则在发出请求前报告配置错误；公钥对只供 CLI 使用。桌面**下载并暂存**与 CLI `update download` 都会校验大小与 SHA-256，只暂存可取消的下载；两者都不解包、启动或安装。桌面卡片在验证并暂存成功后显示归档的本机路径与**打开所在文件夹**操作；资源地址基于配置的逻辑更新源 URL 解析，不使用重定向目标。启动时不会运行更新请求。
 
 DNS 解析：服务端通告地址与 `--host` 在生成配置时确定并写入分享 URI。直连 `client`/`server` 只转发 UDP 数据报，不做本地 DNS；`socks5`/`relay` 把目标域名交给中继解析；`tun` 在本地拦截 DNS 并按规则分流（代理的域名通过中继解析，直连规则使用真实 IP DNS）。DoH/DoT 主机名在修改路由前解析。密码变量在连接时读取，不会被复制到配置档案、日志或报告 JSON；同一用户的其他进程仍可能看到环境变量。
 

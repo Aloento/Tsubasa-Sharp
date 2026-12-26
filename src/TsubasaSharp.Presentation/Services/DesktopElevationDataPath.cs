@@ -2,10 +2,10 @@ namespace TsubasaSharp.Presentation;
 
 /// <summary>
 /// Carries the invoking non-elevated app's <see cref="AppPaths.DataDirectory"/> across a desktop
-/// privilege boundary so an elevated child (UAC, pkexec, osascript) reads and writes the same profiles,
+/// privilege boundary so an elevated child (UAC or pkexec) reads and writes the same profiles,
 /// capture preferences and settings instead of the administrator/root profile's directory. The override
 /// is deliberately narrow: one dedicated environment variable on Linux, or one dedicated switch on
-/// Windows/macOS, never HOME or unrelated environment. Both sides use the helpers below; paths come only
+/// Windows, never HOME or unrelated environment. Both sides use the helpers below; paths come only
 /// from the parent's <see cref="AppPaths.DataDirectory"/>, never from an update feed or other input.
 /// </summary>
 public static class DesktopElevationDataPath
@@ -13,7 +13,7 @@ public static class DesktopElevationDataPath
     /// <summary>Dedicated variable forwarded through <c>pkexec env</c> on Linux.</summary>
     public const string EnvironmentVariable = "TSUBASA_ELEVATION_DATA_DIR";
 
-    /// <summary>Dedicated switch used when the elevated process cannot inherit the variable (UAC, osascript).</summary>
+    /// <summary>Dedicated switch used when the elevated process cannot inherit the variable (UAC).</summary>
     public const string ArgumentSwitch = "--tsubasa-elevation-data-dir";
 
     private static readonly string[] LinuxSessionVariables =

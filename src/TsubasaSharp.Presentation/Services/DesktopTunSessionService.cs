@@ -15,10 +15,7 @@ public sealed class DesktopTunSessionOptions
     /// <summary>Overrides <see cref="ClientSessionOptions.EngineHost"/> when set.</summary>
     public IClientEngineHost? EngineHost { get; init; }
 
-    /// <summary>
-    /// Current capture preferences; read at every launch. Defaults to TUN with gVisor, IPv4 only and,
-    /// on Windows, a Wintun adapter created and removed by the TUN host.
-    /// </summary>
+    /// <summary>Current capture preferences; read at every launch. Defaults to TUN with gVisor and IPv4 only.</summary>
     public Func<CapturePreferences>? PreferencesProvider { get; init; }
 
     /// <summary>Privilege probe. It fails closed (not elevated) when omitted.</summary>
@@ -111,9 +108,14 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                     return _snapshot;
             }
 
-            CapturePreferences preferences = _options.PreferencesProvider?.Invoke() ?? CapturePreferences.Default;
-            try { preferences = preferences.Normalize(); }
-            catch (ArgumentException) { preferences = CapturePreferences.Default; }
+            CapturePreferences preferences;
+            try { preferences = (_options.PreferencesProvider?.Invoke() ?? CapturePreferences.Default).Normalize(); }
+            catch (ArgumentException ex)
+            {
+                // Never fall back to plain UDP when the selected encrypted DNS settings are invalid.
+                return PublishFailure(profile,
+                    "Invalid TUN preferences. No tunnel was started: " + ex.Message, generation: 0);
+            }
 
             if (!(_options.IsElevated?.Invoke() ?? false))
                 return PublishFailure(profile, TunElevationMessages.Required, generation: 0);

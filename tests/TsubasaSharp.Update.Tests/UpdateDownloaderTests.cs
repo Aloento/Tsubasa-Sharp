@@ -24,6 +24,16 @@ public sealed class UpdateDownloaderTests
     private static string EntryDirectory(string root, VerifiedUpdateFeed feed, VerifiedUpdateAsset asset) =>
         UpdateStagingPaths.GetEntryDirectory(root, asset.Platform, feed.Version, asset.Kind, asset.Rid, asset.Abis);
 
+    private static void AssertUniqueStagedFileName(StagedUpdate staged, VerifiedUpdateAsset asset)
+    {
+        string canonical = UpdateStagingPaths.GetSafeAssetFileName(asset.DownloadUri);
+        string actual = Path.GetFileName(staged.AssetPath);
+        Assert.NotEqual(canonical, actual);
+        Assert.True(UpdateStagingPaths.IsValidStagedAssetFileName(canonical, actual));
+        Assert.True(UpdateStagingPaths.IsSafePlainFileName(actual));
+        Assert.True(actual.Length <= 128);
+    }
+
     [Fact]
     public async Task DownloadStagesVerifiedAssetAndWritesAtomicState()
     {
@@ -43,7 +53,8 @@ public sealed class UpdateDownloaderTests
         Assert.Equal(now, staged.StagedAt);
         Assert.Equal(asset.Sha256, staged.Sha256);
         Assert.Equal((long)content.Length, staged.SizeBytes);
-        Assert.Equal("TsubasaSharp-1.7.0-win-x64.zip", Path.GetFileName(staged.AssetPath));
+        AssertUniqueStagedFileName(staged, asset);
+        string stagedFileName = Path.GetFileName(staged.AssetPath);
         Assert.Equal(content, await File.ReadAllBytesAsync(staged.AssetPath));
         Assert.True(File.Exists(staged.StatePath));
         string stateText = await File.ReadAllTextAsync(staged.StatePath);
@@ -61,7 +72,7 @@ public sealed class UpdateDownloaderTests
             Assert.Equal(asset.Sha256, root.GetProperty("sha256").GetString());
             Assert.Equal(content.LongLength, root.GetProperty("sizeBytes").GetInt64());
             Assert.Equal("staged", root.GetProperty("state").GetString());
-            Assert.Equal("TsubasaSharp-1.7.0-win-x64.zip", root.GetProperty("assetFile").GetString());
+            Assert.Equal(stagedFileName, root.GetProperty("assetFile").GetString());
             Assert.True(DateTimeOffset.TryParse(root.GetProperty("stagedAt").GetString(), out _));
         }
         Assert.DoesNotContain("PRIVATE KEY", stateText, StringComparison.Ordinal);
@@ -77,6 +88,28 @@ public sealed class UpdateDownloaderTests
         Assert.Single(handler.Requests);
         Assert.Equal(asset.DownloadUri, handler.Requests[0].Uri);
         Assert.Equal(HttpMethod.Get, handler.Requests[0].Method);
+    }
+
+    [Fact]
+    public async Task ReservedTempSuffixInUrlStagesUnderSafeUniqueName()
+    {
+        using var workspace = new TestSupport.TestWorkspace();
+        using var key = TestSupport.NewKey();
+        byte[] content = Encoding.UTF8.GetBytes("partial suffix payload");
+        var (feed, asset) = CreateVerifiedFeed(key, content, file: "release.partial");
+        using var http = new HttpClient(new TestSupport.StubHttpHandler((_, _) => Task.FromResult(TestSupport.OkBytesWithLength(content))));
+        using var downloader = new UpdateDownloader(workspace.Root, null, http);
+
+        StagedUpdate staged = await downloader.DownloadAsync(feed, asset);
+
+        string canonical = UpdateStagingPaths.GetSafeAssetFileName(asset.DownloadUri);
+        string actual = Path.GetFileName(staged.AssetPath);
+        Assert.Equal("asset-release.partial", canonical);
+        Assert.NotEqual(canonical, actual);
+        Assert.True(UpdateStagingPaths.IsSafePlainFileName(actual));
+        Assert.False(actual.EndsWith(".partial", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(content, await File.ReadAllBytesAsync(staged.AssetPath));
+        Assert.NotNull(downloader.Store.FindStagedUpdate(feed, asset, verifyHash: true));
     }
 
     [Fact]
@@ -222,8 +255,8 @@ public sealed class UpdateDownloaderTests
         using var downloader = new UpdateDownloader(workspace.Root, null, http);
         StagedUpdate firstStaged = await downloader.DownloadAsync(firstFeed, firstAsset);
         string directory = EntryDirectory(workspace.Root, firstFeed, firstAsset);
-        string assetPath = Path.Combine(directory, "TsubasaSharp-1.7.0-win-x64.zip");
-        await File.WriteAllTextAsync(assetPath + ".partial", "stale partial");
+        string canonicalPath = Path.Combine(directory, "TsubasaSharp-1.7.0-win-x64.zip");
+        Assert.False(File.Exists(canonicalPath));
         await File.WriteAllTextAsync(Path.Combine(directory, "state.json.tmp"), "stale state");
         served = second;
 
@@ -232,14 +265,23 @@ public sealed class UpdateDownloaderTests
         Assert.Equal(second, await File.ReadAllBytesAsync(secondStaged.AssetPath));
         Assert.Equal(secondAsset.Sha256, secondStaged.Sha256);
         Assert.Equal(second.LongLength, secondStaged.SizeBytes);
-        Assert.False(File.Exists(assetPath + ".partial"));
+        Assert.NotEqual(firstStaged.AssetPath, secondStaged.AssetPath);
+        Assert.False(File.Exists(firstStaged.AssetPath));
         Assert.False(File.Exists(Path.Combine(directory, "state.json.tmp")));
+        Assert.False(File.Exists(canonicalPath));
         Assert.DoesNotContain(downloader.Store.GetStagedUpdates(verifyHash: true), u => u.Sha256 == firstAsset.Sha256);
         StagedUpdate? current = downloader.Store.FindStagedUpdate(secondFeed, secondAsset, verifyHash: true);
         Assert.NotNull(current);
         Assert.Equal(secondAsset.Sha256, current.Sha256);
-        Assert.Equal(firstStaged.AssetPath, secondStaged.AssetPath);
+        Assert.Equal(secondStaged.AssetPath, current.AssetPath);
         Assert.Null(downloader.Store.FindStagedUpdate(firstFeed, firstAsset));
+        Assert.Equal(
+            new[] { secondStaged.AssetPath, secondStaged.StatePath }.OrderBy(path => path, StringComparer.Ordinal),
+            Directory.GetFiles(directory).OrderBy(path => path, StringComparer.Ordinal));
+        Assert.True(downloader.Store.Remove(secondStaged));
+        Assert.False(File.Exists(secondStaged.AssetPath));
+        Assert.False(File.Exists(secondStaged.StatePath));
+        Assert.Empty(downloader.Store.GetStagedUpdates(verifyHash: true));
     }
 
     [Fact]
@@ -276,7 +318,7 @@ public sealed class UpdateDownloaderTests
             Assert.Equal(content, await File.ReadAllBytesAsync(staged.AssetPath));
             Assert.Equal(2, redirect.RequestCount);
             Assert.Equal(finalUri, redirect.Requests[1].Uri);
-            Assert.Equal("TsubasaSharp-1.7.0-win-x64.zip", Path.GetFileName(staged.AssetPath));
+            AssertUniqueStagedFileName(staged, asset);
         }
     }
 

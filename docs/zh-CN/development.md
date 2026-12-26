@@ -99,11 +99,11 @@ CI 仅由 `.github/workflows/ci.yml` 与 `release.yml` 两个工作流组成。`
 
 **签名**：`update-feed.json` 与 `rollout-manifest-linux-x64.json` 由 ECDSA P-256 签名。未配置 `RELEASE_SIGNING_KEY_PEM` 与 `RELEASE_SIGNING_KEY_ID` 时使用每次运行生成的临时演示密钥（`demo` 模式），只证明本次发布内部一致，不是长期信任锚。Android 未配置 `ANDROID_KEYSTORE_*` 时使用临时演示密钥库。Windows PE 未做 Authenticode 签名，macOS 应用仅 ad-hoc 且未公证，Linux 归档没有 GPG/minisign 签名。`release-manifest.json` 与校验和不带发布密钥签名。
 
-**更新源**：CLI 的 `update check`/`update download` 只做校验与暂存，要求显式提供更新源；`--public-key`/`--key-id`（或成对的环境变量）用于需要带外获取公钥的临时或运营密钥签名更新源，否则使用内置演示公钥。桌面应用的**设置 → 更新**只使用内置演示信任库检查最新官方已签名更新源（可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖），并暂存经校验的桌面归档；它没有自定义信任公钥输入。两者都不含自动安装器、安装程序衔接或启动时检查。feed 的通道默认 `stable`。发布签名密钥与 Android 密钥库机密由运维仓库机密提供，从不写入产物。
+**更新源**：CLI 的 `update check`/`update download` 只做校验与暂存，要求显式提供更新源；`--public-key`/`--key-id`（或成对的环境变量）用于需要带外获取公钥的临时或运营密钥签名更新源，否则使用内置演示公钥。桌面应用的**设置 → 更新**只使用内置演示信任库检查最新官方已签名更新源（可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖），并暂存经校验的桌面归档；它没有自定义信任公钥输入。非 `stable` 桌面通道必须显式设置 `TSUBASA_UPDATE_FEED`；暂存后卡片显示归档路径并可打开所在文件夹。资源文件链接基于配置的逻辑更新源 URL 解析，不使用重定向目标。两者都不含自动安装器、安装程序衔接或启动时检查。feed 的通道默认 `stable`。发布签名密钥与 Android 密钥库机密由运维仓库机密提供，从不写入产物。
 
 ## 验证范围
 
 - 通过：与协议、密码学、配置、分享、规则、DNS、TUN 组件、TUN 宿主、更新、发布回滚、客户端/中继、桌面呈现等对应的单元测试；Windows 与 Ubuntu 的核心测试矩阵；gVisor 辅助程序的构建与 linux-x64 冒烟；iOS 的 83 个应用侧测试与 149 项扩展静态检查。
-- **未经运行时验证**：Android `VpnService` 引擎未在实体硬件上验证；iOS 扩展未在设备或完整 Xcode 发布流程中运行；提权后的 TUN 在 Windows（UAC）与 Linux（pkexec）上的完整系统路由/DNS 变更只在单元测试与模拟环境中验证，macOS 的 osascript 提权未验证；`tun` 使用 fake-TCP 载体的组合未做运行时验证；TUN 的受管 netstack、IPv6 真实系统变更与恢复也仅经单元/模拟验证。
+- **未经运行时验证**：Android `VpnService` 引擎未在实体硬件上验证；iOS 扩展未在设备或完整 Xcode 发布流程中运行；提权后的 TUN 在 Windows（UAC）与 Linux（pkexec）上的完整系统路由/DNS 变更只在单元测试与模拟环境中验证，macOS 则没有 TUN 主机实现，也不提供捕获提权；`tun` 使用 fake-TCP 载体的组合未做运行时验证；TUN 的受管 netstack、IPv6 真实系统变更与恢复也仅经单元/模拟验证。
 - 上游互通脚本位于 `scripts/interop` 等目录作为参考，但**不在 CI 中运行**；发布文档中关于上游的声明限于基础 v2 UDP 数据报会话。
 - 发布的 IPA/APK 不被应用商店分发；提权 TUN 与 Android VPN 路径的验证请在你的环境自行完成。

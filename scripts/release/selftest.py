@@ -1708,6 +1708,84 @@ def linux_desktop_installer_roundtrip_manifest_and_quoting():
         launched = _run_command([bash, str(wrapper)], env=env)
         assert launched.returncode == 0 and "desktop-app-ok" in launched.stdout, launched
 
+        # Reinstalling the same version must produce exactly the new payload, not
+        # merge over a directory that still contains files from an earlier install.
+        stale = dest / "runtimes" / "linux-x64" / "native" / "removed-in-this-release.so"
+        stale.write_bytes(b"stale")
+        reinstalled = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(prefix), "--bin-dir", str(bin_dir)], env=env)
+        assert reinstalled.returncode == 0, f"{reinstalled.stdout}\n{reinstalled.stderr}"
+        assert not stale.exists(), "same-version reinstall preserved a removed payload file"
+        assert (dest / "runtimes" / "linux-x64" / "native" / "runtime.so").read_bytes() == b"native"
+        assert (prefix / "client" / "current").resolve() == dest.resolve()
+        assert (dest / "install.sh").is_file() and ((dest / "TsubasaSharp.App.Avalonia").stat().st_mode & 0o111) != 0
+        relaunched = _run_command([bash, str(wrapper)], env=env)
+        assert relaunched.returncode == 0 and "desktop-app-ok" in relaunched.stdout, relaunched
+        assert not list((prefix / "client").glob(".install-*")) and not list((prefix / "client").glob(".previous-*"))
+
+        sentinel = dest / "old-payload-sentinel.txt"
+        sentinel.write_text("old\n", encoding="utf-8")
+
+        # A failure between moving the old payload aside and publishing the new
+        # payload must still restore the old tree and leave no backup behind.
+        real_mv = shutil.which("mv")
+        assert real_mv
+        failing_mv_dir = root / "failing-mv"
+        failing_mv_dir.mkdir()
+        failing_mv = failing_mv_dir / "mv"
+        failing_mv.write_text("#!/bin/sh\ncase \"$2\" in */.install-*) exit 77 ;; esac\nexec " + real_mv + " \"$@\"\n", encoding="utf-8")
+        failing_mv.chmod(0o755)
+        swap_env = env.copy()
+        swap_env["PATH"] = str(failing_mv_dir) + os.pathsep + env.get("PATH", "")
+        swap_failed = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(prefix), "--bin-dir", str(bin_dir)], env=swap_env)
+        assert swap_failed.returncode != 0, "publishing the staged payload was expected to fail"
+        assert sentinel.read_text(encoding="utf-8") == "old\n", "pre-swap failure lost the previous payload"
+        recovered_swap = _run_command([bash, str(wrapper)], env=env)
+        assert recovered_swap.returncode == 0 and "desktop-app-ok" in recovered_swap.stdout, recovered_swap
+        assert not list((prefix / "client").glob(".install-*")) and not list((prefix / "client").glob(".previous-*"))
+
+        # If a step after the payload swap fails, the previous installed tree and current
+        # link must be restored and no staging/backup directories left behind.
+        blocked_data = root / "blocked-xdg"
+        blocked_data.mkdir()
+        (blocked_data / "applications").write_text("not a directory\n", encoding="utf-8")
+        failed_env = env.copy()
+        failed_env["XDG_DATA_HOME"] = str(blocked_data)
+        failed = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(prefix), "--bin-dir", str(bin_dir)], env=failed_env)
+        assert failed.returncode != 0, "desktop-entry creation was expected to fail"
+        assert sentinel.read_text(encoding="utf-8") == "old\n", "failed install did not restore the previous payload"
+        assert (prefix / "client" / "current").resolve() == dest.resolve()
+        recovered = _run_command([bash, str(wrapper)], env=env)
+        assert recovered.returncode == 0 and "desktop-app-ok" in recovered.stdout, recovered
+        assert not list((prefix / "client").glob(".install-*")) and not list((prefix / "client").glob(".previous-*"))
+
+        # Rollback restores an existing link that pointed at a different version directory.
+        current = prefix / "client" / "current"
+        previous_dir = prefix / "client" / "0.0.0-previous"
+        previous_dir.mkdir()
+        (previous_dir / "previous.txt").write_text("previous\n", encoding="utf-8")
+        current.unlink()
+        current.symlink_to(previous_dir.name)
+        different_failed = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(prefix), "--bin-dir", str(bin_dir)], env=failed_env)
+        assert different_failed.returncode != 0
+        assert current.is_symlink() and os.readlink(current) == previous_dir.name, "rollback did not restore the prior current target"
+        assert (previous_dir / "previous.txt").read_text(encoding="utf-8") == "previous\n"
+        assert sentinel.read_text(encoding="utf-8") == "old\n"
+        current.unlink()
+        current.symlink_to(VERSION)
+        shutil.rmtree(previous_dir)
+
+        # A failed fresh install removes the new payload, scripts and launcher too.
+        fresh_prefix = root / "fresh-prefix"
+        fresh_bin = root / "fresh-bin"
+        fresh_failed = _run_command([bash, str(bundle / "install.sh"), "--prefix", str(fresh_prefix), "--bin-dir", str(fresh_bin)], env=failed_env)
+        assert fresh_failed.returncode != 0
+        assert not (fresh_prefix / "client" / VERSION).exists()
+        assert not (fresh_prefix / "client" / "current").is_symlink()
+        assert not (fresh_prefix / "client" / "install.sh").exists()
+        assert not (fresh_prefix / "client" / "uninstall.sh").exists()
+        assert not (fresh_bin / "tsubasa-sharp-client").exists()
+        assert not list((fresh_prefix / "client").glob(".install-*")) and not list((fresh_prefix / "client").glob(".previous-*"))
+
         desktop = root / "data" / "applications" / "tsubasa-sharp.desktop"
         entries = {}
         for line in desktop.read_text(encoding="utf-8").splitlines():

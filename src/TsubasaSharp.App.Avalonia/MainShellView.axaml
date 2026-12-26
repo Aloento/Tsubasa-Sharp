@@ -663,34 +663,33 @@
 
                             <StackPanel Spacing="6">
                                 <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsSection}" />
-                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsTransport}" />
-                                <ComboBox ItemsSource="{Binding DnsTransportOptions}" SelectedItem="{Binding SelectedDnsTransportOption, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsTransport}">
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsProtocol}" />
+                                <ComboBox ItemsSource="{Binding DnsProtocolOptions}" SelectedItem="{Binding SelectedDnsProtocolOption, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsProtocol}">
                                     <ComboBox.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:TunDnsTransportOptionViewModel">
+                                        <DataTemplate x:DataType="vm:DnsProtocolOptionViewModel">
                                             <TextBlock Text="{Binding Label}" />
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsTransportHint}" />
-                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsServers}" />
-                                <TextBox Text="{Binding DnsServers, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsServers}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsServersHint}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsServersEncryptedHint}" IsVisible="{Binding IsDnsTransportEncrypted}" />
-                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DohUrl}" IsVisible="{Binding IsDnsTransportDoh}" />
-                                <TextBox Text="{Binding DohUrl, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DohUrlWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsTransportDoh}" AutomationProperties.Name="{ui:Loc Settings.Capture.DohUrl}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DohUrlHint}" IsVisible="{Binding IsDnsTransportDoh}" />
-                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DotHost}" IsVisible="{Binding IsDnsTransportDot}" />
-                                <TextBox Text="{Binding DotHost, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DotHostWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsTransportDot}" AutomationProperties.Name="{ui:Loc Settings.Capture.DotHost}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DotHostHint}" IsVisible="{Binding IsDnsTransportDot}" />
-                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DotPort}" IsVisible="{Binding IsDnsTransportDot}" />
-                                <TextBox Text="{Binding DotPortText, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DotPortWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsTransportDot}" AutomationProperties.Name="{ui:Loc Settings.Capture.DotPort}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DotPortHint}" IsVisible="{Binding IsDnsTransportDot}" />
-                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsBootstrap}" IsVisible="{Binding IsDnsTransportEncrypted}" />
-                                <TextBox Text="{Binding DnsBootstrap, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsBootstrapWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsTransportEncrypted}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsBootstrap}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsBootstrapHint}" IsVisible="{Binding IsDnsTransportEncrypted}" />
-                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsServerName}" IsVisible="{Binding IsDnsTransportEncrypted}" />
-                                <TextBox Text="{Binding DnsServerName, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsServerNameWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsTransportEncrypted}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsServerName}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsServerNameHint}" IsVisible="{Binding IsDnsTransportEncrypted}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsProtocolHint}" />
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsServers}" IsVisible="{Binding ShowDnsServers}" />
+                                <TextBox Text="{Binding DnsServers, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding ShowDnsServers}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsServers}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsServersHint}" IsVisible="{Binding ShowDnsServers}" />
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DohUrl}" IsVisible="{Binding IsDnsProtocolDoh}" />
+                                <TextBox Text="{Binding DohUrl, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DohUrlWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsProtocolDoh}" AutomationProperties.Name="{ui:Loc Settings.Capture.DohUrl}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DohUrlHint}" IsVisible="{Binding IsDnsProtocolDoh}" />
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DotHost}" IsVisible="{Binding IsDnsProtocolDot}" />
+                                <TextBox Text="{Binding DotHost, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DotHostWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsProtocolDot}" AutomationProperties.Name="{ui:Loc Settings.Capture.DotHost}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DotHostHint}" IsVisible="{Binding IsDnsProtocolDot}" />
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DotPort}" IsVisible="{Binding IsDnsProtocolDot}" />
+                                <TextBox Text="{Binding DotPortText, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DotPortWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsProtocolDot}" AutomationProperties.Name="{ui:Loc Settings.Capture.DotPort}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DotPortHint}" IsVisible="{Binding IsDnsProtocolDot}" />
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsBootstrap}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
+                                <TextBox Text="{Binding DnsBootstrap, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsBootstrapWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding ShowEncryptedDnsOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsBootstrap}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsBootstrapHint}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
+                                <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsServerName}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
+                                <TextBox Text="{Binding DnsServerName, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsServerNameWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding ShowEncryptedDnsOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsServerName}" />
+                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsServerNameHint}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
                                 <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.SystemDns}" />
                                 <TextBox Text="{Binding SystemDnsServers, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.SystemDnsWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.SystemDns}" />
                                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.SystemDnsHint}" />
