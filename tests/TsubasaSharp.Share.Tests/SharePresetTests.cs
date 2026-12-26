@@ -2,12 +2,12 @@ namespace TsubasaSharp.Share.Tests;
 
 public sealed class SharePresetTests
 {
-    private const string Password = "preset-test-password-0123456789abcdef";
+    private const string TestPassphrase = "preset-test-password-0123456789abcdef";
 
     [Fact]
     public void Recommended_RoundTripsUriAndSecretFreeExport()
     {
-        ShareProfile share = SharePresets.Create(ClientPreset.Recommended, "VPN.Example.com", 443, Password);
+        ShareProfile share = SharePresets.Create(ClientPreset.Recommended, "VPN.Example.com", 443, TestPassphrase);
 
         Assert.Equal("vpn.example.com", share.ServerHost);
         Assert.Equal("recommended-v1", share.Name);
@@ -29,7 +29,7 @@ public sealed class SharePresetTests
 
         string json = ShareExport.ToJson(share);
         Assert.True(ShareExport.TryVerifyJson(json, out ShareExportError error), error.ToString());
-        Assert.DoesNotContain(Password, json, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestPassphrase, json, StringComparison.Ordinal);
         Assert.True(ShareExport.TryReadJson(json, out ShareExportProfile? exported, out error), error.ToString());
         Assert.NotNull(exported);
         Assert.Equal(ObfsPrefix.Tls, exported!.ObfsPrefix);
@@ -38,7 +38,7 @@ public sealed class SharePresetTests
         Assert.Equal(16, exported.FecGeneration);
         Assert.Equal(0, exported.FecRepairs);
         string text = ShareExport.ToText(share);
-        Assert.DoesNotContain(Password, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestPassphrase, text, StringComparison.Ordinal);
         Assert.Contains("ObfsPrefix: tls", text, StringComparison.Ordinal);
         Assert.Contains("Carrier: auto", text, StringComparison.Ordinal);
         Assert.Contains("LookName: none", text, StringComparison.Ordinal);
@@ -47,7 +47,7 @@ public sealed class SharePresetTests
     [Fact]
     public void RecommendedLook_UsesLookInsteadOfObfs_AndPreservesItAcrossSharing()
     {
-        ShareProfile share = SharePresets.Create(ClientPreset.Recommended, "vpn.example.com", 443, Password, name: "look-node", lookName: "edge.example.com");
+        ShareProfile share = SharePresets.Create(ClientPreset.Recommended, "vpn.example.com", 443, TestPassphrase, name: "look-node", lookName: "edge.example.com");
 
         Assert.Equal("look-node", share.Name);
         Assert.Equal(ObfsPrefix.Off, share.ObfsPrefix);
@@ -61,7 +61,7 @@ public sealed class SharePresetTests
         Assert.Equal(ObfsPrefix.Off, imported.Profile.ToClientProfile().ObfsPrefix);
 
         string json = ShareExport.ToJson(share);
-        Assert.DoesNotContain(Password, json, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestPassphrase, json, StringComparison.Ordinal);
         Assert.True(ShareExport.TryReadJson(json, out ShareExportProfile? exported, out ShareExportError error), error.ToString());
         Assert.Equal("edge.example.com", exported!.LookName);
         Assert.Equal(ObfsPrefix.Off, exported.ObfsPrefix);
@@ -71,7 +71,7 @@ public sealed class SharePresetTests
     [Fact]
     public void UpstreamCompatible_MatchesBaseline_AndRejectsLook()
     {
-        ShareProfile baseline = SharePresets.Create(ClientPreset.UpstreamCompatible, "127.0.0.1", 443, Password);
+        ShareProfile baseline = SharePresets.Create(ClientPreset.UpstreamCompatible, "127.0.0.1", 443, TestPassphrase);
 
         Assert.Equal("basic-v1", baseline.Name);
         Assert.Equal(ObfsPrefix.Off, baseline.ObfsPrefix);
@@ -85,12 +85,12 @@ public sealed class SharePresetTests
         Assert.Equal(baseline, ShareUriCodec.Decode(ShareUriCodec.Encode(baseline)));
 
         ClientProfileValidationException lookError = Assert.Throws<ClientProfileValidationException>(() =>
-            SharePresets.Create(ClientPreset.UpstreamCompatible, "127.0.0.1", 443, Password, lookName: "edge.example.com"));
+            SharePresets.Create(ClientPreset.UpstreamCompatible, "127.0.0.1", 443, TestPassphrase, lookName: "edge.example.com"));
         Assert.Equal(nameof(ClientProfile.LookName), lookError.Field);
         ClientProfileValidationException carrierError = Assert.Throws<ClientProfileValidationException>(() =>
-            SharePresets.Create(ClientPreset.Recommended, "127.0.0.1", 443, Password, carrier: CarrierSelectionMode.FakeTcp, lookName: "edge.example.com"));
+            SharePresets.Create(ClientPreset.Recommended, "127.0.0.1", 443, TestPassphrase, carrier: CarrierSelectionMode.FakeTcp, lookName: "edge.example.com"));
         Assert.Equal(nameof(ClientProfile.Carrier), carrierError.Field);
         Assert.Throws<ShareUriException>(() => SharePresets.Create(ClientPreset.Recommended, "127.0.0.1", 443, "short"));
-        Assert.Throws<ShareUriException>(() => SharePresets.Create(ClientPreset.Recommended, "bad host", 443, Password));
+        Assert.Throws<ShareUriException>(() => SharePresets.Create(ClientPreset.Recommended, "bad host", 443, TestPassphrase));
     }
 }
