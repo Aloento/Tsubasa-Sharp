@@ -7,6 +7,9 @@ namespace TsubasaSharp.UpstreamStreams;
 /// </summary>
 public sealed class StreamChannel
 {
+    private const int MaxInboundDatagrams = 64;
+    private readonly record struct InboundDatagram(byte[] Data, long ReceivedAtMilliseconds);
+
     private readonly StreamConnection _connection;
     private readonly ByteChunkQueue _pending = new();
     private readonly Queue<StreamFrame> _control = new();
@@ -32,7 +35,7 @@ public sealed class StreamChannel
     private bool _resetReceived;
     private byte _resetCode;
     private bool _resetControlPending;
-    private readonly Queue<byte[]> _datagrams = new();
+    private readonly Queue<InboundDatagram> _datagrams = new();
     private TaskCompletionSource? _datagramSignal;
 
     internal StreamChannel(StreamConnection connection, ulong id, bool isLocal, string address, bool openPending)
@@ -53,6 +56,25 @@ public sealed class StreamChannel
     public bool WritesCompleted => _finQueued;
     public bool IsReset => _resetSent || _resetReceived;
     public byte ResetCode => _resetCode;
+
+    /// <summary>Number of received datagrams waiting to be read. Inbound datagrams do not expire.</summary>
+    public int QueuedDatagramCount
+    {
+        get { lock (_connection.Gate) return _datagrams.Count; }
+    }
+
+    /// <summary>Age of the oldest queued datagram on the connection clock, or zero when the inbox is empty.</summary>
+    public long OldestInboundDatagramAgeMilliseconds
+    {
+        get
+        {
+            lock (_connection.Gate)
+            {
+                if (_datagrams.Count == 0) return 0;
+                return Math.Max(0, _connection.NowMilliseconds - _datagrams.Peek().ReceivedAtMilliseconds);
+            }
+        }
+    }
 
     /// <summary>Writes all bytes into the local send buffer, flushing what the peer's windows allow.</summary>
     public async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
@@ -128,7 +150,7 @@ public sealed class StreamChannel
             {
                 _connection.ThrowIfClosedLocked();
                 ThrowIfResetLocked();
-                if (_datagrams.Count > 0) return _datagrams.Dequeue();
+                if (_datagrams.Count > 0) return _datagrams.Dequeue().Data;
                 if (_finReceived) return null;
                 wait = StreamConnection.GetSignal(ref _datagramSignal).Task;
             }
@@ -229,12 +251,14 @@ public sealed class StreamChannel
         StreamConnection.Pulse(ref _datagramSignal);
     }
 
-    internal void PushDatagramLocked(byte[] data)
+    internal bool PushDatagramLocked(byte[] data)
     {
-        if (_resetReceived) return;
-        if (_datagrams.Count >= 64) _datagrams.Dequeue();
-        _datagrams.Enqueue(data);
+        if (_resetReceived) return false;
+        bool overrun = _datagrams.Count >= MaxInboundDatagrams;
+        if (overrun) _datagrams.Dequeue();
+        _datagrams.Enqueue(new InboundDatagram(data, _connection.NowMilliseconds));
         StreamConnection.Pulse(ref _datagramSignal);
+        return overrun;
     }
 
     /// <summary>True when a call to TryFillPacketLocked could append something without changing peer-visible state.</summary>
