@@ -32,11 +32,15 @@ public static class StreamProtocol
     public const int StripeMax = 256;
     public const int StripeRepairsMax = 4 * StripeMax;
 
-    public const ulong DefaultStreamWindow = 8UL << 20;
-    public const ulong DefaultConnectionWindow = 32UL << 20;
-    public const int DefaultSendBuffer = 8 << 20;
+    public const ulong DefaultStreamWindow = 32UL << 20;
+    public const ulong DefaultConnectionWindow = 64UL << 20;
+    /// <summary>310-baseline window assumed for a peer until its WINDOWS or MAXDATA says otherwise.</summary>
+    public const ulong BaselineStreamWindow = 8UL << 20;
+    /// <summary>310-baseline connection window assumed until MAXDATA(0) or WINDOWS says otherwise.</summary>
+    public const ulong BaselineConnectionWindow = 32UL << 20;
+    public const int DefaultSendBuffer = 32 << 20;
     public const int DefaultMaxPacketSize = 1200;
-    public const int DefaultMaxStreams = 1024;
+    public const int DefaultMaxStreams = 4096;
     public const int DefaultAckEvery = 8;
     public const int WindowStepDivisor = 8;
     public const int MaxOpenAddressBytes = 255;

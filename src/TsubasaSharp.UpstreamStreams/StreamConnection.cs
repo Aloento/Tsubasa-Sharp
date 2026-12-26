@@ -10,13 +10,13 @@ namespace TsubasaSharp.UpstreamStreams;
 /// </summary>
 public sealed class StreamConnection
 {
-    private const int MaxAcceptBacklog = 64;
+    private const int MaxAcceptBacklog = 4096;
     private const int MaxRecvSets = 4096;
     private const int StripeSpanLimit = 1024;
     private const int MaxOutgoingDatagrams = 64;
     private const long DatagramLifetimeMilliseconds = 50;
     private const int PacketOverhead = 28;
-    private const long MaxCongestionWindow = 8L * 1024 * 1024;
+    private const long MaxCongestionWindow = 64L * 1024 * 1024;
     private const int MaxRepairsPerStripe = 4 * StreamProtocol.StripeMax;
 
     private sealed class SentPacket
@@ -110,15 +110,9 @@ public sealed class StreamConnection
     private ulong _farNext;
     private bool _closed;
 
-    private long _cwnd;
-    private bool _hasRtt;
-    private double _srttMilliseconds;
-    private double _rttvarMilliseconds;
-    private bool _pacingInitialized;
-    private bool _pacingElapsed;
-    private long _pacingStartedAt;
-    private long _lastPacingRefill;
-    private double _pacingTokens;
+    private readonly PathCongestionEstimator _congestion;
+    private readonly PacingShaper _pacer;
+    private long _lastRestartBurstBytes;
     private ulong _ackSequence;
     private bool _ackFrequencySent;
     private int _advertisedAckEvery = -1;
@@ -137,12 +131,24 @@ public sealed class StreamConnection
         _send = send;
         _now = options.NowMilliseconds ?? (static () => Environment.TickCount64);
         _nextLocalStreamId = options.IsClient ? 1UL : 2UL;
-        _peerWindow = StreamProtocol.DefaultStreamWindow;
-        _connPeerMax = StreamProtocol.DefaultConnectionWindow;
+        // Start from the older baseline for the peer's limits. An endpoint that has not seen our
+        // WINDOWS frame may still enforce those smaller limits, so never assume the raised local
+        // defaults on its behalf.
+        _peerWindow = StreamProtocol.BaselineStreamWindow;
+        _connPeerMax = StreamProtocol.BaselineConnectionWindow;
         _connRecvMax = options.ConnectionWindow;
-        _windowsDue = options.StreamWindow != StreamProtocol.DefaultStreamWindow
-            || options.ConnectionWindow != StreamProtocol.DefaultConnectionWindow;
-        _cwnd = Math.Max(16384L, 16L * options.MaxPacketSize);
+        // Always announce local receive windows in a numbered packet. The 310 baseline only sent
+        // them for non-default options and otherwise assumed both ends used the default, which no
+        // longer holds after raising the defaults here.
+        _windowsDue = true;
+        _congestion = new PathCongestionEstimator(new PathEstimatorOptions
+        {
+            MaxDatagramBytes = options.MaxPacketSize,
+            InitialWindowBytes = Math.Max(16384L, 16L * options.MaxPacketSize),
+            MinimumWindowPackets = 2,
+            MaximumWindowBytes = MaxCongestionWindow,
+        });
+        _pacer = new PacingShaper(options.MaxPacketSize + PacketOverhead);
     }
 
     public bool IsClient => _options.IsClient;
@@ -172,12 +178,12 @@ public sealed class StreamConnection
         }
     }
 
-    /// <summary>Sender congestion window in bytes; additive increase per acknowledged report, halved on loss.</summary>
+    /// <summary>Sender congestion window in bytes, derived from delivery rate and RTT (BDP).</summary>
     public long CongestionWindow
     {
         get
         {
-            lock (_gate) return _cwnd;
+            lock (_gate) return _congestion.CongestionWindow;
         }
     }
 
@@ -186,8 +192,80 @@ public sealed class StreamConnection
     {
         get
         {
-            lock (_gate) return _hasRtt ? _srttMilliseconds : 0;
+            lock (_gate) return _congestion.SmoothedRoundTripMilliseconds;
         }
+    }
+
+    /// <summary>Minimum RTT in the estimator's rolling window, or 0 before a sample.</summary>
+    public double MinimumRoundTripMilliseconds
+    {
+        get { lock (_gate) return _congestion.MinRoundTripMilliseconds; }
+    }
+
+    /// <summary>Largest RTT in the recent queue-delay window, or 0 before a sample.</summary>
+    public double MaximumRecentRoundTripMilliseconds
+    {
+        get { lock (_gate) return _congestion.MaxRecentRoundTripMilliseconds; }
+    }
+
+    /// <summary>Maximum recent delivery rate in bytes per second (zero before an ACK sample).</summary>
+    public double EstimatedBandwidthBytesPerSecond
+    {
+        get { lock (_gate) return _congestion.EstimatedBandwidthBytesPerSecond; }
+    }
+
+    /// <summary>Bandwidth-delay product implied by the delivery-rate and minimum-RTT estimates.</summary>
+    public double BdpBytes
+    {
+        get { lock (_gate) return _congestion.BdpBytes; }
+    }
+
+    /// <summary>Current congestion-control phase for this path.</summary>
+    public CongestionControlPhase CongestionPhase
+    {
+        get { lock (_gate) return _congestion.Phase; }
+    }
+
+    /// <summary>Current pacing gain multiplier chosen by Startup, ProbeBandwidth, or Recovery.</summary>
+    public double PacingGain
+    {
+        get { lock (_gate) return _congestion.PacingGain; }
+    }
+
+    /// <summary>Current pacer rate in bytes per second (BDP bandwidth times pacing gain).</summary>
+    public double PacingRateBytesPerSecond
+    {
+        get { lock (_gate) return _congestion.PacingRateBytesPerSecond; }
+    }
+
+    /// <summary>True while the latest report says the sender ran out of application data below its window.</summary>
+    public bool IsApplicationLimited
+    {
+        get { lock (_gate) return _congestion.IsApplicationLimited; }
+    }
+
+    /// <summary>Classification of the most recent loss report.</summary>
+    public PathLossKind LastLossKind
+    {
+        get { lock (_gate) return _congestion.LastLossKind; }
+    }
+
+    /// <summary>Number of distinct burst-loss spells or timeout spell entries.</summary>
+    public int LossSpellCount
+    {
+        get { lock (_gate) return _congestion.LossSpellCount; }
+    }
+
+    /// <summary>Number of idle-restart bursts granted to this sender.</summary>
+    public long RestartCount
+    {
+        get { lock (_gate) return _congestion.RestartCount; }
+    }
+
+    /// <summary>Bytes of one-shot pacer credit granted by the most recent restart.</summary>
+    public long LastRestartBurstBytes
+    {
+        get { lock (_gate) return _lastRestartBurstBytes; }
     }
 
     /// <summary>Acknowledgment packet threshold requested by the peer's newest ACKFREQ (1..8).</summary>
@@ -205,6 +283,24 @@ public sealed class StreamConnection
         get
         {
             lock (_gate) return _peerAckDelayUs;
+        }
+    }
+
+    /// <summary>Stream send limit currently believed for the peer (baseline until it announces a window).</summary>
+    public ulong PeerStreamWindowBytes
+    {
+        get
+        {
+            lock (_gate) return _peerWindow;
+        }
+    }
+
+    /// <summary>Connection send limit currently believed for the peer (baseline until it announces a window).</summary>
+    public ulong PeerConnectionWindowBytes
+    {
+        get
+        {
+            lock (_gate) return _connPeerMax;
         }
     }
 
@@ -343,16 +439,25 @@ public sealed class StreamConnection
         {
             if (_closed) return;
             long now = _now();
-            if (_openStripe is { } open && open.Members.Any(member => !member.Arrived && now - member.SentAt >= _options.RetransmitMilliseconds))
+            long retransmitAfter = RetransmitThresholdMillisecondsLocked();
+            if (_openStripe is { } open && open.Members.Any(member => !member.Arrived && now - member.SentAt >= retransmitAfter))
                 CloseOpenStripeLocked();
+            bool timedOut = false;
             foreach (SentPacket sent in _unacked.Values)
             {
                 if (sent.Arrived) continue;
-                if (now - sent.LastSentAt >= _options.RetransmitMilliseconds)
+                if (now - sent.LastSentAt >= retransmitAfter)
                 {
                     outbox.Add(sent.Bytes);
                     sent.LastSentAt = now;
+                    timedOut = true;
+                    _congestion.OnRetransmit(now, sent.Pn, sent.Bytes.Length + PacketOverhead);
                 }
+            }
+            if (timedOut)
+            {
+                _congestion.OnRetransmitTimeout(now);
+                _pacer.Pause(now);
             }
             foreach (SendStripe stripe in _stripes)
             {
@@ -361,6 +466,22 @@ public sealed class StreamConnection
             FlushPendingLocked(outbox);
         }
         Dispatch(outbox);
+    }
+
+    /// <summary>
+    /// The configured retransmit interval is a floor; once an RTT sample exists the sender waits
+    /// at least SmoothedRTT + 4*RTTVAR so high-RTT paths do not spuriously resend while their first
+    /// report is still in flight.
+    /// </summary>
+    private long RetransmitThresholdMillisecondsLocked()
+    {
+        long threshold = _options.RetransmitMilliseconds;
+        if (_congestion.HasRoundTripSample)
+        {
+            double adaptive = _congestion.SmoothedRoundTripMilliseconds + 4.0 * _congestion.RoundTripVarianceMilliseconds;
+            if (adaptive > threshold) threshold = (long)Math.Ceiling(adaptive);
+        }
+        return Math.Max(1, threshold);
     }
 
     /// <summary>Closes the connection locally, failing all blocked and later stream operations.</summary>
@@ -754,14 +875,10 @@ public sealed class StreamConnection
             return;
         }
         if (tally.Largest < _farLargest || tally.Settled < _farSettled || tally.Next < _farNext) return;
-        bool newlyHeard = tally.Largest > _farLargest;
         _farLargest = tally.Largest;
         _farSettled = tally.Settled;
         _farNext = tally.Next;
         long now = _now();
-
-        if (newlyHeard && _unacked.TryGetValue(tally.Largest, out SentPacket? heard) && now >= heard.SentAt)
-            UpdateRoundTripLocked(now - heard.SentAt);
 
         CloseOpenStripeLocked();
         IReadOnlyList<TallyStripe> named = tally.Stripes;
@@ -812,52 +929,74 @@ public sealed class StreamConnection
         }
         _stripes.RemoveAll(stripe => stripe.Done);
 
-        bool lost = false;
+        int newlyAcked = 0;
+        int newlyLost = 0;
+        long newlyAckedBytes = 0;
+        long newlyLostBytes = 0;
+        ulong newestAckedPacket = 0;
         List<ulong>? retired = null;
         foreach (KeyValuePair<ulong, SentPacket> entry in _unacked)
         {
             if (entry.Key >= tally.Settled) break;
-            if (!entry.Value.Arrived) lost = true;
             (retired ??= new List<ulong>()).Add(entry.Key);
+            long packetBytes = entry.Value.Bytes.Length + PacketOverhead;
+            // Next is the receiver's contiguous watermark: every numbered packet below it arrived,
+            // including REPAIR packets, which are not members of a SendStripe and so were never marked
+            // through the member loop above. A repair sent before the gap closed is also credited once
+            // its stripe is done (the receiver rebuilt that whole stripe). Counting delivered repairs
+            // as loss would turn FEC recovery into a spurious congestion backoff.
+            bool repairDeliveredWithStripe = entry.Value.Index < 0 && entry.Value.Stripe.Done;
+            if (entry.Value.Arrived || entry.Key < tally.Next || repairDeliveredWithStripe)
+            {
+                newlyAcked++;
+                newlyAckedBytes += packetBytes;
+                newestAckedPacket = entry.Key;
+            }
+            else
+            {
+                newlyLost++;
+                newlyLostBytes += packetBytes;
+            }
         }
         if (retired is not null)
         {
             foreach (ulong pn in retired) _unacked.Remove(pn);
-            if (lost) _cwnd = Math.Max(2L * _options.MaxPacketSize, _cwnd / 2);
-            else _cwnd = Math.Min(MaxCongestionWindow, _cwnd + _options.MaxPacketSize);
-            MaybeQueueAckFrequencyLocked();
         }
 
         foreach (SendStripe stripe in _stripes)
         {
             if (!stripe.Done && stripe.MissingKnown) EnsureRepairsLocked(stripe);
         }
-    }
 
-    private void UpdateRoundTripLocked(long sampleMilliseconds)
-    {
-        if (sampleMilliseconds < 1) return;
-        if (!_hasRtt)
+        if (retired is not null)
         {
-            _hasRtt = true;
-            _srttMilliseconds = sampleMilliseconds;
-            _rttvarMilliseconds = sampleMilliseconds / 2.0;
-            _pacingInitialized = false;
-            _pacingElapsed = false;
+            // App-limited means there is no queued control, repair, datagram, or application data left
+            // while the path still has window headroom. The estimator pauses Startup plateau checks and
+            // begins a new Startup probe once the application resumes and reports become non-empty.
+            bool appLimited = !HasWorkLocked() && InFlightBytesLocked() < _congestion.CongestionWindow;
+            PathAckResult decision = _congestion.OnAck(now, new PathAckObservation
+            {
+                LargestReceivedPacketNumber = tally.Largest,
+                NewestAckedPacketNumber = newlyAcked > 0 ? newestAckedPacket : 0,
+                NewlyAckedPackets = newlyAcked,
+                NewlyAckedBytes = newlyAckedBytes,
+                LostPackets = newlyLost,
+                LostBytes = newlyLostBytes,
+                AppLimited = appLimited,
+            });
+            if (_congestion.HasRoundTripSample && !_pacer.IsPrimed) _pacer.Prime(now);
+            if (decision.EnteredRecovery || (decision.Phase == CongestionControlPhase.Recovery && decision.LossKind == PathLossKind.Burst))
+                _pacer.Pause(now);
+            MaybeQueueAckFrequencyLocked();
         }
-        else
-        {
-            _rttvarMilliseconds = 0.75 * _rttvarMilliseconds + 0.25 * Math.Abs(_srttMilliseconds - sampleMilliseconds);
-            _srttMilliseconds = 0.875 * _srttMilliseconds + 0.125 * sampleMilliseconds;
-        }
-        MaybeQueueAckFrequencyLocked();
     }
 
     private void MaybeQueueAckFrequencyLocked()
     {
-        if (!_hasRtt) return;
-        int every = (int)Math.Clamp(_cwnd / (4L * _options.MaxPacketSize), 1L, (long)StreamProtocol.DefaultAckEvery);
-        long delayMicroseconds = Math.Clamp((long)(_srttMilliseconds * 250.0), 1000L, 5000L);
+        if (!_congestion.HasRoundTripSample) return;
+        long cwnd = _congestion.CongestionWindow;
+        int every = (int)Math.Clamp(cwnd / (4L * _options.MaxPacketSize), 1L, (long)StreamProtocol.DefaultAckEvery);
+        long delayMicroseconds = Math.Clamp((long)(_congestion.SmoothedRoundTripMilliseconds * 250.0), 1000L, 5000L);
         if (_ackFrequencySent && every == _advertisedAckEvery && delayMicroseconds == _advertisedAckDelayUs) return;
         _ackSequence++;
         _ctrl.Enqueue(new AckFrequencyFrame(_ackSequence, (ulong)every, (ulong)delayMicroseconds));
@@ -941,11 +1080,19 @@ public sealed class StreamConnection
 
     private bool HasWorkLocked()
     {
-        if (_repairs.Count > 0 || _ctrl.Count > 0 || _windowsDue || _datagrams.Count > 0) return true;
+        if (_repairs.Count > 0 || _ctrl.Count > 0 || _datagrams.Count > 0) return true;
+        if (WindowsNeedPromptSendLocked) return true;
         foreach (StreamChannel channel in _channelList)
             if (channel.HasSendableLocked()) return true;
         return false;
     }
+
+    // A window smaller than the baseline must be announced at once: a peer may still use the
+    // baseline and, more importantly, stop sending stream-window credits after it has sent FIN.
+    // Raised windows are safe to announce lazily on the next numbered packet.
+    private bool WindowsNeedPromptSendLocked =>
+        _windowsDue && (_options.StreamWindow < StreamProtocol.BaselineStreamWindow
+            || _options.ConnectionWindow < StreamProtocol.BaselineConnectionWindow);
 
     private long InFlightBytesLocked()
     {
@@ -961,28 +1108,6 @@ public sealed class StreamConnection
         return _stripes.Count > 0 ? _stripes[0].First : pn;
     }
 
-    private void RefillPacingLocked(long now)
-    {
-        if (!_hasRtt || _srttMilliseconds < 1.0) return;
-        if (!_pacingInitialized)
-        {
-            _pacingInitialized = true;
-            _pacingStartedAt = now;
-            _lastPacingRefill = now;
-            _pacingTokens = 2.0 * _options.MaxPacketSize;
-            return;
-        }
-        if (now > _pacingStartedAt) _pacingElapsed = true;
-        if (now > _lastPacingRefill)
-        {
-            double elapsed = now - _lastPacingRefill;
-            double rate = Math.Max(1.0, _cwnd / _srttMilliseconds);
-            double burst = Math.Max(2.0 * _options.MaxPacketSize, Math.Min(_cwnd, 4.0 * _options.MaxPacketSize));
-            _pacingTokens = Math.Min(burst, _pacingTokens + elapsed * rate);
-            _lastPacingRefill = now;
-        }
-    }
-
     /// <summary>
     /// Builds as many numbered packets as the peer's windows, congestion window, pacing budget and
     /// MaxPacketSize allow. A packet carrying anything but a REPAIR is a stripe member and ends in a
@@ -993,14 +1118,24 @@ public sealed class StreamConnection
     {
         if (_closed) return;
         long now = _now();
-        RefillPacingLocked(now);
-        bool paced = _pacingInitialized && _pacingElapsed && _hasRtt && _srttMilliseconds >= 1.0;
+        // Only consume an idle-restart opportunity when there is actually work to send. Report-only
+        // packets and keepalives while idle must not spend the grant before application data arrives.
+        long restartBurst = HasWorkLocked() ? _congestion.TryRestart(now) : 0;
+        if (restartBurst > 0)
+        {
+            if (!_pacer.IsPrimed) _pacer.Prime(now);
+            long validFor = Math.Max(50L, (long)Math.Ceiling(_congestion.MinRoundTripMilliseconds));
+            _pacer.GrantBurst(now, restartBurst, validFor);
+            _lastRestartBurstBytes = restartBurst;
+        }
+        bool paced = _pacer.IsPrimed;
+        double pacingRate = _congestion.PacingRateBytesPerSecond;
+        if (paced) _pacer.Refill(now, pacingRate);
         while (true)
         {
             if (!HasWorkLocked()) break;
             long inflight = InFlightBytesLocked();
-            if (inflight + PacketOverhead + 1 > _cwnd) break;
-            if (paced && _pacingTokens <= 0) break;
+            if (inflight + PacketOverhead + 1 > _congestion.CongestionWindow) break;
 
             ulong pn = _nextPacketNumber + 1;
             ulong watermark = WatermarkLocked(pn);
@@ -1010,6 +1145,8 @@ public sealed class StreamConnection
             int maxPacket = _options.MaxPacketSize;
             if (headerLength + StreamProtocol.MemberRoom + 1 > maxPacket) break;
             int bodyLimit = maxPacket - headerLength - StreamProtocol.MemberRoom;
+            int wireReservation = maxPacket + PacketOverhead;
+            if (paced && _pacer.Tokens < wireReservation) break;
 
             WireWriter body = new();
             PendingRepair pending = default;
@@ -1032,65 +1169,82 @@ public sealed class StreamConnection
                 break;
             }
 
+            // Reserve room inside this packet for WINDOWS, but append it after MEMBER so existing
+            // packets keep their leading OPEN/MEMBER frame order and a full data plane cannot starve
+            // the advertisement. The frame's position in the body is otherwise irrelevant.
+            WireWriter? windows = null;
+            int fillLimit = bodyLimit;
+            bool promptWindows = WindowsNeedPromptSendLocked;
+            if (!repair && _windowsDue)
+            {
+                WireWriter candidate = new();
+                new WindowsFrame(_options.StreamWindow, _options.ConnectionWindow).EncodeTo(candidate);
+                if (candidate.WrittenSpan.Length <= bodyLimit)
+                {
+                    windows = candidate;
+                    fillLimit = bodyLimit - candidate.WrittenSpan.Length;
+                }
+            }
             if (!repair)
             {
-                if (_windowsDue)
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    int before = body.Length;
-                    new WindowsFrame(_options.StreamWindow, _options.ConnectionWindow).EncodeTo(body);
-                    if (body.Length <= bodyLimit) windowsWritten = true;
-                    else body.Truncate(before);
-                }
-                while (_ctrl.Count > 0)
-                {
-                    int before = body.Length;
-                    _ctrl.Peek().EncodeTo(body);
-                    if (body.Length > bodyLimit)
+                    while (_ctrl.Count > 0)
                     {
-                        body.Truncate(before);
-                        break;
-                    }
-                    _ctrl.Dequeue();
-                }
-                while (_datagrams.Count > 0)
-                {
-                    OutgoingDatagram datagram = _datagrams.Peek();
-                    if (now - datagram.QueuedAt > DatagramLifetimeMilliseconds || !_channels.ContainsKey(datagram.StreamId))
-                    {
-                        _datagrams.Dequeue();
-                        continue;
-                    }
-                    int before = body.Length;
-                    new DatagramFrame(datagram.StreamId, datagram.Data).EncodeTo(body);
-                    if (body.Length > bodyLimit)
-                    {
-                        body.Truncate(before);
-                        break;
-                    }
-                    _datagrams.Dequeue();
-                }
-                if (_channelList.Count > 0)
-                {
-                    bool progress = true;
-                    int lastIndex = -1;
-                    while (progress && body.Length < bodyLimit)
-                    {
-                        progress = false;
-                        int count = _channelList.Count;
-                        for (int step = 0; step < count; step++)
+                        int before = body.Length;
+                        _ctrl.Peek().EncodeTo(body);
+                        if (body.Length > fillLimit)
                         {
-                            int index = (_cursor + step) % count;
-                            if (_channelList[index].TryFillPacketLocked(body, bodyLimit))
+                            body.Truncate(before);
+                            break;
+                        }
+                        _ctrl.Dequeue();
+                    }
+                    while (_datagrams.Count > 0)
+                    {
+                        OutgoingDatagram datagram = _datagrams.Peek();
+                        if (now - datagram.QueuedAt > DatagramLifetimeMilliseconds || !_channels.ContainsKey(datagram.StreamId))
+                        {
+                            _datagrams.Dequeue();
+                            continue;
+                        }
+                        int before = body.Length;
+                        new DatagramFrame(datagram.StreamId, datagram.Data).EncodeTo(body);
+                        if (body.Length > fillLimit)
+                        {
+                            body.Truncate(before);
+                            break;
+                        }
+                        _datagrams.Dequeue();
+                    }
+                    if (_channelList.Count > 0)
+                    {
+                        bool progress = true;
+                        int lastIndex = -1;
+                        while (progress && body.Length < fillLimit)
+                        {
+                            progress = false;
+                            int count = _channelList.Count;
+                            for (int step = 0; step < count; step++)
                             {
-                                progress = true;
-                                lastIndex = index;
-                                if (body.Length >= bodyLimit) break;
+                                int index = (_cursor + step) % count;
+                                if (_channelList[index].TryFillPacketLocked(body, fillLimit))
+                                {
+                                    progress = true;
+                                    lastIndex = index;
+                                    if (body.Length >= fillLimit) break;
+                                }
                             }
                         }
+                        if (lastIndex >= 0 && _channelList.Count > 0) _cursor = (lastIndex + 1) % _channelList.Count;
                     }
-                    if (lastIndex >= 0 && _channelList.Count > 0) _cursor = (lastIndex + 1) % _channelList.Count;
+                    if (body.Length > 0 || windows is null || promptWindows) break;
+                    // Nothing fit beside the reserved advertisement: drop the reservation and retry
+                    // once so an oversized control frame still makes progress. WINDOWS stays due.
+                    windows = null;
+                    fillLimit = bodyLimit;
                 }
-                if (body.Length == 0) break;
+                if (body.Length == 0 && !promptWindows) break;
             }
 
             SendStripe? stripe = null;
@@ -1107,6 +1261,14 @@ public sealed class StreamConnection
                 stripe = _openStripe;
                 memberIndex = stripe.Members.Count;
                 new MemberFrame((ulong)memberIndex, pn - stripe.First).EncodeTo(body);
+                if (windows is not null)
+                {
+                    int before = body.Length;
+                    body.WriteBytes(windows.WrittenSpan);
+                    // MEMBER has now been appended, so compare against the packet's full body room.
+                    if (body.Length + headerLength <= maxPacket) windowsWritten = true;
+                    else body.Truncate(before);
+                }
             }
 
             WireWriter writer = new();
@@ -1114,6 +1276,15 @@ public sealed class StreamConnection
             writer.WriteUvarint(below);
             writer.WriteBytes(body.WrittenSpan);
             byte[] bytes = writer.ToArray();
+            int wireBytes = bytes.Length + PacketOverhead;
+            if (paced)
+            {
+                // Reserve and account for the built packet, then return the unused part of the
+                // worst-case reservation so short control packets do not waste a full token slice.
+                _pacer.TryReserve(now, pacingRate, wireReservation);
+                if (wireReservation > wireBytes) _pacer.Refund(wireReservation - wireBytes);
+            }
+            _congestion.OnSend(now, pn, wireBytes);
             if (repair)
             {
                 SentPacket repairPacket = new(pn, bytes, now, pending.Stripe, -1);
@@ -1128,7 +1299,6 @@ public sealed class StreamConnection
             }
             _nextPacketNumber = pn;
             if (windowsWritten) _windowsDue = false;
-            if (paced) _pacingTokens -= bytes.Length + PacketOverhead;
             outbox.Add(bytes);
         }
     }
