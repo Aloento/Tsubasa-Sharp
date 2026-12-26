@@ -29,7 +29,7 @@ tsubasa-sharp --version [--json]
 ### `doctor`
 
 ```text
-tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]
+tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]
 ```
 
 `doctor` 是离线预检，从不联系服务器、不修改系统。默认检查运行时与平台、可执行文件可读性与内嵌密码学自测（Argon2id、X25519、AES-256-GCM），并报告本机载体与 fake-TCP 能力（carrier/fakeTcp）。可选检查：
@@ -37,9 +37,10 @@ tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [-
 - `--profile PATH`：严格加载并校验一个版本 1 配置档案；不会读取或打印它指向的密码环境变量。
 - `--listen HOST:PORT`：校验监听地址（数字 IP、`*` 或 `localhost`，不做 DNS 解析）并尝试绑定一次；`--transport udp|tcp`（默认 `udp`）选择探测 UDP 还是 TCP，端口需在 1..65535。
 - `--check`：仅报告模式，不提示也不修复。
+- `--recovery`：追加本地文件系统的只读检查（`checks[].id="recovery"`）。默认在桌面数据目录中检查 TUN 恢复日志与系统代理恢复账本；`--data-dir PATH` 指定其它目录并隐含 `--recovery`，且优先于 `TSUBASA_ELEVATION_DATA_DIR`。两份文件都不存在时通过；有效的待恢复文件返回 `E_DOCTOR_RECOVERY_PENDING`（实时捕获期间也可能存在，需先停止捕获再重试）；另有 `E_DOCTOR_RECOVERY_CORRUPT`、`E_DOCTOR_RECOVERY_UNREADABLE`、`E_DOCTOR_RECOVERY_DATA_DIRECTORY`。`data` 给出 `dataDirectory`、`tunnelJournal`、`systemProxyLedger`（`absent`/`present`/`corrupt`/`unreadable`），不包含文件内容。该检查不创建目录或锁，不恢复、不删除任何文件，也不验证实时操作系统路由、DNS、代理设置或捕获所有权。未传 `--recovery` 时检查集合与输出不变。
 - `--json`：输出 `tsubasa-sharp.doctor` v1：`mode:'preflight'`、`ok`、`complete:false`、`check`、`checkedAt`、`summary:{pass,fail,skipped,runtimeOnly,unavailable}`、`checks:[{id,status,code,detail,data}]`、`notRun:[{id,status:'runtime-only|unavailable',code,detail}]`。
 
-`ok` 只根据已执行的检查计算；`notRun` 中的项目（服务、时钟偏差、对外可达性、本地握手、监听器健康、TUN、路由/DNS/代理残留、安装权限）不计为通过。成功绑定只证明检查时可用。退出码：0 所有已执行检查通过，1 至少一项失败，2 用法错误。
+`ok` 只根据已执行的检查计算；`notRun` 中的项目（服务、时钟偏差、对外可达性、本地握手、监听器健康、TUN、实时路由/DNS/代理残留、安装权限）不计为通过。成功绑定只证明检查时可用。`--recovery` 只查看本地恢复文件，不能验证实时路由、DNS 或系统代理状态。退出码：0 所有已执行检查通过，1 至少一项失败，2 用法错误。
 
 ### `status`
 

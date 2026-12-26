@@ -6,7 +6,7 @@ Tsubasa-Sharp leaves service management, firewall rules, DNS, and release signin
 
 ## First checks
 
-1. **Confirm the binary and offline prerequisites.** `tsubasa-sharp version --json`; `tsubasa-sharp doctor --json`; add `--profile PATH` to validate a profile/carrier and `--listen HOST:PORT --transport udp|tcp` to check a local listener. `doctor` is offline and read-only: it does not test the remote endpoint, firewall, clock skew, routes, or DNS. Entries in `notRun` are not passes. Exit 1 is a failed check, 2 a usage error.
+1. **Confirm the binary and offline prerequisites.** `tsubasa-sharp version --json`; `tsubasa-sharp doctor --json`; add `--profile PATH` to validate a profile/carrier and `--listen HOST:PORT --transport udp|tcp` to check a local listener. `doctor` is offline and read-only: it does not test the remote endpoint, firewall, clock skew, routes, or DNS. Entries in `notRun` are not passes. Exit 1 is a failed check, 2 a usage error. For a read-only local check of pending recovery files, add `--recovery [--data-dir PATH]`; it validates only the TUN journal and system-proxy ledger files and never restores or verifies live OS state.
 2. **Read service state.** `tsubasa-sharp status --json` reads the state file written by `serve` (see [Service state and status](#service-state-and-status)). It reports `unknown` when the file is missing, stale, or invalid; it always exits 0 when it produced a report. Cross-check with systemd or Task Scheduler.
 3. **Separate the layers.** Profile/password/local-port errors are client startup failures. Handshake failure or silence points at the relay address, blocked carrier traffic, clock skew, or mismatched password/obfuscation/carrier. Successful connection but failing requests points at relay DNS, target reachability, or a protocol the local proxy does not handle.
 
@@ -55,6 +55,8 @@ If a TUN session is interrupted or route/DNS state looks wrong:
 On Windows, Wintun is not bundled and the GUI cannot create an adapter or pass a DLL path. Install a trusted Wintun driver, create an adapter if needed, and make `wintun.dll` available in the application directory or via a CLI `--wintun-dll PATH`. Linux needs `iproute2` plus `resolvectl` (default) or `resolvconf`; direct sockets and fake-TCP need additional privileges (`CAP_NET_RAW`). IPv6 uses the same journal and restore path. Real OS mutation and full TUN paths have unit/mock coverage only. The Linux pkexec elevation flow is not locally tested. macOS has no TUN host and offers no TUN elevation. The gVisor helper and managed netstack were not live-validated under an elevated TUN session in this repository.
 
 For System proxy capture, relaunch the GUI so its system-proxy recovery can run. The ledger is `system-proxy-ledger.json` in the desktop data directory; as with the TUN journal, preserve it until restoration succeeds.
+
+To inspect these recovery artifact files without changing them, run `tsubasa-sharp doctor --json --recovery [--data-dir PATH]`. `E_DOCTOR_RECOVERY_PENDING` means a valid journal or ledger is present and may belong to a live capture: stop capture and rerun. `E_DOCTOR_RECOVERY_CORRUPT` and `E_DOCTOR_RECOVERY_UNREADABLE` mean preserve the file for manual recovery. This check is local and read-only; it does not prove whether OS routes, DNS, or proxy settings still point at the tunnel, and it never repairs them.
 
 ## Logs, state, and privacy
 
