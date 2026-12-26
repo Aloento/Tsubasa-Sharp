@@ -90,7 +90,7 @@ public sealed class StreamConnectionReliabilityTests
     }
 
     [Fact]
-    public async Task RepairFramesRecoverStripeWithOnlyOneMemberReceived()
+    public async Task WholeRepairFramesRecoverStripeWithOnlyOneMemberReceived()
     {
         TestPair pair = CreatePair(clientOptions: c => new StreamConnectionOptions { MaxPacketSize = 256, NowMilliseconds = () => c.Now });
         var (local, remote) = await OpenAndAcceptAsync(pair);
@@ -117,8 +117,8 @@ public sealed class StreamConnectionReliabilityTests
         Assert.True(k > 2);
         ulong maxOffset = members.Max(m => m.Offset);
 
-        List<RepairFrame> repairs = AllFrames(pair.Tap.FromClient).OfType<RepairFrame>().ToList();
-        int needed = 2 * (k - 1);
+        List<WholeRepairFrame> repairs = AllFrames(pair.Tap.FromClient).OfType<WholeRepairFrame>().ToList();
+        int needed = k - 1;
         Assert.True(repairs.Count >= needed);
         Assert.All(repairs, r =>
         {
@@ -128,8 +128,7 @@ public sealed class StreamConnectionReliabilityTests
             Assert.Equal(baseline + 1, r.First);
         });
         for (int i = 0; i < needed; i++) Assert.Equal(StreamFec.RepairSeed(i), repairs[i].Seed);
-        for (int i = needed; i < repairs.Count; i++)
-            Assert.Contains(repairs.Take(needed), r => r.Seed == repairs[i].Seed);
+        Assert.Equal(repairs.Count, repairs.Select(r => r.Seed).Distinct().Count());
 
         byte[] received = new byte[payload.Length];
         int offset = 0;
@@ -231,8 +230,8 @@ public sealed class StreamConnectionReliabilityTests
         connection.ReceivePacket(StreamPacket.ReportOnly(new TallyFrame(1, 2, 1, Array.Empty<TallyStripe>())).Encode());
         long afterLoss = Math.Max(2L * StreamProtocol.DefaultMaxPacketSize, initial / 2);
         Assert.Equal(afterLoss, connection.CongestionWindow);
-        Assert.True(connection.UnacknowledgedPacketCount > 2);
-        Assert.Contains(AllFrames(sent), f => f is RepairFrame);
+        Assert.Equal(2, connection.UnacknowledgedPacketCount); // one lost member remains, plus its whole-symbol replacement
+        Assert.Contains(AllFrames(sent), f => f is WholeRepairFrame);
 
         connection.ReceivePacket(StreamPacket.ReportOnly(new TallyFrame(2, 3, 3, Array.Empty<TallyStripe>())).Encode());
         Assert.Equal(afterLoss + StreamProtocol.DefaultMaxPacketSize, connection.CongestionWindow);

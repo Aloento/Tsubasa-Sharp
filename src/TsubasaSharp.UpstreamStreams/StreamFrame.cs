@@ -88,16 +88,17 @@ public sealed record PingFrame : StreamFrame
 }
 
 /// <summary>
-/// REPAIR = 0x07 | first uv | span uv | k uv | seed u32 BE | len uv | coded[len].
-/// Carries and validates REPAIR; FEC is not computed or applied.
+/// WREPAIR = 0x14 | first uv | span uv | k uv | seed u32 BE | len uv | coded[len].
+/// The fields match REPAIR, but each source symbol is one complete numbered packet rather than
+/// one half of a packet. This is the only repair representation on the latest stream wire.
 /// </summary>
-public sealed record RepairFrame(ulong First, ulong Span, ulong K, uint Seed, ReadOnlyMemory<byte> Coded) : StreamFrame
+public sealed record WholeRepairFrame(ulong First, ulong Span, ulong K, uint Seed, ReadOnlyMemory<byte> Coded) : StreamFrame
 {
-    public override StreamFrameType Type => StreamFrameType.Repair;
+    public override StreamFrameType Type => StreamFrameType.WholeRepair;
 
     internal override void EncodeTo(WireWriter writer)
     {
-        writer.WriteByte((byte)StreamFrameType.Repair);
+        writer.WriteByte((byte)StreamFrameType.WholeRepair);
         writer.WriteUvarint(First);
         writer.WriteUvarint(Span);
         writer.WriteUvarint(K);

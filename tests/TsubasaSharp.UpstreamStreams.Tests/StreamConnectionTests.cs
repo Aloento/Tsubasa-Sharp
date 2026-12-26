@@ -162,7 +162,7 @@ public sealed class StreamConnectionTests
                 if (frame is StreamDataFrame) dataFrames++;
         }
         Assert.True(maxPacket <= 128);
-        Assert.True(dataFrames >= 40);
+        Assert.True(dataFrames >= 40, $"expected at least 40 data frames, got {dataFrames}, max packet {maxPacket}");
 
         byte[] received = new byte[payload.Length];
         int offset = 0;
@@ -200,7 +200,7 @@ public sealed class StreamConnectionTests
         pair.Tap.Pump();
         Assert.True(dropped);
         Assert.Equal(1, pair.Tap.DroppedFromClient);
-        Assert.Contains(pair.Tap.FromClient, p => StreamPacket.Parse(p).Frames.Any(f => f is RepairFrame));
+        Assert.Contains(pair.Tap.FromClient, p => StreamPacket.Parse(p).Frames.Any(f => f is WholeRepairFrame));
 
         byte[] received = new byte[16];
         int n = await remote.ReadAsync(received).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
@@ -222,7 +222,7 @@ public sealed class StreamConnectionTests
             StreamPacket parsed = StreamPacket.Parse(packet);
             foreach (StreamFrame frame in parsed.Frames)
             {
-                if (frame is RepairFrame) return true;
+                if (frame is WholeRepairFrame) return true;
                 if (frame is StreamDataFrame d && d.Data.Length > 0) return true;
             }
             return false;
