@@ -14,7 +14,7 @@ internal static class TunnelHostValidation
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("InterfaceName must not be empty or whitespace.", paramName);
         if (name.Length > 15)
-            throw new ArgumentException("InterfaceName is limited to 15 characters so it is valid on both Linux and Windows.", paramName);
+            throw new ArgumentException("InterfaceName is limited to 15 characters so it is valid on Linux, Windows and macOS.", paramName);
         for (int i = 0; i < name.Length; i++)
         {
             char c = name[i];

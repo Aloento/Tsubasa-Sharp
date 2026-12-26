@@ -60,7 +60,7 @@ internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, Obf
 /// <summary>
 /// Foreground desktop TUN command. It composes a real TUN device, OS routes/DNS ownership, the
 /// rule/DNS router and the authenticated relay; it refuses rule sets that the DNS bridge cannot
-/// represent safely. Requires OS privileges and an installed TUN driver (Wintun on Windows).
+/// represent safely. Requires OS privileges and the platform TUN adapter (Wintun on Windows, utun on macOS).
 /// </summary>
 internal static class TunCommand
 {
@@ -130,12 +130,15 @@ internal static class TunCommand
         writer.WriteLine("contents, and restores it exactly; it is intended for isolated namespaces without netns-aware resolved.");
         writer.WriteLine("--relay-ip must be an IPv4 address used both for the relay connection and");
         writer.WriteLine("its bypass route; when omitted it is resolved once from the profile server before routes change.");
-        writer.WriteLine("--interface defaults to tsubasa0 and --mtu to 1400. --journal overrides the recovery journal path.");
+        writer.WriteLine("--interface defaults to tsubasa0 on Linux/Windows and to utun on macOS (the kernel chooses utunN);");
+        writer.WriteLine("--mtu defaults to 1400. --journal overrides the recovery journal path.");
         writer.WriteLine("`--password` overrides the profile's password environment variable. Its value is visible in the");
         writer.WriteLine("process command line; prefer the environment variable. This command never prints the value.");
         writer.WriteLine("Windows requires an existing Wintun adapter unless --create-adapter is passed, and wintun.dll must be");
         writer.WriteLine("available in the application directory or via --wintun-dll PATH. Linux needs CAP_NET_ADMIN/root and");
-        writer.WriteLine("iproute2 plus resolvectl (or the resolvconf backend); SO_BINDTODEVICE needs CAP_NET_RAW. Cancel with");
+        writer.WriteLine("iproute2 plus resolvectl (or the resolvconf backend); SO_BINDTODEVICE needs CAP_NET_RAW. macOS needs");
+        writer.WriteLine("root or the system networking entitlement and uses a utun control-socket interface with ifconfig, route");
+        writer.WriteLine("and networksetup for interface, route and DNS ownership. Cancel with");
         writer.WriteLine("--run-seconds N (1..86400) links a timeout into the session cancellation and stops cleanly, restoring");
         writer.WriteLine("routes, DNS and the journal; it is meant for automated validation. Without it tun runs until");
         writer.WriteLine("Ctrl+C; Stop restores routes, DNS and the proxy journal state.");
@@ -159,24 +162,26 @@ internal static class TunCommand
         CancellationToken runToken = runCancellation?.Token ?? cancellationToken;
         await using var host = new TunnelHostClass(prepared.Options);
         int exitCode = 0;
+        string activeInterface = prepared.Options.InterfaceName;
         using TunControlStream? control = parsed.Control ? new TunControlStream(stdout) : null;
         try
         {
             await host.StartAsync(runToken).ConfigureAwait(false);
+            activeInterface = host.GetSnapshot().InterfaceName;
             if (control is not null)
             {
                 string server = prepared.Options.RelayBypassAddresses.Count > 0
                     ? prepared.Options.RelayBypassAddresses[0] + ":" + prepared.ServerPort.ToString(CultureInfo.InvariantCulture)
                     : string.Empty;
                 control.WriteReady(
-                    prepared.Options.InterfaceName,
+                    activeInterface,
                     prepared.Options.Netstack == TunNetstack.Gvisor ? "gvisor" : "managed",
                     prepared.Options.EnableIpv6,
                     server);
             }
             else
             {
-                stdout.WriteLine($"tun: running interface={prepared.Options.InterfaceName} state={host.State}");
+                stdout.WriteLine($"tun: running interface={activeInterface} state={host.State}");
             }
             using CancellationTokenSource? statsCancellation = control is null
                 ? null
@@ -236,7 +241,7 @@ internal static class TunCommand
         }
         if (exitCode == 0 && control is null)
         {
-            stdout.WriteLine($"tun: stopped interface={parsed.InterfaceName}");
+            stdout.WriteLine($"tun: stopped interface={activeInterface}");
         }
         return exitCode;
     }
@@ -295,7 +300,9 @@ internal static class TunCommand
             ? new LinuxTunnelPlatform(new TunnelProcessRunner(), dnsBackend: parsed.LinuxDnsBackend)
             : OperatingSystem.IsWindows()
                 ? new WindowsTunnelPlatform(new TunnelProcessRunner())
-                : null;
+                : OperatingSystem.IsMacOS()
+                    ? new MacOsTunnelPlatform(new TunnelProcessRunner())
+                    : null;
         ClientProfile profile;
         try
         {
@@ -734,7 +741,7 @@ internal static class TunCommand
         string? dnsBootstrapText = null;
         string? dnsServerName = null;
         string? relayIpText = null;
-        string interfaceName = "tsubasa0";
+        string interfaceName = OperatingSystem.IsMacOS() ? "utun" : "tsubasa0";
         int mtu = DefaultMtu;
         string? journalPath = null;
         bool createAdapter = false;

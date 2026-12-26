@@ -398,7 +398,7 @@ public sealed class TunnelHost : IAsyncDisposable
             snapshot = new TunnelHostSnapshot
             {
                 State = _state,
-                InterfaceName = _request.InterfaceName,
+                InterfaceName = (_sessionRequest ?? _request).InterfaceName,
                 PlatformId = _platformId,
                 JournalPath = _journal.FilePath,
                 JournalPresent = journalPresent,
@@ -546,6 +546,13 @@ public sealed class TunnelHost : IAsyncDisposable
             device = (_options.DeviceFactory ?? TunDeviceFactory.Create)(_deviceOptions);
             if (device is null)
                 throw new InvalidOperationException("The device factory returned null.");
+            TunnelPlatformRequest sessionRequest = _request;
+            if (device.InterfaceName is not null)
+            {
+                TunnelHostValidation.ValidateInterfaceName(device.InterfaceName, nameof(device.InterfaceName));
+                if (!string.Equals(device.InterfaceName, sessionRequest.InterfaceName, StringComparison.Ordinal))
+                    sessionRequest = sessionRequest with { InterfaceName = device.InterfaceName };
+            }
             lock (_sync)
             {
                 _sessionDevice = device;
@@ -554,12 +561,12 @@ public sealed class TunnelHost : IAsyncDisposable
             AddLog(TunnelHostLogLevel.Debug, "DeviceOpened", "The TUN device was opened.");
 
             stage = TunnelHostErrorCode.PlatformCaptureFailed;
-            snapshot = await platform.CaptureAsync(_request, cancellationToken).ConfigureAwait(false);
-            ValidateCapturedSnapshot(platform, snapshot, _request);
+            snapshot = await platform.CaptureAsync(sessionRequest, cancellationToken).ConfigureAwait(false);
+            ValidateCapturedSnapshot(platform, snapshot, sessionRequest);
             lock (_sync)
             {
                 _sessionSnapshot = snapshot;
-                _sessionRequest = _request;
+                _sessionRequest = sessionRequest;
             }
             AddLog(TunnelHostLogLevel.Debug, "PlatformCaptured", "The prior OS network state was captured.");
 
@@ -568,7 +575,7 @@ public sealed class TunnelHost : IAsyncDisposable
             ISocketProtector? protector;
             try
             {
-                protector = ResolveSocketProtector(platform, snapshot);
+                protector = ResolveSocketProtector(platform, snapshot, sessionRequest);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -612,14 +619,14 @@ public sealed class TunnelHost : IAsyncDisposable
             {
                 CreatedAtUtc = Now(),
                 PlatformSnapshot = snapshot,
-                Request = _request,
+                Request = sessionRequest,
             });
             journalWritten = true;
             AddLog(TunnelHostLogLevel.Info, "JournalWritten", "The recovery journal was durably written before OS mutation.");
 
             stage = TunnelHostErrorCode.PlatformApplyFailed;
             cancellationToken.ThrowIfCancellationRequested();
-            await platform.ApplyAsync(snapshot, _request, cancellationToken).ConfigureAwait(false);
+            await platform.ApplyAsync(snapshot, sessionRequest, cancellationToken).ConfigureAwait(false);
             lock (_sync)
                 _osStateApplied = true;
             AddLog(TunnelHostLogLevel.Info, "PlatformApplied", "TUN address, routes, MTU and DNS were applied.");
@@ -1164,13 +1171,13 @@ public sealed class TunnelHost : IAsyncDisposable
         }
     }
 
-    private ISocketProtector? ResolveSocketProtector(ITunnelPlatform platform, TunnelPlatformSnapshot snapshot)
+    private ISocketProtector? ResolveSocketProtector(ITunnelPlatform platform, TunnelPlatformSnapshot snapshot, TunnelPlatformRequest request)
     {
         if (_options.SocketProtector is not null)
             return _options.SocketProtector;
         if (!_options.EnablePlatformSocketProtection)
             return null;
-        return platform.CreateSocketProtector(snapshot, _request);
+        return platform.CreateSocketProtector(snapshot, request);
     }
 
     private static bool RequiresSocketProtection(TunnelHostOptions options)

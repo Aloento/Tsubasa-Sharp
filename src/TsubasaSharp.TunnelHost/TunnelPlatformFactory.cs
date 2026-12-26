@@ -16,9 +16,11 @@ public static class TunnelPlatformFactory
             return new LinuxTunnelPlatform(runner, dnsBackend: options.LinuxDnsBackend);
         if (OperatingSystem.IsWindows())
             return new WindowsTunnelPlatform(runner);
+        if (OperatingSystem.IsMacOS())
+            return new MacOsTunnelPlatform(runner);
 
         throw new TunnelHostException(
             TunnelHostErrorCode.UnsupportedPlatform,
-            $"Desktop TUN host OS ownership is not implemented for this operating system ({RuntimeInformation.OSDescription}). Only Linux (iproute2/resolvectl) and Windows (PowerShell/NetTCPIP) are supported.");
+            $"Desktop TUN host OS ownership is not implemented for this operating system ({RuntimeInformation.OSDescription}). Linux (iproute2/resolvectl), Windows (PowerShell/NetTCPIP) and macOS (utun/route/networksetup) are supported.");
     }
 }

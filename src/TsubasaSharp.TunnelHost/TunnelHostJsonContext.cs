@@ -108,6 +108,40 @@ internal sealed record WindowsPlatformState
     public int Ipv6UpstreamInterfaceIndex { get; init; }
 }
 
+internal sealed record MacOsRouteNextHopState
+{
+    public required string Gateway { get; init; }
+    public required string Interface { get; init; }
+}
+
+internal sealed record MacOsBypassRouteState
+{
+    public required string Address { get; init; }
+    public required bool NeedsPinnedRoute { get; init; }
+}
+
+internal sealed record MacOsServiceDnsState
+{
+    public required string Service { get; init; }
+    public required bool HadExplicitServers { get; init; }
+    public required string[] Servers { get; init; }
+}
+
+internal sealed record MacOsDnsState
+{
+    public required MacOsServiceDnsState[] Services { get; init; }
+    public required string[] AppliedServers { get; init; }
+}
+
+internal sealed record MacOsPlatformState
+{
+    public required string InterfaceName { get; init; }
+    public required MacOsRouteNextHopState UpstreamIpv4 { get; init; }
+    public MacOsRouteNextHopState? UpstreamIpv6 { get; init; }
+    public required MacOsBypassRouteState[] BypassRoutes { get; init; }
+    public MacOsDnsState? Dns { get; init; }
+}
+
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     WriteIndented = false,
@@ -115,5 +149,6 @@ internal sealed record WindowsPlatformState
 [JsonSerializable(typeof(TunnelJournalDocument))]
 [JsonSerializable(typeof(LinuxPlatformState))]
 [JsonSerializable(typeof(WindowsPlatformState))]
+[JsonSerializable(typeof(MacOsPlatformState))]
 [JsonSerializable(typeof(string[]))]
 internal sealed partial class TunnelHostJsonContext : JsonSerializerContext;

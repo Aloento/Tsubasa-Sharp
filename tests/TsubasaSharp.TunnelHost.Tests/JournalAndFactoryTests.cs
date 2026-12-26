@@ -174,6 +174,12 @@ public sealed class JournalAndFactoryTests
             Assert.IsType<LinuxTunnelPlatform>(created);
             Assert.Equal(LinuxTunnelPlatform.PlatformName, created.Id);
         }
+        else if (OperatingSystem.IsMacOS())
+        {
+            ITunnelPlatform created = TunnelPlatformFactory.Create(options);
+            Assert.IsType<MacOsTunnelPlatform>(created);
+            Assert.Equal(MacOsTunnelPlatform.PlatformName, created.Id);
+        }
         else
         {
             TunnelHostException unsupported = Assert.Throws<TunnelHostException>(() => TunnelPlatformFactory.Create(options));
