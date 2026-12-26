@@ -38,6 +38,10 @@ COMPONENTS = ("core", "desktop", "android", "ios", "gvisor", "docs", "checks")
 GVISOR_SCRIPT = "scripts/native/build-gvisor-helper.sh"
 GVISOR_HELPER_NAMES = frozenset({"gvisor-helper", "gvisor-helper.exe"})
 WINTUN_RIDS = frozenset({"win-x64", "win-arm64"})
+WINDIVERT_FILES = frozenset({
+    "native/win-x64/WinDivert.dll", "native/win-x64/WinDivert64.sys",
+    "native/win-x64/LICENSE.WinDivert", "native/win-x64/NOTICE.WinDivert",
+})
 APP_TARGET_NODES = {"desktop": "app:desktop", "android": "app:android", "ios": "app:ios"}
 APP_TARGET_PROPERTIES = {
     "desktop": {
@@ -409,6 +413,14 @@ def _classify_file(path: str, graph: Graph) -> Tuple[bool, Set[str], bool, bool]
     if _is_wintun_file(path):
         # The official Windows Wintun payload is shipped by both the CLI and desktop
         # bundles. It is Windows-only and unrelated to the gVisor helper build.
+        if CLI_PROJECT not in graph.projects:
+            return docs, seeds, True, False
+        seeds.add(CLI_PROJECT)
+        seeds.add(APP_TARGET_NODES["desktop"])
+        return docs, seeds, False, False
+    if path in WINDIVERT_FILES:
+        # WinDivert is the Windows x64 fake-TCP receive/inject payload. Only the
+        # CLI and desktop app ship it; mobile heads and the gVisor helper do not.
         if CLI_PROJECT not in graph.projects:
             return docs, seeds, True, False
         seeds.add(CLI_PROJECT)

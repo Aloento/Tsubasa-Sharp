@@ -165,12 +165,15 @@ download the latest (or `-Version`) release archive from
 `https://github.com/Aloento/Tsubasa-Sharp/releases`, verify it against the
 release `SHA256SUMS`, extract it and run its bundled `install-server.ps1`. An
 offline archive can be supplied with `-ArchivePath`; `-Rid`, `-InstallDir`,
-`-Port`, `-Listen`, `-HostName`, `-NoTask`, `-NoStart` and `-SkipVerify` are
-available. The server is installed per user under
-`%LOCALAPPDATA%\Programs\Tsubasa-Sharp\server` with a `current` directory, a
-generated `server.json` (if missing) and the per-user Scheduled Task
-`Tsubasa-Sharp Server` (at logon, interactive, limited). It is not a Windows SCM
-service and requires no Administrator rights.
+`-Port`, `-Listen`, `-HostName`, `-NoService`, `-NoStart` and `-SkipVerify` are
+available. By default the server is installed under
+`%ProgramData%\Tsubasa-Sharp\server` with a `current` directory, a generated
+`server.json` (if missing) and the auto-start Windows service
+`TsubasaSharpServer` (display name `Tsubasa-Sharp Server`) running as
+LocalSystem. The install requires an elevated Administrator prompt. Pass
+`-NoService` (or the compatibility alias `-NoTask`) to install per user under
+`%LOCALAPPDATA%\Programs\Tsubasa-Sharp\server` without registering a service.
+Legacy per-user Scheduled Tasks are retired during migration.
 
 `install-server-en.sh` and `install-server-zh-CN.sh` (Linux, run with `sudo bash`):
 download the matching archive from GitHub Releases (or use `--archive` next to

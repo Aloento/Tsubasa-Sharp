@@ -771,6 +771,7 @@ def check_ci_change_detection(report: Report, root: Path) -> None:
         ("gVisor helper source and binaries trigger helper/core/desktop", ("native/gvisor-helper/main.go", "native/win-x64/gvisor-helper.exe"), {"core", "desktop", "gvisor", "checks"}),
         ("gVisor build script triggers only helper checks", ("scripts/native/build-gvisor-helper.sh",), {"gvisor", "checks"}),
         ("Wintun payload triggers CLI and desktop builds only", ("native/win-x64/wintun/wintun.dll", "native/win-arm64/wintun/LICENSE.txt"), {"core", "desktop", "checks"}),
+        ("WinDivert payload triggers only Windows CLI and desktop builds", ("native/win-x64/WinDivert.dll", "native/win-x64/WinDivert64.sys", "native/win-x64/LICENSE.WinDivert", "native/win-x64/NOTICE.WinDivert"), {"core", "desktop", "checks"}),
         ("unknown path falls back to full coverage", ("benchmarks/oracle/go.mod",), all_components),
     )
     for label, files, expected in scenarios:
@@ -922,6 +923,14 @@ def check_release_tooling(report: Report, root: Path) -> None:
         "Android client includes a VPN-service tunnel engine" in notes and "no production tunnel engine" not in notes and "embeds a Network Extension packet-tunnel provider" in notes and "shared-UI preview" not in notes and "self-signed IPA cannot activate the extension" in notes,
         "release notes distinguish the Android VpnService client from the ad-hoc signed iOS build and its signing limits",
     )
+    report.check(
+        all(token in notes for token in ("Post-quantum sessions", "Upstream stream transport", "Multipath and roaming", "QUIC look", "Layer 3 VPN", "Windows and macOS capture", "Wintun 0.14.1", "WinDivert", "macOS now has a utun TUN host", "GUI profiles provide a carrier picker")),
+        "release notes summarize the post-quantum, stream, multipath, look, layer 3, Windows/macOS capture and desktop changes",
+    )
+    report.check(
+        "Windows service `TsubasaSharpServer`" in notes and "per-user Scheduled Task" not in notes and "not a Windows SCM service" not in notes,
+        "release notes describe the installed Windows SCM service instead of the retired per-user task",
+    )
     apple_stub = {
         "file": build_release.ios_applesigned_ipa_name("1.2.3"),
         "teamId": "AB12CD34EF",
@@ -945,6 +954,10 @@ def check_release_tooling(report: Report, root: Path) -> None:
     report.check(
         apple_stub["file"] in apple_readme and "ios-signing.json" in apple_readme and build_release.ios_ipa_name("1.2.3") in apple_readme,
         "README lists both iOS IPA assets and the signing evidence when Apple Developer signing is configured",
+    )
+    report.check(
+        "TsubasaSharpServer" in apple_readme and "per-user Scheduled Task that runs the server at logon" not in apple_readme and "not a Windows SCM service" not in apple_readme,
+        "generated release README describes the Windows SCM service instead of the retired per-user task",
     )
     android_stub = {"mode": build_release.MODE_DEMO, "certSha256": "0" * 64, "certSha256Fingerprint": ":".join(["00"] * 32)}
     adhoc_signing = build_release._signing_text(

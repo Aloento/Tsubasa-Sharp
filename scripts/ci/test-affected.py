@@ -102,6 +102,15 @@ class AffectedComponentsTests(unittest.TestCase):
         ):
             self.assertComponents((path,), {"core", "desktop", "checks"})
 
+    def test_windivert_windows_payload_triggers_cli_and_desktop_only(self) -> None:
+        for path in (
+            "native/win-x64/WinDivert.dll",
+            "native/win-x64/WinDivert64.sys",
+            "native/win-x64/LICENSE.WinDivert",
+            "native/win-x64/NOTICE.WinDivert",
+        ):
+            self.assertComponents((path,), {"core", "desktop", "checks"})
+
     def test_unknown_path_and_build_inputs_fall_back_to_full_coverage(self) -> None:
         for path in ("benchmarks/oracle/go.mod", "global.json", "Directory.Build.props", "TsubasaSharp.Core.slnf"):
             result = affected.compute([path], ROOT, self.graph)
