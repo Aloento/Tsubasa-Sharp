@@ -393,6 +393,20 @@
                                 <TextBlock Classes="caption" Foreground="{DynamicResource TextBrush}" Text="{Binding EditorGeneralErrorDetail}" IsVisible="{Binding HasEditorGeneralErrorDetail}" />
                             </StackPanel>
                         </Border>
+                        <StackPanel Spacing="6" IsVisible="{Binding ShowPresetSelector}">
+                            <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.Preset}" />
+                            <ComboBox ItemsSource="{Binding PresetOptions}" SelectedItem="{Binding SelectedPreset, Mode=TwoWay}"
+                                      IsEnabled="{Binding IsPresetSelectorEnabled}" HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="{ui:Loc Nodes.Editor.Preset}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PresetOptionViewModel">
+                                        <TextBlock Text="{Binding Label}" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.PresetHint}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding SelectedPresetHint}" />
+                        </StackPanel>
                         <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="12">
                             <StackPanel Grid.ColumnSpan="2" Spacing="4">
                                 <TextBlock Classes="label" TextWrapping="Wrap" Text="{ui:Loc Nodes.Editor.Name}" />

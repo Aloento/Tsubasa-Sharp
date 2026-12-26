@@ -44,6 +44,28 @@ public sealed class CarrierOptionViewModel : ObservableObject
     public override string ToString() => Label;
 }
 
+/// <summary>One named starting setup in the new-profile editor.</summary>
+public sealed class PresetOptionViewModel : ObservableObject
+{
+    private readonly LocalizationService _loc;
+
+    public PresetOptionViewModel(LocalizationService loc, ClientPreset value)
+    {
+        _loc = loc;
+        Value = value;
+    }
+
+    public ClientPreset Value { get; }
+    public string Label => _loc[DisplayText.PresetLabelKey(Value)];
+    public string Hint => _loc[DisplayText.PresetHintKey(Value)];
+    internal void RefreshLocalized()
+    {
+        RaisePropertyChanged(nameof(Label));
+        RaisePropertyChanged(nameof(Hint));
+    }
+    public override string ToString() => Label;
+}
+
 /// <summary>Validated catalog entry shown in the profile list and details panel.</summary>
 public sealed class ProfileItemViewModel : ObservableObject
 {
@@ -172,6 +194,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     private bool _editorUpstreamStreams;
     private string? _editorLookName;
     private bool _isAdvancedEditorOpen;
+    private PresetOptionViewModel _selectedPreset;
     private ObfsOptionViewModel _selectedObfs;
     private CarrierOptionViewModel _selectedCarrier;
 
@@ -211,6 +234,12 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         if (_latencyTimeout <= TimeSpan.Zero || _latencyTimeout > NodeLatencyProbe.MaxTimeout)
             throw new ArgumentOutOfRangeException(nameof(latencyTimeout), "Latency timeout must be positive and at most five minutes.");
 
+        PresetOptions =
+        [
+            new(loc, ClientPreset.Recommended),
+            new(loc, ClientPreset.UpstreamCompatible),
+        ];
+        _selectedPreset = PresetOptions[0];
         ObfsOptions =
         [
             new(loc, ObfsPrefix.Off),
@@ -247,6 +276,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
 
     public ObservableCollection<ProfileItemViewModel> Profiles { get; } = new();
     public ObservableCollection<InvalidProfileItemViewModel> InvalidProfiles { get; } = new();
+    public IReadOnlyList<PresetOptionViewModel> PresetOptions { get; }
     public IReadOnlyList<ObfsOptionViewModel> ObfsOptions { get; }
     public IReadOnlyList<CarrierOptionViewModel> CarrierOptions { get; }
 
@@ -334,6 +364,9 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public bool IsEditorOpen => _editorOpen;
     public bool IsEditorNew => _editorIsNew;
     public bool IsEditorIdReadOnly => !_editorIsNew;
+    /// <summary>The starting setup is shown only while creating a profile, never while editing an existing one.</summary>
+    public bool ShowPresetSelector => _editorOpen && _editorIsNew;
+    public bool IsPresetSelectorEnabled => ShowPresetSelector && !_isSaving;
     public string EditorTitle => _loc[_editorIsNew ? LocKeys.NodesEditorNewTitle : LocKeys.NodesEditorEditTitle];
     /// <summary>True when optional protocol settings are expanded. Basic connection fields are always visible.</summary>
     public bool IsAdvancedEditorOpen => _isAdvancedEditorOpen;
@@ -361,8 +394,44 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public string EditorLookName
     {
         get => _editorLookName ?? string.Empty;
-        set => SetProperty(ref _editorLookName, value ?? string.Empty);
+        set
+        {
+            if (!SetProperty(ref _editorLookName, value ?? string.Empty))
+                return;
+            string trimmed = (_editorLookName ?? string.Empty).Trim();
+            // Under the recommended starting setup a nonblank look name selects QUIC look instead
+            // of TLS obfuscation. Manual obfuscation choices still win when selected afterwards.
+            if (_editorOpen && _editorIsNew && _selectedPreset.Value == ClientPreset.Recommended
+                && trimmed.Length > 0 && ClientProfile.IsValidLookName(trimmed)
+                && (_selectedObfs?.Value ?? ObfsPrefix.Off) == ObfsPrefix.Tls)
+            {
+                _selectedObfs = ObfsOptions.Single(o => o.Value == ObfsPrefix.Off);
+                RaisePropertyChanged(nameof(SelectedObfs));
+            }
+        }
     }
+
+    /// <summary>
+    /// Applies a named starting setup only when the user explicitly selects it for a new profile.
+    /// Connection fields and unrelated optional settings stay in the draft; existing profiles ignore selection.
+    /// </summary>
+    public PresetOptionViewModel SelectedPreset
+    {
+        get => _selectedPreset;
+        set
+        {
+            if (value is null || ReferenceEquals(_selectedPreset, value))
+                return;
+            if (!IsPresetSelectorEnabled)
+            {
+                RaisePropertyChanged(nameof(SelectedPreset));
+                return;
+            }
+            ApplyPreset(value.Value);
+        }
+    }
+
+    public string SelectedPresetHint => _selectedPreset.Hint;
 
     public ObfsOptionViewModel SelectedObfs
     {
@@ -544,7 +613,10 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorIsNew = true;
         _editingId = null;
         _editorId = string.Empty;
-        ClientProfile defaults = ClientProfile.DefaultLossy;
+        ClientProfile defaults = ClientPresets.Create(
+            ClientPreset.Recommended,
+            ClientProfile.DefaultLossy.ServerHost,
+            ClientProfile.DefaultLossy.ServerPort);
         _editorName = defaults.Name;
         _editorServerHost = defaults.ServerHost;
         _editorServerPort = defaults.ServerPort.ToString(CultureInfo.InvariantCulture);
@@ -556,6 +628,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorReorder = defaults.Reorder;
         _editorUpstreamStreams = defaults.UpstreamStreams;
         _editorLookName = defaults.LookName;
+        _selectedPreset = PresetOptions.Single(o => o.Value == ClientPreset.Recommended);
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == defaults.ObfsPrefix) ?? ObfsOptions[0];
         _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == defaults.Carrier) ?? CarrierOptions[0];
         _isAdvancedEditorOpen = false;
@@ -586,6 +659,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorReorder = profile.Reorder;
         _editorUpstreamStreams = profile.UpstreamStreams;
         _editorLookName = profile.LookName;
+        _selectedPreset = PresetOptions.Single(o => o.Value == ClientPreset.Recommended);
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == profile.ObfsPrefix) ?? ObfsOptions[0];
         _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == profile.Carrier) ?? CarrierOptions[0];
         // Show optional settings immediately when the profile already relies on them, so an edit
@@ -618,16 +692,64 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
 
     private bool HasNonDefaultAdvancedOptions()
     {
-        ClientProfile defaults = ClientProfile.DefaultLossy;
-        return _editorPasswordEnv != defaults.PasswordEnvironmentVariable
+        // Recommended is the baseline for newly created profiles. Editing a matching profile should
+        // therefore stay compact; legacy or manually customised protocol settings remain visible.
+        ClientPresetSettings defaults = ClientPresets.Resolve(ClientPreset.Recommended);
+        return _editorPasswordEnv != ClientProfile.DefaultLossy.PasswordEnvironmentVariable
             || _editorFecGeneration != defaults.FecGeneration.ToString(CultureInfo.InvariantCulture)
             || _editorFecRepairs != defaults.FecRepairs.ToString(CultureInfo.InvariantCulture)
             || _editorHarq != defaults.Harq
             || _editorReorder != defaults.Reorder
-            || _editorUpstreamStreams != defaults.UpstreamStreams
+            || _editorUpstreamStreams
             || !string.IsNullOrWhiteSpace(_editorLookName)
             || (_selectedObfs?.Value ?? ObfsPrefix.Off) != defaults.ObfsPrefix
             || (_selectedCarrier?.Value ?? CarrierSelectionMode.Auto) != defaults.Carrier;
+    }
+
+    /// <summary>Applies a preset's protocol settings to the open new-profile draft without saving it.</summary>
+    private void ApplyPreset(ClientPreset preset)
+    {
+        if (!ShowPresetSelector || _isSaving)
+            return;
+
+        string lookName = (_editorLookName ?? string.Empty).Trim();
+        bool keepLook = preset == ClientPreset.Recommended && lookName.Length > 0;
+        ClientPresetSettings settings;
+        string? lookErrorKey = null;
+        if (keepLook && ClientProfile.IsValidLookName(lookName))
+        {
+            settings = ClientPresets.Resolve(preset, lookName: lookName);
+        }
+        else if (keepLook)
+        {
+            // Keep an invalid look name in the draft so the user can correct it. A nonblank look
+            // still turns obfuscation off; the existing field validation explains what is wrong.
+            settings = ClientPresets.Resolve(preset) with { ObfsPrefix = ObfsPrefix.Off };
+            lookErrorKey = LocKeys.NodesErrorLookName;
+        }
+        else
+        {
+            // The upstream-compatible baseline has no QUIC look, so explicitly choosing it clears
+            // the look host name along with switching to obfuscation Off.
+            settings = ClientPresets.Resolve(preset);
+        }
+
+        _editorFecGeneration = settings.FecGeneration.ToString(CultureInfo.InvariantCulture);
+        _editorFecRepairs = settings.FecRepairs.ToString(CultureInfo.InvariantCulture);
+        _editorHarq = settings.Harq;
+        _editorReorder = settings.Reorder;
+        _selectedObfs = ObfsOptions.Single(o => o.Value == settings.ObfsPrefix);
+        _selectedCarrier = CarrierOptions.Single(o => o.Value == settings.Carrier);
+        _editorLookName = keepLook ? lookName : settings.LookName;
+        _selectedPreset = PresetOptions.Single(o => o.Value == preset);
+        _fecGenErrorKey = null;
+        _fecRepErrorKey = null;
+        _lookNameErrorKey = lookErrorKey;
+        _editorGeneralKey = null;
+        _editorGeneralDetail = null;
+        if (lookErrorKey is not null)
+            SetAdvancedEditorOpen(true);
+        RaiseAllPropertiesChanged();
     }
 
     private void SetAdvancedEditorOpen(bool value)
@@ -1007,6 +1129,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             option.RefreshLocalized();
         foreach (CarrierOptionViewModel option in CarrierOptions)
             option.RefreshLocalized();
+        foreach (PresetOptionViewModel option in PresetOptions)
+            option.RefreshLocalized();
         RebuildInvalidProfiles();
         RaiseAllPropertiesChanged();
         NotifyCommands();
@@ -1049,6 +1173,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _isSaving = value;
         RaisePropertyChanged(nameof(IsSaving));
         RaisePropertyChanged(nameof(IsBusy));
+        RaisePropertyChanged(nameof(IsPresetSelectorEnabled));
         NotifyCommands();
     }
 

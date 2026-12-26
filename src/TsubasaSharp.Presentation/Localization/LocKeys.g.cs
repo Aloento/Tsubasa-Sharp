@@ -1024,4 +1024,16 @@ public static class LocKeys
     public const string NodesErrorLookNameObfs = "Nodes.Error.LookNameObfs";
     /// <summary><c>Nodes.Error.LookNameCarrier</c></summary>
     public const string NodesErrorLookNameCarrier = "Nodes.Error.LookNameCarrier";
+    /// <summary><c>Nodes.Editor.Preset</c></summary>
+    public const string NodesEditorPreset = "Nodes.Editor.Preset";
+    /// <summary><c>Nodes.Editor.PresetHint</c></summary>
+    public const string NodesEditorPresetHint = "Nodes.Editor.PresetHint";
+    /// <summary><c>Nodes.Editor.PresetRecommended</c></summary>
+    public const string NodesEditorPresetRecommended = "Nodes.Editor.PresetRecommended";
+    /// <summary><c>Nodes.Editor.PresetRecommendedHint</c></summary>
+    public const string NodesEditorPresetRecommendedHint = "Nodes.Editor.PresetRecommendedHint";
+    /// <summary><c>Nodes.Editor.PresetUpstreamCompatible</c></summary>
+    public const string NodesEditorPresetUpstreamCompatible = "Nodes.Editor.PresetUpstreamCompatible";
+    /// <summary><c>Nodes.Editor.PresetUpstreamCompatibleHint</c></summary>
+    public const string NodesEditorPresetUpstreamCompatibleHint = "Nodes.Editor.PresetUpstreamCompatibleHint";
 }
