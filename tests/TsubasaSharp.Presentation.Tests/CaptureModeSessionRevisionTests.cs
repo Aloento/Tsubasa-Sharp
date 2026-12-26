@@ -544,7 +544,7 @@ public sealed class CaptureModeSessionRevisionTests
             return snapshot;
         };
         CapturePreferences before = service.Preferences;
-        CapturePreferences next = before with { EnableIpv6 = !before.EnableIpv6, RulesPath = "/new/rules.json" };
+        CapturePreferences next = before with { Mtu = before.Mtu == 1400 ? 1380 : 1400, InterfaceName = "tsubasa9" };
 
         Task<ClientSessionSnapshot> startTask = service.StartAsync(ClientProfile.Basic);
         await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -555,8 +555,8 @@ public sealed class CaptureModeSessionRevisionTests
         await Task.Delay(100);
         Assert.False(updateTask.IsCompleted);
         Assert.Equal(0, store.SaveCalls);
-        Assert.Equal(before.EnableIpv6, store.Current.EnableIpv6);
-        Assert.Equal(before.RulesPath, store.Current.RulesPath);
+        Assert.Equal(before.Mtu, store.Current.Mtu);
+        Assert.Equal(before.InterfaceName, store.Current.InterfaceName);
 
         releaseStart.TrySetResult(true);
         ClientSessionSnapshot started = await startTask.WaitAsync(TimeSpan.FromSeconds(5));
@@ -566,19 +566,19 @@ public sealed class CaptureModeSessionRevisionTests
         Assert.False(updated.Succeeded);
         Assert.Contains("Stop the current connection", updated.ErrorMessage);
         Assert.Equal(0, store.SaveCalls);
-        Assert.Equal(before.EnableIpv6, store.Current.EnableIpv6);
-        Assert.Equal(before.RulesPath, store.Current.RulesPath);
-        Assert.Equal(before.EnableIpv6, service.Preferences.EnableIpv6);
-        Assert.Equal(before.RulesPath, service.Preferences.RulesPath);
+        Assert.Equal(before.Mtu, store.Current.Mtu);
+        Assert.Equal(before.InterfaceName, store.Current.InterfaceName);
+        Assert.Equal(before.Mtu, service.Preferences.Mtu);
+        Assert.Equal(before.InterfaceName, service.Preferences.InterfaceName);
         Assert.True(service.Snapshot.IsProtected);
 
         await service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
         ClientCaptureControlResult savedAfterStop = await service.UpdateCapturePreferencesAsync(next);
         Assert.True(savedAfterStop.Succeeded);
         Assert.Equal(1, store.SaveCalls);
-        Assert.Equal(next.EnableIpv6, store.Current.EnableIpv6);
-        Assert.Equal("/new/rules.json", store.Current.RulesPath);
-        Assert.Equal(next.EnableIpv6, service.Preferences.EnableIpv6);
-        Assert.Equal("/new/rules.json", service.Preferences.RulesPath);
+        Assert.Equal(next.Mtu, store.Current.Mtu);
+        Assert.Equal("tsubasa9", store.Current.InterfaceName);
+        Assert.Equal(next.Mtu, service.Preferences.Mtu);
+        Assert.Equal("tsubasa9", service.Preferences.InterfaceName);
     }
 }

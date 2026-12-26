@@ -33,9 +33,9 @@ public sealed class CapturePreferenceTrustTests : IDisposable
 
         var encrypted = new CapturePreferences
         {
-            DnsProtocol = CaptureDnsProtocol.Doh,
-            DohUrl = "https://dns.example/dns-query",
-            DnsBootstrap = "1.1.1.1",
+            Mtu = 1380,
+            InterfaceName = "tsubasa7",
+            WintunDllPath = "/opt/wintun.dll",
         };
         store.Save(encrypted);
         CapturePreferencesLoadResult valid = store.LoadWithStatus();
@@ -50,10 +50,10 @@ public sealed class CapturePreferenceTrustTests : IDisposable
     [InlineData("[]")]
     [InlineData("{\"version\":2,\"mode\":\"tun\"}")]
     [InlineData("{\"version\":1,\"mode\":\"future\"}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"quic\"}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"doh\",\"dohUrl\":\"http://dns.example/dns-query\"}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query\",\"dnsBootstrap\":42}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"dot\",\"dotHost\":\"one.one.one.one:853\"}")]
+    [InlineData("{\"version\":1,\"mode\":\"tun\",\"mtu\":0}")]
+    [InlineData("{\"version\":1,\"mode\":\"tun\",\"mtu\":65536}")]
+    [InlineData("{\"version\":1,\"mode\":\"tun\",\"interfaceName\":\"bad name\"}")]
+    [InlineData("{\"version\":1,\"mode\":\"tun\",\"interfaceName\":\"-bad\"}")]
     public void ExistingUnusableDocument_IsInvalidNotAFreshDefault(string json)
     {
         FileCapturePreferencesStore store = Store;
@@ -64,24 +64,6 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         Assert.Equal(CapturePreferencesLoadStatus.Invalid, result.Status);
         Assert.Equal(CapturePreferences.Default, result.Preferences);
         Assert.Equal(result.Preferences, store.Load());
-    }
-
-    [Theory]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"createWintunAdapter\":false,\"useManagedNetstack\":false,\"netstack\":\"gvisor\",\"enableIpv6\":true}", true)]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"useManagedNetstack\":\"true\",\"netstack\":\"managed\"}", false)]
-    public void LegacyNetstackFields_AreIgnoredAndDoNotBrickPersistedCapturePreferences(string stored, bool enableIpv6)
-    {
-        FileCapturePreferencesStore store = Store;
-        File.WriteAllText(store.FilePath, stored);
-
-        CapturePreferencesLoadResult result = store.LoadWithStatus();
-
-        Assert.Equal(CapturePreferencesLoadStatus.Valid, result.Status);
-        Assert.Equal(ClientCaptureMode.Tun, result.Preferences.Mode);
-        Assert.Equal(enableIpv6, result.Preferences.EnableIpv6);
-        string serialized = CapturePreferencesJson.Serialize(result.Preferences);
-        Assert.DoesNotContain("useManagedNetstack", serialized, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("netstack", serialized, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -109,13 +91,9 @@ public sealed class CapturePreferenceTrustTests : IDisposable
     }
 
     [Theory]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"doh\",\"dohUrl\":\"http://insecure.example/dns-query\"}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"quic\"}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"dot\",\"dotHost\":\"bad host:853\"}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query\",\"dnsBootstrap\":42}")]
-    [InlineData("{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"doh\",\"dohUrl\":\"https://dns.example/dns-query\",\"dnsBootstrap\":\"1.1.1.1,not-an-ip\"}")]
+    [InlineData("{\"version\":1,\"mode\":\"tun\",\"mtu\":\"not-a-number\"}")]
     [InlineData("{\"version\":1,\"mode\":\"tun\"")]
-    public async Task Start_InvalidPersistedDns_FailsClosedWithoutLaunchingEitherBackend(string stored)
+    public async Task Start_InvalidPersistedCapture_FailsClosedWithoutLaunchingEitherBackend(string stored)
     {
         FileCapturePreferencesStore store = Store;
         File.WriteAllText(store.FilePath, stored);
@@ -157,16 +135,15 @@ public sealed class CapturePreferenceTrustTests : IDisposable
     public async Task SettingsSave_ReplacesInvalidFileClearsWarningAndAllowsTunStart()
     {
         FileCapturePreferencesStore store = Store;
-        File.WriteAllText(store.FilePath, "{\"version\":1,\"mode\":\"tun\",\"dnsProtocol\":\"doh\",\"dohUrl\":\"http://insecure.example/dns-query\"}");
+        File.WriteAllText(store.FilePath, "{\"version\":1,\"mode\":\"tun\",\"mtu\":\"not-a-number\"}");
         var tun = new FakeSession();
         await using CaptureModeSessionService service = CreateService(store, tun);
         using var settings = new SettingsViewModel(TestData.Loc("zh-Hans"), new InMemoryPreferences(), null, service, AppInfo.Unknown);
         Assert.True(service.HasInvalidStoredPreferences);
         Assert.True(settings.HasInvalidStoredCapturePreferences);
 
-        settings.DnsProtocol = CaptureDnsProtocol.Doh;
-        settings.DohUrl = "https://dns.example/dns-query";
-        settings.DnsBootstrap = "1.1.1.1";
+        settings.MtuText = "1380";
+        settings.InterfaceName = "tsubasa9";
         Assert.True(await settings.SaveCaptureOptionsAsync());
 
         Assert.True(settings.CaptureSaved);
@@ -175,9 +152,8 @@ public sealed class CapturePreferenceTrustTests : IDisposable
         Assert.False(service.HasInvalidStoredPreferences);
         CapturePreferencesLoadResult persisted = store.LoadWithStatus();
         Assert.Equal(CapturePreferencesLoadStatus.Valid, persisted.Status);
-        Assert.Equal(CaptureDnsProtocol.Doh, persisted.Preferences.DnsProtocol);
-        Assert.Equal("https://dns.example/dns-query", persisted.Preferences.DohUrl);
-        Assert.Equal("1.1.1.1", persisted.Preferences.DnsBootstrap);
+        Assert.Equal(1380, persisted.Preferences.Mtu);
+        Assert.Equal("tsubasa9", persisted.Preferences.InterfaceName);
 
         ClientSessionSnapshot snapshot = await service.StartAsync(ClientProfile.Basic);
         Assert.Equal(ClientConnectionState.Connected, snapshot.State);
@@ -208,28 +184,11 @@ public sealed class CapturePreferenceTrustTests : IDisposable
     }
 
     [Theory]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"enableIpv6\":1}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"createWintunAdapter\":null}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"rulesPath\":123}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"ruleManifestPath\":false}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsServers\":[\"1.1.1.1\"]}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsProtocol\":3}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dotPort\":\"853\"}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dotPort\":853.5}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"relayIp\":203001234}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"mtu\":\"1400\"}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"mtu\":1400.5}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"interfaceName\":true}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"systemDnsServers\":5}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"linuxDnsBackend\":false}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"journalPath\":[]}")]
     [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"wintunDllPath\":{}}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsProtocol\":\"doh\",\"dohUrl\":false}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsProtocol\":\"dot\",\"dotHost\":[]}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dohUrl\":5}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dotHost\":5}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsBootstrap\":true}")]
-    [InlineData("{\"version\":1,\"mode\":\"systemProxy\",\"dnsServerName\":9}")]
     public async Task WrongTypedKnownField_IsInvalidAndFailsClosedWithoutLaunching(string stored)
     {
         FileCapturePreferencesStore store = Store;
@@ -253,10 +212,10 @@ public sealed class CapturePreferenceTrustTests : IDisposable
     }
 
     [Fact]
-    public void MissingLegacyFields_StillUseDefaults_AndExplicitNullDotPortIsAccepted()
+    public void LegacyFields_AreIgnored_AndDefaultsRoundTrip()
     {
-        const string stored = "{\"version\":1,\"mode\":\"tun\",\"dotPort\":null}";
-        Assert.NotNull(CapturePreferencesJson.TryDeserialize(stored));
+        const string stored = "{\"version\":1,\"mode\":\"tun\",\"dotPort\":null,\"rulesPath\":123,\"dnsProtocol\":\"doh\",\"dnsBootstrap\":true}";
+        Assert.Equal(CapturePreferences.Default, CapturePreferencesJson.TryDeserialize(stored));
         CapturePreferences roundTrip = CapturePreferencesJson.TryDeserialize(CapturePreferencesJson.Serialize(CapturePreferences.Default))!;
         Assert.Equal(CapturePreferences.Default, roundTrip);
     }

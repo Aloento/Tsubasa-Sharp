@@ -765,54 +765,8 @@ public static class LocKeys
     public const string SettingsCaptureNoneHint = "Settings.Capture.NoneHint";
     /// <summary><c>Settings.Capture.OptionsTitle</c></summary>
     public const string SettingsCaptureOptionsTitle = "Settings.Capture.OptionsTitle";
-    /// <summary><c>Settings.Capture.Ipv6</c></summary>
-    public const string SettingsCaptureIpv6 = "Settings.Capture.Ipv6";
     /// <summary><c>Settings.Capture.Ipv6Hint</c></summary>
     public const string SettingsCaptureIpv6Hint = "Settings.Capture.Ipv6Hint";
-    /// <summary><c>Settings.Capture.RulesPath</c></summary>
-    public const string SettingsCaptureRulesPath = "Settings.Capture.RulesPath";
-    /// <summary><c>Settings.Capture.RulesPathHint</c></summary>
-    public const string SettingsCaptureRulesPathHint = "Settings.Capture.RulesPathHint";
-    /// <summary><c>Settings.Capture.DnsProtocol</c></summary>
-    public const string SettingsCaptureDnsProtocol = "Settings.Capture.DnsProtocol";
-    /// <summary><c>Settings.Capture.DnsProtocolHint</c></summary>
-    public const string SettingsCaptureDnsProtocolHint = "Settings.Capture.DnsProtocolHint";
-    /// <summary><c>Settings.Capture.DnsProtocol.Udp</c></summary>
-    public const string SettingsCaptureDnsProtocolUdp = "Settings.Capture.DnsProtocol.Udp";
-    /// <summary><c>Settings.Capture.DnsProtocol.Doh</c></summary>
-    public const string SettingsCaptureDnsProtocolDoh = "Settings.Capture.DnsProtocol.Doh";
-    /// <summary><c>Settings.Capture.DnsProtocol.Dot</c></summary>
-    public const string SettingsCaptureDnsProtocolDot = "Settings.Capture.DnsProtocol.Dot";
-    /// <summary><c>Settings.Capture.DnsServers</c></summary>
-    public const string SettingsCaptureDnsServers = "Settings.Capture.DnsServers";
-    /// <summary><c>Settings.Capture.DnsServersHint</c></summary>
-    public const string SettingsCaptureDnsServersHint = "Settings.Capture.DnsServersHint";
-    /// <summary><c>Settings.Capture.DohUrl</c></summary>
-    public const string SettingsCaptureDohUrl = "Settings.Capture.DohUrl";
-    /// <summary><c>Settings.Capture.DohUrlHint</c></summary>
-    public const string SettingsCaptureDohUrlHint = "Settings.Capture.DohUrlHint";
-    /// <summary><c>Settings.Capture.DohUrlWatermark</c></summary>
-    public const string SettingsCaptureDohUrlWatermark = "Settings.Capture.DohUrlWatermark";
-    /// <summary><c>Settings.Capture.DotHost</c></summary>
-    public const string SettingsCaptureDotHost = "Settings.Capture.DotHost";
-    /// <summary><c>Settings.Capture.DotHostHint</c></summary>
-    public const string SettingsCaptureDotHostHint = "Settings.Capture.DotHostHint";
-    /// <summary><c>Settings.Capture.DotHostWatermark</c></summary>
-    public const string SettingsCaptureDotHostWatermark = "Settings.Capture.DotHostWatermark";
-    /// <summary><c>Settings.Capture.DnsBootstrap</c></summary>
-    public const string SettingsCaptureDnsBootstrap = "Settings.Capture.DnsBootstrap";
-    /// <summary><c>Settings.Capture.DnsBootstrapHint</c></summary>
-    public const string SettingsCaptureDnsBootstrapHint = "Settings.Capture.DnsBootstrapHint";
-    /// <summary><c>Settings.Capture.DnsBootstrapWatermark</c></summary>
-    public const string SettingsCaptureDnsBootstrapWatermark = "Settings.Capture.DnsBootstrapWatermark";
-    /// <summary><c>Settings.Capture.DnsServerName</c></summary>
-    public const string SettingsCaptureDnsServerName = "Settings.Capture.DnsServerName";
-    /// <summary><c>Settings.Capture.DnsServerNameHint</c></summary>
-    public const string SettingsCaptureDnsServerNameHint = "Settings.Capture.DnsServerNameHint";
-    /// <summary><c>Settings.Capture.DnsServerNameWatermark</c></summary>
-    public const string SettingsCaptureDnsServerNameWatermark = "Settings.Capture.DnsServerNameWatermark";
-    /// <summary><c>Settings.Capture.DnsInvalid</c></summary>
-    public const string SettingsCaptureDnsInvalid = "Settings.Capture.DnsInvalid";
     /// <summary><c>Settings.Capture.Save</c></summary>
     public const string SettingsCaptureSave = "Settings.Capture.Save";
     /// <summary><c>Settings.Capture.SaveHint</c></summary>
@@ -830,10 +784,6 @@ public static class LocKeys
     /// <summary><c>Settings.Capture.Saved</c></summary>
     public const string SettingsCaptureSaved = "Settings.Capture.Saved";
     public const string SettingsCaptureStoredInvalid = "Settings.Capture.StoredInvalid";
-    /// <summary><c>Settings.Capture.RulesWatermark</c></summary>
-    public const string SettingsCaptureRulesWatermark = "Settings.Capture.RulesWatermark";
-    /// <summary><c>Settings.Capture.DnsWatermark</c></summary>
-    public const string SettingsCaptureDnsWatermark = "Settings.Capture.DnsWatermark";
     /// <summary><c>Nodes.Carrier.Label</c></summary>
     public const string NodesCarrierLabel = "Nodes.Carrier.Label";
     /// <summary><c>Nodes.Carrier.Auto</c></summary>
@@ -924,60 +874,6 @@ public static class LocKeys
     public const string SettingsCaptureMtuHint = "Settings.Capture.MtuHint";
     /// <summary><c>Settings.Capture.MtuWatermark</c></summary>
     public const string SettingsCaptureMtuWatermark = "Settings.Capture.MtuWatermark";
-    /// <summary><c>Settings.Capture.RelayIp</c></summary>
-    public const string SettingsCaptureRelayIp = "Settings.Capture.RelayIp";
-    /// <summary><c>Settings.Capture.RelayHint</c></summary>
-    public const string SettingsCaptureRelayHint = "Settings.Capture.RelayHint";
-    /// <summary><c>Settings.Capture.RelayWatermark</c></summary>
-    public const string SettingsCaptureRelayWatermark = "Settings.Capture.RelayWatermark";
-    /// <summary><c>Settings.Capture.DnsSection</c></summary>
-    public const string SettingsCaptureDnsSection = "Settings.Capture.DnsSection";
-    /// <summary><c>Settings.Capture.DnsTransport</c></summary>
-    public const string SettingsCaptureDnsTransport = "Settings.Capture.DnsTransport";
-    /// <summary><c>Settings.Capture.DnsTransportHint</c></summary>
-    public const string SettingsCaptureDnsTransportHint = "Settings.Capture.DnsTransportHint";
-    /// <summary><c>Settings.Capture.DnsTransportUdp</c></summary>
-    public const string SettingsCaptureDnsTransportUdp = "Settings.Capture.DnsTransportUdp";
-    /// <summary><c>Settings.Capture.DnsTransportTcp</c></summary>
-    public const string SettingsCaptureDnsTransportTcp = "Settings.Capture.DnsTransportTcp";
-    /// <summary><c>Settings.Capture.DnsTransportDoh</c></summary>
-    public const string SettingsCaptureDnsTransportDoh = "Settings.Capture.DnsTransportDoh";
-    /// <summary><c>Settings.Capture.DnsTransportDot</c></summary>
-    public const string SettingsCaptureDnsTransportDot = "Settings.Capture.DnsTransportDot";
-    /// <summary><c>Settings.Capture.DnsServersEncryptedHint</c></summary>
-    public const string SettingsCaptureDnsServersEncryptedHint = "Settings.Capture.DnsServersEncryptedHint";
-    /// <summary><c>Settings.Capture.DotPort</c></summary>
-    public const string SettingsCaptureDotPort = "Settings.Capture.DotPort";
-    /// <summary><c>Settings.Capture.DotPortHint</c></summary>
-    public const string SettingsCaptureDotPortHint = "Settings.Capture.DotPortHint";
-    /// <summary><c>Settings.Capture.DotPortWatermark</c></summary>
-    public const string SettingsCaptureDotPortWatermark = "Settings.Capture.DotPortWatermark";
-    /// <summary><c>Settings.Capture.SystemDns</c></summary>
-    public const string SettingsCaptureSystemDns = "Settings.Capture.SystemDns";
-    /// <summary><c>Settings.Capture.SystemDnsHint</c></summary>
-    public const string SettingsCaptureSystemDnsHint = "Settings.Capture.SystemDnsHint";
-    /// <summary><c>Settings.Capture.SystemDnsWatermark</c></summary>
-    public const string SettingsCaptureSystemDnsWatermark = "Settings.Capture.SystemDnsWatermark";
-    /// <summary><c>Settings.Capture.RulesSection</c></summary>
-    public const string SettingsCaptureRulesSection = "Settings.Capture.RulesSection";
-    /// <summary><c>Settings.Capture.RuleManifestPath</c></summary>
-    public const string SettingsCaptureRuleManifestPath = "Settings.Capture.RuleManifestPath";
-    /// <summary><c>Settings.Capture.RuleManifestHint</c></summary>
-    public const string SettingsCaptureRuleManifestHint = "Settings.Capture.RuleManifestHint";
-    /// <summary><c>Settings.Capture.RuleManifestWatermark</c></summary>
-    public const string SettingsCaptureRuleManifestWatermark = "Settings.Capture.RuleManifestWatermark";
-    /// <summary><c>Settings.Capture.SystemSection</c></summary>
-    public const string SettingsCaptureSystemSection = "Settings.Capture.SystemSection";
-    /// <summary><c>Settings.Capture.LinuxResolvconf</c></summary>
-    public const string SettingsCaptureLinuxResolvconf = "Settings.Capture.LinuxResolvconf";
-    /// <summary><c>Settings.Capture.LinuxResolvconfHint</c></summary>
-    public const string SettingsCaptureLinuxResolvconfHint = "Settings.Capture.LinuxResolvconfHint";
-    /// <summary><c>Settings.Capture.JournalPath</c></summary>
-    public const string SettingsCaptureJournalPath = "Settings.Capture.JournalPath";
-    /// <summary><c>Settings.Capture.JournalHint</c></summary>
-    public const string SettingsCaptureJournalHint = "Settings.Capture.JournalHint";
-    /// <summary><c>Settings.Capture.JournalWatermark</c></summary>
-    public const string SettingsCaptureJournalWatermark = "Settings.Capture.JournalWatermark";
     /// <summary><c>Settings.Capture.WintunTitle</c></summary>
     public const string SettingsCaptureWintunTitle = "Settings.Capture.WintunTitle";
     /// <summary><c>Settings.Capture.WintunDllPath</c></summary>
@@ -992,6 +888,14 @@ public static class LocKeys
     public const string SettingsCaptureAdvancedHide = "Settings.Capture.AdvancedHide";
     /// <summary><c>Settings.Capture.AdvancedHint</c></summary>
     public const string SettingsCaptureAdvancedHint = "Settings.Capture.AdvancedHint";
+    /// <summary><c>Settings.Capture.TunStatus</c></summary>
+    public const string SettingsCaptureTunStatus = "Settings.Capture.TunStatus";
+    /// <summary><c>Settings.Capture.TunIpv6Negotiated</c></summary>
+    public const string SettingsCaptureTunIpv6Negotiated = "Settings.Capture.TunIpv6Negotiated";
+    /// <summary><c>Settings.Capture.TunIpv6NotOffered</c></summary>
+    public const string SettingsCaptureTunIpv6NotOffered = "Settings.Capture.TunIpv6NotOffered";
+    /// <summary><c>Settings.Capture.TunIpv6Disabled</c></summary>
+    public const string SettingsCaptureTunIpv6Disabled = "Settings.Capture.TunIpv6Disabled";
     /// <summary><c>Share.Overwrite.Copy</c></summary>
     public const string ShareOverwriteCopy = "Share.Overwrite.Copy";
     /// <summary><c>Share.Overwrite.CopyHint</c></summary>

@@ -15,7 +15,7 @@ public sealed class DesktopTunSessionOptions
     /// <summary>Overrides <see cref="ClientSessionOptions.EngineHost"/> when set.</summary>
     public IClientEngineHost? EngineHost { get; init; }
 
-    /// <summary>Current capture preferences; read at every launch. Defaults to TUN with the in-process managed data plane and IPv4 only.</summary>
+    /// <summary>Current capture preferences; read at every launch. Defaults to TUN on supported desktop platforms; IPv6 is negotiated automatically.</summary>
     public Func<CapturePreferences>? PreferencesProvider { get; init; }
 
     /// <summary>Privilege probe. It fails closed (not elevated) when omitted.</summary>
@@ -27,7 +27,7 @@ public sealed class DesktopTunSessionOptions
     /// <summary>Maximum silence between TUN stats events before health evidence is considered stale.</summary>
     public TimeSpan HealthTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>Grace period given to the TUN child to restore OS routes/DNS before it is killed.</summary>
+    /// <summary>Grace period given to the TUN child to restore OS routes and DNS before it is killed.</summary>
     public TimeSpan StopGrace { get; init; } = TimeSpan.FromSeconds(3);
 
     /// <summary>Parent directory of per-session temporary profile directories; defaults to the platform temp directory.</summary>
@@ -39,14 +39,16 @@ public sealed class DesktopTunSessionOptions
 
 /// <summary>
 /// Desktop TUN session backend. It launches the same <c>tsubasa-sharp tun</c> command the CLI exposes, with
-/// <c>--control</c>, so GUI and CLI share one in-process managed TUN data plane, one rule/DNS implementation
-/// and one OS state restoration path. The child inherits
-/// elevation from this process: callers must ensure the GUI runs elevated. While stopped, the snapshot reports
-/// TUN capture inactive; once the child reports ready, capture is active for all traffic roles and the session
-/// becomes protected only while fresh stats evidence exists. Connections/bytes are aggregate TUN data-plane
-/// counters. Passwords are handed only through the child environment and never appear in arguments or logs.
+/// <c>--control</c>, so GUI and CLI share the single Layer 3 VPN data plane, the server-negotiated IPv6 and MTU
+/// policy, and the OS state restoration path. The child inherits elevation from this process: callers must
+/// ensure the GUI runs elevated. While stopped, the snapshot reports TUN capture inactive; once the child
+/// reports ready (OS routes applied after the handshake), capture is active for all traffic roles and the
+/// session becomes protected only while fresh stats evidence exists. IPv6 is negotiated automatically: the
+/// host enables it when the server grants it and otherwise blocks IPv6 locally to prevent leaks. Connections
+/// and bytes are aggregate L3 data-plane counters. Passwords are handed only through the child environment
+/// and never appear in arguments or logs.
 /// </summary>
-public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisposable
+public sealed class DesktopTunSessionService : IClientSessionService, ITunSessionStatusSource, IAsyncDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _stateLock = new();
@@ -61,6 +63,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
     private long _generation;
     private bool _disposed;
     private bool _stopRestoreUnconfirmed;
+    private TunSessionStatus? _tunStatus;
 
     public DesktopTunSessionService(DesktopTunSessionOptions? options = null)
     {
@@ -117,7 +120,6 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             try { preferences = (_options.PreferencesProvider?.Invoke() ?? CapturePreferences.Default).Normalize(); }
             catch (ArgumentException ex)
             {
-                // Never fall back to plain UDP when the selected encrypted DNS settings are invalid.
                 return PublishFailure(profile,
                     "Invalid TUN preferences. No tunnel was started: " + ex.Message, generation: 0);
             }
@@ -139,7 +141,7 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 CaptureRoles = SystemProxyEndpointRole.All,
                 Health = ClientSessionHealth.Unknown,
                 SessionGeneration = generation,
-            }, $"Starting TUN engine for profile '{profile.Name}' (in-process managed data plane, IPv6 {(preferences.EnableIpv6 ? "enabled" : "disabled")}).");
+            }, $"Starting Layer 3 TUN engine for profile '{profile.Name}' (IPv6 negotiated automatically).");
 
             string? directory = null;
             IClientEngineProcess? process = null;
@@ -240,9 +242,13 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         }
     }
 
+    /// <summary>Negotiated facts reported by the active Layer 3 session; null while no tunnel is connected.</summary>
+    public TunSessionStatus? TunStatus => _snapshot.State == ClientConnectionState.Connected ? _tunStatus : null;
+
     /// <summary>
-    /// Builds the literal <c>tun --control</c> argument list shared by the GUI launch path.
-    /// <paramref name="platform"/> defaults to the current desktop OS. On Windows,
+    /// Builds the literal <c>tun --control</c> argument list shared by the GUI launch path. The command is
+    /// always the Layer 3 VPN: only interface options are forwarded and IPv6 stays on the CLI's automatic
+    /// negotiation path. <paramref name="platform"/> defaults to the current desktop OS. On Windows,
     /// <see cref="CapturePreferences.CreateWintunAdapter"/> forwards <c>--create-adapter</c>; the CLI
     /// resolves the bundled wintun.dll next to itself unless a path is configured separately.
     /// </summary>
@@ -265,67 +271,10 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         arguments.Add("--control");
         // ProcessClientEngineHost closes stdin to ask the child to stop before it escalates to a kill.
         arguments.Add("--stop-on-stdin-eof");
+        // TUN is always the single Layer 3 VPN. IPv6 is negotiated automatically, so no --ipv6 flag is
+        // sent (the CLI never sees an explicit off or require). DNS policy also comes from the server
+        // handshake; there are no --rules, --dns or netstack options to forward.
         if (targetPlatform == OSPlatform.Windows && normalized.CreateWintunAdapter) arguments.Add("--create-adapter");
-        if (normalized.EnableIpv6) arguments.Add("--ipv6");
-        if (normalized.RulesPath.Length > 0)
-        {
-            arguments.Add("--rules");
-            arguments.Add(normalized.RulesPath);
-        }
-        if (normalized.RuleManifestPath.Length > 0)
-        {
-            arguments.Add("--rule-manifest");
-            arguments.Add(normalized.RuleManifestPath);
-        }
-        bool encryptedDns = normalized.DnsTransport is TunDnsTransport.Doh or TunDnsTransport.Dot;
-        // The command refuses --dns together with DoH/DoT; the saved DNS server list is kept for UDP/TCP and omitted here.
-        if (!encryptedDns && normalized.DnsServers.Length > 0)
-        {
-            arguments.Add("--dns");
-            arguments.Add(normalized.DnsServers);
-        }
-        switch (normalized.DnsTransport)
-        {
-            case TunDnsTransport.Tcp:
-                arguments.Add("--dns-protocol");
-                arguments.Add("tcp");
-                break;
-            case TunDnsTransport.Doh:
-                arguments.Add("--dns-protocol");
-                arguments.Add("doh");
-                arguments.Add("--doh-url");
-                arguments.Add(normalized.DohUrl);
-                break;
-            case TunDnsTransport.Dot:
-                arguments.Add("--dns-protocol");
-                arguments.Add("dot");
-                arguments.Add("--dot-host");
-                arguments.Add(normalized.DotHost);
-                if (normalized.DotPort is int dotPort)
-                {
-                    arguments.Add("--dot-port");
-                    arguments.Add(dotPort.ToString(CultureInfo.InvariantCulture));
-                }
-                break;
-        }
-        if (encryptedDns)
-        {
-            if (normalized.DnsBootstrap.Length > 0)
-            {
-                arguments.Add("--dns-bootstrap");
-                arguments.Add(normalized.DnsBootstrap);
-            }
-            if (normalized.DnsServerName.Length > 0)
-            {
-                arguments.Add("--dns-server-name");
-                arguments.Add(normalized.DnsServerName);
-            }
-        }
-        if (normalized.RelayIp.Length > 0)
-        {
-            arguments.Add("--relay-ip");
-            arguments.Add(normalized.RelayIp);
-        }
         if (normalized.Mtu != TunOptionValidation.DefaultMtu)
         {
             arguments.Add("--mtu");
@@ -335,21 +284,6 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
         {
             arguments.Add("--interface");
             arguments.Add(normalized.InterfaceName);
-        }
-        if (normalized.SystemDnsServers.Length > 0)
-        {
-            arguments.Add("--system-dns");
-            arguments.Add(normalized.SystemDnsServers);
-        }
-        if (normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf)
-        {
-            arguments.Add("--linux-dns-backend");
-            arguments.Add("resolvconf");
-        }
-        if (normalized.JournalPath.Length > 0)
-        {
-            arguments.Add("--journal");
-            arguments.Add(normalized.JournalPath);
         }
         if (targetPlatform == OSPlatform.Windows && normalized.WintunDllPath.Length > 0)
         {
@@ -527,7 +461,13 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
             return;
         }
         string interfaceName = ReadString(root, "interface") ?? TunOptionValidation.DefaultInterfaceNameFor(CapturePreferences.CurrentPlatform);
+        // ready.ipv6 is the NEGOTIATED result: true only when the server granted IPv6. When the server
+        // does not offer it, the host installs a local IPv6 leak block and reports false here.
         bool ipv6 = root.TryGetProperty("ipv6", out JsonElement ipv6Element) && ipv6Element.ValueKind == JsonValueKind.True;
+        string ipv6Mode = ReadString(root, "ipv6Mode") is { Length: > 0 } mode ? mode : "auto";
+        int mtu = TryReadNonNegative(root, "mtu", out long reportedMtu) && reportedMtu is >= TunOptionValidation.MinimumMtu and <= TunOptionValidation.MaximumMtu
+            ? (int)reportedMtu
+            : TunOptionValidation.DefaultMtu;
         bool changed = false;
         lock (_stateLock)
         {
@@ -548,8 +488,14 @@ public sealed class DesktopTunSessionService : IClientSessionService, IAsyncDisp
                 CaptureError = null,
                 ErrorMessage = null,
             };
+            _tunStatus = new TunSessionStatus(interfaceName, ipv6, ipv6Mode, mtu);
+            string ipv6Text = ipv6
+                ? "IPv6 enabled (negotiated with the server)"
+                : string.Equals(ipv6Mode, "off", StringComparison.Ordinal)
+                    ? "IPv6 disabled"
+                    : "IPv6 not offered by the server; blocked locally to prevent leaks";
             AppendLogLocked(ClientSessionLogLevel.Info,
-                $"TUN interface '{interfaceName}' is active (in-process managed data plane, IPv6 {(ipv6 ? "enabled" : "disabled")}).");
+                $"Layer 3 VPN is active on TUN interface '{interfaceName}' ({ipv6Text}, MTU {mtu.ToString(CultureInfo.InvariantCulture)}).");
             changed = true;
         }
         if (changed) RaiseChanged();

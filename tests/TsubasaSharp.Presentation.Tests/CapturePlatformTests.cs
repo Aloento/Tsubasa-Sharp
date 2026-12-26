@@ -39,19 +39,23 @@ public sealed class CapturePlatformTests
         var stored = new CapturePreferences
         {
             Mode = ClientCaptureMode.Tun,
-            EnableIpv6 = true,
-            RulesPath = "  /opt/rules.json  ",
-            DnsServers = " 1.1.1.1; 9.9.9.9 ",
+            CreateWintunAdapter = true,
+            Mtu = 1380,
+            InterfaceName = "utun7",
+            WintunDllPath = "  /opt/wintun.dll  ",
         };
 
         CapturePreferences mac = stored.NormalizeForPlatform(OSPlatform.OSX);
         CapturePreferences linux = stored.NormalizeForPlatform(OSPlatform.Linux);
 
         Assert.Equal(ClientCaptureMode.Tun, mac.Mode);
-        Assert.True(mac.EnableIpv6);
-        Assert.Equal("/opt/rules.json", mac.RulesPath);
-        Assert.Equal("1.1.1.1,9.9.9.9", mac.DnsServers);
+        Assert.Equal(1380, mac.Mtu);
+        Assert.Equal("utun7", mac.InterfaceName);
+        Assert.Equal("/opt/wintun.dll", mac.WintunDllPath);
+        Assert.False(mac.CreateWintunAdapter);
         Assert.Equal(ClientCaptureMode.Tun, linux.Mode);
+        Assert.Equal(1380, linux.Mtu);
+        Assert.False(linux.CreateWintunAdapter);
     }
 
     [Fact]
@@ -122,14 +126,15 @@ public sealed class CapturePlatformServiceTests
     [Fact]
     public async Task MacOs_KeepsStoredTun_AndStillAllowsSupportedModes()
     {
-        var stored = new CapturePreferences { Mode = ClientCaptureMode.Tun, RulesPath = "  /tmp/rules.txt  " };
+        var stored = new CapturePreferences { Mode = ClientCaptureMode.Tun, Mtu = 1380, InterfaceName = "utun7" };
         var (service, store, proxy) = Create(OSPlatform.OSX, stored);
         await using var running = service;
 
         Assert.True(service.IsTunSupported);
         Assert.True(service.IsSystemProxySupported);
         Assert.Equal(ClientCaptureMode.Tun, service.Preferences.Mode);
-        Assert.Equal("/tmp/rules.txt", service.Preferences.RulesPath);
+        Assert.Equal(1380, service.Preferences.Mtu);
+        Assert.Equal("utun7", service.Preferences.InterfaceName);
         Assert.Equal(ClientCaptureMode.Tun, service.Snapshot.CaptureMode);
         Assert.Equal(0, store.Saves);
 

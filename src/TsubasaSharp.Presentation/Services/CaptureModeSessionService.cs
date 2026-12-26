@@ -13,7 +13,7 @@ namespace TsubasaSharp.Presentation;
 /// unreadable or invalid capture.json fails closed instead of launching with the platform's plaintext defaults;
 /// explicitly saving valid settings replaces the file and clears that guard.
 /// </summary>
-public sealed class CaptureModeSessionService : IClientSessionService, ISystemProxySessionControl, ICaptureModeSessionControl, IAsyncDisposable
+public sealed class CaptureModeSessionService : IClientSessionService, ISystemProxySessionControl, ICaptureModeSessionControl, ITunSessionStatusSource, IAsyncDisposable
 {
     /// <summary>Stable error used when capture refuses to launch from an unreadable or invalid stored configuration.</summary>
     public const string InvalidStoredPreferencesMessage =
@@ -109,6 +109,9 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
             lock (_stateLock) return ServiceFor(_activeMode ?? _preferences.Mode).Logs;
         }
     }
+
+    /// <summary>Negotiated interface facts from the desktop TUN backend while a Layer 3 session is connected.</summary>
+    public TunSessionStatus? TunStatus => (_tunSession as ITunSessionStatusSource)?.TunStatus;
 
     public CapturePreferences Preferences
     {
@@ -387,9 +390,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         catch (ArgumentException ex) { return Failure(ex.Message); }
         if (!CapturePreferences.IsModeSupported(normalized.Mode, _platform))
             return Failure("Capture method is not supported on this platform.");
-        if (_platform != OSPlatform.Linux && normalized.LinuxDnsBackend == TunLinuxDnsBackend.Resolvconf)
-            return Failure("The resolvconf Linux DNS backend is only supported on Linux.");
-        // Windows-only adapter creation and Linux-only resolver settings are cleared elsewhere.
+        // Windows-only adapter creation is cleared on other platforms.
         try { normalized = normalized.NormalizeForPlatform(_platform); }
         catch (ArgumentException ex) { return Failure(ex.Message); }
 

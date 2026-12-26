@@ -687,14 +687,14 @@
                         </StackPanel>
 
                         <StackPanel Spacing="10" IsVisible="{Binding IsCaptureTunSelected}">
+                            <Border Classes="notice" IsVisible="{Binding HasTunStatus}">
+                                <TextBlock Classes="body" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Text="{Binding TunStatusText}" />
+                            </Border>
                             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding CaptureAdvancedHint}" />
                             <Button Classes="ghost" HorizontalAlignment="Left" Content="{Binding CaptureAdvancedToggleLabel}"
                                     Command="{Binding ToggleCaptureAdvancedCommand}" AutomationProperties.Name="{Binding CaptureAdvancedToggleLabel}" />
                             <StackPanel Spacing="10" IsVisible="{Binding IsCaptureAdvancedOpen}">
                                 <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.OptionsTitle}" />
-                                <CheckBox IsChecked="{Binding EnableIpv6, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.Ipv6}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.Ipv6Hint}" />
-
                                 <StackPanel Spacing="6">
                                     <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.TunnelSection}" />
                                     <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.InterfaceName}" />
@@ -703,74 +703,16 @@
                                     <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.Mtu}" />
                                     <TextBox Text="{Binding MtuText, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.MtuWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.Mtu}" />
                                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.MtuHint}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.RelayIp}" />
-                                    <TextBox Text="{Binding RelayIp, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.RelayWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.RelayIp}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.RelayHint}" />
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.Ipv6Hint}" />
                                 </StackPanel>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsSection}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsProtocol}" />
-                                    <ComboBox ItemsSource="{Binding DnsProtocolOptions}" SelectedItem="{Binding SelectedDnsProtocolOption, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsProtocol}">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:DnsProtocolOptionViewModel">
-                                                <TextBlock Text="{Binding Label}" />
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsProtocolHint}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsServers}" IsVisible="{Binding ShowDnsServers}" />
-                                    <TextBox Text="{Binding DnsServers, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding ShowDnsServers}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsServers}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsServersHint}" IsVisible="{Binding ShowDnsServers}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DohUrl}" IsVisible="{Binding IsDnsProtocolDoh}" />
-                                    <TextBox Text="{Binding DohUrl, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DohUrlWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsProtocolDoh}" AutomationProperties.Name="{ui:Loc Settings.Capture.DohUrl}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DohUrlHint}" IsVisible="{Binding IsDnsProtocolDoh}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DotHost}" IsVisible="{Binding IsDnsProtocolDot}" />
-                                    <TextBox Text="{Binding DotHost, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DotHostWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsProtocolDot}" AutomationProperties.Name="{ui:Loc Settings.Capture.DotHost}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DotHostHint}" IsVisible="{Binding IsDnsProtocolDot}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DotPort}" IsVisible="{Binding IsDnsProtocolDot}" />
-                                    <TextBox Text="{Binding DotPortText, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DotPortWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding IsDnsProtocolDot}" AutomationProperties.Name="{ui:Loc Settings.Capture.DotPort}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DotPortHint}" IsVisible="{Binding IsDnsProtocolDot}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsBootstrap}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
-                                    <TextBox Text="{Binding DnsBootstrap, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsBootstrapWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding ShowEncryptedDnsOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsBootstrap}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsBootstrapHint}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.DnsServerName}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
-                                    <TextBox Text="{Binding DnsServerName, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.DnsServerNameWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" IsVisible="{Binding ShowEncryptedDnsOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.DnsServerName}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.DnsServerNameHint}" IsVisible="{Binding ShowEncryptedDnsOptions}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.SystemDns}" />
-                                    <TextBox Text="{Binding SystemDnsServers, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.SystemDnsWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.SystemDns}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.SystemDnsHint}" />
+                                <StackPanel Spacing="4" IsVisible="{Binding IsWindowsHost}">
+                                    <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.WintunTitle}" />
+                                    <CheckBox IsChecked="{Binding CreateWintunAdapter, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.CreateWintunAdapter}" />
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.CreateWintunAdapterHint}" />
+                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.WintunDllPath}" />
+                                    <TextBox Text="{Binding WintunDllPath, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.WintunDllWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.WintunDllPath}" />
+                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.WintunDllHint}" />
                                 </StackPanel>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.RulesSection}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.RulesPath}" />
-                                    <TextBox Text="{Binding RulesPath, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.RulesWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.RulesPath}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.RulesPathHint}" />
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.RuleManifestPath}" />
-                                    <TextBox Text="{Binding RuleManifestPath, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.RuleManifestWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.RuleManifestPath}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.RuleManifestHint}" />
-                                </StackPanel>
-
-                                <StackPanel Spacing="6">
-                                    <TextBlock Classes="section" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.SystemSection}" />
-                                    <StackPanel Spacing="4" IsVisible="{Binding IsLinuxHost}">
-                                        <CheckBox IsChecked="{Binding UseResolvconfBackend, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.LinuxResolvconf}" />
-                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.LinuxResolvconfHint}" />
-                                    </StackPanel>
-                                    <StackPanel Spacing="4" IsVisible="{Binding IsWindowsHost}">
-                                        <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.WintunTitle}" />
-                                        <CheckBox IsChecked="{Binding CreateWintunAdapter, Mode=TwoWay}" IsEnabled="{Binding CanChangeCaptureOptions}" Content="{ui:Loc Settings.Capture.CreateWintunAdapter}" />
-                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.CreateWintunAdapterHint}" />
-                                        <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.WintunDllPath}" />
-                                        <TextBox Text="{Binding WintunDllPath, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.WintunDllWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.WintunDllPath}" />
-                                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.WintunDllHint}" />
-                                    </StackPanel>
-                                    <TextBlock Classes="label" Text="{ui:Loc Settings.Capture.JournalPath}" />
-                                    <TextBox Text="{Binding JournalPath, Mode=TwoWay}" PlaceholderText="{ui:Loc Settings.Capture.JournalWatermark}" IsEnabled="{Binding CanChangeCaptureOptions}" AutomationProperties.Name="{ui:Loc Settings.Capture.JournalPath}" />
-                                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{ui:Loc Settings.Capture.JournalHint}" />
-                                </StackPanel>
-
                                 <StackPanel Orientation="Horizontal" Spacing="10">
                                     <Button Classes="primary" Content="{ui:Loc Settings.Capture.Save}" Command="{Binding SaveCaptureOptionsCommand}" IsEnabled="{Binding CanChangeCaptureOptions}" />
                                     <TextBlock Classes="caption" VerticalAlignment="Center" Text="{ui:Loc Settings.Capture.Saved}" IsVisible="{Binding CaptureSaved}" />

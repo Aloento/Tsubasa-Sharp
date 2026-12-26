@@ -4,7 +4,7 @@ using TsubasaSharp.Presentation.Localization;
 
 namespace TsubasaSharp.Presentation.Tests;
 
-internal sealed class FakeSession : IClientSessionService
+internal sealed class FakeSession : IClientSessionService, ITunSessionStatusSource
 {
     private readonly List<ClientSessionLogEntry> _logs = new();
     private ClientSessionSnapshot _snapshot;
@@ -38,6 +38,7 @@ internal sealed class FakeSession : IClientSessionService
             DateTimeOffset.UnixEpoch.AddSeconds(revision));
 
     public ClientSessionSnapshot Snapshot => _snapshot;
+    public TunSessionStatus? TunStatus { get; set; }
     public IReadOnlyList<ClientSessionLogEntry> Logs => _logs;
     public event EventHandler? Changed;
     public int StartCalls { get; private set; }

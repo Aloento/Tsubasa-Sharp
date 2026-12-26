@@ -47,19 +47,22 @@ public sealed class OnboardingSettingsTests : IDisposable
         Assert.True(settings.SaveCaptureOptionsCommand.CanExecute(null));
         Assert.False(File.Exists(store.FilePath));
 
-        settings.RulesPath = "/etc/tsubasa/rules.json";
+        settings.MtuText = "1380";
+        settings.WintunDllPath = "/opt/wintun.dll";
         settings.ToggleCaptureAdvanced();
 
         Assert.True(settings.IsCaptureAdvancedOpen);
         Assert.Equal(loc[LocKeys.SettingsCaptureAdvancedHide], settings.CaptureAdvancedToggleLabel);
-        Assert.Equal("/etc/tsubasa/rules.json", settings.RulesPath);
+        Assert.Equal("1380", settings.MtuText);
+        Assert.Equal("/opt/wintun.dll", settings.WintunDllPath);
         Assert.False(settings.CaptureSaved);
         Assert.False(File.Exists(store.FilePath));
 
         settings.ToggleCaptureAdvanced();
         Assert.False(settings.IsCaptureAdvancedOpen);
         Assert.Equal(loc[LocKeys.SettingsCaptureAdvancedShow], settings.CaptureAdvancedToggleLabel);
-        Assert.Equal("/etc/tsubasa/rules.json", settings.RulesPath);
+        Assert.Equal("1380", settings.MtuText);
+        Assert.Equal("/opt/wintun.dll", settings.WintunDllPath);
         Assert.False(File.Exists(store.FilePath));
     }
 
