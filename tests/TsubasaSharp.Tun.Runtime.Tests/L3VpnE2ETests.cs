@@ -45,7 +45,7 @@ internal sealed class L3VpnE2EHarness : IAsyncDisposable
         byte[] psk = RelayTestData.NewPsk();
         var relay = new LoopbackRelay(
             psk,
-            capabilities: ProtocolV2.CapTsm | L3VpnProtocol.Capability,
+            capabilities: ProtocolV2.CapTsm | ProtocolV2.Cap312 | L3VpnProtocol.Capability,
             handler: async (stream, ct) =>
             {
                 stream.AcceptOpen();

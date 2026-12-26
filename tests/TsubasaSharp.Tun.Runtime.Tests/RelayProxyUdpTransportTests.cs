@@ -720,7 +720,7 @@ internal sealed class UdpTestRelay : IAsyncDisposable
 
     public UdpTestRelay(
         byte[]? psk = null,
-        ulong capabilities = ProtocolV2.CapTsm | RelayDatagramProtocol.Capability,
+        ulong capabilities = ProtocolV2.CapTsm | ProtocolV2.Cap312 | RelayDatagramProtocol.Capability,
         bool allowLoopbackTargets = true,
         TimeSpan? flowIdleTimeout = null,
         bool dropUdpOpens = false)
