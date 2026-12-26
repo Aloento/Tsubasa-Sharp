@@ -50,7 +50,7 @@ UDP 是所有网络命令的基础载体。直接 `client`/`server` 只使用 UD
 Fake-TCP 用用户态序列号/ACK 状态机构造形似 TCP 的 IPv4 数据报，支持 **Linux x64/arm64** 与 **Windows x64**；Windows arm64 与 macOS 明确以 `E_TRANSPORT_UNSUPPORTED` 失败。它不支持 IPv6 端点，并且需要：
 
 - **Linux：** 原始 IPv4/TCP 套接字、`CAP_NET_RAW` 与 `CAP_NET_ADMIN`（或 root），以及限定范围的 RST 抑制。实现安装 iptables OUTPUT 规则（`--tcp-flags RST RST`，注释 `tsubasa-faketcp-rst-drop`），或回退到专用 nftables 表。打包的 systemd 单元授予这些能力与 `AF_NETLINK`。探测检查原始套接字权限、端口过滤与抑制，按进程缓存结果，并通过 `doctor` 与 `fakeTcpDetail` 报告原因。
-- **Windows x64：** 管理员权限，以及放在可执行文件旁的 WinDivert 2.2.2 驱动与 DLL。使用 WinDivert 重定向数据包、注入出站包并抑制 RST。`native/win-x64` 与 win-x64 归档携带文件与许可，其他 RID 不携带。
+- **Windows x64：** 管理员权限，以及放在可执行文件旁的 WinDivert 2.2.2 驱动与 DLL。使用 WinDivert 拦截发往其本地端口的入站与回环数据包，并注入包括 RST 在内的出站数据包。捕获的数据包在解析前会校验并修复校验和；出站流量不被拦截，因此端点可以把自身的 RST 送达对端。`native/win-x64` 与 win-x64 归档携带文件与许可，其他 RID 不携带。
 
 `--carrier auto|udp|fake-tcp` 可用于 `relay` 与 `socks5`；配置档案为 `socks5` 与 TUN 保存 `auto|udp|fake-tcp`（默认 `auto`）。服务端安装程序保存同样的选项（包括 `auto`）。客户端中继自动选择先尝试 UDP 2 秒，再在探测可用时尝试 fake-TCP 至多 5 秒，总耗时受剩余的 30 秒握手期限约束，之后回到 UDP 用完余下时间；fake-TCP 不可用时保持 UDP。`serve` 的自动选择先绑定 UDP；仅当监听地址是 IPv4 且探测成功时，才在同一端口增加 fake-TCP，否则记录原因并继续提供 UDP。显式要求 fake-TCP 但平台或监听地址不支持时会失败，不会改成 UDP；可选 fake-TCP 探测失败不会停止 UDP 中继。
 
