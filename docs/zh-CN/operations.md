@@ -62,7 +62,7 @@ Tsubasa-Sharp 把防火墙、DNS 与操作系统服务管理留给您和您的�
 
 **有 Windows 服务吗？** 没有。Windows 服务端是登录时启动的按用户计划任务，不是 Windows SCM 服务。Linux 是 systemd 服务。macOS 只有 CLI 归档。
 
-**桌面 GUI 支持 TUN 吗？** 在 Windows 与 Linux 上支持，且需要管理员/root 权限。那里全新安装默认捕获方式为 TUN（需要 Wintun 于 Windows），可在设置改为系统代理或无。GUI 只暴露常用 TUN 选项（受管 netstack、IPv6、规则文件、DNS 服务器），DoH/DoT、规则清单、Wintun 路径、MTU 等高级项仅在 CLI。macOS 没有 TUN 宿主实现：全新安装默认系统代理，设置页隐藏 TUN 选项并给出说明，旧的 TUN 存储值会归一化为系统代理。
+**桌面 GUI 支持 TUN 吗？** 在 Windows 与 Linux 上支持，且需要管理员/root 权限。那里全新安装默认捕获方式为 TUN（需要 Wintun 于 Windows），可在设置改为系统代理或无。GUI 提供受管 netstack、IPv6、规则文件，以及 DNS 协议（UDP、DoH 或 DoT）及对应的端点、可选引导 IPv4 地址和可选 TLS 服务器名；这些选项在保存时持久化并在下次启动/重启时生效，当前启用的加密 DNS 设置无效时保存会被拒绝。明文 TCP DNS、自定义 DoT 端口、规则清单加载与其它高级 CLI 标志仅在 CLI 提供。macOS 没有 TUN 宿主实现：全新安装默认系统代理，设置页隐藏 TUN 选项并给出说明，旧的 TUN 存储值会归一化为系统代理。
 
 **本地代理支持 UDP 吗？** 本地混合监听器只支持 TCP 的 SOCKS5 `CONNECT` 与有限的 HTTP 代理模式；UDP 只能通过中继的经认证数据报扩展供 TUN 使用。
 

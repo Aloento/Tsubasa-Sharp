@@ -44,7 +44,7 @@ tsubasa-sharp serve --config /etc/tsubasa-sharp/server.json
 
 在**设置**中选择**捕获方式**。在 Windows 与 Linux 上，全新安装默认选中 **TUN**：它通过本地接口路由整个系统的流量。TUN 需要以管理员权限运行应用；权限不足时按启动，应用会报告问题并提供**以管理员身份重启**。在 Windows 上 TUN 还需要 Wintun：一个已存在的适配器，以及加载路径中兼容的 `wintun.dll`；本项目不捆绑 Wintun 或驱动安装程序。macOS 没有 TUN 宿主实现：全新安装默认使用**系统代理**，设置页会隐藏 TUN 选项并给出说明，旧的 TUN 选择会归一化为系统代理。**系统代理**修改操作系统代理设置，只有遵守该设置的应用会受影响。**无**保持本地引擎运行，不修改系统路由。
 
-TUN 捕获默认使用 gVisor netstack TCP 辅助程序，受管 netstack 回退需要显式启用。设置页还会保存 IPv6、规则文件路径与 DNS 服务器。它没有暴露全部 CLI 调优参数，包括加密 DNS 选项与适配器创建。系统代理或 TUN 都不是 kill switch。确切范围与要求见[客户端](docs/zh-CN/client.md#capture-modes)。
+TUN 捕获默认使用 gVisor netstack TCP 辅助程序，受管 netstack 回退需要显式启用。设置页还会保存 IPv6、规则文件路径与 DNS 设置：UDP、DoH 或 DoT，以及对应端点、可选的引导 IPv4 地址与 TLS 服务器名。它没有暴露全部 CLI 选项，包括明文 TCP DNS、自定义 DoT 端口、规则清单、适配器创建与其它高级 TUN 选项。系统代理或 TUN 都不是 kill switch。确切范围与要求见[客户端](docs/zh-CN/client.md#capture-modes)。
 
 ### Android 与 iOS
 

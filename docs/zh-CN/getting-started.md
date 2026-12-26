@@ -73,9 +73,10 @@ tsubasa-sharp serve --config server.json --state-file state.json
 
 - **受管 netstack 回退**（默认关闭）：显式启用后，用进程内的 managed 终结器代替 gVisor 辅助程序；不启用时缺少辅助程序会直接失败，不会静默回退。
 - **启用 IPv6**：默认关闭；启用后 TUN 处理 IPv6 流量与 IPv6 DNS 应答，需要操作系统提供 IPv6 路由。
-- **规则路径**与 **DNS 服务器列表**：对应 `tun --rules PATH` 与 `tun --dns IP[,IP]`。
+- **规则路径**：对应 `tun --rules PATH`。
+- **DNS 设置**：协议可选 UDP、DoH 或 DoT，对应端点及可选的引导 IPv4 地址、TLS 服务器名随模式显示；明文 TCP 与自定义 DoT 端口仅在 CLI 提供。当前启用的加密设置无效时，保存会显示本地化错误且不写入配置。
 
-捕获方式或 TUN 选项只有在没有正在连接或已连接的会话时才能修改；点击保存后立即持久化，并在下一次 Start 或重启会话时生效。GUI 不提供 DoH/DoT、DNS 引导地址、服务器名、`--rule-manifest`、`--journal`、`--create-adapter`、`--wintun-dll`、`--linux-dns-backend`、`--relay-ip`、`--mtu`、`--interface`、`--run-seconds`、`--system-dns` 与辅助程序路径等高级 CLI 选项；部分校验错误会以 CLI 标准错误输出的末尾文本呈现。这些选项请使用 `tun` 命令。
+捕获方式或 TUN 选项只有在没有正在连接或已连接的会话时才能修改；点击保存后立即持久化，并在下一次 Start 或重启会话时生效。GUI 不提供 `--rule-manifest`、`--journal`、`--create-adapter`、`--wintun-dll`、`--linux-dns-backend`、`--relay-ip`、`--mtu`、`--interface`、`--run-seconds`、`--system-dns` 与辅助程序路径等高级 CLI 选项；其它部分校验错误会以 CLI 标准错误输出的末尾文本呈现。这些选项请使用 `tun` 命令。
 
 ## 使用 CLI 客户端
 

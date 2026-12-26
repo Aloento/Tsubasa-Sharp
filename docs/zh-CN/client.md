@@ -36,17 +36,33 @@ TUN 模式下 GUI 可配置的选项（与 `tun` 命令对应）：
 
 - **受管 netstack 回退**（对应 `--netstack managed`，默认关闭）：默认使用随应用提供的 gVisor 辅助程序终结 TCP；只有显式勾选后才会改用进程内的 managed 终结器。
 - **启用 IPv6**（对应 `--ipv6`，默认关闭）：处理 IPv6 流量与 IPv6 DNS 应答，需要操作系统提供 IPv6 路由。
-- **规则路径**（`--rules PATH`）与 **DNS 服务器列表**（`--dns LIST`）。
+- **规则路径**（`--rules PATH`）。
 
-GUI 不提供以下仅 CLI 可用的 TUN 选项：DoH/DoT（`--dns-protocol`、`--doh-url`、`--dot-host`、`--dot-port`）、`--dns-bootstrap`、`--dns-server-name`、`--rule-manifest`、`--journal`、`--create-adapter`、`--wintun-dll`、`--linux-dns-backend`、`--relay-ip`、`--mtu`、`--interface`、`--run-seconds`、`--system-dns`、`--gvisor-helper`。部分参数校验错误不会在点击时提前显示，而是以 CLI 标准错误输出的末尾文本呈现。
+**DNS 设置**：协议可选 **UDP**、**DoH** 或 **DoT**（明文 TCP 仅 CLI）。**明文 DNS 服务器**输入只在 UDP 模式下显示，非空时作为 `--dns` 传入。DoH 显示 **DoH URL**；DoT 显示 **DoT 主机**，并使用 CLI 默认端口 853，GUI 不提供自定义端口。加密模式还显示可选的 **Bootstrap IPv4 地址**与 **TLS 服务器名**字段。未启用加密协议对应的字段会以修剪后的草稿保留在 `capture.json` 中，但不会传给 CLI，UDP 会话也会忽略它们。
+
+**GUI 中的 DNS 输入校验**：当前启用的加密设置在保存时校验。
+
+- **DoH URL**：无 userinfo、无 `#` 片段的绝对 `https://` URL，1–2048 个字符。桌面拨号器只使用 IPv4 引导地址，因此拒绝 IPv6 字面量端点；请使用 IPv4 地址或主机名。
+- **DoT 主机**：不带协议方案或端口的主机名或 IPv4 地址，1–253 个字符；拒绝 IPv6。
+- **Bootstrap IPv4 地址**：可选的 1–8 个逗号分隔 IPv4 地址（最多 256 个字符）。留空时，CLI 会在修改路由前解析一次端点主机名。
+- **TLS 服务器名**：可选的不带端口主机名，最多 253 个字符；拒绝 IP 字面量。
+
+当前启用的值无效时，保存会显示本地化错误且不改变已存储的首选项。若无效首选项被直接交给 Start 提供器，`DesktopTunSessionService` 会报告 `Invalid TUN preferences. No tunnel was started…`，且不启动任何进程；它绝不会回退到明文 UDP。这些校验与启动参数传递有单元测试；它们不代表真实网络行为已验证，也不覆盖所有解析器。
+
+以下仅 CLI 可用的 TUN 选项不会出现在 GUI：明文 TCP DNS（`--dns-protocol tcp`）、自定义 DoT 端口（`--dot-port`）、`--rule-manifest`、`--journal`、`--create-adapter`、`--wintun-dll`、`--linux-dns-backend`、`--relay-ip`、`--mtu`、`--interface`、`--run-seconds`、`--system-dns` 与 `--gvisor-helper` 路径。其它无效 TUN 输入的校验错误仍可能以 CLI 标准错误输出的末尾文本呈现。
 
 ### 桌面 TUN 的运行方式
 
 GUI 的 TUN 会话由 `DesktopTunSessionService` 启动随应用分发的 CLI：
 
 ```text
-tsubasa-sharp tun --profile <临时目录>/profile.json --control --netstack gvisor|managed [--ipv6] [--rules PATH] [--dns LIST]
+tsubasa-sharp tun --profile <临时目录>/profile.json --control --netstack gvisor|managed [--ipv6] [--rules PATH]
+# UDP（仅列表非空时）: --dns LIST
+# DoH: --dns-protocol doh --doh-url URL [--dns-bootstrap LIST] [--dns-server-name HOST]
+# DoT: --dns-protocol dot --dot-host HOST [--dns-bootstrap LIST] [--dns-server-name HOST]
 ```
+
+只有所选 DNS 模式的参数会加入：加密模式不会收到 `--dns`，也不会收到未启用协议模式的参数。DoH 或 DoT 的 `--dns-bootstrap LIST` 与 `--dns-server-name HOST` 仅在非空时追加。GUI 的 DoT 使用 CLI 默认端口 853，没有 `--dot-port` 输入。
 
 子进程的 `--control` 在标准输出产生逐行 JSON 事件：`ready`（隧道接口就绪）、周期性 `stats`（活动/累计连接与字节数）与 `stopped`。GUI 在 25 秒内等待 `ready`；会话期间若连续 5 秒没有 `stats`，健康状态会变为 Unhealthy/Blocked；停止时给予 3 秒宽限，并处理子进程退出、超时与取消。每次会话的临时目录只包含非机密的 `profile.json`，会话结束或失败后会被清理；密码只通过子进程的环境变量传递，不出现在命令行参数或日志中。停止后 TUN 子进程会恢复路由、DNS 与代理状态。
 
@@ -57,7 +73,7 @@ tsubasa-sharp tun --profile <临时目录>/profile.json --control --netstack gvi
 - **Windows**：通过 UAC `runas` 启动同一个可执行文件，保留原始启动参数。
 - **Linux**：通过 `pkexec` 重新启动，并转发 `DISPLAY`、`WAYLAND_DISPLAY`、`XAUTHORITY`、`XDG_RUNTIME_DIR` 与 `DBUS_SESSION_BUS_ADDRESS`，同时通过内部环境变量转发调用者的数据目录，使提权子进程继续使用其配置档案、捕获偏好、恢复日志和更新暂存区；如果系统没有 `pkexec`，会提示从终端以 `sudo` 启动。
 - **macOS**：没有 TUN 主机实现，不提供捕获提权；请使用系统代理。
-原始未提权窗口在等待系统授权期间保持打开，只有提权副本报告其主窗口已打开后才会关闭。授权被取消或提权进程在主窗口打开前退出时，原窗口会保留并显示错误。只要提权进程仍在运行，原窗口会不设就绪截止时间地等待，因此不会在普通超时后又出现第二个窗口。当前仪表盘与设置页命令不提供取消；通过 API 取消的调用方可能无法终止已提权的子进程，因此之后仍可能出现窗口。子进程保持存活却始终不打开窗口时，重启操作会无限等待；关闭原窗口可放弃等待。子进程窗口仍打开时，若就绪标记写入暂时失败会重试并可替换错误的旧标记；仪表盘与设置页同时发起的提权重启共享同一次授权提示和同一次窗口交接。该就绪交接使用合成的就绪通道做了单元测试；真实操作系统提权提示没有在本地验证。
+原始未提权窗口在等待系统授权期间保持打开，只有提权副本报告其主窗口已打开后才会关闭。授权被取消或提权进程在主窗口打开前退出时，原窗口会保留并显示错误。只要提权进程仍在运行，原窗口会不设就绪截止时间地等待，因此不会在普通超时后又出现第二个窗口。当前仪表盘与设置页命令不提供取消；通过 API 取消的调用方可能无法终止已提权的子进程，因此之后仍可能出现窗口。子进程保持存活却始终不打开窗口时，重启操作会无限等待。关闭原窗口只放弃等待，不会关闭操作系统提权提示或终止已提权子进程；在 Linux 上，原窗口关闭后若仍批准尚打开的 `pkexec` 提示，仍可能启动提权窗口。要停止它，请取消操作系统提示。子进程窗口仍打开时，若就绪标记写入暂时失败会重试并可替换错误的旧标记；仪表盘与设置页同时发起的提权重启共享同一次授权提示和同一次窗口交接。该就绪交接使用合成的就绪通道做了单元测试；真实操作系统提权提示没有在本地验证。
 
 这些操作系统提权提示在本次发布中没有实际执行验证；提权后的完整 TUN 路径（真实路由与 DNS 变更的端到端流程）也只有单元与模拟测试，没有已完成的人工端到端验证。提权子进程写入调用者用户目录的新文件可能归 root/管理员所有；若之后未提权启动无法写入，请修正这些文件的所有者。
 
