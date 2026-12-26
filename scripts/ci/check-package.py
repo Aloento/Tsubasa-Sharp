@@ -915,13 +915,14 @@ def check_release_installers(repo_root: Path, chk: Findings) -> str | None:
         "packaging/windows/server/install-server.ps1",
         "TsubasaSharpServer", "New-Service", "StartupType Automatic", "--windows-service", "Export-ScheduledTask",
         "Unregister-ScheduledTask", "failureflag", "restart/5000/restart/15000/restart/60000", "Test-IsAdministrator",
-        "Set-ServiceFileAcl", "Wait-TsubasaServiceHealthy", "NoService", "server.json", "SHA256SUMS", "install-server.ps1",
+        "Set-ServiceFileAcl", "Wait-TsubasaServiceHealthy", "NoService", "server.json", "SHA256SUMS", "install-server.ps1", "wintun",
     )
     require(
         "packaging/windows/server/uninstall-server.ps1",
         "TsubasaSharpServer", "sc.exe delete", "sc.exe stop", "Unregister-ScheduledTask", "Remove-TsubasaService",
         "programDataRoot", "localAppData", "PurgeConfig", "server.json",
     )
+    require("packaging/windows/install.ps1", "foreach ($dirName in @('cli', 'app'))", "-Recurse")
     require("packaging/windows/README.txt", "tsubasa-sharp-client-", "install-server-en.ps1", "BUILD-INFO.txt")
     require("packaging/macos/README.txt", "tsubasa-sharp-client-", "install.zsh", "TsubasaSharp.app")
     require("packaging/linux/CLIENT-README.txt", "TsubasaSharp.App.Avalonia", "install.sh", "uninstall.sh")

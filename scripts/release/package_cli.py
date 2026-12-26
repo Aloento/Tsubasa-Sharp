@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from archive_utils import ArchiveError, make_tar_gz_from_dir, make_zip_from_dir, verify_sha256_sidecar, write_sha256_sidecar, write_sha256sums
+from archive_utils import ArchiveError, make_tar_gz_from_dir, make_zip_from_dir, sha256_file, verify_sha256_sidecar, write_sha256_sidecar, write_sha256sums
 from release_schema import SchemaError, is_release_version, validate_runtime_identifier
 from smoke_archive import SmokeError, smoke_cli_archive
 
@@ -96,6 +96,78 @@ def verify_binary_magic(path: Path, rid: str) -> None:
         raise PackagingError(f"{path.name} is not a native {wanted} binary for {rid} (magic {magic.hex()})")
 
 
+WINTUN_VERSION = "0.14.1"
+# Official prebuilt release archive: https://www.wintun.net/builds/wintun-0.14.1.zip
+WINTUN_ARCHIVE_SHA256 = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+WINTUN_DLL_SHA256 = {
+    "win-x64": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
+    "win-arm64": "f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80",
+}
+WINTUN_PE_MACHINE = {"win-x64": 0x8664, "win-arm64": 0xaa64}
+WINTUN_LICENSE_SHA256 = "183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2"
+WINTUN_MEMBERS = ("wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt")
+
+
+def _pe_machine(path: Path) -> int:
+    data = path.read_bytes()
+    if len(data) < 64 or data[:2] != b"MZ":
+        raise PackagingError(f"{path} is not a PE image (missing MZ header)")
+    offset = int.from_bytes(data[0x3C:0x40], "little")
+    if offset + 6 > len(data) or data[offset:offset + 4] != b"PE\0\0":
+        raise PackagingError(f"{path} is not a PE image (missing PE signature)")
+    return int.from_bytes(data[offset + 4:offset + 6], "little")
+
+
+def verify_wintun_payload(directory: str | Path, rid: str) -> None:
+    """Validate the pinned official Wintun payload in a staged Windows build directory."""
+    if rid not in WINTUN_DLL_SHA256:
+        raise PackagingError(f"Wintun is bundled only for win-x64 and win-arm64; got RID {rid!r}")
+    root = Path(directory)
+    dll = root / "wintun.dll"
+    if dll.is_symlink() or not dll.is_file():
+        raise PackagingError(f"Windows payload is missing wintun.dll: {root}")
+    digest = sha256_file(dll)
+    if digest != WINTUN_DLL_SHA256[rid]:
+        raise PackagingError(
+            f"wintun.dll in {root} is not official Wintun {WINTUN_VERSION} for {rid} "
+            f"(expected SHA-256 {WINTUN_DLL_SHA256[rid]}, got {digest})"
+        )
+    machine = _pe_machine(dll)
+    if machine != WINTUN_PE_MACHINE[rid]:
+        raise PackagingError(
+            f"wintun.dll in {root} has PE machine 0x{machine:04x}; {rid} needs 0x{WINTUN_PE_MACHINE[rid]:04x}"
+        )
+    license_path = root / "wintun" / "LICENSE.txt"
+    if license_path.is_symlink() or not license_path.is_file():
+        raise PackagingError(f"Windows payload is missing wintun/LICENSE.txt: {root}")
+    if sha256_file(license_path) != WINTUN_LICENSE_SHA256:
+        raise PackagingError(f"wintun/LICENSE.txt in {root} is not the unmodified Wintun Prebuilt Binaries License")
+    provenance_path = root / "wintun" / "PROVENANCE.txt"
+    if provenance_path.is_symlink() or not provenance_path.is_file():
+        raise PackagingError(f"Windows payload is missing wintun/PROVENANCE.txt: {root}")
+    try:
+        provenance = provenance_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PackagingError(f"cannot read wintun/PROVENANCE.txt in {root}: {exc}") from exc
+    if (
+        f"Wintun for {rid}" not in provenance
+        or f"Release: {WINTUN_VERSION}" not in provenance
+        or WINTUN_ARCHIVE_SHA256 not in provenance
+        or WINTUN_DLL_SHA256[rid] not in provenance
+    ):
+        raise PackagingError(f"wintun/PROVENANCE.txt in {root} does not describe the vendored {rid} Wintun DLL")
+
+
+def reject_wintun_payload(directory: str | Path, rid: str) -> None:
+    """Fail when a non-Windows payload unexpectedly carries the Windows-only Wintun files."""
+    if rid in WINTUN_DLL_SHA256:
+        return
+    root = Path(directory)
+    present = [member for member in WINTUN_MEMBERS if (root / member).exists()]
+    if present:
+        raise PackagingError(f"non-Windows payload for {rid} must not contain Wintun files: {', '.join(present)}")
+
+
 def _copy_publish_files(publish_dir: Path, stage_dir: Path, rid: str) -> tuple[str, str]:
     candidates = cli_candidates(rid)
     source_main = next((publish_dir / name for name in candidates if (publish_dir / name).is_file()), None)
@@ -169,6 +241,12 @@ def package_cli(
             shutil.copyfile(source_path, target)
             if name.endswith((".sh", ".zsh")):
                 target.chmod(0o755)
+        # Every Windows CLI archive must contain the pinned official wintun.dll, its license and
+        # provenance; the desktop bundle copies the same payload into both app/ and cli/.
+        if rid in WINTUN_DLL_SHA256:
+            verify_wintun_payload(stage, rid)
+        else:
+            reject_wintun_payload(stage, rid)
         (stage / "VERSION").write_text(version + "\n", encoding="utf-8", newline="\n")
         packaged_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         (stage / "BUILD-INFO.txt").write_text(

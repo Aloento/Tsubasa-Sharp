@@ -678,6 +678,8 @@ public static class LocKeys
     public const string SettingsCaptureNone = "Settings.Capture.None";
     public const string SettingsCaptureNoneHint = "Settings.Capture.NoneHint";
     public const string SettingsCaptureOptionsTitle = "Settings.Capture.OptionsTitle";
+    public const string SettingsCaptureCreateWintunAdapter = "Settings.Capture.CreateWintunAdapter";
+    public const string SettingsCaptureCreateWintunAdapterHint = "Settings.Capture.CreateWintunAdapterHint";
     public const string SettingsCaptureManagedNetstack = "Settings.Capture.ManagedNetstack";
     public const string SettingsCaptureManagedNetstackHint = "Settings.Capture.ManagedNetstackHint";
     public const string SettingsCaptureIpv6 = "Settings.Capture.Ipv6";
@@ -743,8 +745,6 @@ public static class LocKeys
     public const string SettingsCaptureJournalHint = "Settings.Capture.JournalHint";
     public const string SettingsCaptureJournalWatermark = "Settings.Capture.JournalWatermark";
     public const string SettingsCaptureWintunTitle = "Settings.Capture.WintunTitle";
-    public const string SettingsCaptureCreateWintunAdapter = "Settings.Capture.CreateWintunAdapter";
-    public const string SettingsCaptureCreateWintunAdapterHint = "Settings.Capture.CreateWintunAdapterHint";
     public const string SettingsCaptureWintunDllPath = "Settings.Capture.WintunDllPath";
     public const string SettingsCaptureWintunDllHint = "Settings.Capture.WintunDllHint";
     public const string SettingsCaptureWintunDllWatermark = "Settings.Capture.WintunDllWatermark";

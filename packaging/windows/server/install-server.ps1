@@ -374,6 +374,11 @@ try {
     foreach ($item in @(Get-ChildItem -LiteralPath $Bundle -File)) {
         Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $stageDir $item.Name) -Force
     }
+    # Keep the Wintun license and provenance beside the bundled DLL in Windows server installs.
+    $wintunDir = Join-Path $Bundle 'wintun'
+    if (Test-Path -LiteralPath $wintunDir -PathType Container) {
+        Copy-Item -LiteralPath $wintunDir -Destination (Join-Path $stageDir 'wintun') -Recurse -Force
+    }
     $stageExe = Join-Path $stageDir 'tsubasa-sharp.exe'
     if (-not (Test-Path -LiteralPath $stageExe -PathType Leaf)) { throw "Staged payload is missing tsubasa-sharp.exe" }
 

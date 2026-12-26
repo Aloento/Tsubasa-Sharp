@@ -13,11 +13,19 @@ namespace TsubasaSharp.Presentation;
 /// IPv6, rules, interface and relay overrides, the upstream DNS transport and OS resolver integration.
 /// No credential, token or password is ever stored here. Fields that are not emitted for the selected
 /// DNS transport are still validated when they would be used and are kept so switching transports does
-/// not discard the other transport's settings.
+/// not discard the other transport's settings. On Windows, <see cref="CreateWintunAdapter"/> defaults
+/// to true so the GUI TUN host creates and later removes its own adapter with the bundled wintun.dll.
 /// </summary>
 public sealed record CapturePreferences
 {
     public ClientCaptureMode Mode { get; init; } = ClientCaptureMode.Tun;
+
+    /// <summary>
+    /// Ask the Windows TUN host to create its own Wintun adapter (and remove it when the device is
+    /// disposed) instead of attaching to an adapter that already exists. Defaults to true on Windows
+    /// and is cleared for other platforms; the CLI flag is <c>--create-adapter</c>.
+    /// </summary>
+    public bool CreateWintunAdapter { get; init; } = true;
 
     /// <summary>Explicit fallback to the in-process managed TCP terminator; false selects the gVisor netstack helper.</summary>
     public bool UseManagedNetstack { get; init; }
@@ -70,9 +78,6 @@ public sealed record CapturePreferences
     /// <summary>Optional recovery journal path passed as <c>--journal</c>; empty uses the host default.</summary>
     public string JournalPath { get; init; } = string.Empty;
 
-    /// <summary>Passes <c>--create-adapter</c> so the Windows host creates a new Wintun adapter instead of opening an existing one.</summary>
-    public bool CreateWintunAdapter { get; init; }
-
     /// <summary>Optional explicit wintun.dll path passed as <c>--wintun-dll</c>.</summary>
     public string WintunDllPath { get; init; } = string.Empty;
 
@@ -93,11 +98,21 @@ public sealed record CapturePreferences
         return mode != ClientCaptureMode.Tun || platform == OSPlatform.Windows || platform == OSPlatform.Linux;
     }
 
-    /// <summary>Fresh-install default for a specific platform: TUN on Windows/Linux, system proxy on macOS.</summary>
+    /// <summary>
+    /// Fresh-install default for a specific platform: TUN on Windows/Linux, system proxy on macOS.
+    /// The adapter-creation flag is enabled only on Windows, where Wintun is available.
+    /// </summary>
     public static CapturePreferences DefaultForPlatform(OSPlatform platform) =>
-        new() { Mode = IsModeSupported(ClientCaptureMode.Tun, platform) ? ClientCaptureMode.Tun : ClientCaptureMode.SystemProxy };
+        new()
+        {
+            Mode = IsModeSupported(ClientCaptureMode.Tun, platform) ? ClientCaptureMode.Tun : ClientCaptureMode.SystemProxy,
+            CreateWintunAdapter = platform == OSPlatform.Windows,
+        };
 
-    /// <summary>Validates and normalizes stored preferences, replacing an unsupported mode with the platform default.</summary>
+    /// <summary>
+    /// Validates and normalizes stored preferences for a platform, replacing an unsupported mode with
+    /// the platform default and clearing the Windows-only adapter-creation flag elsewhere.
+    /// </summary>
     public CapturePreferences NormalizeForPlatform(OSPlatform platform)
     {
         CapturePreferences normalized = Normalize();
@@ -106,6 +121,7 @@ public sealed record CapturePreferences
             Mode = IsModeSupported(normalized.Mode, platform) ? normalized.Mode : DefaultForPlatform(platform).Mode,
             // resolvconf only exists on Linux; other platforms keep using the default resolvectl backend.
             LinuxDnsBackend = platform == OSPlatform.Linux ? normalized.LinuxDnsBackend : TunLinuxDnsBackend.Resolvectl,
+            CreateWintunAdapter = platform == OSPlatform.Windows && normalized.CreateWintunAdapter,
         };
     }
 
@@ -295,6 +311,7 @@ public static class CapturePreferencesJson
             writer.WriteStartObject();
             writer.WriteNumber("version", 1);
             writer.WriteString("mode", ToToken(normalized.Mode));
+            writer.WriteBoolean("createWintunAdapter", normalized.CreateWintunAdapter);
             writer.WriteBoolean("useManagedNetstack", normalized.UseManagedNetstack);
             writer.WriteBoolean("enableIpv6", normalized.EnableIpv6);
             writer.WriteString("rulesPath", normalized.RulesPath);
@@ -351,6 +368,9 @@ public static class CapturePreferencesJson
                     _ => throw new FormatException("Unknown capture mode."),
                 };
             }
+            // Version 1 documents written before adapter creation existed omit this field. On Windows
+            // new Windows TUN sessions should create their own adapter; other platforms never use it.
+            bool createAdapter = ReadBoolean(root, "createWintunAdapter", CapturePreferences.DefaultForPlatform(CapturePreferences.CurrentPlatform).CreateWintunAdapter);
             bool managed = ReadBoolean(root, "useManagedNetstack", false);
             bool ipv6 = ReadBoolean(root, "enableIpv6", false);
             string rules = ReadString(root, "rulesPath", string.Empty);
@@ -382,6 +402,7 @@ public static class CapturePreferencesJson
             return new CapturePreferences
             {
                 Mode = mode,
+                CreateWintunAdapter = createAdapter,
                 UseManagedNetstack = managed,
                 EnableIpv6 = ipv6,
                 RulesPath = rules,
@@ -399,7 +420,6 @@ public static class CapturePreferencesJson
                 SystemDnsServers = ReadString(root, "systemDnsServers", string.Empty),
                 LinuxDnsBackend = linuxBackend,
                 JournalPath = ReadString(root, "journalPath", string.Empty),
-                CreateWintunAdapter = ReadBoolean(root, "createWintunAdapter", false),
                 WintunDllPath = ReadString(root, "wintunDllPath", string.Empty),
             }.Normalize();
         }

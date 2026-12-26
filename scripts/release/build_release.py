@@ -44,7 +44,7 @@ from archive_utils import (
     verify_sha256sums, write_sha256_sidecar, write_sha256sums,
 )
 from canonical_json import document_text
-from package_cli import PackagingError, WINDIVERT_RID, WINDIVERT_RUNTIME_FILES
+from package_cli import PackagingError, WINDIVERT_RID, WINDIVERT_RUNTIME_FILES, WINTUN_MEMBERS, verify_wintun_payload
 from p256 import P256Error, PrivateKey, generate_private_key, load_private_key, spki_sha256
 from release_schema import (
     SCHEMA_MANIFEST, SCHEMA_RELEASE_BUNDLE, SCHEMA_VERSION, SIGNATURE_ALGORITHM,
@@ -189,11 +189,32 @@ def _check_version_member(path: Path, version: str) -> None:
         raise ReleaseError(f"{path.name} VERSION is {value!r}, expected {version!r}")
 
 
+def _validate_wintun_in_archive(rid: str, path: Path, names: set[str], prefix: str = "") -> None:
+    """Verify the pinned Wintun payload inside a release archive ("" prefix = archive root)."""
+    if not rid.startswith("win-"):
+        present = [prefix + member for member in WINTUN_MEMBERS if prefix + member in names]
+        if present:
+            raise ReleaseError(f"non-Windows archive {path.name} must not contain Wintun files: {', '.join(present)}")
+        return
+    with tempfile.TemporaryDirectory(prefix="tsubasa-wintun-check-") as temporary:
+        root = Path(temporary)
+        (root / "wintun").mkdir()
+        for member in WINTUN_MEMBERS:
+            name = prefix + member
+            if name not in names:
+                raise ReleaseError(f"archive {path.name} is missing {name}")
+            (root / member).write_bytes(_archive_read(path, name))
+        try:
+            verify_wintun_payload(root, rid)
+        except PackagingError as exc:
+            raise ReleaseError(f"archive {path.name}: {exc}") from exc
+
+
 def _validate_cli_archive(rid: str, path: Path, version: str) -> None:
     names = _archive_members(path)
     required = {"VERSION", "SHA256SUMS"}
     if rid.startswith("win-"):
-        required |= {"tsubasa-sharp.exe", "gvisor-helper.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
+        required |= {"tsubasa-sharp.exe", "gvisor-helper.exe", "wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt", "install-server.ps1", "uninstall-server.ps1", "README.txt", "BUILD-INFO.txt"}
         if rid == WINDIVERT_RID:
             required |= set(WINDIVERT_RUNTIME_FILES)
     elif rid.startswith("linux-"):
@@ -208,13 +229,19 @@ def _validate_cli_archive(rid: str, path: Path, version: str) -> None:
         info = _archive_read(path, "BUILD-INFO.txt").decode("utf-8", "replace")
         if "runtime=NativeAOT" not in info:
             raise ReleaseError(f"server archive {path.name} is not recorded as a NativeAOT build")
+    _validate_wintun_in_archive(rid, path, names)
 
 
 def _validate_client_archive(rid: str, path: Path, version: str) -> None:
     names = _archive_members(path)
     required = {"VERSION", "SHA256SUMS", "BUILD-INFO.txt", "README.txt"}
     if rid.startswith("win-"):
-        required |= {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe", "install.ps1", "uninstall.ps1"}
+        required |= {
+            "app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "cli/tsubasa-sharp.exe", "cli/gvisor-helper.exe",
+            "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt",
+            "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt",
+            "install.ps1", "uninstall.ps1",
+        }
         if rid == WINDIVERT_RID:
             required |= {"app/" + name for name in WINDIVERT_RUNTIME_FILES}
             required |= {"cli/" + name for name in WINDIVERT_RUNTIME_FILES}
@@ -234,6 +261,8 @@ def _validate_client_archive(rid: str, path: Path, version: str) -> None:
     info = _archive_read(path, "BUILD-INFO.txt").decode("utf-8", "replace")
     if "runtime=CoreCLR self-contained" not in info:
         raise ReleaseError(f"client archive {path.name} is not a self-contained CoreCLR build")
+    _validate_wintun_in_archive(rid, path, names, "app/")
+    _validate_wintun_in_archive(rid, path, names, "cli/")
     if rid.startswith("osx-"):
         plist = plistlib.loads(_archive_read(path, "TsubasaSharp.app/Contents/Info.plist"))
         if plist.get("CFBundleIdentifier") != IOS_BUNDLE_ID:

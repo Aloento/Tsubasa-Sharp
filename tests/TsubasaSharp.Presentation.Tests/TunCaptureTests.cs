@@ -19,6 +19,7 @@ public sealed class CapturePreferencesTests : IDisposable
     {
         CapturePreferences loaded = Store.Load();
         Assert.Equal(ClientCaptureMode.Tun, loaded.Mode);
+        Assert.Equal(OperatingSystem.IsWindows(), loaded.CreateWintunAdapter);
         Assert.False(loaded.UseManagedNetstack);
         Assert.False(loaded.EnableIpv6);
         Assert.Equal(string.Empty, loaded.RulesPath);
@@ -31,6 +32,7 @@ public sealed class CapturePreferencesTests : IDisposable
         var saved = new CapturePreferences
         {
             Mode = ClientCaptureMode.SystemProxy,
+            CreateWintunAdapter = true,
             UseManagedNetstack = true,
             EnableIpv6 = true,
             RulesPath = " /etc/tsubasa/rules.json ",
@@ -40,10 +42,33 @@ public sealed class CapturePreferencesTests : IDisposable
 
         CapturePreferences loaded = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json")).Load();
         Assert.Equal(ClientCaptureMode.SystemProxy, loaded.Mode);
+        Assert.True(loaded.CreateWintunAdapter);
         Assert.True(loaded.UseManagedNetstack);
         Assert.True(loaded.EnableIpv6);
         Assert.Equal("/etc/tsubasa/rules.json", loaded.RulesPath);
         Assert.Equal("1.1.1.1,2606:4700:4700::1111", loaded.DnsServers);
+        Assert.Contains("\"createWintunAdapter\":true", CapturePreferencesJson.Serialize(saved));
+    }
+
+    [Fact]
+    public void CreateWintunAdapter_DefaultsOnWindowsOnly_AndCanBeDisabled()
+    {
+        Assert.True(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).CreateWintunAdapter);
+        Assert.False(CapturePreferences.DefaultForPlatform(OSPlatform.Linux).CreateWintunAdapter);
+        Assert.False(CapturePreferences.DefaultForPlatform(OSPlatform.OSX).CreateWintunAdapter);
+        Assert.True(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.Windows).CreateWintunAdapter);
+        Assert.False(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.Linux).CreateWintunAdapter);
+        Assert.False(CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.OSX).CreateWintunAdapter);
+        Assert.Equal(ClientCaptureMode.SystemProxy, CapturePreferences.DefaultForPlatform(OSPlatform.Windows).NormalizeForPlatform(OSPlatform.OSX).Mode);
+
+        CapturePreferences? disabled = CapturePreferencesJson.TryDeserialize("{\"version\":1,\"mode\":\"tun\",\"createWintunAdapter\":false,\"useManagedNetstack\":true}");
+        Assert.NotNull(disabled);
+        Assert.False(disabled!.CreateWintunAdapter);
+        Assert.True(disabled.UseManagedNetstack);
+
+        CapturePreferences? legacy = CapturePreferencesJson.TryDeserialize("{\"version\":1,\"mode\":\"tun\"}");
+        Assert.NotNull(legacy);
+        Assert.Equal(OperatingSystem.IsWindows(), legacy!.CreateWintunAdapter);
     }
 
     [Theory]
@@ -478,9 +503,11 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
             RulesPath = " /tmp/rules.json ",
             DnsServers = "1.1.1.1; 2606:4700:4700::1111",
         };
+        next = next with { CreateWintunAdapter = true };
         ClientCaptureControlResult saved = await service.UpdateCapturePreferencesAsync(next);
         Assert.True(saved.Succeeded);
         CapturePreferences loaded = store.Load();
+        Assert.Equal(OperatingSystem.IsWindows(), loaded.CreateWintunAdapter);
         Assert.Equal("1.1.1.1,2606:4700:4700::1111", loaded.DnsServers);
         Assert.Equal("/tmp/rules.json", loaded.RulesPath);
         Assert.True(loaded.EnableIpv6);
@@ -497,6 +524,27 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.Contains("Stop the current connection", rejected.ErrorMessage);
         Assert.True(store.Load().EnableIpv6);
         await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CapturePreferences_OnNonWindowsPlatforms_ClearAdapterCreation_AndUsePlatformDefaults()
+    {
+        var store = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "capture.json"));
+        var control = new ProxyControl();
+        var linux = new CaptureModeSessionService(new FakeSession(), control, new FakeSession(), store, new Elevation(), platform: OSPlatform.Linux);
+        Assert.Equal(ClientCaptureMode.Tun, linux.Preferences.Mode);
+        Assert.False(linux.Preferences.CreateWintunAdapter);
+        ClientCaptureControlResult saved = await linux.UpdateCapturePreferencesAsync(linux.Preferences with { CreateWintunAdapter = true });
+        Assert.True(saved.Succeeded);
+        Assert.False(linux.Preferences.CreateWintunAdapter);
+        Assert.False(store.Load().CreateWintunAdapter);
+        await linux.DisposeAsync();
+
+        var macStore = new FileCapturePreferencesStore(Path.Combine(_dir.Path, "mac-capture.json"));
+        var mac = new CaptureModeSessionService(new FakeSession(), control, new FakeSession(), macStore, new Elevation(), platform: OSPlatform.OSX);
+        Assert.Equal(ClientCaptureMode.SystemProxy, mac.Preferences.Mode);
+        Assert.False(mac.Preferences.CreateWintunAdapter);
+        await mac.DisposeAsync();
     }
 
     [Fact]
@@ -546,6 +594,9 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.True(settings.IsCaptureTun);
         Assert.Equal(new[] { true, false }, control.Calls);
 
+        Assert.Equal(service.Preferences.CreateWintunAdapter, settings.CreateWintunAdapter);
+        Assert.Equal(OperatingSystem.IsWindows(), settings.IsWintunAdapterOptionAvailable);
+        settings.CreateWintunAdapter = false;
         settings.UseManagedNetstack = true;
         settings.EnableIpv6 = true;
         settings.RulesPath = "  /tmp/rules.json  ";
@@ -554,10 +605,22 @@ public sealed class CaptureModeSessionServiceTests : IDisposable
         Assert.True(settings.CaptureSaved);
         Assert.False(settings.HasCaptureError);
         CapturePreferences saved = store.Load();
+        Assert.False(saved.CreateWintunAdapter);
         Assert.True(saved.UseManagedNetstack);
         Assert.True(saved.EnableIpv6);
         Assert.Equal("/tmp/rules.json", saved.RulesPath);
         Assert.Equal("9.9.9.9,2606:4700:4700::1111", saved.DnsServers);
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Settings_SavesAdapterCreationForWindowsTun()
+    {
+        var (service, _, _, _, _, store) = Create();
+        using var settings = new SettingsViewModel(LocalizationService.Shared, new InMemoryPreferences(), null, service, AppInfo.Unknown);
+        settings.CreateWintunAdapter = true;
+        Assert.True(await settings.SaveCaptureOptionsAsync());
+        Assert.Equal(OperatingSystem.IsWindows(), store.Load().CreateWintunAdapter);
         await service.DisposeAsync();
     }
 
@@ -1060,16 +1123,62 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
     {
         var cli = new ClientCliExecutable { FileName = "/bin/tsubasa-sharp", LeadingArguments = Array.Empty<string>(), ResolvedPath = "/bin/tsubasa-sharp" };
         var prefs = new CapturePreferences { EnableIpv6 = true, RulesPath = " /etc/rules.json ", DnsServers = "1.1.1.1; 2606:4700:4700::1111" };
-        IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", prefs);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--ipv6", "--rules", "/etc/rules.json", "--dns", "1.1.1.1,2606:4700:4700::1111" }, args);
+        IReadOnlyList<string> args = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", prefs, OSPlatform.Windows);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--create-adapter", "--ipv6", "--rules", "/etc/rules.json", "--dns", "1.1.1.1,2606:4700:4700::1111" }, args);
 
-        IReadOnlyList<string> minimal = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", CapturePreferences.Default);
-        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" }, minimal);
-        Assert.DoesNotContain("--ipv6", minimal);
+        IReadOnlyList<string> windowsMinimal = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = true }, OSPlatform.Windows);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor", "--create-adapter" }, windowsMinimal);
+        Assert.DoesNotContain("--ipv6", windowsMinimal);
 
-        IReadOnlyList<string> managed = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { UseManagedNetstack = true });
+        IReadOnlyList<string> existingAdapter = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = false }, OSPlatform.Windows);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" }, existingAdapter);
+
+        IReadOnlyList<string> linux = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { CreateWintunAdapter = true }, OSPlatform.Linux);
+        Assert.Equal(new[] { "tun", "--profile", "/tmp/profile.json", "--control", "--netstack", "gvisor" }, linux);
+
+        IReadOnlyList<string> defaultArgs = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", CapturePreferences.Default);
+        Assert.Equal(OperatingSystem.IsWindows(), defaultArgs.Contains("--create-adapter"));
+        Assert.DoesNotContain("--ipv6", defaultArgs);
+
+        IReadOnlyList<string> managed = DesktopTunSessionService.BuildArguments(cli, "/tmp/profile.json", new CapturePreferences { UseManagedNetstack = true }, OSPlatform.Windows);
         Assert.Contains("managed", managed);
         Assert.DoesNotContain("gvisor", managed);
+        Assert.Contains("--create-adapter", managed);
+    }
+
+    [Fact]
+    public async Task Start_ForwardsAdapterCreationOption_IndependentlyOfNetstack()
+    {
+        var (service, host) = Create(preferences: new CapturePreferences { CreateWintunAdapter = true });
+        await service.StartAsync(Profile);
+        await EmitReadyAsync(host);
+        ClientEngineStartInfo start = host.LastStart!;
+        Assert.Equal(OperatingSystem.IsWindows(), start.Arguments.Contains("--create-adapter"));
+        Assert.Contains("gvisor", start.Arguments);
+        Assert.DoesNotContain("managed", start.Arguments);
+        await service.StopAsync();
+        await service.DisposeAsync();
+
+        var (existingService, existingHost) = Create(preferences: new CapturePreferences { CreateWintunAdapter = false });
+        await existingService.StartAsync(Profile);
+        await EmitReadyAsync(existingHost);
+        Assert.DoesNotContain("--create-adapter", existingHost.LastStart!.Arguments);
+        await existingService.StopAsync();
+        await existingService.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Start_ManagedNetstack_StillRequestsAdapterCreationOnWindows()
+    {
+        var (service, host) = Create(preferences: new CapturePreferences { UseManagedNetstack = true, CreateWintunAdapter = true });
+        await service.StartAsync(Profile);
+        await EmitReadyAsync(host);
+        ClientEngineStartInfo start = host.LastStart!;
+        Assert.Contains("managed", start.Arguments);
+        Assert.DoesNotContain("gvisor", start.Arguments);
+        Assert.Equal(OperatingSystem.IsWindows(), start.Arguments.Contains("--create-adapter"));
+        await service.StopAsync();
+        await service.DisposeAsync();
     }
 
     [Fact]
@@ -1332,6 +1441,24 @@ public sealed class DesktopTunSessionServiceTests : IDisposable
         Assert.Equal(ClientCaptureMode.Tun, failed.CaptureMode);
         Assert.False(failed.IsProtected);
         await WaitUntilAsync(() => !Directory.Exists(Path.GetDirectoryName(profilePath)), "temporary profile cleanup");
+        await service.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task UnexpectedExit_SurfacesWintunDiagnosticFromCli()
+    {
+        var (service, host) = Create();
+        await service.StartAsync(Profile);
+        await EmitReadyAsync(host);
+        await WaitUntilAsync(() => service.Snapshot.IsProtected, "ready state");
+        host.Process!.EmitError("tsubasa-sharp: E_TUN_RUN_FAILED: DeviceOpenFailed: The TUN device could not be opened. Could not find 'wintun.dll' next to the application at 'C:\\app\\'.");
+        host.Process.Exit(1);
+        await WaitUntilAsync(() => service.Snapshot.State == ClientConnectionState.Error, "unexpected exit mapping");
+        ClientSessionSnapshot failed = service.Snapshot;
+        Assert.Contains("The TUN device could not be opened.", failed.ErrorMessage);
+        Assert.Contains("DeviceOpenFailed", failed.ErrorMessage);
+        Assert.Contains("Could not find 'wintun.dll'", failed.ErrorMessage);
+        Assert.Equal(ClientCaptureState.Failed, failed.CaptureState);
         await service.DisposeAsync();
     }
 

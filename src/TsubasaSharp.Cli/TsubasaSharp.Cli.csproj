@@ -24,4 +24,35 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.Protocol.Tests" />
   </ItemGroup>
+  <!--
+    Wintun shipping for Windows builds. The official prebuilt payload is a single
+    architecture-specific wintun.dll. Copy the DLL for the target RuntimeIdentifier next to the
+    executable together with the upstream license and provenance. The item lives on the head so
+    cross-RID publishes select the requested architecture; a missing vendor file fails the build.
+  -->
+  <PropertyGroup>
+    <TsubasaWintunRid Condition="'$(TsubasaWintunRid)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</TsubasaWintunRid>
+    <TsubasaWintunRid Condition="'$(TsubasaWintunRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</TsubasaWintunRid>
+    <TsubasaWintunDir>$(MSBuildProjectDirectory)/../../native/$(TsubasaWintunRid)/wintun</TsubasaWintunDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TsubasaWintunRid)' == 'win-x64' or '$(TsubasaWintunRid)' == 'win-arm64'">
+    <Content Include="$(TsubasaWintunDir)/wintun.dll">
+      <Link>wintun.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+    <Content Include="$(TsubasaWintunDir)/LICENSE.txt">
+      <Link>wintun/LICENSE.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+    <Content Include="$(TsubasaWintunDir)/PROVENANCE.txt">
+      <Link>wintun/PROVENANCE.txt</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <Visible>false</Visible>
+    </Content>
+  </ItemGroup>
 </Project>

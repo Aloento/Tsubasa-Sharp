@@ -60,7 +60,8 @@ internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, Obf
 /// <summary>
 /// Foreground desktop TUN command. It composes a real TUN device, OS routes/DNS ownership, the
 /// rule/DNS router and the authenticated relay; it refuses rule sets that the DNS bridge cannot
-/// represent safely. Requires OS privileges and the platform TUN adapter (Wintun on Windows, utun on macOS).
+/// represent safely. Requires OS privileges and the platform TUN adapter (bundled Wintun DLL on
+/// Windows or utun on macOS). Windows creates and removes its own adapter only with <c>--create-adapter</c>.
 /// </summary>
 internal static class TunCommand
 {
@@ -134,8 +135,9 @@ internal static class TunCommand
         writer.WriteLine("--mtu defaults to 1400. --journal overrides the recovery journal path.");
         writer.WriteLine("`--password` overrides the profile's password environment variable. Its value is visible in the");
         writer.WriteLine("process command line; prefer the environment variable. This command never prints the value.");
-        writer.WriteLine("Windows requires an existing Wintun adapter unless --create-adapter is passed, and wintun.dll must be");
-        writer.WriteLine("available in the application directory or via --wintun-dll PATH. Linux needs CAP_NET_ADMIN/root and");
+        writer.WriteLine("Windows uses the wintun.dll bundled next to tsubasa-sharp.exe (or --wintun-dll PATH) and attaches to");
+        writer.WriteLine("an existing adapter unless --create-adapter is passed, in which case it creates and later removes its own.");
+        writer.WriteLine("Linux needs CAP_NET_ADMIN/root and");
         writer.WriteLine("iproute2 plus resolvectl (or the resolvconf backend); SO_BINDTODEVICE needs CAP_NET_RAW. macOS needs");
         writer.WriteLine("root or the system networking entitlement and uses a utun control-socket interface with ifconfig, route");
         writer.WriteLine("and networksetup for interface, route and DNS ownership. Cancel with");
@@ -225,7 +227,7 @@ internal static class TunCommand
             if (ex.Code == TunnelHostErrorCode.GvisorHelperUnavailable)
                 stderr.WriteLine($"tsubasa-sharp: E_TUN_GVISOR_HELPER: {ex.InnerException?.Message ?? ex.Message}");
             else
-                stderr.WriteLine($"tsubasa-sharp: E_TUN_RUN_FAILED: {ex.Code}: {ex.Message}");
+                stderr.WriteLine(FormatRunFailure(ex));
             exitCode = 1;
         }
         catch (ArgumentException ex)
@@ -518,6 +520,21 @@ internal static class TunCommand
             CryptographicOperations.ZeroMemory(psk);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Formats the single stderr line for a TUN run failure. Device-open failures keep the stable
+    /// code and generic message but append the underlying Wintun/OS diagnostic (missing DLL, wrong
+    /// architecture, access denied, adapter name conflict), so GUI and interactive users can act on it.
+    /// </summary>
+    internal static string FormatRunFailure(TunnelHostException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        string detail = exception.Code == TunnelHostErrorCode.DeviceOpenFailed &&
+            exception.InnerException is { } inner && !string.IsNullOrWhiteSpace(inner.Message)
+                ? " " + inner.Message
+                : string.Empty;
+        return $"tsubasa-sharp: E_TUN_RUN_FAILED: {exception.Code}: {exception.Message}{detail}";
     }
 
     private static CliOperationException UnsupportedRule(CompiledRule rule) => new(

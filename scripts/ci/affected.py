@@ -37,6 +37,7 @@ RULES_PROJECT = "src/TsubasaSharp.Rules/TsubasaSharp.Rules.csproj"
 COMPONENTS = ("core", "desktop", "android", "ios", "gvisor", "docs", "checks")
 GVISOR_SCRIPT = "scripts/native/build-gvisor-helper.sh"
 GVISOR_HELPER_NAMES = frozenset({"gvisor-helper", "gvisor-helper.exe"})
+WINTUN_RIDS = frozenset({"win-x64", "win-arm64"})
 APP_TARGET_NODES = {"desktop": "app:desktop", "android": "app:android", "ios": "app:ios"}
 APP_TARGET_PROPERTIES = {
     "desktop": {
@@ -384,6 +385,11 @@ def _is_gvisor_helper_file(path: str) -> bool:
     )
 
 
+def _is_wintun_file(path: str) -> bool:
+    parts = path.split("/")
+    return len(parts) >= 4 and parts[0] == "native" and parts[1] in WINTUN_RIDS and parts[2] == "wintun"
+
+
 def _classify_file(path: str, graph: Graph) -> Tuple[bool, Set[str], bool, bool]:
     """Return (is_docs_input, graph seeds, force_full_coverage, gvisor_helper_input)."""
     docs = _is_docs_input(path)
@@ -400,6 +406,14 @@ def _classify_file(path: str, graph: Graph) -> Tuple[bool, Set[str], bool, bool]
         seeds.add(CLI_PROJECT)
         seeds.add(APP_TARGET_NODES["desktop"])
         return docs, seeds, False, True
+    if _is_wintun_file(path):
+        # The official Windows Wintun payload is shipped by both the CLI and desktop
+        # bundles. It is Windows-only and unrelated to the gVisor helper build.
+        if CLI_PROJECT not in graph.projects:
+            return docs, seeds, True, False
+        seeds.add(CLI_PROJECT)
+        seeds.add(APP_TARGET_NODES["desktop"])
+        return docs, seeds, False, False
     if path.startswith("native/"):
         if CRYPTO_PROJECT in graph.projects:
             seeds.add(CRYPTO_PROJECT)

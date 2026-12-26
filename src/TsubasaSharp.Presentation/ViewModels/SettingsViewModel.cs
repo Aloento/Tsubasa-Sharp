@@ -339,6 +339,25 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public string CaptureErrorText => _captureError ?? string.Empty;
     public bool CaptureSaved => _captureSaved;
 
+    /// <summary>
+    /// Whether the Windows TUN host creates its own Wintun adapter. The option is shown only on
+    /// Windows TUN; saved preferences on other platforms always carry false.
+    /// </summary>
+    public bool IsWintunAdapterOptionAvailable => IsTunAvailable && OperatingSystem.IsWindows();
+
+    public bool CreateWintunAdapter
+    {
+        get => _createWintunAdapter;
+        set
+        {
+            if (_createWintunAdapter == value) return;
+            _createWintunAdapter = value;
+            _captureSaved = false;
+            RaisePropertyChanged();
+            RaisePropertyChanged(nameof(CaptureSaved));
+        }
+    }
+
     public bool UseManagedNetstack
     {
         get => _useManagedNetstack;
@@ -432,7 +451,6 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public string SystemDnsServers { get => _systemDnsServers; set => SetCaptureField(ref _systemDnsServers, value ?? string.Empty); }
     public bool UseResolvconfBackend { get => _useResolvconfBackend; set => SetCaptureField(ref _useResolvconfBackend, value); }
     public string JournalPath { get => _journalPath; set => SetCaptureField(ref _journalPath, value ?? string.Empty); }
-    public bool CreateWintunAdapter { get => _createWintunAdapter; set => SetCaptureField(ref _createWintunAdapter, value); }
     public string WintunDllPath { get => _wintunDllPath; set => SetCaptureField(ref _wintunDllPath, value ?? string.Empty); }
 
     private bool SetCaptureField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

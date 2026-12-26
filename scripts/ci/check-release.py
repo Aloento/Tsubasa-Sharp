@@ -352,6 +352,7 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check("src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj" in cli_runs, "CLI job publishes the real TsubasaSharp.Cli project")
     report.check("PublishAot=true" in cli_runs and "SelfContained=true" in cli_runs, "CLI job publishes a self-contained NativeAOT binary for every RID")
     report.check("scripts/release/package_cli.py" in cli_runs and "--smoke" in cli_runs, "CLI archives are packaged and smoke-checked by package_cli.py")
+    report.check(all(member in cli_runs for member in ("wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt")), "CLI job verifies the bundled Windows Wintun payload before packaging")
     report.check("packaging/windows/server" in cli_runs and "install-server.ps1" in cli_runs and "uninstall-server.ps1" in cli_runs, "Windows server archive receives the server install/uninstall scripts")
     report.check("packaging/linux" in cli_runs and "install.sh" in cli_runs and "uninstall.sh" in cli_runs and "tsubasa-sharp.service" in cli_runs, "Linux server archive receives install.sh, uninstall.sh and the systemd unit")
     report.check("release-cli-${{ matrix.rid }}" in upload_names(cli), "CLI job uploads artifact release-cli-<rid>", "got %r" % upload_names(cli))
@@ -365,6 +366,7 @@ def check_release_workflow(report: Report, wf: Dict[str, Any]) -> None:
     report.check("dotnet publish" in desktop_runs and "--self-contained true" in desktop_runs, "desktop job publishes a self-contained Avalonia app")
     report.check("PublishReadyToRun=true" in desktop_runs, "desktop job enables ReadyToRun")
     report.check("scripts/release/package_desktop.py" in desktop_runs and "--cli-archive" in desktop_runs, "desktop job packages app via package_desktop.py with the matching server archive")
+    report.check(all(member in desktop_runs for member in ("wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt")), "desktop job verifies the bundled Windows Wintun payload before packaging")
     report.check("release-cli-${{ matrix.rid }}" in download_names(desktop), "desktop job downloads the server artifact for its RID", "got %r" % download_names(desktop))
     report.check("release-desktop-${{ matrix.rid }}" in upload_names(desktop), "desktop job uploads artifact release-desktop-<rid>", "got %r" % upload_names(desktop))
 
@@ -768,6 +770,7 @@ def check_ci_change_detection(report: Report, root: Path) -> None:
         ("rule data triggers core, every tunnel head, docs and checks", ("data/rule-data/manifest.json",), {"core", "desktop", "android", "ios", "docs", "checks"}),
         ("gVisor helper source and binaries trigger helper/core/desktop", ("native/gvisor-helper/main.go", "native/win-x64/gvisor-helper.exe"), {"core", "desktop", "gvisor", "checks"}),
         ("gVisor build script triggers only helper checks", ("scripts/native/build-gvisor-helper.sh",), {"gvisor", "checks"}),
+        ("Wintun payload triggers CLI and desktop builds only", ("native/win-x64/wintun/wintun.dll", "native/win-arm64/wintun/LICENSE.txt"), {"core", "desktop", "checks"}),
         ("unknown path falls back to full coverage", ("benchmarks/oracle/go.mod",), all_components),
     )
     for label, files, expected in scenarios:
@@ -843,6 +846,42 @@ def check_release_tooling(report: Report, root: Path) -> None:
     report.check(tuple(build_release.CLI_RIDS) == RIDS, "build_release.CLI_RIDS lists the five server RIDs", "got %r" % (build_release.CLI_RIDS,))
     report.check(tuple(build_release.DESKTOP_RIDS) == RIDS, "build_release.DESKTOP_RIDS lists the five desktop RIDs", "got %r" % (build_release.DESKTOP_RIDS,))
     report.check(tuple(package_desktop.SUPPORTED_RIDS) == RIDS, "package_desktop.SUPPORTED_RIDS lists the five desktop RIDs", "got %r" % (package_desktop.SUPPORTED_RIDS,))
+    report.check(
+        package_cli.WINTUN_VERSION == "0.14.1"
+        and package_cli.WINTUN_ARCHIVE_SHA256 == "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+        and package_cli.WINTUN_LICENSE_SHA256 == "183adac21e7d96c508c8fd34d394b7b6708bc81564ad1bad61ab66143a008cd2"
+        and package_cli.WINTUN_DLL_SHA256 == {
+            "win-x64": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
+            "win-arm64": "f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80",
+        }
+        and package_cli.WINTUN_PE_MACHINE == {"win-x64": 0x8664, "win-arm64": 0xaa64},
+        "release tooling pins official Wintun 0.14.1 hashes and Windows architectures",
+    )
+    for rid in ("win-x64", "win-arm64"):
+        vendor_dir = root / "native" / rid / "wintun"
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = Path(temporary)
+            (staged / "wintun").mkdir()
+            shutil.copy2(vendor_dir / "wintun.dll", staged / "wintun.dll")
+            shutil.copy2(vendor_dir / "LICENSE.txt", staged / "wintun" / "LICENSE.txt")
+            shutil.copy2(vendor_dir / "PROVENANCE.txt", staged / "wintun" / "PROVENANCE.txt")
+            try:
+                package_cli.verify_wintun_payload(staged, rid)
+            except Exception as exc:
+                report.check(False, "vendored Wintun payload matches the pinned official " + rid + " release", "%s: %s" % (type(exc).__name__, exc))
+            else:
+                report.check(True, "vendored Wintun payload matches the pinned official " + rid + " release")
+    for script_name in ("package_cli.py", "package_desktop.py", "build_release.py"):
+        report.check("verify_wintun_payload" in read_text(release_dir / script_name), script_name + " validates the bundled Wintun payload before releasing it")
+    for head_label, head_path in (
+        ("CLI", "src/TsubasaSharp.Cli/TsubasaSharp.Cli.csproj"),
+        ("desktop", "src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj"),
+    ):
+        head_project = read_text(root / head_path)
+        report.check(
+            all(token in head_project for token in ("TsubasaWintunRid", "RuntimeIdentifier", "win-x64", "win-arm64", "wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt")),
+            head_label + " project carries the target-RID Wintun payload into Windows builds",
+        )
     report.check(tuple(build_release.INSTALLER_FILES) == INSTALLERS, "build_release.INSTALLER_FILES matches the four bilingual installer scripts", "got %r" % (build_release.INSTALLER_FILES,))
     expected_cli = {
         "win-x64": "tsubasa-sharp-1.2.3-win-x64.zip",

@@ -60,6 +60,15 @@ _WINDOWS_EXPECTED_POSIX_SKIPS = frozenset({
 })
 
 
+def _copy_wintun_payload(directory: Path, rid: str) -> None:
+    """Stage the vendored official Wintun payload exactly as the RID publish output contains it."""
+    source = REPO_ROOT / "native" / rid / "wintun"
+    shutil.copyfile(source / "wintun.dll", directory / "wintun.dll")
+    (directory / "wintun").mkdir(parents=True, exist_ok=True)
+    for name in ("LICENSE.txt", "PROVENANCE.txt"):
+        shutil.copyfile(source / name, directory / "wintun" / name)
+
+
 class _SkipTest(Exception):
     """Raised when a test's required host tooling is unavailable."""
 
@@ -421,6 +430,10 @@ def package_cli_builds_platform_archives():
             if rid == package_cli.WINDIVERT_RID:
                 _write_windivert_fixture(publish)
                 windivert_files = tuple(package_cli.WINDIVERT_RUNTIME_FILES)
+            wintun_members: set[str] = set()
+            if rid.startswith("win-"):
+                _copy_wintun_payload(publish, rid)
+                wintun_members = {"wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt"}
             out = root / f"out-{rid}"
             extra = {}
             if rid == "win-x64":
@@ -446,7 +459,7 @@ def package_cli_builds_platform_archives():
                 assert (extracted / name).read_bytes() == (publish / name).read_bytes(), name
             for name in set(package_cli.WINDIVERT_RUNTIME_FILES) - set(windivert_files):
                 assert not (extracted / name).exists(), (rid, name)
-            expected = {"extra.txt", helper, executable, "VERSION", "BUILD-INFO.txt"} | set(extra) | set(windivert_files)
+            expected = {"extra.txt", helper, executable, "VERSION", "BUILD-INFO.txt"} | set(extra) | set(windivert_files) | wintun_members
             assert set(archive_utils.verify_sha256sums(extracted)) == expected
             if extra:
                 assert (extracted / "install-server.ps1").read_text(encoding="utf-8") == "# installer"
@@ -466,6 +479,22 @@ def package_cli_builds_platform_archives():
             publish_dir=wrong_arch, output_dir=root / "bad-arch-payload", commit=COMMIT,
         )
         assert "x64" in str(exc), exc
+        # A Windows payload with no Wintun DLL, or with the wrong architecture, must be rejected.
+        missing_wintun = root / "missing-wintun"
+        missing_wintun.mkdir()
+        (missing_wintun / "tsubasa-sharp.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (missing_wintun / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        _write_windivert_fixture(missing_wintun)
+        exc = assert_raises(package_cli.PackagingError, package_cli.package_cli, rid="win-x64", version=VERSION, publish_dir=missing_wintun, output_dir=root / "missing-wintun-out", commit=COMMIT)
+        assert "wintun.dll" in str(exc)
+        wrong_wintun = root / "wrong-wintun"
+        wrong_wintun.mkdir()
+        (wrong_wintun / "tsubasa-sharp.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        (wrong_wintun / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        _write_windivert_fixture(wrong_wintun)
+        _copy_wintun_payload(wrong_wintun, "win-arm64")
+        exc = assert_raises(package_cli.PackagingError, package_cli.package_cli, rid="win-x64", version=VERSION, publish_dir=wrong_wintun, output_dir=root / "wrong-wintun-out", commit=COMMIT)
+        assert "win-x64" in str(exc) and "SHA-256" in str(exc)
         bad_publish = root / "bad-publish"
         bad_publish.mkdir()
         (bad_publish / "TsubasaSharp.Cli.exe").write_bytes(b"not an executable")
@@ -488,12 +517,14 @@ def package_desktop_builds_archives_and_plist():
         (win_cli_publish / "TsubasaSharp.Cli.exe").write_bytes(b"MZ" + b"\x00" * 32)
         (win_cli_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         _write_windivert_fixture(win_cli_publish)
+        _copy_wintun_payload(win_cli_publish, "win-x64")
         win_cli = package_cli.package_cli(rid="win-x64", version=VERSION, publish_dir=win_cli_publish, output_dir=root / "win-cli-out", commit=COMMIT)
         win_publish = root / "win-publish"
         win_publish.mkdir()
         (win_publish / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
         (win_publish / "gvisor-helper.exe").write_bytes(b"MZ" + b"\x00" * 32)
         _write_windivert_fixture(win_publish)
+        _copy_wintun_payload(win_publish, "win-x64")
         (win_publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
             json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
             encoding="utf-8",
@@ -512,6 +543,9 @@ def package_desktop_builds_archives_and_plist():
         for name in package_cli.WINDIVERT_RUNTIME_FILES:
             assert (win_extracted / "app" / name).read_bytes() == (win_publish / name).read_bytes(), name
             assert (win_extracted / "cli" / name).read_bytes() == (win_cli_publish / name).read_bytes(), name
+        for payload_root in ("app", "cli"):
+            for member in ("wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt"):
+                assert (win_extracted / payload_root / member).is_file(), f"{payload_root}/{member}"
         for required in ("install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt"):
             assert (win_extracted / required).is_file(), required
         info = (win_extracted / "BUILD-INFO.txt").read_text(encoding="utf-8")
@@ -1071,6 +1105,8 @@ def _make_fake_release_input(root: Path) -> Path:
             (publish / "native.txt").write_text(rid, encoding="utf-8")
             if rid == package_cli.WINDIVERT_RID:
                 _write_windivert_fixture(publish)
+            if rid.startswith("win-"):
+                _copy_wintun_payload(publish, rid)
             out = inputs / f"release-cli-{rid}"
             extra = {}
             if rid.startswith("win-"):
@@ -1099,6 +1135,8 @@ def _make_fake_release_input(root: Path) -> Path:
             (publish / "native.txt").write_text(rid, encoding="utf-8")
             if rid == package_cli.WINDIVERT_RID:
                 _write_windivert_fixture(publish)
+            if rid.startswith("win-"):
+                _copy_wintun_payload(publish, rid)
             (publish / "TsubasaSharp.App.Avalonia.runtimeconfig.json").write_text(
                 json.dumps({"runtimeOptions": {"tfm": "net11.0", "includedFrameworks": [{"name": "Microsoft.NETCore.App", "version": "11.0.0"}]}}),
                 encoding="utf-8",
@@ -1232,22 +1270,22 @@ def build_release_ephemeral_bundle_and_installers():
         assert verified_rollout["runtimeIdentifier"] == "linux-x64"
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-x64")) as client:
             win_names = set(client.namelist())
-            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe"} <= win_names
+            assert {"install.ps1", "uninstall.ps1", "README.txt", "VERSION", "SHA256SUMS", "BUILD-INFO.txt", "cli/tsubasa-sharp.exe", "app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt", "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt"} <= win_names
             for name in package_cli.WINDIVERT_RUNTIME_FILES:
                 assert {"app/" + name, "cli/" + name} <= win_names, name
             assert client.read("VERSION").decode("utf-8").strip() == VERSION
             assert "runtime=CoreCLR self-contained" in client.read("BUILD-INFO.txt").decode("utf-8")
         with zipfile.ZipFile(out / build_release.desktop_archive_name(VERSION, "win-arm64")) as client:
             arm_client_names = set(client.namelist())
-            assert {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe"} <= arm_client_names
+            assert {"app/TsubasaSharp.App.Avalonia.exe", "app/gvisor-helper.exe", "app/wintun.dll", "app/wintun/LICENSE.txt", "app/wintun/PROVENANCE.txt", "cli/wintun.dll", "cli/wintun/LICENSE.txt", "cli/wintun/PROVENANCE.txt"} <= arm_client_names
             assert not {name for name in arm_client_names if name.rsplit("/", 1)[-1] in package_cli.WINDIVERT_RUNTIME_FILES}
         with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-x64")) as server:
             server_names = set(server.namelist())
-            assert {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt"} <= server_names
+            assert {"tsubasa-sharp.exe", "install-server.ps1", "uninstall-server.ps1", "README.txt", "wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt"} <= server_names
             assert set(package_cli.WINDIVERT_RUNTIME_FILES) <= server_names
         with zipfile.ZipFile(out / build_release.cli_archive_name(VERSION, "win-arm64")) as server:
             arm_server_names = set(server.namelist())
-            assert "install-server.ps1" in arm_server_names
+            assert {"install-server.ps1", "wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt"} <= arm_server_names
             assert not set(package_cli.WINDIVERT_RUNTIME_FILES) & arm_server_names
         with tarfile.open(out / build_release.desktop_archive_name(VERSION, "osx-arm64")) as client_mac:
             mac_names = set(client_mac.getnames())
@@ -1725,6 +1763,12 @@ def windows_installer_copies_build_info_and_manifest():
         (bundle / "cli").mkdir()
         (bundle / "app" / "TsubasaSharp.App.Avalonia.exe").write_bytes(b"MZ" + b"\x00" * 32)
         (bundle / "cli" / "tsubasa-sharp.exe").write_bytes(b"MZ" + b"\x00" * 32)
+        for directory in ("app", "cli"):
+            wintun_dir = bundle / directory / "wintun"
+            wintun_dir.mkdir()
+            (bundle / directory / "wintun.dll").write_bytes(b"MZ" + b"\x00" * 32)
+            (wintun_dir / "LICENSE.txt").write_text("wintun license\n", encoding="utf-8")
+            (wintun_dir / "PROVENANCE.txt").write_text("wintun provenance\n", encoding="utf-8")
         (bundle / "README.txt").write_text("readme\n", encoding="utf-8")
         (bundle / "VERSION").write_text(VERSION + "\n", encoding="utf-8")
         build_info = "kind=desktop\nruntime=CoreCLR self-contained\nrid=win-x64\n"
@@ -1744,6 +1788,9 @@ def windows_installer_copies_build_info_and_manifest():
         assert "install.ps1" in verified
         for relative in verified:
             assert (target / relative).is_file(), relative
+        for directory in ("app", "cli"):
+            for relative in ("wintun.dll", "wintun/LICENSE.txt", "wintun/PROVENANCE.txt"):
+                assert (target / directory / relative).is_file(), (directory, relative)
 
         forced_target = root / "force target"
         forced_target.mkdir()
