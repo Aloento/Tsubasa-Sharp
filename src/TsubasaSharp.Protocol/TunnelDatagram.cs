@@ -536,6 +536,16 @@ public sealed class TunnelDatagramReceiver
 
     private IReadOnlyList<byte[]> RouteOpenedPlaintextLocked(byte[] plaintext)
     {
+        // Unfragmented DATA is the steady state: read its header and payload in place and
+        // copy only the delivered payload, instead of copying the whole frame twice.
+        if (plaintext.Length != 0 && (plaintext[0] & TunnelFrameCodec.FlagFields) == 0
+            && TunnelFrameCodec.TryParseDataView(plaintext, out uint viewSeq, out ReadOnlySpan<byte> viewPayload))
+        {
+            List<byte[]>? viewMessages = null;
+            List<byte[]>? viewScratch = _reorder != null ? new List<byte[]>(1) : null;
+            RoutePayload(viewSeq, viewPayload.ToArray(), _clock(), ref viewMessages, viewScratch);
+            return viewMessages == null ? Array.Empty<byte[]>() : viewMessages;
+        }
         ParsedPlaintext parsed = TunnelFrameCodec.ParsePlaintext(plaintext);
         if (!parsed.Success || parsed.Frame is not { } frame) return Array.Empty<byte[]>();
 
@@ -562,6 +572,12 @@ public sealed class TunnelDatagramReceiver
             List<byte[]>? reorderScratch = _reorder != null ? new List<byte[]>(1) : null;
             foreach (byte[] innerFrameBytes in innerFrames)
             {
+                if (innerFrameBytes.Length != 0 && (innerFrameBytes[0] & TunnelFrameCodec.FlagFields) == 0
+                    && TunnelFrameCodec.TryParseDataView(innerFrameBytes, out uint innerSeq, out ReadOnlySpan<byte> innerPayload))
+                {
+                    RoutePayload(innerSeq, innerPayload.ToArray(), now, ref messages, reorderScratch);
+                    continue;
+                }
                 ParsedPlaintext inner = TunnelFrameCodec.ParsePlaintext(innerFrameBytes);
                 if (!inner.Success || inner.Frame is not { } innerFrame || !innerFrame.IsKnownType) continue;
                 RouteInner(innerFrame, now, ref messages, reorderScratch);

@@ -152,6 +152,13 @@ internal sealed class TunnelOutboundQueue
 
 internal sealed class TunnelPeer
 {
+    // The await interval for the in-session key exchange: one RTT with headroom, so a
+    // lost key symbol is repeated before the user-visible handshake stalls.
+    private const int PostQuantumRetryMilliseconds = 100;
+    private const long LogThrottleMilliseconds = 500;
+    private long _lastRecoveredLogMs;
+    private long _lastAnsweredLogMs;
+
     private readonly IPEndPoint _serverEndpoint;
     private readonly IPEndPoint _appPeer;
     private readonly UdpAppSocket _appSocket;
@@ -370,7 +377,12 @@ internal sealed class TunnelPeer
     private async Task<Session> EstablishAsync(CancellationToken ct)
     {
         var receiveBuffer = new byte[65535];
-        int intervalMs = 250;
+        // A response that arrives after its own attempt window is still usable: the
+        // relay already derived that session for the earlier initiator. Recent
+        // initiators stay alive so one lost response costs a retry interval instead
+        // of the whole backoff step the fresh initiator would wait for.
+        var previous = new Queue<HandshakeInitiator>();
+        int intervalMs = 150;
         int attempt = 0;
         while (true)
         {
@@ -403,13 +415,20 @@ internal sealed class TunnelPeer
                     }
                     HandshakeInitiatorResult result = initiator.Finish(response);
                     if (result.Succeeded && result.Session != null) return result.Session;
-                    if (result.IsRefusal)
+                    HandshakeInitiatorResult? terminal = result.IsRefusal || result.Error == HandshakeError.PostQuantumRequired ? result : null;
+                    foreach (HandshakeInitiator earlier in previous)
+                    {
+                        HandshakeInitiatorResult late = earlier.Finish(response);
+                        if (late.Succeeded && late.Session != null) return late.Session;
+                        if (terminal == null && (late.IsRefusal || late.Error == HandshakeError.PostQuantumRequired)) terminal = late;
+                    }
+                    if (terminal != null && terminal.IsRefusal)
                     {
                         throw new InvalidOperationException(
-                            $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, " +
-                            $"local {result.LocalMinVersion}..{result.LocalMaxVersion}");
+                            $"handshake refused: peer versions {terminal.PeerMinVersion}..{terminal.PeerMaxVersion}, " +
+                            $"local {terminal.LocalMinVersion}..{terminal.LocalMaxVersion}");
                     }
-                    if (result.Error == HandshakeError.PostQuantumRequired)
+                    if (terminal != null)
                         throw new InvalidOperationException("post-quantum key exchange is required by local policy but the peer did not negotiate CapPq");
                     // Wrong password, tamper, malformed, stale, or wrong-handshake replies are ignored until timeout.
                 }
@@ -427,6 +446,8 @@ internal sealed class TunnelPeer
             }
 
             CliLog.Info("client", $"handshake attempt {attempt} to {_serverEndpoint} for {_appPeer}: no usable response within {intervalMs} ms; retrying with a fresh init");
+            previous.Enqueue(initiator);
+            while (previous.Count > 3) previous.Dequeue();
             intervalMs = Math.Min(intervalMs * 2, 5000);
         }
     }
@@ -467,7 +488,7 @@ internal sealed class TunnelPeer
         var buffer = new byte[65535];
         long start = Environment.TickCount64;
         long deadline = start + (long)PostQuantumInitiatorDriver.DefaultTimeout.TotalMilliseconds;
-        long nextTick = start + PostQuantumInitiatorDriver.DefaultTickMilliseconds;
+        long nextTick = start + PostQuantumRetryMilliseconds;
         SendWireDatagrams(driver.Start());
         CliLog.Info("client", $"post-quantum exchange started for {_appPeer} with {_serverEndpoint}");
         while (!driver.IsComplete)
@@ -493,7 +514,7 @@ internal sealed class TunnelPeer
                 if (after >= nextTick)
                 {
                     SendWireDatagrams(driver.Tick());
-                    nextTick = after + PostQuantumInitiatorDriver.DefaultTickMilliseconds;
+                    nextTick = after + PostQuantumRetryMilliseconds;
                 }
                 continue;
             }
@@ -599,12 +620,26 @@ internal sealed class TunnelPeer
                 NackEntry[] received = nacks as NackEntry[] ?? nacks.ToArray();
                 int answered = sender.AnswerNack(received);
                 if (answered > 0)
-                    CliLog.Info("client", $"fec harq answered repairs={answered} entries={received.Length}");
+                {
+                    // Recovery logging stays useful in a lossy run without paying a
+                    // formatted line and a flushed console write per answered repair.
+                    long nowMs = Environment.TickCount64;
+                    if (nowMs - _lastAnsweredLogMs >= LogThrottleMilliseconds)
+                    {
+                        _lastAnsweredLogMs = nowMs;
+                        CliLog.Info("client", $"fec harq answered repairs={answered} entries={received.Length}");
+                    }
+                }
             }
             if (_receiver.RecoveredSymbols != recovered)
             {
                 recovered = _receiver.RecoveredSymbols;
-                CliLog.Info("client", $"fec recovered symbols={recovered}");
+                long nowMs = Environment.TickCount64;
+                if (nowMs - _lastRecoveredLogMs >= LogThrottleMilliseconds)
+                {
+                    _lastRecoveredLogMs = nowMs;
+                    CliLog.Info("client", $"fec recovered symbols={recovered}");
+                }
             }
         }
     }

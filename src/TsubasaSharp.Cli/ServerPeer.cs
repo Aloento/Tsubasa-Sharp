@@ -23,6 +23,9 @@ internal sealed class ServerPeer
     private readonly bool _adaptive;
     private readonly object _deliveryGate = new();
     private readonly TimeSpan _reorderTick;
+    private const long LogThrottleMilliseconds = 500;
+    private long _lastRecoveredLogMs;
+    private long _lastAnsweredLogMs;
     private readonly TunnelMessageSink _deferToUpstream;
     private readonly List<byte[]> _deferredUpstream = new();
     private readonly bool _fastReceive;
@@ -233,14 +236,26 @@ internal sealed class ServerPeer
         }
         if (_receiver.RecoveredSymbols != recovered)
         {
-            CliLog.Info("server", $"session {_session.SessionId:x8}: fec recovered symbols={_receiver.RecoveredSymbols}");
+            long nowMs = Environment.TickCount64;
+            if (nowMs - _lastRecoveredLogMs >= LogThrottleMilliseconds)
+            {
+                _lastRecoveredLogMs = nowMs;
+                CliLog.Info("server", $"session {_session.SessionId:x8}: fec recovered symbols={_receiver.RecoveredSymbols}");
+            }
         }
         if (nacks.Count > 0)
         {
             NackEntry[] received = nacks as NackEntry[] ?? nacks.ToArray();
             int answered = _sender.AnswerNack(received);
             if (answered > 0)
-                CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq answered repairs={answered} entries={received.Length}");
+            {
+                long nowMs = Environment.TickCount64;
+                if (nowMs - _lastAnsweredLogMs >= LogThrottleMilliseconds)
+                {
+                    _lastAnsweredLogMs = nowMs;
+                    CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq answered repairs={answered} entries={received.Length}");
+                }
+            }
         }
     }
 
