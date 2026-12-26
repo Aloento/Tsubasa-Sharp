@@ -408,7 +408,7 @@ internal sealed class ServerPeer
     private void PeriodicLoop(CancellationTokenSource pair)
     {
         CancellationToken ct = pair.Token;
-        bool hasFec = _sender.FecEnabled || _sender.AdaptiveEnabled;
+        bool hasFec = _sender.FecEnabled;
         bool hasNack = _harq || _adaptive;
         bool hasReorder = _receiver.ReorderEnabled;
         long flushMs = Math.Max(1, (long)Math.Ceiling(_sender.FlushInterval.TotalMilliseconds));

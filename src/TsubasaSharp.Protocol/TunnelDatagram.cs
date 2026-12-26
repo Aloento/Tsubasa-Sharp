@@ -15,7 +15,7 @@ public delegate void TunnelMessageSink(ReadOnlySpan<byte> payload);
 /// </summary>
 public sealed class TunnelDatagramSender
 {
-    public const int MaxWireDatagram = 1200;
+    public const int MaxWireDatagram = 1452;
     public const int MaxDataPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.DataHeaderSize;
     public const int MaxFragmentPayload = MaxWireDatagram - ProtocolConstants.DataOverhead - TunnelFrameCodec.FragHeaderSize;
     /// <summary>Largest whole message accepted: an IPv6 maximum packet (40-byte header + 65535-byte payload). Messages above 65535 use extended fragments.</summary>
@@ -167,7 +167,7 @@ public sealed class TunnelDatagramSender
             AdaptiveFecController? controller = _adaptiveController;
             if (controller == null) return false;
             bool stirred = controller.IsStirred(now, got, of, rebuilt);
-            if (!stirred && controller.HasAdapted && now < controller.NextAdaptAt && !force) return false;
+            if (!stirred && !force && !controller.IsDue(now, sample)) return false;
             controller.Ask(now, sample, got, of, rebuilt, peerSourceK);
             _fields = FecFieldConfig.Build(controller.CurrentDeclaration!.Value);
             declarationFrame = SealFrameLocked(TunnelFrameCodec.BuildNone(0, _fields));

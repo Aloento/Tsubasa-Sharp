@@ -73,6 +73,14 @@ internal static class ClientRuntime
                 }
 
                 if (peer.TrySendFast(buffer.AsSpan(0, receivedBytes))) continue;
+                if (!peer.IsReady)
+                {
+                    // A datagram that arrives while the handshake is still in flight is
+                    // dropped rather than queued: replaying a whole connection burst the
+                    // moment the session opens overflows the relay's receive buffer and
+                    // reads as a burst of loss to the peer's FEC controller.
+                    continue;
+                }
                 byte[] datagram = buffer.AsSpan(0, receivedBytes).ToArray();
                 bool accepted;
                 try
@@ -169,6 +177,7 @@ internal sealed class TunnelPeer
     private readonly PostQuantumPolicy _postQuantum;
     private readonly Action<MultipathSession>? _onMultipathCreated;
     private TunnelDatagramSender? _directSender;
+    private volatile bool _ready;
 
     public TunnelPeer(IPEndPoint serverEndpoint, IPEndPoint appPeer, UdpAppSocket appSocket, byte[] psk, int fecRepairs, int fecGeneration, bool harq = false, ObfsCodec? obfs = null, ReorderConfig? reorder = null, bool adaptive = false, int paths = 1, int? carry = null, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic, Action<MultipathSession>? onMultipathCreated = null)
     {
@@ -230,6 +239,9 @@ internal sealed class TunnelPeer
 
     public Task Completion { get; private set; } = Task.CompletedTask;
 
+    /// <summary>The session is established and application datagrams can be sent.</summary>
+    public bool IsReady => _ready;
+
     public void Start(CancellationToken ct) => Completion = RunAsync(ct);
 
     public ValueTask<bool> EnqueueAsync(byte[] datagram, CancellationToken ct) => _outbound.WriteAsync(datagram, ct);
@@ -238,8 +250,8 @@ internal sealed class TunnelPeer
     /// Basic mode (no FEC/HARQ/reorder/obfs) sends an application datagram straight
     /// from the receive loop after the session is established. The view points into
     /// the caller's reusable socket buffer, so neither a copy nor a channel wake-up is
-    /// needed. If anything is still queued from the handshake or the peer is not ready,
-    /// fall back to the bounded queue so ordering and errors retain their old path.
+    /// needed. If anything is still queued, fall back to the bounded queue so ordering
+    /// and errors retain their old path (and every datagram in obfuscated sessions).
     /// </summary>
     public bool TrySendFast(ReadOnlySpan<byte> datagram)
     {
@@ -305,6 +317,7 @@ internal sealed class TunnelPeer
             // Direct send is safe in every obfs-free mode: the FEC sender serializes its own state
             // under its gate, and a queued backlog still takes priority in TrySendFast.
             if (_obfs is null) Volatile.Write(ref _directSender, datagramSender);
+            _ready = true;
             Task probing = Task.Delay(Timeout.InfiniteTimeSpan, pair.Token);
             Task sender = SendLoopAsync(datagramSender, pair.Token);
             // The tunnel receive loop uses blocking socket reads on its own thread; one wake per
@@ -324,6 +337,7 @@ internal sealed class TunnelPeer
             }
             finally
             {
+                _ready = false;
                 Volatile.Write(ref _directSender, null);
                 pair.Cancel();
                 try { await Task.WhenAll(sender, receiver, periodic, probing).ConfigureAwait(false); }
