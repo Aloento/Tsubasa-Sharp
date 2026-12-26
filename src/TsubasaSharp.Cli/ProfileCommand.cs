@@ -805,16 +805,8 @@ internal static class ProfileCommand
             }
             (serverHost, int parsedPort) = ParseCreateServer(serverText!);
             serverPort = parsedPort;
-            try
-            {
-                ClientPresets.Create(preset, serverHost, parsedPort, name: nameText,
-                    passwordEnvironmentVariable: environmentText ?? ShareProfile.DefaultPasswordEnvironmentVariable,
-                    carrier: carrier, lookName: lookNameText);
-            }
-            catch (ClientProfileValidationException ex)
-            {
-                throw new CommandLineException(ex.Message);
-            }
+            // Preset compatibility and field validation happen in CreateAsync so that an
+            // operation failure keeps its documented --json error schema and exit code.
         }
 
         return new ProfileOptions(subcommand, json, directory, positionalId ?? idOption, uriText, filePath, overwrite, shareUri,
