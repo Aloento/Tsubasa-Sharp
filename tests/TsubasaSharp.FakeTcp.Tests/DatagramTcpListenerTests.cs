@@ -601,7 +601,8 @@ public sealed class DatagramTcpListenerTests
         if (!FakeTcpCapabilities.Probe().Supported)
             return;
         Assert.Throws<ArgumentOutOfRangeException>(() => DatagramTcpListener.Bind(0, 1));
-        Assert.Throws<ArgumentException>(() => DatagramTcpListener.Bind(4443, 1, localAddress: IPAddress.IPv6Loopback));
-        Assert.Throws<ArgumentException>(() => DatagramTcpListener.Bind(4443, 1, localAddress: IPAddress.IPv6Any));
+        // IPv6 loopback/any are valid bind addresses now (covered by the gated IPv6 raw test).
+        Assert.Throws<ArgumentException>(() => DatagramTcpListener.Bind(4443, 1, localAddress: IPAddress.Parse("::ffff:127.0.0.1")));
+        Assert.Throws<ArgumentException>(() => DatagramTcpListener.Bind(4443, 1, localAddress: IPAddress.Parse("fe80::1%1")));
     }
 }
