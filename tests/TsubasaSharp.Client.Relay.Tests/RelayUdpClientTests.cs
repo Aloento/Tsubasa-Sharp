@@ -11,7 +11,7 @@ namespace TsubasaSharp.Client.Relay.Tests;
 
 public sealed class RelayUdpClientTests
 {
-    private const ulong BothCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
+    private const ulong BothCapabilities = ProtocolV2.CapTsm | RelayDatagramProtocol.Capability;
 
     [Fact]
     public async Task OpenUdpAsync_NegotiatesExtension_EchoesBothDirections_AndReleasesFlow()
@@ -181,7 +181,7 @@ public sealed class RelayUdpClientTests
         await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(relay.EndPoint, psk);
 
         Assert.False(client.SupportsRelayDatagram);
-        Assert.Equal(ProtocolV2.CapStream, client.NegotiatedCapabilities);
+        Assert.Equal(ProtocolV2.CapTsm, client.NegotiatedCapabilities);
         InvalidOperationException error = await Assert.ThrowsAsync<InvalidOperationException>(() => client.OpenUdpAsync("127.0.0.1", echo.EndPoint.Port).AsTask());
         Assert.Contains("capability", error.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(0, echo.Received);

@@ -22,8 +22,8 @@ namespace TsubasaSharp.Cli;
 /// </summary>
 internal static class StreamRelayRuntime
 {
-    private const ulong StreamCapabilities = ProtocolV2.CapStream;
-    private const ulong RelayCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
+    private const ulong StreamCapabilities = ProtocolV2.CapTsm;
+    private const ulong RelayCapabilities = ProtocolV2.CapTsm | RelayDatagramProtocol.Capability;
     private const int StreamHeaderSize = 7;
     private const int MaxStreamPacket = 1000;
     // Reserved .invalid name: the relay rejects this target without dialing anything. A rejection

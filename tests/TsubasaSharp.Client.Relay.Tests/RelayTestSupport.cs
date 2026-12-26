@@ -106,7 +106,7 @@ internal sealed class LoopbackRelay : IAsyncDisposable
 
     public LoopbackRelay(
         byte[]? psk = null,
-        ulong capabilities = ProtocolV2.CapStream,
+        ulong capabilities = ProtocolV2.CapTsm,
         byte minVersion = ProtocolConstants.Version,
         byte maxVersion = ProtocolConstants.Version,
         ObfsCodec? obfs = null,

@@ -27,8 +27,8 @@ namespace TsubasaSharp.Client.Relay;
 public sealed class RelayStreamClient : IAsyncDisposable
 {
     private const int UdpBufferSize = 65535;
-    private const ulong RequiredCapabilities = ProtocolV2.CapStream;
-    private const ulong OfferedCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
+    private const ulong RequiredCapabilities = ProtocolV2.CapTsm;
+    private const ulong OfferedCapabilities = ProtocolV2.CapTsm | RelayDatagramProtocol.Capability;
 
     private readonly IRelayWireTransport _wire;
     private readonly CarrierKind _selectedCarrier;
@@ -64,7 +64,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     /// <summary>Session identifier assigned by the relay handshake.</summary>
     public uint SessionId { get; }
 
-    /// <summary>Capabilities negotiated by both peers. Always includes <see cref="ProtocolV2.CapStream"/> on a live client.</summary>
+    /// <summary>Capabilities negotiated by both peers. Always includes <see cref="ProtocolV2.CapTsm"/> on a live client.</summary>
     public ulong NegotiatedCapabilities { get; }
 
     /// <summary>True when both peers negotiated <see cref="RelayDatagramProtocol.Capability"/> (0x100, relay UDP datagram extension v1).</summary>
@@ -142,7 +142,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
         {
             (wire, session) = await ConnectWithCarrierAsync(server, pskCopy, obfs, options, ct).ConfigureAwait(false);
             if ((session.NegotiatedCapabilities & RequiredCapabilities) != RequiredCapabilities)
-                throw new InvalidOperationException($"relay did not negotiate the stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
+                throw new InvalidOperationException($"relay did not negotiate the TSMS/1 stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
 
             StreamMuxOptions muxOptions = BuildMuxOptions(options);
             var client = new RelayStreamClient(wire, session, obfs, muxOptions, server, options.UdpOptions ?? new RelayUdpOptions(), options.TimeProvider);

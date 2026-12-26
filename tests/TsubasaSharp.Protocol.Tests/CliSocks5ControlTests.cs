@@ -779,7 +779,7 @@ public sealed class CliSocks5ControlTests
             {
                 var initiator = new HandshakeInitiator(
                     psk, ProtocolConstants.Version, ProtocolConstants.Version,
-                    ProtocolV2.CapStream | RelayDatagramProtocol.Capability);
+                    ProtocolV2.CapTsm | RelayDatagramProtocol.Capability);
                 try
                 {
                     socket.Send(initiator.CreateInit());
@@ -803,7 +803,7 @@ public sealed class CliSocks5ControlTests
             }
 
             using Session session = finished!.Session!;
-            Assert.NotEqual(0UL, session.NegotiatedCapabilities & ProtocolV2.CapStream);
+            Assert.NotEqual(0UL, session.NegotiatedCapabilities & ProtocolV2.CapTsm);
             Assert.NotEqual(0UL, session.NegotiatedCapabilities & RelayDatagramProtocol.Capability);
 
             socket.Send(session.Send(RelayDatagramProtocol.BuildOpenFrame(7, "127.0.0.1", 9)));

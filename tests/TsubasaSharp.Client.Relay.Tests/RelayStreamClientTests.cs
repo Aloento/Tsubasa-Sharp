@@ -22,7 +22,8 @@ public sealed class RelayStreamClientTests
         await using RelayStreamClient client = await RelayStreamClient.ConnectAsync(relay.EndPoint, psk);
 
         Assert.True(client.IsAlive);
-        Assert.Equal(ProtocolV2.CapStream, client.NegotiatedCapabilities & ProtocolV2.CapStream);
+        Assert.Equal(ProtocolV2.CapTsm, client.NegotiatedCapabilities & ProtocolV2.CapTsm);
+        Assert.Equal(0UL, client.NegotiatedCapabilities & ProtocolV2.CapStream);
         Assert.Equal(relay.EndPoint, client.RemoteEndPoint);
         Assert.Null(client.FaultException);
         Assert.False(client.Completion.IsCompleted);
@@ -295,6 +296,18 @@ public sealed class RelayStreamClientTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.Contains("stream capability", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("negotiated=0x0", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ConnectAsync_UpstreamStreamCapabilityAlone_DoesNotNegotiateTsm()
+    {
+        byte[] psk = RelayTestData.NewPsk();
+        await using var relay = new LoopbackRelay(psk, capabilities: ProtocolV2.CapStream);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => RelayStreamClient.ConnectAsync(relay.EndPoint, psk).AsTask().WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Contains("TSMS/1", ex.Message, StringComparison.Ordinal);
         Assert.Contains("negotiated=0x0", ex.Message, StringComparison.Ordinal);
     }
 
