@@ -73,7 +73,7 @@ public sealed class LinuxTunDevice : ITunDevice, IDisposable
         if (!OperatingSystem.IsLinux())
         {
             throw new PlatformNotSupportedException(
-                "LinuxTunDevice requires Linux (/dev/net/tun). On Windows use WindowsWintunDevice; macOS utun is not implemented.");
+                "LinuxTunDevice requires Linux (/dev/net/tun). On Windows use WindowsWintunDevice; on macOS use MacOsUtunDevice.");
         }
 
         if (writeTimeout < TimeSpan.Zero)

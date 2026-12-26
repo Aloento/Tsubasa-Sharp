@@ -52,6 +52,8 @@ public sealed class WindowsWintunDevice : ITunDevice, IDisposable
     /// <summary>Name of the Wintun adapter this device is attached to.</summary>
     public string AdapterName { get; }
 
+    string? ITunDevice.InterfaceName => AdapterName;
+
     private WindowsWintunDevice(
         WintunNative native,
         nint adapter,
@@ -95,7 +97,7 @@ public sealed class WindowsWintunDevice : ITunDevice, IDisposable
         if (!OperatingSystem.IsWindows())
         {
             throw new PlatformNotSupportedException(
-                "WindowsWintunDevice requires Windows. On Linux use LinuxTunDevice; macOS utun is not implemented.");
+                "WindowsWintunDevice requires Windows. On Linux use LinuxTunDevice; on macOS use MacOsUtunDevice.");
         }
 
         options.Validate();

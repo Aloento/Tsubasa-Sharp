@@ -33,9 +33,10 @@ public sealed class TunDeviceOptions
     public static readonly TimeSpan DefaultWriteBackpressureTimeout = TimeSpan.FromMilliseconds(250);
 
     /// <summary>
-    /// Linux: optional interface name passed to TUNSETIFF. Null lets the kernel assign a name (tun%d);
-    /// the assigned name is exposed through <c>LinuxTunDevice.InterfaceName</c>.
+    /// Linux: optional interface name passed to TUNSETIFF. Null lets the kernel assign a name (tun%d).
     /// Windows: required name of the Wintun adapter to open or create.
+    /// macOS: null, "utun" or "auto" lets the kernel assign utunN; "utunN" requests that unit (0..65534).
+    /// The assigned name is exposed through the platform device's InterfaceName property.
     /// MTU, addresses, routes and DNS are never configured by the TUN adapters.
     /// </summary>
     public string? InterfaceName { get; init; }

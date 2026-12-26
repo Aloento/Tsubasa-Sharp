@@ -138,6 +138,7 @@ internal sealed class FakeTunDevice : ITunDevice
     public TaskCompletionSource<bool> ReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public int DisposeCount => Volatile.Read(ref _disposeCount);
     public bool ThrowOnDispose { get; set; }
+    public string? InterfaceName { get; init; }
 
     public async ValueTask<int> ReadPacketAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {

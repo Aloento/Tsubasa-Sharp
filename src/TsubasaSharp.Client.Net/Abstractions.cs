@@ -9,6 +9,12 @@ namespace TsubasaSharp.Client.Net;
 public interface ITunDevice : IAsyncDisposable
 {
     /// <summary>
+    /// Interface name reported by the platform after the device was opened. Linux and macOS may assign
+    /// an ephemeral name; null means the implementation has no separate name to report.
+    /// </summary>
+    string? InterfaceName => null;
+
+    /// <summary>
     /// Reads one complete IP packet into <paramref name="buffer"/> and returns its length.
     /// Returns 0 when the device is closed; returns -1 if the packet does not fit in the buffer
     /// (the pipeline counts that as malformed). Cancellation must throw

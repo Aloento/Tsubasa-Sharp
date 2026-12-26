@@ -26,7 +26,7 @@ public sealed class LinuxTunDeviceTests
     [Fact]
     public void Factory_OnUnsupportedPlatform_ThrowsPlatformNotSupportedException()
     {
-        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
         {
             var ex = Assert.Throws<PlatformNotSupportedException>(() => TunDeviceFactory.Create());
             Assert.Contains("not implemented", ex.Message, StringComparison.OrdinalIgnoreCase);
@@ -36,7 +36,7 @@ public sealed class LinuxTunDeviceTests
     [Fact]
     public void Factory_IsSupported_MatchesKnownPlatforms()
     {
-        Assert.Equal(OperatingSystem.IsLinux() || OperatingSystem.IsWindows(), TunDeviceFactory.IsSupported);
+        Assert.Equal(OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS(), TunDeviceFactory.IsSupported);
     }
 }
 #pragma warning restore CA1416

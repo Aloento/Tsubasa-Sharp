@@ -163,6 +163,30 @@ public sealed class TunnelHostLifecycleTests
     }
 
     [Fact]
+    public async Task Start_adopts_device_reported_interface_name_for_capture_journal_apply_and_restore()
+    {
+        using var folder = new TempFolder();
+        var device = new FakeTunDevice { InterfaceName = "utun7" };
+        var platform = new FakeTunnelPlatform(folder.JournalPath);
+        var options = TestOptions.Create(platform, folder.JournalPath, _ => device);
+        await using var host = new TunnelHost(options);
+
+        await host.StartAsync();
+
+        TunnelHostSnapshot running = host.GetSnapshot();
+        Assert.Equal("utun7", running.InterfaceName);
+        Assert.Equal("utun7", platform.LastCaptureRequest!.InterfaceName);
+        TunnelJournal journal = new TunnelJournalStore(folder.JournalPath).Read()!;
+        Assert.Equal("utun7", journal.Request.InterfaceName);
+        Assert.Equal("utun7", journal.PlatformSnapshot.InterfaceName);
+
+        await host.StopAsync();
+
+        Assert.Equal("utun7", Assert.Single(platform.RestoreRequests).InterfaceName);
+        Assert.Equal(1, device.DisposeCount);
+    }
+
+    [Fact]
     public async Task Apply_failure_rolls_back_before_throwing_and_host_can_start_again()
     {
         using var folder = new TempFolder();
