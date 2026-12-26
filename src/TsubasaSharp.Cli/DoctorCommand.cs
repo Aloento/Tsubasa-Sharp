@@ -8,10 +8,12 @@ using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.FakeTcp;
+using TsubasaSharp.SystemProxy;
+using TsubasaSharp.TunnelHost;
 
 namespace TsubasaSharp.Cli;
 
-internal sealed record DoctorOptions(bool Json, bool Check, string? ProfilePath, string? Listen, string Transport);
+internal sealed record DoctorOptions(bool Json, bool Check, string? ProfilePath, string? Listen, string Transport, bool Recovery, string? DataDirectory);
 internal sealed record DoctorCheck(string Id, string Status, string Code, string Detail, IReadOnlyList<KeyValuePair<string, string>> Data);
 internal sealed record DoctorNotRun(string Id, string Status, string Code, string Detail);
 
@@ -35,6 +37,7 @@ internal static class DoctorCommand
             CheckListen(options),
             CheckCrypto(),
         };
+        if (options.Recovery) checks.Add(CheckRecovery(options.DataDirectory));
         IReadOnlyList<DoctorNotRun> notRun = CreateNotRun();
         DateTimeOffset checkedAt = DateTimeOffset.UtcNow;
 
@@ -69,6 +72,8 @@ internal static class DoctorCommand
         string? profile = null;
         string? listen = null;
         string transport = "udp";
+        bool recovery = false;
+        string? dataDirectory = null;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -107,6 +112,15 @@ internal static class DoctorCommand
                         throw new CommandLineException("--transport: expected udp or tcp");
                     transport = value;
                     break;
+                case "--recovery":
+                    if (inline is not null) throw new CommandLineException("--recovery takes no value");
+                    recovery = true;
+                    break;
+                case "--data-dir":
+                    dataDirectory = TakeValue();
+                    if (string.IsNullOrWhiteSpace(dataDirectory)) throw new CommandLineException("--data-dir requires a non-empty path");
+                    recovery = true;
+                    break;
                 default:
                     throw new CommandLineException(name.StartsWith('-')
                         ? $"unknown option '{name}' for doctor"
@@ -114,7 +128,7 @@ internal static class DoctorCommand
             }
         }
 
-        return new DoctorOptions(json, check, profile, listen, transport);
+        return new DoctorOptions(json, check, profile, listen, transport, recovery, dataDirectory);
     }
 
     private static void ParseListenSyntax(string value, out string host, out int port)
@@ -335,6 +349,101 @@ internal static class DoctorCommand
     private static DoctorCheck CryptoFailure(string stage) =>
         Fail("crypto", "E_DOCTOR_CRYPTO_SELFTEST", $"Crypto self-test vector mismatch during {stage}.", Data(("stage", stage)));
 
+    private static DoctorCheck CheckRecovery(string? dataDirectory)
+    {
+        string directory;
+        string journalFileName;
+        try
+        {
+            string defaultJournal = TunnelJournalStore.GetDefaultPath();
+            journalFileName = Path.GetFileName(defaultJournal);
+            if (string.IsNullOrEmpty(journalFileName)) throw new InvalidOperationException("The default journal file name is unavailable.");
+            directory = dataDirectory is null
+                ? Path.GetDirectoryName(defaultJournal) ?? throw new InvalidOperationException("The default journal directory is unavailable.")
+                : Path.GetFullPath(dataDirectory);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return Fail("recovery", "E_DOCTOR_RECOVERY_DATA_DIRECTORY",
+                "The recovery data directory could not be resolved. Supply a valid local directory with --data-dir. No files were changed.",
+                Data(("dataDirectory", dataDirectory ?? string.Empty)));
+        }
+
+        var journalStore = new TunnelJournalStore(Path.Combine(directory, journalFileName));
+        var ledgerStore = new SystemProxyLedgerStore(directory);
+        string journalState = InspectJournal(journalStore);
+        string ledgerState = InspectLedger(ledgerStore);
+        var data = Data(
+            ("dataDirectory", ledgerStore.DirectoryPath),
+            ("tunnelJournal", journalState),
+            ("systemProxyLedger", ledgerState));
+
+        if (journalState == "corrupt" || ledgerState == "corrupt")
+            return Fail("recovery", "E_DOCTOR_RECOVERY_CORRUPT",
+                "A tunnel recovery journal or system-proxy restore ledger is corrupt or has an unsupported format. Preserve the file for manual recovery and do not delete it. This check was read-only and changed nothing.", data);
+        if (journalState == "unreadable" || ledgerState == "unreadable")
+            return Fail("recovery", "E_DOCTOR_RECOVERY_UNREADABLE",
+                "A tunnel recovery journal or system-proxy restore ledger exists but could not be read. Check file permissions and preserve the file. This check was read-only and changed nothing.", data);
+        if (journalState == "present" || ledgerState == "present")
+            return Fail("recovery", "E_DOCTOR_RECOVERY_PENDING",
+                "A tunnel recovery journal or system-proxy restore ledger is present. This can be normal while a capture is active; stop capture and run the check again. If the file remains after a clean stop, recovery may be required: preserve it and follow the recovery guidance. This check was read-only and changed nothing.", data);
+        return Pass("recovery",
+            "No tunnel recovery journal or system-proxy restore ledger was found. Only local recovery artifact files were inspected; live OS routes, DNS, and proxy settings were not checked.", data);
+    }
+
+    private static string GetArtifactPresence(string path)
+    {
+        try
+        {
+            FileAttributes attributes = File.GetAttributes(path);
+            return (attributes & FileAttributes.Directory) != 0 ? "unreadable" : "present";
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return "absent";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return "unreadable";
+        }
+    }
+
+    private static string InspectJournal(TunnelJournalStore store)
+    {
+        string presence = GetArtifactPresence(store.FilePath);
+        if (presence != "present") return presence;
+        try
+        {
+            return store.Read() is null ? "absent" : "present";
+        }
+        catch (TunnelHostException ex)
+        {
+            return ex.Code == TunnelHostErrorCode.JournalCorrupt ? "corrupt" : "unreadable";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return "unreadable";
+        }
+    }
+
+    private static string InspectLedger(SystemProxyLedgerStore store)
+    {
+        string presence = GetArtifactPresence(store.LedgerPath);
+        if (presence != "present") return presence;
+        try
+        {
+            return store.Read() is null ? "absent" : "present";
+        }
+        catch (SystemProxyException ex)
+        {
+            return ex.Code == SystemProxyErrorCode.LedgerCorrupt ? "corrupt" : "unreadable";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            return "unreadable";
+        }
+    }
+
     private static IReadOnlyList<DoctorNotRun> CreateNotRun() => new[]
     {
         new DoctorNotRun("service", "runtime-only", "E_DOCTOR_RUNTIME_ONLY",
@@ -350,7 +459,7 @@ internal static class DoctorCommand
         new DoctorNotRun("tun", "unavailable", "E_DOCTOR_UNAVAILABLE",
             "TUN and carrier loopback checks are not available in this CLI and require platform adapters and privileges."),
         new DoctorNotRun("route-dns-proxy-residue", "unavailable", "E_DOCTOR_UNAVAILABLE",
-            "Route, DNS and system-proxy residue checks are not implemented in this CLI and require privileged platform adapters."),
+            "Live OS route, DNS and system-proxy residue comparison is unavailable in this CLI and requires privileged platform adapters; --recovery only inspects local recovery artifact files."),
         new DoctorNotRun("install-permissions", "unavailable", "E_DOCTOR_UNAVAILABLE",
             "Installed file ownership and permission audit is not implemented; it needs concrete paths selected by setup/install."),
     };
@@ -466,6 +575,7 @@ internal static class DoctorCommand
     public static void WriteHelp(TextWriter writer)
     {
         writer.WriteLine("Usage: tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp]");
+        writer.WriteLine("                           [--recovery [--data-dir PATH]]");
         writer.WriteLine("");
         writer.WriteLine("Run an offline preflight only. With no options it checks runtime/platform, executable readability,");
         writer.WriteLine("and embedded crypto self-tests (Argon2id KDF, X25519 agreement, AES-256-GCM). Optional checks:");
@@ -473,6 +583,10 @@ internal static class DoctorCommand
         writer.WriteLine("                       The profile's named password environment variable is never read or printed.");
         writer.WriteLine("  --listen HOST:PORT   Validate the listen host (numeric IP, '*' or localhost; no DNS lookup) and try to bind it.");
         writer.WriteLine("  --transport MODE     udp (default) or tcp for the --listen bind preflight. Port must be 1..65535.");
+        writer.WriteLine("  --recovery           Add a read-only local filesystem check for a pending TUN recovery journal or");
+        writer.WriteLine("                       system-proxy restore ledger. It never restores, deletes or changes files.");
+        writer.WriteLine("  --data-dir PATH      Check PATH for those recovery artifacts and imply --recovery. Without it, the");
+        writer.WriteLine("                       desktop data directory (honoring TSUBASA_ELEVATION_DATA_DIR) is inspected.");
         writer.WriteLine("  --json               Print one UTF-8 JSON object instead of text. Text and JSON expose the same fields.");
         writer.WriteLine("  --check              Select report-only automation mode (sets check=true); this mode never prompts or repairs.");
         writer.WriteLine("");
@@ -481,7 +595,11 @@ internal static class DoctorCommand
         writer.WriteLine("NotRun lists checks that were not executed and never counts them as pass: runtime-only = service, clock-skew,");
         writer.WriteLine("look-site, local-handshake, listener-health; unavailable = tun, route-dns-proxy-residue, install-permissions.");
         writer.WriteLine("A successful bind only proves availability at check time, not listener health; no network, systemd, privileged");
-        writer.WriteLine("or TUN checks are performed. Config errors are reported with stable codes and never include raw file contents.");
+        writer.WriteLine("or TUN checks are performed. Even with --recovery, only artifact files are inspected: live OS routes, DNS,");
+        writer.WriteLine("proxy settings and active capture ownership are not verified. Config errors use stable codes and omit raw contents.");
+        writer.WriteLine("Recovery check status: pass = neither file exists; fail E_DOCTOR_RECOVERY_PENDING = valid artifact(s) present");
+        writer.WriteLine("(normal while capture is active; stop capture and rerun); fail E_DOCTOR_RECOVERY_CORRUPT/UNREADABLE =");
+        writer.WriteLine("preserve the files; fail E_DOCTOR_RECOVERY_DATA_DIRECTORY = path could not be resolved. All checks are read-only.");
         writer.WriteLine("");
         writer.WriteLine("JSON shape: {schema:'tsubasa-sharp.doctor', v:1, mode:'preflight', ok, complete:false, check, checkedAt,");
         writer.WriteLine("  summary:{pass,fail,skipped,runtimeOnly,unavailable}, checks:[{id,status:'pass|fail|skipped',code,detail,data}],");
