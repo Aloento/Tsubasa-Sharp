@@ -112,10 +112,17 @@ public sealed class AppComposition : IDisposable
         string? cliOverride = bundledCli is not null && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ClientCliLocator.EnvironmentVariable))
             ? bundledCli
             : null;
-        var options = new ClientSessionOptions { PasswordProvider = passwords.ResolveFor, CliPath = cliOverride };
+        CaptureModeSessionService? captureService = null;
+        CapturePreferences capturePreferences = CapturePreferences.Default;
+        var options = new ClientSessionOptions
+        {
+            PasswordProvider = passwords.ResolveFor,
+            CliPath = cliOverride,
+            // Evaluate the listener role at each launch so a preference change applies to the next session.
+            ProxyProtocolProvider = () => captureService?.Preferences.ProxyProtocol ?? capturePreferences.ProxyProtocol,
+        };
         // Capture method and TUN options persist across restarts; TUN is the fresh-install default only on platforms with a TUN host.
         FileCapturePreferencesStore captureStore = FileCapturePreferencesStore.CreateDefault();
-        CapturePreferences capturePreferences = CapturePreferences.Default;
         try
         {
             capturePreferences = captureStore.Load().NormalizeForPlatform(CapturePreferences.CurrentPlatform);
@@ -134,7 +141,6 @@ public sealed class AppComposition : IDisposable
             capture,
             capturePreferences.Mode == ClientCaptureMode.SystemProxy ? ClientCaptureMode.SystemProxy : ClientCaptureMode.None);
         var coordinatorService = new ClientSessionCoordinatorService(coordinator, action => Dispatcher.UIThread.Post(action));
-        CaptureModeSessionService? captureService = null;
         var tunService = new DesktopTunSessionService(new DesktopTunSessionOptions
         {
             SessionOptions = options,

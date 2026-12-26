@@ -686,6 +686,27 @@
                             </RadioButton>
                         </StackPanel>
 
+                        <StackPanel Spacing="8" IsVisible="{Binding IsProxyProtocolSelectorVisible}">
+                            <TextBlock Classes="section" TextWrapping="Wrap" Text="{Binding ProxyProtocolTitle}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProxyProtocolHint}" />
+                            <RadioButton GroupName="ProxyProtocol" Content="{ui:Loc Settings.Capture.Protocol.Mixed}"
+                                         IsChecked="{Binding IsProxyProtocolMixedSelected, Mode=OneWay}"
+                                         Command="{Binding SelectMixedProxyProtocolCommand}"
+                                         IsEnabled="{Binding CanSelectProxyProtocolMixed}" />
+                            <RadioButton GroupName="ProxyProtocol" Content="{ui:Loc Settings.Capture.Protocol.Http}"
+                                         IsChecked="{Binding IsProxyProtocolHttpSelected, Mode=OneWay}"
+                                         Command="{Binding SelectHttpProxyProtocolCommand}"
+                                         IsEnabled="{Binding CanSelectProxyProtocolHttp}" />
+                            <RadioButton GroupName="ProxyProtocol" Content="{ui:Loc Settings.Capture.Protocol.Socks5}"
+                                         IsChecked="{Binding IsProxyProtocolSocks5Selected, Mode=OneWay}"
+                                         Command="{Binding SelectSocks5ProxyProtocolCommand}"
+                                         IsEnabled="{Binding CanSelectProxyProtocolSocks5}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding HasProxyProtocolUnavailableHint}"
+                                       Text="{Binding ProxyProtocolUnavailableHint}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProxyProtocolOptionHint}" />
+                            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProxyProtocolSecurityHint}" />
+                        </StackPanel>
+
                         <StackPanel Spacing="10" IsVisible="{Binding IsCaptureTunSelected}">
                             <Border Classes="notice" IsVisible="{Binding HasTunStatus}">
                                 <TextBlock Classes="body" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Text="{Binding TunStatusText}" />

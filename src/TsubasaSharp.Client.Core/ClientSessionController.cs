@@ -507,11 +507,14 @@ public sealed class ClientSessionController : IAsyncDisposable
                 BaseDirectory = AppContext.BaseDirectory,
             });
             string password = ResolvePassword(session, ct);
+            ClientProxyProtocol proxyProtocol = _options.ProxyProtocolProvider?.Invoke() ?? _options.ProxyProtocol;
+            if (!Enum.IsDefined(proxyProtocol))
+                throw new InvalidOperationException("The selected local proxy protocol is not supported.");
 
             ct.ThrowIfCancellationRequested();
             session.LaunchCts.Token.ThrowIfCancellationRequested();
 
-            IReadOnlyList<string> arguments = executable.BuildEngineArguments(session.ProfilePath!);
+            IReadOnlyList<string> arguments = executable.BuildEngineArguments(session.ProfilePath!, proxyProtocol);
             var startInfo = new ClientEngineStartInfo(
                 executable.FileName,
                 arguments,
@@ -1465,6 +1468,11 @@ public sealed class ClientSessionController : IAsyncDisposable
 
     private static void ValidateOptions(ClientSessionOptions options)
     {
+        if (!Enum.IsDefined(options.ProxyProtocol))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), options.ProxyProtocol, "ProxyProtocol must be Mixed, HttpOnly or Socks5Only.");
+        }
+
         if (options.ReadyTimeout <= TimeSpan.Zero || options.ReadyTimeout.TotalMilliseconds > uint.MaxValue - 1)
         {
             throw new ArgumentOutOfRangeException(

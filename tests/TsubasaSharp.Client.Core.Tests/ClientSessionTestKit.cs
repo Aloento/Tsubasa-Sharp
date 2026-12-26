@@ -23,7 +23,8 @@ internal static class ClientSessionTestKit
         int logCapacity = ClientSessionOptions.DefaultLogCapacity,
         int maxLogLength = ClientSessionOptions.DefaultMaxLogMessageLength,
         Func<ClientProfile, string?>? passwordProvider = null,
-        int connectionCapacity = ClientSessionOptions.DefaultConnectionCapacity) => CreateOptions(
+        int connectionCapacity = ClientSessionOptions.DefaultConnectionCapacity,
+        Func<ClientProxyProtocol>? proxyProtocolProvider = null) => CreateOptions(
             host,
             temp,
             cliPath,
@@ -31,7 +32,8 @@ internal static class ClientSessionTestKit
             logCapacity,
             maxLogLength,
             passwordProvider ?? (static _ => DefaultProviderPassword),
-            connectionCapacity);
+            connectionCapacity,
+            proxyProtocolProvider);
 
     internal static ClientSessionOptions MakeOptionsWithEnvironmentPassword(
         FakeEngineHost host,
@@ -55,7 +57,8 @@ internal static class ClientSessionTestKit
         int logCapacity,
         int maxLogLength,
         Func<ClientProfile, string?>? passwordProvider,
-        int connectionCapacity) => new()
+        int connectionCapacity,
+        Func<ClientProxyProtocol>? proxyProtocolProvider = null) => new()
         {
             EngineHost = host,
             CliPath = cliPath,
@@ -69,6 +72,7 @@ internal static class ClientSessionTestKit
             LogCapacity = logCapacity,
             MaxLogMessageLength = maxLogLength,
             PasswordProvider = passwordProvider,
+            ProxyProtocolProvider = proxyProtocolProvider,
             ConnectionCapacity = connectionCapacity,
         };
 

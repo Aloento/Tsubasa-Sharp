@@ -784,6 +784,32 @@ public static class LocKeys
     /// <summary><c>Settings.Capture.Saved</c></summary>
     public const string SettingsCaptureSaved = "Settings.Capture.Saved";
     public const string SettingsCaptureStoredInvalid = "Settings.Capture.StoredInvalid";
+    /// <summary><c>Settings.Capture.Protocol.Title</c></summary>
+    public const string SettingsCaptureProtocolTitle = "Settings.Capture.Protocol.Title";
+    /// <summary><c>Settings.Capture.Protocol.Hint</c></summary>
+    public const string SettingsCaptureProtocolHint = "Settings.Capture.Protocol.Hint";
+    /// <summary><c>Settings.Capture.Protocol.Mixed</c></summary>
+    public const string SettingsCaptureProtocolMixed = "Settings.Capture.Protocol.Mixed";
+    /// <summary><c>Settings.Capture.Protocol.Http</c></summary>
+    public const string SettingsCaptureProtocolHttp = "Settings.Capture.Protocol.Http";
+    /// <summary><c>Settings.Capture.Protocol.Socks5</c></summary>
+    public const string SettingsCaptureProtocolSocks5 = "Settings.Capture.Protocol.Socks5";
+    /// <summary><c>Settings.Capture.Protocol.MixedHint</c></summary>
+    public const string SettingsCaptureProtocolMixedHint = "Settings.Capture.Protocol.MixedHint";
+    /// <summary><c>Settings.Capture.Protocol.HttpLocalHint</c></summary>
+    public const string SettingsCaptureProtocolHttpLocalHint = "Settings.Capture.Protocol.HttpLocalHint";
+    /// <summary><c>Settings.Capture.Protocol.HttpSystemHint</c></summary>
+    public const string SettingsCaptureProtocolHttpSystemHint = "Settings.Capture.Protocol.HttpSystemHint";
+    /// <summary><c>Settings.Capture.Protocol.Socks5LocalHint</c></summary>
+    public const string SettingsCaptureProtocolSocks5LocalHint = "Settings.Capture.Protocol.Socks5LocalHint";
+    /// <summary><c>Settings.Capture.Protocol.HttpUnavailable</c></summary>
+    public const string SettingsCaptureProtocolHttpUnavailable = "Settings.Capture.Protocol.HttpUnavailable";
+    /// <summary><c>Settings.Capture.Protocol.Socks5Unavailable</c></summary>
+    public const string SettingsCaptureProtocolSocks5Unavailable = "Settings.Capture.Protocol.Socks5Unavailable";
+    /// <summary><c>Settings.Capture.Protocol.Unavailable</c></summary>
+    public const string SettingsCaptureProtocolUnavailable = "Settings.Capture.Protocol.Unavailable";
+    /// <summary><c>Settings.Capture.Protocol.SecurityHint</c></summary>
+    public const string SettingsCaptureProtocolSecurityHint = "Settings.Capture.Protocol.SecurityHint";
     /// <summary><c>Nodes.Carrier.Label</c></summary>
     public const string NodesCarrierLabel = "Nodes.Carrier.Label";
     /// <summary><c>Nodes.Carrier.Auto</c></summary>

@@ -61,6 +61,16 @@ public sealed class ClientSessionOptions
     /// </summary>
     public Func<ClientProfile, string?>? PasswordProvider { get; init; }
 
+    /// <summary>
+    /// Listener role for the local ordinary proxy engine. Mixed is the default. The provider is consulted
+    /// when a session starts, so changing the persisted preference between sessions takes effect without
+    /// rebuilding the controller. Invalid values fail the start or system capture without changing proxy state.
+    /// </summary>
+    public ClientProxyProtocol ProxyProtocol { get; init; } = ClientProxyProtocol.Mixed;
+
+    /// <summary>Optional live override for <see cref="ProxyProtocol"/>, normally supplied by the desktop preferences service.</summary>
+    public Func<ClientProxyProtocol>? ProxyProtocolProvider { get; init; }
+
     /// <summary>Engine process host. Defaults to <see cref="ProcessClientEngineHost.Instance"/> on desktop; iOS fails closed.</summary>
 #if IOS
     public IClientEngineHost EngineHost { get; init; } = new UnsupportedEngineHost();

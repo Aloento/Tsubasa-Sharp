@@ -83,6 +83,79 @@ public sealed class ClientSessionCoordinatorTests
     }
 
     [Fact]
+    public async Task SystemProxy_HttpOnly_WithSocksCapableBackend_FailsClosedWithoutApplying()
+    {
+        using var temp = new TempTestDirectory();
+        var host = new FakeEngineHost();
+        var time = new ManualTimeProvider();
+        var proxy = new FakeSystemProxyCapture { SupportedRoles = SystemProxyEndpointRole.All };
+        string cliPath = temp.CreateFakeCli();
+        await using var coordinator = new ClientSessionCoordinator(
+            MakeOptions(
+                host,
+                temp,
+                cliPath,
+                time,
+                proxyProtocolProvider: () => ClientProxyProtocol.HttpOnly),
+            proxy,
+            ClientCaptureMode.SystemProxy);
+
+        Task<ClientSessionSnapshot> start = coordinator.StartAsync(MakeProfile());
+        FakeEngineProcess process = await host.NextProcessAsync();
+        Assert.Equal(0, proxy.ApplyCount);
+        process.EmitReady("127.0.0.1:43115");
+        ClientSessionSnapshot failed = await start;
+
+        Assert.Equal(ClientLifecycleState.Error, failed.Lifecycle);
+        Assert.Equal(ClientConnectionState.Error, failed.State);
+        Assert.Equal(ClientCaptureState.Failed, failed.CaptureState);
+        Assert.Null(failed.ProxyHost);
+        Assert.Null(failed.ProxyPort);
+        Assert.False(failed.IsProtected);
+        Assert.Contains("also routes SOCKS5", failed.CaptureError, StringComparison.Ordinal);
+        Assert.Contains("also routes SOCKS5", failed.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(0, proxy.ApplyCount);
+        Assert.Equal(0, proxy.RestoreCount);
+        Assert.True(process.StopCallCount >= 1);
+        Assert.NotEqual(ClientLifecycleState.Running, coordinator.Snapshot.Lifecycle);
+    }
+
+    [Fact]
+    public async Task SystemProxy_ProtocolProviderFailure_FailsClosedWithoutApplying()
+    {
+        using var temp = new TempTestDirectory();
+        var host = new FakeEngineHost();
+        var time = new ManualTimeProvider();
+        var proxy = new FakeSystemProxyCapture { SupportedRoles = SystemProxyEndpointRole.All };
+        string cliPath = temp.CreateFakeCli();
+        int providerCalls = 0;
+        await using var coordinator = new ClientSessionCoordinator(
+            MakeOptions(
+                host,
+                temp,
+                cliPath,
+                time,
+                proxyProtocolProvider: () => ++providerCalls == 1
+                    ? ClientProxyProtocol.Mixed
+                    : throw new InvalidOperationException("preferences unavailable")),
+            proxy,
+            ClientCaptureMode.SystemProxy);
+
+        Task<ClientSessionSnapshot> start = coordinator.StartAsync(MakeProfile());
+        FakeEngineProcess process = await host.NextProcessAsync();
+        process.EmitReady("127.0.0.1:43116");
+        ClientSessionSnapshot failed = await start;
+
+        Assert.Equal(ClientLifecycleState.Error, failed.Lifecycle);
+        Assert.Equal(ClientCaptureState.Failed, failed.CaptureState);
+        Assert.Contains("could not be resolved", failed.CaptureError, StringComparison.Ordinal);
+        Assert.Equal(0, proxy.ApplyCount);
+        Assert.Equal(0, proxy.RestoreCount);
+        Assert.True(process.StopCallCount >= 1);
+        Assert.Equal(2, providerCalls);
+    }
+
+    [Fact]
     public async Task FullRoleCaptureWithFreshStats_BecomesRunning_AndStaleHealthBecomesBlocked()
     {
         using var temp = new TempTestDirectory();
@@ -642,7 +715,8 @@ public sealed class ClientSessionCoordinatorTests
         FakeEngineHost host,
         TempTestDirectory temp,
         string cliPath,
-        ManualTimeProvider time) => new()
+        ManualTimeProvider time,
+        Func<ClientProxyProtocol>? proxyProtocolProvider = null) => new()
         {
             EngineHost = host,
             CliPath = cliPath,
@@ -651,6 +725,7 @@ public sealed class ClientSessionCoordinatorTests
             HealthTimeout = HealthTimeout,
             StopTimeout = TimeSpan.FromMilliseconds(600),
             PasswordProvider = static _ => ClientSessionTestKit.DefaultProviderPassword,
+            ProxyProtocolProvider = proxyProtocolProvider,
             TimeProvider = time,
         };
 }

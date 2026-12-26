@@ -125,6 +125,20 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
 
     public bool IsSystemProxySupported => _proxyControl.IsSystemProxySupported;
 
+    public SystemProxyEndpointRole SupportedProxyRoles => _proxyControl.SupportedProxyRoles;
+
+    /// <summary>
+    /// Capabilities for the protocol selector. Local-only capture supports every role and TUN ignores the
+    /// selector. System capture needs an available backend whose real roles can honour the chosen listener.
+    /// </summary>
+    public bool IsProxyProtocolSupported(ClientProxyProtocol protocol, ClientCaptureMode mode)
+    {
+        if (!CapturePreferences.IsProxyProtocolSupported(protocol, mode, _platform)) return false;
+        if (mode != ClientCaptureMode.SystemProxy) return true;
+        if (!_proxyControl.IsSystemProxySupported) return false;
+        return ClientProxyProtocolRules.ValidateSystemProxy(protocol, _proxyControl.SupportedProxyRoles) is null;
+    }
+
     public bool IsTunSupported => CapturePreferences.IsModeSupported(ClientCaptureMode.Tun, _platform);
 
     public bool HasInvalidStoredPreferences
@@ -319,6 +333,14 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
                 return new ClientCaptureControlResult(false, ClientCaptureState.Inactive,
                     "System proxy capture is not supported in this build or on this platform.", SystemProxyCaptureFailure.Unsupported);
 
+            // Selecting system capture keeps the user's listener choice when the backend can honour it.
+            // For example a local SOCKS5-only choice on Linux must not leave system capture armed with
+            // an endpoint that cannot serve the HTTP/HTTPS roles that backend also programs. Fall back
+            // to Mixed atomically with the mode change (the common one-click path stays mixed everywhere).
+            ClientProxyProtocol protocol = previous.ProxyProtocol;
+            if (mode == ClientCaptureMode.SystemProxy && !IsProxyProtocolSupported(protocol, mode))
+                protocol = ClientProxyProtocol.Mixed;
+
             // Keep the coordinator's armed preference in step with the selected capture mode: arming only
             // selects system proxy; it does not start a session. Disarming clears the preference and, if
             // something was still applied, would restore it first.
@@ -333,7 +355,7 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
                 armingAttempted = true;
             }
 
-            CapturePreferences next = previous with { Mode = mode };
+            CapturePreferences next = previous with { Mode = mode, ProxyProtocol = protocol };
             try
             {
                 _store.Save(next);
@@ -390,6 +412,12 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
         catch (ArgumentException ex) { return Failure(ex.Message); }
         if (!CapturePreferences.IsModeSupported(normalized.Mode, _platform))
             return Failure("Capture method is not supported on this platform.");
+        if (!CapturePreferences.IsProxyProtocolSupported(normalized.ProxyProtocol, normalized.Mode, _platform))
+        {
+            return Failure(normalized.Mode == ClientCaptureMode.SystemProxy && normalized.ProxyProtocol == ClientProxyProtocol.HttpOnly
+                ? "An HTTP-only listener can only back system proxy capture on Windows. Choose Mixed, or select Local proxy only."
+                : "This local proxy protocol cannot be combined with system proxy capture. Choose Mixed, or select Local proxy only.");
+        }
         // Windows-only adapter creation is cleared on other platforms.
         try { normalized = normalized.NormalizeForPlatform(_platform); }
         catch (ArgumentException ex) { return Failure(ex.Message); }
@@ -405,7 +433,14 @@ public sealed class CaptureModeSessionService : IClientSessionService, ISystemPr
                 current = _snapshot;
             }
             if (IsSessionLive(current))
-                return Failure("Stop the current connection before changing TUN options.");
+                return Failure("Stop the current connection before changing capture options.");
+            if (normalized.Mode == ClientCaptureMode.SystemProxy)
+            {
+                if (!_proxyControl.IsSystemProxySupported)
+                    return Failure("System proxy capture is not supported in this build or on this platform.");
+                if (ClientProxyProtocolRules.ValidateSystemProxy(normalized.ProxyProtocol, _proxyControl.SupportedProxyRoles) is { } protocolError)
+                    return Failure(protocolError);
+            }
             try
             {
                 _store.Save(normalized);

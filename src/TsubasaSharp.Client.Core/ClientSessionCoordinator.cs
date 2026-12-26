@@ -29,6 +29,7 @@ public sealed class ClientSessionCoordinator : IAsyncDisposable
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly ClientSessionController _controller;
+    private readonly ClientSessionOptions _options;
     private readonly ISystemProxyCapture? _proxy;
     private readonly TimeProvider _time;
     private ClientSessionSnapshot _snapshot;
@@ -61,6 +62,7 @@ public sealed class ClientSessionCoordinator : IAsyncDisposable
         ClientCaptureMode initialCaptureMode = ClientCaptureMode.None)
     {
         ClientSessionOptions options = sessionOptions ?? new ClientSessionOptions();
+        _options = options;
         _controller = new ClientSessionController(options);
         _proxy = systemProxy;
         _time = options.TimeProvider ?? TimeProvider.System;
@@ -431,6 +433,33 @@ public sealed class ClientSessionCoordinator : IAsyncDisposable
             }
 
             await _controller.FailAsync(unsupported, unsupported, CancellationToken.None).ConfigureAwait(false);
+            PublishSnapshot();
+            return Snapshot;
+        }
+
+        string? protocolMismatch;
+        try
+        {
+            ClientProxyProtocol protocol = _options.ProxyProtocolProvider?.Invoke() ?? _options.ProxyProtocol;
+            protocolMismatch = ClientProxyProtocolRules.ValidateSystemProxy(protocol, _proxy.SupportedRoles);
+        }
+        catch (Exception)
+        {
+            protocolMismatch = "The selected local proxy protocol could not be resolved.";
+        }
+
+        if (protocolMismatch is not null)
+        {
+            // Do not touch the OS proxy on a configuration the listener cannot honour. The controller
+            // has already launched the engine; fail the session so callers never observe Running.
+            lock (_stateLock)
+            {
+                _captureState = ClientCaptureState.Failed;
+                _captureError = protocolMismatch;
+                _lastCaptureFailure = SystemProxyCaptureFailure.Unsupported;
+            }
+
+            await _controller.FailAsync(protocolMismatch, protocolMismatch, CancellationToken.None).ConfigureAwait(false);
             PublishSnapshot();
             return Snapshot;
         }
