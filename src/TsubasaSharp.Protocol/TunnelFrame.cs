@@ -51,6 +51,14 @@ public sealed class TunnelFrame
     public uint FecSeed { get; init; }
     /// <summary>Parsed NACK entries in wire order; duplicates are preserved.</summary>
     public NackEntry[] Nacks { get; init; } = Array.Empty<NackEntry>();
+    /// <summary>KEM frame kind (see <see cref="KemFrameKinds"/>), valid when Type is Kem.</summary>
+    public byte KemKind { get; init; }
+    /// <summary>KEM symbol count of the flight, or the count of ciphertext symbols held for a Have frame.</summary>
+    public byte KemN { get; init; }
+    /// <summary>KEM source index, or the initiator's asking counter for a Have frame.</summary>
+    public byte KemIdx { get; init; }
+    /// <summary>KEM repair coefficient seed; zero for sources and Have.</summary>
+    public uint KemSeed { get; init; }
     /// <summary>Raw body (flags cleared) for unsupported types only; empty for known types.</summary>
     public byte[] Body { get; init; } = Array.Empty<byte>();
 }

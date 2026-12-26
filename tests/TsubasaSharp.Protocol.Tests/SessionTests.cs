@@ -11,8 +11,8 @@ public sealed class SessionTests
 
     private static (Session Client, Session Server) NewPair(uint sid = Sid)
     {
-        var client = Session.CreateFromKeys(sid, true, 2, 0x0F, 0x33, C2S, S2C);
-        var server = Session.CreateFromKeys(sid, false, 2, 0x33, 0x0F, C2S, S2C);
+        var client = Session.CreateFromKeys(sid, true, 2, 0x0E, 0x32, C2S, S2C);
+        var server = Session.CreateFromKeys(sid, false, 2, 0x32, 0x0E, C2S, S2C);
         return (client, server);
     }
 
@@ -35,10 +35,10 @@ public sealed class SessionTests
     [Fact]
     public void SendAndOpen_UseBigEndianSidCounter_ZeroPrefixedNonce_HeaderAad()
     {
-        using var client = Session.CreateFromKeys(Sid, true, 2, 0x0F, 0x33, C2S, S2C);
-        using var server = Session.CreateFromKeys(Sid, false, 2, 0x33, 0x0F, C2S, S2C);
-        Assert.Equal(0x03UL, client.NegotiatedCapabilities);
-        Assert.Equal(0x03UL, server.NegotiatedCapabilities);
+        using var client = Session.CreateFromKeys(Sid, true, 2, 0x0E, 0x32, C2S, S2C);
+        using var server = Session.CreateFromKeys(Sid, false, 2, 0x32, 0x0E, C2S, S2C);
+        Assert.Equal(0x02UL, client.NegotiatedCapabilities);
+        Assert.Equal(0x02UL, server.NegotiatedCapabilities);
 
         var first = client.Send("hello"u8);
         Assert.Equal(5 + 28, first.Length);

@@ -46,6 +46,8 @@ public enum SessionOpenStatus
     AuthFailed,
     ReplayDuplicate,
     ReplayTooOld,
+    /// <summary>A post-quantum session used phase-0 keys for a non-KEM frame or phase-1 keys for a KEM frame.</summary>
+    PostQuantumPhaseMismatch,
 }
 
 public readonly record struct SessionOpenResult(SessionOpenStatus Status, byte[]? Plaintext, DataPacketHeader Header)

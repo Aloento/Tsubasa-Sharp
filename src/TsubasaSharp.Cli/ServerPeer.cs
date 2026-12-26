@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using TsubasaSharp.Crypto;
 using TsubasaSharp.Protocol;
 
 namespace TsubasaSharp.Cli;
@@ -9,6 +10,7 @@ internal delegate void TunnelEndpointWireSender(ReadOnlySpan<byte> wire, IPEndPo
 internal sealed class ServerPeer
 {
     private readonly Session _session;
+    private readonly Action<byte[], IPEndPoint> _sendWire;
     private readonly IPEndPoint _clientEndpoint;
     private Socket? _upstream;
     private readonly object _upstreamGate = new();
@@ -24,8 +26,9 @@ internal sealed class ServerPeer
     private readonly TunnelMessageSink _deferToUpstream;
     private readonly List<byte[]> _deferredUpstream = new();
     private readonly bool _fastReceive;
-    private readonly Action<byte[], IPEndPoint> _sendWire;
     private readonly MultipathSession _multipath;
+    private readonly PostQuantumResponderDriver? _postQuantum;
+    private readonly TaskCompletionSource? _exchangeReady;
 
     public ServerPeer(
         Session session,
@@ -71,6 +74,11 @@ internal sealed class ServerPeer
             adaptive,
             _multipath,
             SendPathWire);
+        if (session.Has(ProtocolV2.CapPq) && session.CanUpgradePostQuantum && session.SendPhase == 0)
+        {
+            _postQuantum = new PostQuantumResponderDriver(session);
+            _exchangeReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
     }
 
     public Task Completion { get; private set; } = Task.CompletedTask;
@@ -140,6 +148,31 @@ internal sealed class ServerPeer
 
     public void HandleWireDatagram(ReadOnlySpan<byte> datagram, IPEndPoint remote)
     {
+        if (_postQuantum is not null && !_postQuantum.IsComplete)
+        {
+            PostQuantumInboundResult exchange;
+            try
+            {
+                exchange = _postQuantum.HandleWireDatagram(datagram);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+            if (exchange.IsRejected)
+            {
+                CliLog.Error("server", $"session {_session.SessionId:x8}: post-quantum exchange failed: {exchange.Error}");
+                _exchangeReady?.TrySetException(new InvalidOperationException("post-quantum exchange failed: " + exchange.Error));
+                return;
+            }
+            foreach (byte[] reply in exchange.Replies) _sendWire(reply, remote);
+            if (_postQuantum.IsComplete)
+            {
+                _exchangeReady?.TrySetResult();
+                CliLog.Info("server", $"session {_session.SessionId:x8}: post-quantum exchange complete; phase-1 keys installed");
+            }
+            return;
+        }
         long recovered = _receiver.RecoveredSymbols;
         if (_fastReceive)
         {
@@ -223,6 +256,24 @@ internal sealed class ServerPeer
             _runCts = pair;
             _upstreamReadCts?.Dispose();
             _upstreamReadCts = CancellationTokenSource.CreateLinkedTokenSource(pair.Token);
+        }
+        if (_exchangeReady is not null)
+        {
+            // No application data, probe or FEC repair may be sealed under the handshake
+            // keys of a post-quantum session; the upstream loop waits for phase-1 keys.
+            try
+            {
+                await _exchangeReady.Task.WaitAsync(pair.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (pair.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                CliLog.Error("server", $"session {_session.SessionId:x8}: {ex.Message}");
+                return;
+            }
         }
         Task flusher = _sender.FlushLoopAsync(pair.Token);
         Task nacks = NackLoopAsync(pair.Token);

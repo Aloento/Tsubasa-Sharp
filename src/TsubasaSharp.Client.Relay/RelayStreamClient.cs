@@ -28,7 +28,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
 {
     private const int UdpBufferSize = 65535;
     private const ulong RequiredCapabilities = ProtocolV2.CapStream;
-    private const ulong OfferedCapabilities = ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
+    private const ulong OfferedCapabilities = ProtocolV2.CapPq | ProtocolV2.CapStream | RelayDatagramProtocol.Capability;
 
     private readonly IRelayWireTransport _wire;
     private readonly CarrierKind _selectedCarrier;
@@ -143,6 +143,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
             (wire, session) = await ConnectWithCarrierAsync(server, pskCopy, obfs, options, ct).ConfigureAwait(false);
             if ((session.NegotiatedCapabilities & RequiredCapabilities) != RequiredCapabilities)
                 throw new InvalidOperationException($"relay did not negotiate the stream capability (negotiated=0x{session.NegotiatedCapabilities:x})");
+            if (options.PostQuantum == PostQuantumPolicy.Required && !session.Has(ProtocolV2.CapPq))
+                throw new InvalidOperationException("post-quantum key exchange is required by local policy but the relay did not negotiate CapPq");
+            if (session.Has(ProtocolV2.CapPq) && session.CanUpgradePostQuantum)
+                await CompletePostQuantumAsync(wire, session, obfs, options, ct).ConfigureAwait(false);
 
             StreamMuxOptions muxOptions = BuildMuxOptions(options);
             var client = new RelayStreamClient(wire, session, obfs, muxOptions, server, options.UdpOptions ?? new RelayUdpOptions(), options.TimeProvider);
@@ -620,6 +624,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "UdpFallbackDelay must be positive.");
         if (options.FakeTcpConnectTimeout <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(options), "FakeTcpConnectTimeout must be positive.");
+        if (options.PostQuantum is not (PostQuantumPolicy.Disabled or PostQuantumPolicy.Opportunistic or PostQuantumPolicy.Required))
+            throw new ArgumentOutOfRangeException(nameof(options), "PostQuantum must be off, auto, or require.");
         options.UdpOptions?.Validate();
     }
 
@@ -658,7 +664,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 overallCts.Token.ThrowIfCancellationRequested();
-                var initiator = new HandshakeInitiator(psk, ProtocolConstants.Version, ProtocolConstants.Version, OfferedCapabilities, time);
+                ulong advertisedCapabilities = PostQuantumNegotiation.AdvertisedCapabilities(OfferedCapabilities, options.PostQuantum);
+                var initiator = new HandshakeInitiator(psk, ProtocolConstants.Version, ProtocolConstants.Version, advertisedCapabilities, time, options.PostQuantum);
                 byte[] init = initiator.CreateInit();
                 try
                 {
@@ -687,6 +694,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
                         {
                             throw new InvalidOperationException(
                                 $"handshake refused: peer versions {result.PeerMinVersion}..{result.PeerMaxVersion}, local {result.LocalMinVersion}..{result.LocalMaxVersion}");
+                        }
+                        if (result.Error == HandshakeError.PostQuantumRequired)
+                        {
+                            throw new InvalidOperationException("post-quantum key exchange is required by local policy but the relay did not negotiate CapPq");
                         }
                     }
                 }
@@ -728,6 +739,98 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private static void CancelTimerCallback(object? state)
     {
         try { ((CancellationTokenSource)state!).Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private static async ValueTask CompletePostQuantumAsync(IRelayWireTransport wire, Session session, ObfsCodec? obfs, RelayStreamClientOptions options, CancellationToken ct)
+    {
+        TimeProvider time = options.TimeProvider;
+        var driver = new PostQuantumInitiatorDriver(session);
+        var buffer = new byte[UdpBufferSize];
+        TimeSpan limit = options.HandshakeTimeout == Timeout.InfiniteTimeSpan
+            ? PostQuantumInitiatorDriver.DefaultTimeout
+            : MinTimeout(PostQuantumInitiatorDriver.DefaultTimeout, options.HandshakeTimeout) ?? PostQuantumInitiatorDriver.DefaultTimeout;
+        TimeSpan tick = TimeSpan.FromMilliseconds(PostQuantumInitiatorDriver.DefaultTickMilliseconds);
+        using var exchangeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var deadline = new DeadlineState(exchangeCts);
+        using ITimer? deadlineTimer = time.CreateTimer(static state => ((DeadlineState)state!).Fire(), deadline, limit, Timeout.InfiniteTimeSpan);
+        long tickTicks = Math.Max(1, (long)(tick.TotalSeconds * time.TimestampFrequency));
+        long nextTick = time.GetTimestamp() + tickTicks;
+        try
+        {
+            SendPostQuantumFlight(wire, obfs, driver.Start());
+            while (!driver.IsComplete)
+            {
+                ct.ThrowIfCancellationRequested();
+                exchangeCts.Token.ThrowIfCancellationRequested();
+                if (driver.IsFailed)
+                    throw new InvalidOperationException("post-quantum key exchange failed: " + driver.Failure);
+                long remainingTicks = nextTick - time.GetTimestamp();
+                if (remainingTicks <= 0)
+                {
+                    SendPostQuantumFlight(wire, obfs, driver.Tick());
+                    nextTick = time.GetTimestamp() + tickTicks;
+                    continue;
+                }
+                TimeSpan untilTick = TimeSpan.FromSeconds(remainingTicks / (double)time.TimestampFrequency);
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(exchangeCts.Token);
+                using ITimer? attemptTimer = time.CreateTimer(CancelTimerCallback, attemptCts, untilTick, Timeout.InfiniteTimeSpan);
+                int n;
+                try
+                {
+                    n = await wire.ReceiveAsync(buffer.AsMemory(), attemptCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && !exchangeCts.IsCancellationRequested)
+                {
+                    continue;
+                }
+                catch (SocketException) when (!ct.IsCancellationRequested && !exchangeCts.IsCancellationRequested && attemptCts.IsCancellationRequested)
+                {
+                    continue;
+                }
+                catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode) && !ct.IsCancellationRequested && !exchangeCts.IsCancellationRequested)
+                {
+                    // A consumed ICMP error is not a failed exchange; wait for the next tick or reply.
+                    try { await Task.Delay(Timeout.InfiniteTimeSpan, time, attemptCts.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { }
+                    continue;
+                }
+                if (n <= 0) continue;
+
+                ReadOnlySpan<byte> response = buffer.AsSpan(0, n);
+                if (obfs is not null)
+                {
+                    if (!obfs.TryUnwrap(response, out byte[] unwrapped)) continue;
+                    response = unwrapped;
+                }
+                PostQuantumInboundResult result = driver.HandleWireDatagram(response);
+                if (result.IsRejected)
+                    throw new InvalidOperationException("post-quantum key exchange failed: " + result.Error);
+                SendPostQuantumFlight(wire, obfs, result.Replies);
+            }
+        }
+        catch (OperationCanceledException) when (deadline.Fired && !ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Timed out after {limit} waiting for the post-quantum key exchange with the relay.");
+        }
+        finally
+        {
+            deadlineTimer?.Dispose();
+        }
+    }
+
+    private static void SendPostQuantumFlight(IRelayWireTransport wire, ObfsCodec? obfs, IReadOnlyList<byte[]> datagrams)
+    {
+        foreach (byte[] datagram in datagrams)
+        {
+            try
+            {
+                wire.Send(obfs is null ? datagram : obfs.Wrap(datagram));
+            }
+            catch (SocketException ex) when (wire.Carrier == CarrierKind.Udp && IsTransientUdpError(ex.SocketErrorCode))
+            {
+                // The exchange timer resends symbols, so a transient ICMP error is not fatal.
+            }
+        }
     }
 
     private static bool IsTransientUdpError(SocketError error) =>

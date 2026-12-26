@@ -16,16 +16,20 @@ public sealed class HandshakeInitiator
     private readonly byte _maxVersion;
     private readonly ulong _capabilities;
     private readonly TimeProvider _timeProvider;
+    private readonly PostQuantumPolicy _postQuantumPolicy;
 
     public HandshakeInitiator(
         ReadOnlySpan<byte> psk,
         byte minVersion = ProtocolConstants.Version,
         byte maxVersion = ProtocolConstants.Version,
         ulong capabilities = 0,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        PostQuantumPolicy postQuantumPolicy = PostQuantumPolicy.Opportunistic)
     {
         HandshakeCodec.ValidatePsk(psk);
         if (minVersion > maxVersion) throw new ArgumentException("minVersion exceeds maxVersion");
+        _capabilities = PostQuantumNegotiation.AdvertisedCapabilities(capabilities, postQuantumPolicy);
+        _postQuantumPolicy = postQuantumPolicy;
         _psk = psk.ToArray();
         _privateKey = new byte[32];
         _publicKey = new byte[32];
@@ -37,7 +41,6 @@ public sealed class HandshakeInitiator
         _timestampSeconds = _timeProvider.GetUtcNow().ToUnixTimeSeconds();
         _minVersion = minVersion;
         _maxVersion = maxVersion;
-        _capabilities = capabilities;
     }
 
     /// <summary>Deterministic constructor for KATs and tests: all handshake randomness is supplied by the caller.</summary>
@@ -49,9 +52,12 @@ public sealed class HandshakeInitiator
         int handshakeLength,
         byte minVersion = ProtocolConstants.Version,
         byte maxVersion = ProtocolConstants.Version,
-        ulong capabilities = 0)
+        ulong capabilities = 0,
+        PostQuantumPolicy postQuantumPolicy = PostQuantumPolicy.Opportunistic)
     {
         HandshakeCodec.ValidatePsk(psk);
+        _capabilities = PostQuantumNegotiation.AdvertisedCapabilities(capabilities, postQuantumPolicy);
+        _postQuantumPolicy = postQuantumPolicy;
         if (ephemeralPrivateKey.Length != 32) throw new ArgumentException("X25519 private key must be 32 bytes", nameof(ephemeralPrivateKey));
         if (nonce.Length != ProtocolConstants.NonceSize) throw new ArgumentException("nonce must be 12 bytes", nameof(nonce));
         if (minVersion > maxVersion) throw new ArgumentException("minVersion exceeds maxVersion");
@@ -66,7 +72,6 @@ public sealed class HandshakeInitiator
         _handshakeLength = handshakeLength;
         _minVersion = minVersion;
         _maxVersion = maxVersion;
-        _capabilities = capabilities;
         _timeProvider = TimeProvider.System;
     }
 
@@ -74,6 +79,7 @@ public sealed class HandshakeInitiator
     public byte MinVersion => _minVersion;
     public byte MaxVersion => _maxVersion;
     public ulong Capabilities => _capabilities;
+    public PostQuantumPolicy PostQuantumPolicy => _postQuantumPolicy;
 
     /// <summary>Builds this attempt's init datagram. Do not resend it on retry: create a fresh initiator so ephC changes.</summary>
     public byte[] CreateInit() => HandshakeCodec.BuildInit(
@@ -102,10 +108,13 @@ public sealed class HandshakeInitiator
         if (chosen < _minVersion || chosen > _maxVersion)
             return HandshakeInitiatorResult.Failure(HandshakeError.Malformed, _minVersion, _maxVersion);
 
+        ulong shared = _capabilities & message.Capabilities;
+        if (_postQuantumPolicy == PostQuantumPolicy.Required && (shared & ProtocolV2.CapPq) == 0)
+            return HandshakeInitiatorResult.Failure(HandshakeError.PostQuantumRequired, _minVersion, _maxVersion);
+
         if (!X25519KeyUtility.TryDeriveSharedSecret(_privateKey, message.EphemeralServerPublic, out byte[] dh))
             return HandshakeInitiatorResult.Failure(HandshakeError.InvalidEphemeralKey, _minVersion, _maxVersion);
 
-        ulong shared = _capabilities & message.Capabilities;
         InitialKeyMaterial keys;
         try
         {
@@ -116,7 +125,7 @@ public sealed class HandshakeInitiator
             return HandshakeInitiatorResult.Failure(HandshakeError.InvalidEphemeralKey, _minVersion, _maxVersion);
         }
         var session = Session.CreateFromKeys(
-            message.SessionId, initiator: true, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient);
+            message.SessionId, initiator: true, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient, keys.Chain);
         return HandshakeInitiatorResult.Success(session, _minVersion, _maxVersion);
     }
 }

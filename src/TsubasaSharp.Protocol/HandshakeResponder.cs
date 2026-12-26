@@ -18,6 +18,7 @@ public sealed class HandshakeResponder
     private readonly byte _maxVersion;
     private readonly ulong _capabilities;
     private readonly TimeProvider _timeProvider;
+    private readonly PostQuantumPolicy _postQuantumPolicy;
     private readonly Dictionary<EphemeralKey, long> _seen = new();
     private readonly object _seenGate = new();
 
@@ -26,20 +27,23 @@ public sealed class HandshakeResponder
         byte minVersion = ProtocolConstants.Version,
         byte maxVersion = ProtocolConstants.Version,
         ulong capabilities = 0,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        PostQuantumPolicy postQuantumPolicy = PostQuantumPolicy.Opportunistic)
     {
         HandshakeCodec.ValidatePsk(psk);
         if (minVersion > maxVersion) throw new ArgumentException("minVersion exceeds maxVersion");
+        _capabilities = PostQuantumNegotiation.AdvertisedCapabilities(capabilities, postQuantumPolicy);
+        _postQuantumPolicy = postQuantumPolicy;
         _psk = psk.ToArray();
         _minVersion = minVersion;
         _maxVersion = maxVersion;
-        _capabilities = capabilities;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public byte MinVersion => _minVersion;
     public byte MaxVersion => _maxVersion;
     public ulong Capabilities => _capabilities;
+    public PostQuantumPolicy PostQuantumPolicy => _postQuantumPolicy;
     public int ReplayCacheCount { get { lock (_seenGate) return _seen.Count; } }
 
     public HandshakeAcceptResult Accept(ReadOnlySpan<byte> init, long? nowSeconds = null, HandshakeResponsePlan? plan = null)
@@ -80,6 +84,9 @@ public sealed class HandshakeResponder
             return HandshakeAcceptResult.Refusal(refusal, message.MinVersion, message.MaxVersion, _minVersion, _maxVersion);
         }
 
+        if (_postQuantumPolicy == PostQuantumPolicy.Required && (message.Capabilities & ProtocolV2.CapPq) == 0)
+            return HandshakeAcceptResult.Failure(HandshakeError.PostQuantumRequired, message.MinVersion, message.MaxVersion, _minVersion, _maxVersion);
+
         byte[] serverPrivate;
         byte[] serverPublic;
         if (plan?.ServerEphemeralPrivateKey != null)
@@ -119,7 +126,7 @@ public sealed class HandshakeResponder
             _psk, message.EphemeralClientPublic, serverPublic, responseNonce, responseTimestamp,
             sessionId, chosen, _capabilities, responseLength, extraFields);
         var session = Session.CreateFromKeys(
-            sessionId, initiator: false, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient);
+            sessionId, initiator: false, chosen, _capabilities, message.Capabilities, keys.ClientToServer, keys.ServerToClient, keys.Chain);
         return HandshakeAcceptResult.Success(response, session, message.MinVersion, message.MaxVersion, _minVersion, _maxVersion);
     }
 

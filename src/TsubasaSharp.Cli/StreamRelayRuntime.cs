@@ -34,7 +34,7 @@ internal static class StreamRelayRuntime
     private static readonly TimeSpan HealthProbeInterval = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan HealthProbeTimeout = TimeSpan.FromMilliseconds(1500);
 
-    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, bool systemProxy = false, string? systemProxyDataDirectory = null, Func<SystemProxyManager>? systemProxyFactory = null)
+    public static async Task<int> RunSocks5Async(IPEndPoint listen, IPEndPoint server, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, bool control = false, Stream? controlStream = null, CarrierSelectionMode carrier = CarrierSelectionMode.Auto, bool systemProxy = false, string? systemProxyDataDirectory = null, Func<SystemProxyManager>? systemProxyFactory = null, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
         RelayStreamClient? client = null;
@@ -49,10 +49,10 @@ internal static class StreamRelayRuntime
         bool systemProxyCleanupFailed = false;
         try
         {
-            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{StreamCapabilities:x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            CliLog.Info("socks5", $"connecting relay={server} carrier={CarrierText(carrier)} capabilities=0x{PostQuantumNegotiation.AdvertisedCapabilities(StreamCapabilities | ProtocolV2.CapPq, postQuantum):x} stream=TSMS/1 provisional obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
             try
             {
-                client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier }, ct).ConfigureAwait(false);
+                client = await RelayStreamClient.ConnectAsync(server, psk, obfs, new RelayStreamClientOptions { Carrier = carrier, PostQuantum = postQuantum }, ct).ConfigureAwait(false);
             }
             catch (PlatformNotSupportedException ex)
             {
@@ -289,10 +289,10 @@ internal static class StreamRelayRuntime
         }
     }
 
-    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto)
+    public static async Task<int> RunRelayAsync(IPEndPoint listen, ReadOnlyMemory<byte> psk, CancellationToken ct, ObfsCodec? obfs = null, CarrierSelectionMode transport = CarrierSelectionMode.Auto, PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic)
     {
         using var link = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities);
+        var responder = new HandshakeResponder(psk.Span, ProtocolConstants.Version, ProtocolConstants.Version, RelayCapabilities | ProtocolV2.CapPq, postQuantumPolicy: postQuantum);
         var responderGate = new object();
         var peers = new Dictionary<uint, RelayPeer>();
         var tasks = new List<Task>();
@@ -414,6 +414,10 @@ internal static class StreamRelayRuntime
                     {
                         CliLog.Info("relay", $"refused handshake from {remote}: peer versions {accepted.PeerMinVersion}..{accepted.PeerMaxVersion}, local {accepted.LocalMinVersion}..{accepted.LocalMaxVersion}");
                     }
+                    else if (accepted.Error == HandshakeError.PostQuantumRequired)
+                    {
+                        CliLog.Info("relay", $"rejected handshake from {remote}: post-quantum capability required by local policy");
+                    }
                 }
                 else if (datagram.Length >= 4)
                 {
@@ -430,7 +434,7 @@ internal static class StreamRelayRuntime
                 (null, not null) => "fake-tcp",
                 _ => "udp",
             };
-            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{RelayCapabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
+            CliLog.Info("relay", $"ready listen={boundEndPoint} carriers={carrierText} capabilities=0x{responder.Capabilities:x} stream=TSMS/1 udp=ext-0x10/v1/no-token obfs={(obfs is null ? "off" : obfs.PrefixStyle.ToString())}");
 
             if (wire is not null)
             {
@@ -620,6 +624,7 @@ internal static class StreamRelayRuntime
         private readonly StreamMux _mux;
         private readonly RelayDatagramServerSession? _udp;
         private readonly HashSet<Task> _serves = new();
+        private readonly PostQuantumResponderDriver? _postQuantum;
 
         public RelayPeer(Session session, IPEndPoint clientEndpoint, Action<byte[], IPEndPoint> sendWire)
         {
@@ -634,6 +639,8 @@ internal static class StreamRelayRuntime
                     sendWire(wire, clientEndpoint);
                 },
                 new StreamMuxOptions { Role = StreamMuxRole.Server, MaxPacketBytes = MaxStreamPacket });
+            if (session.Has(ProtocolV2.CapPq) && session.CanUpgradePostQuantum && session.SendPhase == 0)
+                _postQuantum = new PostQuantumResponderDriver(session);
             if ((session.NegotiatedCapabilities & RelayDatagramProtocol.Capability) != 0)
             {
                 uint sessionId = session.SessionId;
@@ -651,6 +658,27 @@ internal static class StreamRelayRuntime
 
         public void HandleWireDatagram(ReadOnlySpan<byte> datagram)
         {
+            if (_postQuantum is not null && !_postQuantum.IsComplete)
+            {
+                PostQuantumInboundResult exchange;
+                try
+                {
+                    exchange = _postQuantum.HandleWireDatagram(datagram);
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+                if (exchange.IsRejected)
+                {
+                    CliLog.Error("relay", $"session {_session.SessionId:x8}: post-quantum exchange failed: {exchange.Error}");
+                    return;
+                }
+                foreach (byte[] reply in exchange.Replies) _sendWire(reply, _clientEndpoint);
+                if (_postQuantum.IsComplete)
+                    CliLog.Info("relay", $"session {_session.SessionId:x8}: post-quantum exchange complete; phase-1 keys installed");
+                return;
+            }
             SessionOpenResult opened;
             try
             {
