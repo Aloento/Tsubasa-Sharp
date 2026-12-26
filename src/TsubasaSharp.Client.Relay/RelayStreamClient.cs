@@ -48,9 +48,14 @@ public sealed class RelayStreamClient : IAsyncDisposable
     internal static ulong OfferedCapabilities(RelayStreamClientOptions options, CarrierKind carrier)
     {
         bool upstream = UsesUpstreamStreamsOnCarrier(options, carrier);
-        return RequiredCapabilities(options, carrier) | RelayDatagramProtocol.Capability | ProtocolV2.CapPq |
-            (upstream ? 0 : L3VpnProtocol.Capability) |
-            (options.L3Datagrams is not null && !upstream ? TunnelDatagramProtocol.Capability : 0);
+        // The relay UDP extension, layer 3 stream, and datagram rail are TsubasaSharp-private.
+        // An upstream-stream session only carries CapStream plus the public post-quantum bit;
+        // never advertise private capabilities on a path that speaks the upstream stream layer.
+        return RequiredCapabilities(options, carrier) | ProtocolV2.CapPq |
+            (upstream
+                ? 0
+                : RelayDatagramProtocol.Capability | L3VpnProtocol.Capability |
+                  (options.L3Datagrams is not null ? TunnelDatagramProtocol.Capability : 0));
     }
 
     private readonly IRelayWireTransport _wire;

@@ -88,8 +88,10 @@ public sealed class RelayCarrierCapabilityTests
             Assert.Equal(ProtocolV2.CapStream, RelayStreamClient.RequiredCapabilities(options, carrier));
             Assert.NotEqual(0UL, offered & ProtocolV2.CapStream);
             Assert.Equal(0UL, offered & ProtocolV2.CapTsm);
+            Assert.Equal(0UL, offered & RelayDatagramProtocol.Capability);
             Assert.Equal(0UL, offered & L3VpnProtocol.Capability);
             Assert.Equal(0UL, offered & TunnelDatagramProtocol.Capability);
+            Assert.Equal(ProtocolV2.CapStream | ProtocolV2.CapPq, offered);
         }
     }
 }
