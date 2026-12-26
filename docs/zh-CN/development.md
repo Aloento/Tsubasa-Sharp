@@ -2,108 +2,116 @@
 
 **简体中文** | [English](../en/development.md) · [项目 README](../../README.zh-CN.md)
 
-本页面向参与开发的人员：仓库布局、工具链、构建与测试、辅助程序、打包、CI 与发布。当前交付状态与未验证范围也列在最后。
+本页说明源码结构、本地构建与测试、gVisor 辅助程序、持续集成门控、打包发布和文档检查。面向使用者的安装与运行步骤见[快速开始](getting-started.md)。
 
-## 仓库布局
+## 工具链与源码结构
 
-| 路径 | 内容 |
+- .NET：由根目录 `global.json` 固定的 .NET SDK **11.0.101**、.NET 11 运行时与 **C# 15**；构建脚本还使用 Python 3，CI 的工作流校验使用 PyYAML。
+- 移动端：Android 与 iOS 目标需要 .NET 移动工作负载；发布 iOS 还要求 macOS 与 Xcode。Android 发布任务使用 JDK 21 与 Android SDK。
+- gVisor 辅助程序：需要 **Go 1.27.5**，模块版本固定在 `native/gvisor-helper/go.mod`。
+- 发布、安装与更新工具：`scripts/release/`、`packaging/` 与 `.github/workflows/release.yml`。
+
+主要源码目录：
+
+| 目录 | 职责 |
 | --- | --- |
-| `src/TsubasaSharp.Protocol`、`Crypto`、`Obfs`、`Carrier`、`FakeTcp` | v2 会话、密码学原语、混淆、载体与 fake-TCP |
-| `src/TsubasaSharp.Client.Core`、`Client.Net`、`Client.Relay` | 客户端引擎、直连 UDP 客户端、TSMS/1 中继与流 |
-| `src/TsubasaSharp.Rules`、`Dns`、`Streams`、`Socks5`、`Tun`、`Tun.Runtime`、`TunnelHost`、`TcpStack`、`Routing`、`SystemProxy` | 规则与 DNS、TSMS/1 流、混合代理、TUN 宿主与数据面、系统代理 |
-| `src/TsubasaSharp.Cli` | NativeAOT CLI：`client`、`server`、`relay`、`socks5`、`tun`、`setup server`、`serve`、`share`、`profile`、`update`、`upgrade`/`rollback`/`rollout`、`doctor`、`status` |
-| `src/TsubasaSharp.App.Avalonia` | Avalonia 12.2.2 桌面应用与 Android/iOS 平台代码；iOS 扩展位于 `Platforms/iOS/Extension` |
-| `src/TsubasaSharp.Presentation` | 与平台无关的界面状态、配置档案目录、捕获偏好与 TUN 会话服务 |
-| `src/TsubasaSharp.Share`、`Qr`、`Update`、`Rollout`、`Config`、`Look`、`UpstreamStreams` | 分享格式与二维码、签名更新、发布回滚、配置、未接入的 Look 研究与仅供测试的上游流编解码 |
-| `src/TsubasaSharp.Benchmarks`、`NetemBench`、`UdpIoBench` | 基准与探测工具 |
-| `native/`（含 `native/gvisor-helper`） | 六个 RID 的 gVisor 辅助程序与源码模块（Go 模块，Go 1.27.5） |
-| `tests/` | 单元测试项目，包括 `App.iOS.Tests`、`Tun.Runtime.Tests` 等 |
-| `scripts/ci`、`scripts/release`、`scripts/native` | 检查器、发布打包与签名脚本、辅助程序构建脚本 |
-| `.github/workflows` | 仅 `ci.yml` 与 `release.yml` |
-| `docs/en`、`docs/zh-CN` | 英文与简体中文最终文档（各 10 页） |
-| `packaging/`、`assets/`、`data/`、`scripts/interop` | 服务安装与更新契约、截图与图、规则数据、上游互通参考脚本 |
+| `src/TsubasaSharp.Crypto`、`Protocol` | 口令派生、握手、密钥调度、会话、帧编解码、抗重放与能力协商。 |
+| `src/TsubasaSharp.Obfs`、`Look`、`FakeTcp`、`Carrier` | PSK 外层混淆、Look 外观、fake-TCP 载体与载体选择。 |
+| `src/TsubasaSharp.Streams`、`UpstreamStreams`、`Socks5` | TSMS/1 流复用、上游风格流实验实现、SOCKS5 与 HTTP 代理。 |
+| `src/TsubasaSharp.Client.Core`、`Client.Net`、`Client.Relay` | 客户端隧道、网络与数据报处理、中继会话客户端。 |
+| `src/TsubasaSharp.Tun`、`Tun.Runtime`、`TcpStack`、`L3Vpn` | TUN 设备与恢复、数据面、用户态 TCP 栈、三层 VPN。 |
+| `src/TsubasaSharp.Tun` 的 gVisor 桥接、`native/gvisor-helper` | gVisor 辅助进程及进程序列的本地 TCP 桥。 |
+| `src/TsubasaSharp.Dns`、`Routing`、`Rules` | DNS 解析与加密、路由、规则与规则清单。 |
+| `src/TsubasaSharp.Presentation`、`App.Avalonia` | 桌面、Android、iOS 共用的展示逻辑与 Avalonia 应用头。 |
+| `src/TsubasaSharp.Cli` | 单一命令行入口与各子命令。 |
+| `src/TsubasaSharp.Config`、`Share`、`Qr`、`Update`、`Rollout`、`SystemProxy`、`TunnelHost` | 配置与分享格式、更新验证、Linux 服务端 rollout、系统代理恢复与宿主设施。 |
+| `tests/` | 与源码项目对应的 .NET 测试工程；`benchmarks/` 与网损、吞吐基准工具。 |
+| `scripts/ci`、`scripts/release`、`packaging`、`.github/workflows` | 检查、发布工具、安装器与工作流。 |
 
-## 工具链
+`TsubasaSharp.slnx` 是主解决方案；`TsubasaSharp.Core.slnf` 是 CI 在桌面与 Linux 运行的核心项目子集（不含 Avalonia 桌面头）。平台移动目标对源码的可见性不同，修改共用文件时要在 CI 中确认对应目标仍能通过。
 
-- .NET SDK **11.0.101**，由 `global.json` 固定（`rollForward: latestFeature`，不允许预发布）；项目使用 C# 15 与 .NET 11。
-- Go **1.27.5**：仅构建 gVisor 辅助程序时需要。
-- Python 3.10+（仅标准库）：CI 检查器、发布脚本与发布包内 `release-tools` 校验工具。
-- 平台工具链：Windows 无额外要求（Wintun 驱动不随仓库提供）；Linux 构建无需特殊权限，运行 fake-TCP/TUN 需要相应权限与 iproute2；Android 构建需要 `net11.0-android` 工作负载；iOS 构建需要 macOS、Xcode 27.3 与 `net11.0-ios` 工作负载。
+## 本地构建与测试
 
-## 构建与测试
+在仓库根目录执行：
 
 ```sh
-dotnet build TsubasaSharp.slnx -c Release
+dotnet restore TsubasaSharp.slnx
+dotnet build TsubasaSharp.slnx -c Release --no-restore
 dotnet test TsubasaSharp.slnx -c Release --no-build
 ```
 
-按需运行单个测试项目或过滤测试，例如 `dotnet test tests/TsubasaSharp.Tun.Tests -c Release --filter <名称>`。共享核心的快速构建与测试使用 `TsubasaSharp.Core.slnf`（CI 的 `build-test` 任务在 Windows 与 Ubuntu 上以 Release 构建，并要求原生 AEAD 后端可用）。
-
-从源码运行界面与 CLI：
+运行桌面应用与 CLI：
 
 ```sh
 dotnet run --project src/TsubasaSharp.App.Avalonia -c Release
 dotnet run --project src/TsubasaSharp.Cli -c Release -- --help
 ```
 
-移动端：`dotnet build src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj -c Release -f net11.0-android37.0`（Android）；iOS 用 `-f net11.0-ios -r ios-arm64` 并需 macOS/Xcode。`dotnet publish` 命令见下文与工作流。
+只跑某个测试工程时，直接把对应 `tests/TsubasaSharp.*.Tests` 项目传给 `dotnet test`。CI 的 Linux 与 Windows 构建作业使用 `TsubasaSharp.Core.slnf` 并设置 `TSUBASA_AEAD_REQUIRE_NATIVE=1`，确保原生 AEAD 路径被实际验证。修改加密、握手或帧格式时，同时运行相关单元测试与互通/协议测试；在提交前至少运行下列仓库检查：
+
+```sh
+python scripts/ci/check-docs.py
+python scripts/ci/check-privacy.py
+python scripts/ci/check-package.py
+python scripts/ci/check-release.py
+python scripts/ci/test-affected.py
+python scripts/release/selftest.py
+```
+
+这些脚本在 Linux 与 Windows 都可运行（需要可用的 Python 3；工作流 YAML 校验需要 PyYAML）。
 
 ## gVisor 辅助程序
 
-`native/gvisor-helper` 是 Go 模块，基于 gVisor（修订 `v0.0.0-20261010064756-cd110d9dec04`，Apache-2.0 与 BSD-3 组件许可见 `licenses/`）。构建：
+`native/gvisor-helper` 是本仓库固定维护的 Go 源码（包含 `go.mod`、`go.sum`、`main.go` 与 `licenses/`），依赖版本固定在 `go.mod`。它不是下载的预编译二进制。辅助程序负责 IPv4 与 IPv6 的本地 TCP 终结，通过标准输入输出长度前缀帧接收原始 IP 包，经带令牌的本地回环桥接把 TCP 流交给 .NET 宿主；TUN 设备、路由、DNS、UDP 与规则由 .NET 主机管理。
+
+构建脚本要求 Go 1.27.5，设置 `GOTOOLCHAIN=local` 并禁用 CGO，默认构建全部六个 RID，也可以只传入需要的一个或几个 RID：
 
 ```sh
-scripts/native/build-gvisor-helper.sh            # 全部六个 RID
-scripts/native/build-gvisor-helper.sh linux-x64  # 单个 RID
+scripts/native/build-gvisor-helper.sh
+scripts/native/build-gvisor-helper.sh linux-x64 osx-arm64
 ```
 
-输出到 `native/<rid>/gvisor-helper`（Windows 为 `.exe`），采用 `CGO_ENABLED=0` 与 `-trimpath`。仓库签入了 win-x64、win-arm64、linux-x64、linux-arm64、osx-x64、osx-arm64 六个 RID 的二进制。辅助程序通过标准输入/输出与 TUN 宿主进程通信（`[uint16 大端长度][数据包]` 帧），日志写标准错误，参数为 `--bridge HOST:PORT --token --mtu --log`；每条 TCP 流把令牌行写入桥接。运行时查找顺序：可执行文件旁、`--gvisor-helper`、`TSUBASA_GVISOR_HELPER`、应用目录或其父目录下的 `native/<rid>/`、`PATH`。找不到时 `tun` 返回 `E_TUN_GVISOR_HELPER`，不会静默回退到受管 netstack；`--netstack managed` 才是显式回退。桌面与服务端归档及桌面应用都携带 CLI 与匹配的辅助程序。
+输出写在 `native/<RID>/gvisor-helper`（Windows 为 `gvisor-helper.exe`），RID 为 `win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。TUN 默认使用辅助程序，运行时会从可执行文件旁、祖先 `native/<RID>/`、`TSUBASA_GVISOR_HELPER`、`PATH` 等位置查找；在源码工作区从 `dotnet run` 启动桌面应用时，先在仓库中构建本机 RID 的辅助程序，或用 `--gvisor-helper PATH` 显式指定。找不到辅助程序是硬错误，不会自动回退到托管栈。
 
-## 桌面打包
+升级 Go 依赖时同时更新 `go.sum`、相关第三方声明与许可文件，并保持固定版本可复现。不要把上游 Tsubasa/yamabiko 的代码复制进本仓库或其 Go 模块；上游项目采用 PolyForm Noncommercial 许可，只作测试与基准参考。
 
-桌面客户端以 CoreCLR 自包含（非框架依赖）的 ReadyToRun 方式发布：
+## 持续集成与依赖门控
 
-```sh
-dotnet publish src/TsubasaSharp.App.Avalonia -c Release -r <RID> --self-contained true -p:PublishReadyToRun=true -o out
-python scripts/release/package_desktop.py --rid <RID> --version <VER> --publish-dir out --output-dir <DIST> --commit <SHA> --build-number <N> --cli-archive <CLI_ARCHIVE>
-```
+`.github/workflows/ci.yml` 在推送到 `main`、拉取请求、手动触发和每周计划任务时运行。每个事件先运行轻量的 `changes` 作业，调用 `scripts/ci/affected.py` 根据解决方案、项目引用与共享输入计算受影响组件（`core`、`desktop`、`android`、`ios`、`gvisor`、`docs`、`checks`）。已知路径只启用对应作业；未知或全局构建输入回退为全量；手动与计划任务总是全量覆盖。事件级 `paths` 过滤不会用来跳过整个工作流。
 
-支持的 RID：win-x64、win-arm64、linux-x64、linux-arm64、osx-arm64。Windows 归档为 `app/` 加 `cli/`（匹配的 CLI 归档与 gVisor 辅助程序）及 `install.ps1`/`uninstall.ps1`；Linux 归档在根目录包含应用文件与辅助程序、`cli/`、`install.sh`/`uninstall.sh`；macOS 归档为 `TsubasaSharp.app/` 加 `cli/` 与 `install.zsh`/`uninstall.zsh`。服务端 CLI 以 NativeAOT 自包含发布（`-p:PublishAot=true -p:SelfContained=true`），由 `scripts/release/package_cli.py` 打包。
+主要作业：
 
-## Android 与 iOS 构建
+- **`checks`**：隐私检查、打包与发布配置检查、发布工具与依赖门控自测试、工作流 YAML 校验、shell 与 PowerShell 语法校验，每次事件都会运行。
+- **`build-test`**：Windows 与 Ubuntu 上对 `TsubasaSharp.Core.slnf` 做 Release 恢复、构建与测试，并设 `TSUBASA_AEAD_REQUIRE_NATIVE=1`。
+- **`desktop-sanity`**：构建默认目标框架的 Avalonia 桌面头；**`android-sanity`** 与 **`ios-sanity`** 校验移动项目元数据、iOS 数据包隧道扩展与 entitlements，不运行设备测试。
+- **`gvisor`**：对 Go 模块执行 `go vet`，构建并核对六个 RID 的辅助程序，冒烟运行 Linux x64 版本；仅在与辅助程序相关时运行。
+- **`docs`**：文档改动时运行链接与页面检查。
 
-**Android**：CI 用 `dotnet publish src/TsubasaSharp.App.Avalonia/TsubasaSharp.App.Avalonia.csproj -c Release -f net11.0-android37.0 --no-restore -p:AndroidKeyStore=true ... -p:AndroidPackageFormat=apk -p:AndroidEnableProfiledAot=false` 生成通用 APK；未提供 `ANDROID_KEYSTORE_*` 机密时使用临时演示密钥库签名。应用 ID 为 `io.github.aloento.tsubasharp`，最低 Android API 31。
+聚合作业的显示名是 **`CI result`**（作业 id 为 `ci`）。它依赖上述全部作业，只有每个依赖都成功或按影响分析被跳过时才通过；任何失败都会使它失败。分支保护应要求这个聚合检查，这样文档-only 或其他被安全跳过的作业不会把必需检查卡住，而实际失败不会被掩盖。
 
-**iOS**：`dotnet restore`/`dotnet publish` 使用 `-f net11.0-ios -r ios-arm64 --self-contained true -p:EnableCodeSigning=false` 产出应用，再由 `codesign --force --deep --sign -` 做 ad-hoc 签名，并由 `scripts/release/package_ios.py` 打包为 `tsubasa-sharp-ios-<ver>-selfsigned.ipa`。应用与内嵌扩展（`PlugIns/TsubasaSharp.App.iOS.Extension.appex`）都声明 Network Extension 与 App Groups 能力，应用 ID 为 `io.github.aloento.tsubasharp` 与 `.PacketTunnel`。发布不使用 Apple Developer 账号或描述文件；**ad-hoc 签名无法激活 Network Extension**，要使用隧道必须按[客户端](client.md)的说明用付费团队重新签名。iOS 源码可针对 Microsoft.iOS 引用程序集做静态/临时编译验证，`tests/TsubasaSharp.App.iOS.Tests`（83 个测试）与 `scripts/ci/validate_ios_tunnel.py`（149 项静态检查）在 CI 中运行；未做设备运行时验证与完整 Xcode 发布验证。
+## 打包与发布
 
-## 持续集成
+`.github/workflows/release.yml` 在 `v*` 标签推送或手动触发时运行；手动输入可给出 `version` 与是否创建草稿。它先生成元数据与六个 RID 的 gVisor 辅助程序，再构建各产物：
 
-CI 仅由 `.github/workflows/ci.yml` 与 `release.yml` 两个工作流组成。`ci.yml` 由 `scripts/ci/affected.py` 的路径依赖图决定哪些任务运行；共享核心的变更会传播到核心构建/测试、桌面、Android、iOS 元数据检查、gVisor 辅助程序构建与文档检查。任务包括：
+| 产物 | 目标 | 说明 |
+| --- | --- | --- |
+| 服务端 CLI | Windows x64/arm64、Linux x64/arm64、macOS arm64 | NativeAOT 自包含归档；可执行文件旁带对应 RID 的 `gvisor-helper`（Windows 为 `.exe`）与 `SHA256SUMS`。 |
+| 桌面客户端 | 同上五个 RID | 自包含 CoreCLR 打包，内含对应 CLI 归档和与桌面可执行文件配套的辅助程序。 |
+| Android | 通用 APK | 包含 arm64-v8a 与 x86_64。设置了 `ANDROID_KEYSTORE_*` 密钥时用该密钥签名，否则生成并丢弃临时演示密钥，发布签名证据。 |
+| iOS | 自签名 IPA | 设备构建，包含应用与数据包隧道扩展；**ad-hoc 签名不能启动扩展**，真实使用必须用付费 Apple Developer 团队为应用与扩展重新签名，并为两者配置 Network Extension 与 App Groups。 |
+| 汇总 | `assemble` | 用 `scripts/release/build_release.py` 生成签名清单、更新源、rollout 清单、校验和与发布说明，并通过 `gh` 创建或更新 GitHub Release。 |
 
-- `changes`：检测受影响组件；
-- `checks`：仓库检查（隐私、包契约、发布契约、发布脚本自检、affected 测试、YAML 与 shell/PowerShell 语法）；
-- `build-test`：Windows 与 Ubuntu 上的核心测试矩阵；
-- `desktop-sanity`：构建桌面头项目；`android-sanity`：Android 元数据校验；`ios-sanity`：iOS 元数据与 `validate_ios_tunnel.py`；
-- gVisor 辅助程序构建：`go vet`、六个 RID 与 linux-x64 冒烟测试；
-- `docs`：`python scripts/ci/check-docs.py`；
-- 最终聚合任务 **`CI result`**。
+服务端 Linux 归档中的 `install.sh` 会校验 `SHA256SUMS`，把 `gvisor-helper` 安装为 `/usr/local/lib/tsubasa-sharp/releases/<版本>/gvisor-helper`（可执行权限）并与 `tsubasa-sharp` 放在一起；使用 `--skip-verify` 会同时跳过对辅助程序的校验。macOS 安装器按发布包中的辅助程序安装桌面与 CLI 文件；Windows 卸载器只删除已知的归属路径，即使目录中存在标记也不扩大删除范围；无关文件会保留，仅当目录为空时移除目录。
 
-## 发布、签名与更新源
+发布工作流可对同一版本重跑：若目标标签的 Release 已存在，它会更新发布说明与资产，但除非本次运行要求设置，已有发布的草稿与预发布状态保持不变。只有输入 `draft` 为真时才加 `--draft=true`，非稳定版本才加 `--prerelease=true`；不会加 `--draft=false` 或 `--prerelease=false`，因此重跑不会仅因 `draft` 输入为空就发布已有草稿或把预发布改成正式版本。新建发布仍在请求时使用草稿，非稳定版本标为预发布。目标提交以标签指向的提交为准；当 `gh` 报告的分支名不是提交对象时，会通过标签提交的校验与回退确定目标。清理过期暂存文件时，已失效的文件句柄会被忽略，不会因此中断之后的暂存。发布资产只发布到 GitHub Release，不把汇总包上传为 Actions 产物；作业间传递产物保留三天。
 
-`release.yml` 在推送 `v*` 标签或手动触发（输入 `version` 与 `draft`）时运行。任务：`meta`、gVisor 辅助程序（六个 RID，作为 3 天保留期的交接产物）、服务端 CLI（NativeAOT，win-x64、win-arm64、linux-x64、linux-arm64、osx-arm64）、桌面客户端（CoreCLR 自包含 ReadyToRun，同五个 RID）、Android 通用 APK（Ubuntu）、iOS 自签名 IPA（`xcode-27` 运行器，Xcode 27.3）与 `assemble`。Actions 产物只用于短期交接，保留 3 天；长期交付物是 GitHub Release 资源：
+更新源格式为 `tsubasa.update-feed` 版本 1，由 ECDSA P-256 签名；`update download` 只暂存完成签名与哈希校验的资产，不安装也不执行。仓库不分发生产签名私钥，CLI 内置信任的只有演示密钥 `tsubasa-demo-2026`；发布真实更新源时须由使用方通过公钥文件与密钥 ID 配置自己的信任锚。
 
-- 服务端 `tsubasa-sharp-<ver>-<rid>.zip`/`.tar.gz`；桌面 `tsubasa-sharp-client-<ver>-<rid>.zip`/`.tar.gz`；
-- `tsubasa-sharp-android-<ver>-universal.apk`（附签名证书、`apksigner-verify.txt`、`android-signing.json`）；`tsubasa-sharp-ios-<ver>-selfsigned.ipa`；
-- `install-server-en.ps1`、`install-server-zh-CN.ps1`、`install-server-en.sh`、`install-server-zh-CN.sh`；
-- `SHA256SUMS`、每个资源的 `.sha256`、`RELEASE-NOTES.md`、`SIGNING.txt`、`README.txt`、`release-manifest.json`、`update-feed.json`、`rollout-manifest-linux-x64.json`、发布公钥 `release-signing-public.pem`、`release-tools-<ver>.zip` 与签名证据。
+移动端注意事项：Android 应用通过 `VpnService` 运行数据面，iOS 通过 Network Extension 数据包隧道扩展运行同一套进程内数据面。两者都不启动 gVisor 辅助程序；iOS 的隧道需要 Apple 签发的能力、App Groups 与匹配的 provisioning profile，当前的 ad-hoc 发布 IPA 只用于演示安装，项目不宣称已在实体设备上验证移动数据面。
 
-**签名**：`update-feed.json` 与 `rollout-manifest-linux-x64.json` 由 ECDSA P-256 签名。未配置 `RELEASE_SIGNING_KEY_PEM` 与 `RELEASE_SIGNING_KEY_ID` 时使用每次运行生成的临时演示密钥（`demo` 模式），只证明本次发布内部一致，不是长期信任锚。Android 未配置 `ANDROID_KEYSTORE_*` 时使用临时演示密钥库。Windows PE 未做 Authenticode 签名，macOS 应用仅 ad-hoc 且未公证，Linux 归档没有 GPG/minisign 签名。`release-manifest.json` 与校验和不带发布密钥签名。
+## 文档与贡献检查
 
-**更新源**：CLI 的 `update check`/`update download` 只做校验与暂存，要求显式提供更新源；`--public-key`/`--key-id`（或成对的环境变量）用于需要带外获取公钥的临时或运营密钥签名更新源，否则使用内置演示公钥。桌面应用的**设置 → 更新**只使用内置演示信任库检查最新官方已签名更新源（可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖），并暂存经校验的桌面归档；它没有自定义信任公钥输入。非 `stable` 桌面通道必须显式设置 `TSUBASA_UPDATE_FEED`；暂存后卡片显示归档路径并可打开所在文件夹。资源文件链接基于配置的逻辑更新源 URL 解析，不使用重定向目标。两者都不含自动安装器、安装程序衔接或启动时检查。feed 的通道默认 `stable`。发布签名密钥与 Android 密钥库机密由运维仓库机密提供，从不写入产物。
-
-## 验证范围
-
-- 通过：与协议、密码学、配置、分享、规则、DNS、TUN 组件、TUN 宿主、更新、发布回滚、客户端/中继、桌面呈现等对应的单元测试；Windows 与 Ubuntu 的核心测试矩阵；gVisor 辅助程序的构建与 linux-x64 冒烟；iOS 的 83 个应用侧测试与 149 项扩展静态检查。
-- **未经运行时验证**：Android `VpnService` 引擎未在实体硬件上验证；iOS 扩展未在设备或完整 Xcode 发布流程中运行；提权后的 TUN 在 Windows（UAC）与 Linux（pkexec）上的完整系统路由/DNS 变更只在单元测试与模拟环境中验证，macOS 则没有 TUN 主机实现，也不提供捕获提权；`tun` 使用 fake-TCP 载体的组合未做运行时验证；TUN 的受管 netstack、IPv6 真实系统变更与恢复也仅经单元/模拟验证。
-- 上游互通脚本位于 `scripts/interop` 等目录作为参考，但**不在 CI 中运行**；发布文档中关于上游的声明限于基础 v2 UDP 数据报会话。
-- 发布的 IPA/APK 不被应用商店分发；提权 TUN 与 Android VPN 路径的验证请在你的环境自行完成。
+- 文档分为 `docs/en` 与 `docs/zh-CN` 各十页，根 `README.md` 与 `README.zh-CN.md` 与它们相互链接。`scripts/ci/check-docs.py` 检查页面集合、标题、语言切换链接、README 图片与必需链接、相对链接及锚点，并检查 README 末尾的许可要求。改标题或增删页面时必须同时更新中英文两侧与检查器。
+- `scripts/ci/check-privacy.py` 扫描本机路径、分享主机、私人令牌、密钥材料与不允许公开的字符串；不要为了绕过检查而改写机密，应真正移除它们。
+- 文档只描述当前代码的实际行为与已知边界；不写开发过程、实施状态、后续计划或内部编号，不把部分实现或测试路径写成可用功能。命令输出与示例使用三反引号代码围栏。
+- 提交前从干净工作树运行仓库检查并确认没有生成物、个人路径或敏感值混入改动。源码行为改变时同步修改对应文档页面与检查器期望。
