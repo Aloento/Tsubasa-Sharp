@@ -80,7 +80,9 @@ public sealed class IosTunnelConfigurationTests
         Assert.Equal(profile.Harq, configuration.Harq);
         Assert.Equal(profile.Reorder, configuration.Reorder);
         Assert.Equal((int)ObfsPrefix.Tls, configuration.ObfsPrefix);
-        Assert.Equal(new[] { "1.1.1.1", "9.9.9.9" }, configuration.DnsServers);
+        Assert.Equal(
+            new[] { "1.1.1.1", "9.9.9.9", "2606:4700:4700::1111", "2620:fe::fe" },
+            configuration.DnsServers);
         Assert.Equal(1400, configuration.Mtu);
         Assert.True(configuration.Validate(out string? error), error);
     }
@@ -303,15 +305,30 @@ public sealed class IosTunnelConfigurationTests
     }
 
     [Theory]
-    [InlineData("2001:4860:4860::8888")]
     [InlineData("dns.example.com")]
     [InlineData("")]
-    public void TryParse_OnlyAcceptsIpv4DnsServers(string server)
+    [InlineData("::ffff:1.1.1.1")]
+    [InlineData("fe80::1%1")]
+    public void TryParse_RejectsInvalidDnsServers(string server)
     {
         JsonObject value = CreateJsonObject();
         value["dnsServers"] = new JsonArray { server };
 
         Assert.False(IosTunnelConfiguration.TryParse(Serialize(value), out _, out _));
+    }
+
+    [Theory]
+    [InlineData("2001:4860:4860::8888")]
+    [InlineData("2606:4700:4700::1111")]
+    [InlineData("2620:fe::fe")]
+    public void TryParse_AcceptsIpv6DnsServers(string server)
+    {
+        JsonObject value = CreateJsonObject();
+        value["dnsServers"] = new JsonArray { "1.1.1.1", server };
+
+        Assert.True(IosTunnelConfiguration.TryParse(Serialize(value), out IosTunnelConfiguration? parsed, out string? error), error);
+        Assert.NotNull(parsed);
+        Assert.Equal(new[] { "1.1.1.1", server }, parsed.DnsServers);
     }
 
     [Theory]

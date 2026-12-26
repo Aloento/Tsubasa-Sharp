@@ -9,11 +9,13 @@ internal sealed record TsubasaVpnRoutingPlan(RuleEngine Engine, DnsPolicyBridgeR
 
 /// <summary>
 /// Compiles and validates user routing rules for the Android VPN. The Android host only supports rules
-/// whose decision is identical for a DNS name and the later fake-IP restored flow: MATCH, domain rules,
+/// whose decision is identical for a DNS name and the later flow: MATCH, domain rules,
 /// regex-free GEOSITE sites, and domain-only RULE-SET datasets with PROXY(group) or REJECT actions.
 /// DIRECT is refused even for MATCH (stricter than the CLI's protected MATCH,DIRECT path) so declared
 /// domains and resolved destinations cannot diverge. The compiled engine is reused for both the flow
-/// router and the DNS policy; a bridge gap is rejected fail-closed.
+/// router and the DNS policy; a bridge gap is rejected fail-closed. With IPv6 enabled, flows carry real
+/// destination addresses, so <see cref="ValidateRealAddressFlows"/> additionally refuses a PROXY domain
+/// rule whose traffic would fall through to a REJECT MATCH rule.
 /// </summary>
 internal static class TsubasaVpnRoutingRules
 {
@@ -77,7 +79,43 @@ internal static class TsubasaVpnRoutingRules
                     continue;
                 default:
                     throw Unsupported(rule,
-                        "only MATCH, DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, regex-free GEOSITE and domain-only RULE-SET rules are supported; IP, port and process rules are refused because DNS and flow routing would disagree under fake-IP.");
+                        "only MATCH, DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD, regex-free GEOSITE and domain-only RULE-SET rules are supported; IP, port and process rules are refused because DNS and flow routing would disagree.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Validates that compiled rules stay consistent when flows carry real IPv4/IPv6 destination
+    /// addresses instead of fake-IP domain lookup. When the final MATCH decision is not PROXY, a PROXY
+    /// domain rule would have resolved its name through the proxy but the subsequent IP-only flow would
+    /// match the final REJECT rule. Such a rule set is refused; rule sets with MATCH,PROXY, with only
+    /// REJECT domain rules, or with no MATCH (fail-closed PROXY flows) are accepted.
+    /// </summary>
+    public static void ValidateRealAddressFlows(TsubasaVpnRoutingPlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+
+        CompiledRule? matchRule = null;
+        foreach (CompiledRule rule in plan.Engine.Rules)
+        {
+            if (rule.Type == RuleType.Match)
+            {
+                matchRule = rule;
+                break;
+            }
+        }
+
+        if (matchRule is null || matchRule.Action.Kind == RuleActionKind.Proxy)
+            return;
+
+        foreach (CompiledRule rule in plan.Engine.Rules)
+        {
+            if (rule.Type == RuleType.Match)
+                break;
+            if (rule.Action.Kind == RuleActionKind.Proxy)
+            {
+                throw new TsubasaVpnConfigurationException(
+                    $"Android routing rule {rule.Index} ({rule.Type},{rule.Action.Kind}) routes matching domains to PROXY, but the final MATCH rule is {matchRule.Action.Kind}; with IPv6 enabled, resolved flows carry a real destination address and cannot recover the domain. Use MATCH,PROXY or set EnableIpv6=false.");
             }
         }
     }

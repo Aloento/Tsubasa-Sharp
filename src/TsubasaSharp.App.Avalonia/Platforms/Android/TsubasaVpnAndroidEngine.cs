@@ -90,9 +90,11 @@ public sealed class TsubasaVpnAndroidEngineFactory : ITsubasaVpnEngineFactory
         // by our own VPN. After Running, relay traffic uses protected sockets and never uses this path.
         if (IPAddress.TryParse(profile.ServerHost, out IPAddress? literal))
         {
-            if (literal.AddressFamily != AddressFamily.InterNetwork)
-                throw new TsubasaVpnConfigurationException("The relay server must use an IPv4 address.");
-            return literal;
+            IPAddress normalized = literal.IsIPv4MappedToIPv6 ? literal.MapToIPv4() : literal;
+            if (normalized.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6) ||
+                (normalized.AddressFamily == AddressFamily.InterNetworkV6 && normalized.ScopeId != 0))
+                throw new TsubasaVpnConfigurationException("The relay server must use an IPv4 or IPv6 address.");
+            return normalized;
         }
 
         IPAddress[] addresses;
@@ -108,12 +110,18 @@ public sealed class TsubasaVpnAndroidEngineFactory : ITsubasaVpnEngineFactory
         {
             throw new TsubasaVpnConfigurationException("The relay server address could not be resolved.");
         }
-        foreach (IPAddress address in addresses)
+        IPAddress? ipv6 = null;
+        foreach (IPAddress raw in addresses)
         {
+            IPAddress address = raw.IsIPv4MappedToIPv6 ? raw.MapToIPv4() : raw;
             if (address.AddressFamily == AddressFamily.InterNetwork)
                 return address;
+            if (ipv6 is null && address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId == 0)
+                ipv6 = address;
         }
-        throw new TsubasaVpnConfigurationException("The relay server must resolve to an IPv4 address.");
+        if (ipv6 is not null)
+            return ipv6;
+        throw new TsubasaVpnConfigurationException("The relay server must resolve to an IPv4 or IPv6 address.");
     }
 }
 
@@ -131,6 +139,7 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
     private RelayProxyUdpTransport? _proxyUdp;
     private TsubasaVpnAndroidTunDevice? _device;
     private TunDataPlane? _plane;
+    private bool _ipv6Enabled;
     private int _ready;
     private int _attached;
     private int _disposed;
@@ -160,9 +169,12 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
         // Compile and guard once. The same RuleEngine drives the flow router (RuleEngine option)
         // and the DNS policy below; TunDataPlane wraps our single resolver in ResolverDnsInterceptor.
         TsubasaVpnRoutingPlan routing = TsubasaVpnRoutingRules.Compile(options.RoutingRules);
+        if (options.EnableIpv6)
+            TsubasaVpnRoutingRules.ValidateRealAddressFlows(routing);
         RuleEngine ruleEngine = routing.Engine;
         DnsPolicyBridgeResult bridge = routing.Bridge;
         _ruleEngine = ruleEngine;
+        _ipv6Enabled = options.EnableIpv6;
 
         var protector = new TsubasaVpnAndroidSocketProtector(_context);
         _protector = protector;
@@ -175,17 +187,9 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
                 Tier = DnsTransportTier.Direct,
                 Name = "android-direct-" + dns,
             };
-            directTransports.Add(new UdpDnsTransport(dnsOptions, () => new TsubasaVpnProtectedDnsDatagramSocket(protector)));
+            directTransports.Add(new UdpDnsTransport(dnsOptions,
+                () => new TsubasaVpnProtectedDnsDatagramSocket(protector, dns.AddressFamily)));
         }
-        _resolver = new DnsResolver(new DnsResolverOptions
-        {
-            FakeIpEnabled = true,
-            Ipv6Enabled = false,
-            DefaultPolicyAction = bridge.DefaultAction,
-            PolicyRules = bridge.Rules,
-            DirectTransports = directTransports,
-            ProxyTransports = Array.Empty<IDnsTransport>(),
-        });
 
         var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
         TsubasaVpnRelayUdpShim tcpShim = TsubasaVpnRelayUdpShim.Create(relayEndPoint, _context.ProtectSocket);
@@ -195,10 +199,38 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
 
         // Both relay clients reach only their loopback shim. The shims' upstream sockets are the
         // protected carriers, so no relay client creates an unprotected off-device UDP socket.
-        _proxyTcp = RelayProxyTcpConnector.FromRelayClient(ct =>
+        RelayProxyTcpConnector proxyTcp = RelayProxyTcpConnector.FromRelayClient(ct =>
             RelayStreamClient.ConnectAsync(tcpShim.LocalEndPoint, psk, obfs, options: null, ct));
+        _proxyTcp = proxyTcp;
         _proxyUdp = RelayProxyUdpTransport.FromRelayClient(ct =>
             RelayStreamClient.ConnectAsync(udpShim.LocalEndPoint, psk, obfs, options: null, ct));
+
+        // IPv6 mode resolves real A and AAAA answers. Proxy-policy DNS must therefore use the relay
+        // tier instead of fake-IP or direct DNS: each configured resolver is reached over a
+        // RelayProxyTcpConnector stream, so the resolver shares the protected proxy path with flows.
+        var proxyDnsTransports = new List<IDnsTransport>();
+        if (options.EnableIpv6)
+        {
+            foreach (IPAddress dns in options.DnsServers)
+            {
+                var dnsEndPoint = new IPEndPoint(dns, 53);
+                proxyDnsTransports.Add(new TcpDnsTransport(new TcpDnsTransportOptions
+                {
+                    Server = dnsEndPoint,
+                    Tier = DnsTransportTier.Proxy,
+                    Name = "android-relay-dns-" + dns,
+                }, (endpoint, cancellationToken) => proxyTcp.OpenTcpAsync(endpoint.Address.ToString(), endpoint.Port, cancellationToken)));
+            }
+        }
+        _resolver = new DnsResolver(new DnsResolverOptions
+        {
+            FakeIpEnabled = !options.EnableIpv6,
+            Ipv6Enabled = options.EnableIpv6,
+            DefaultPolicyAction = bridge.DefaultAction,
+            PolicyRules = bridge.Rules,
+            DirectTransports = directTransports,
+            ProxyTransports = proxyDnsTransports,
+        });
     }
 
     public async Task AttachAsync(TsubasaVpnTunnel tunnel, CancellationToken cancellationToken)
@@ -242,7 +274,7 @@ internal sealed class TsubasaVpnAndroidEngine : ITsubasaVpnEngine
                 EnableDirectUdpTransport = true,
                 PipelineOptions = new TunPipelineOptions
                 {
-                    AllowIpv6 = false,
+                    AllowIpv6 = _ipv6Enabled,
                     InterceptDns = true,
                 },
             };

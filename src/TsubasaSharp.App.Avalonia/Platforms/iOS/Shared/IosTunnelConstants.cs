@@ -26,6 +26,12 @@ internal static class IosTunnelConstants
     internal const int MaxProfileNameLength = 64;
     internal const int MaxServerHostLength = 255;
 
-    /// <summary>IPv4 DNS servers pushed to the tunnel interface. The resolver never enables IPv6 DNS.</summary>
-    internal static string[] CreateDefaultDnsServers() => new[] { "1.1.1.1", "9.9.9.9" };
+    /// <summary>Dual-stack DNS servers pushed to the tunnel interface, including IPv6 literal resolvers.</summary>
+    internal static string[] CreateDefaultDnsServers() => new[]
+    {
+        "1.1.1.1",
+        "9.9.9.9",
+        "2606:4700:4700::1111",
+        "2620:fe::fe",
+    };
 }

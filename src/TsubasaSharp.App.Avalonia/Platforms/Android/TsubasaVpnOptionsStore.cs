@@ -1,11 +1,13 @@
 using System.Net;
+using System.Net.Sockets;
 using Android.Content;
 
 namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 
 /// <summary>
-/// Reads and writes the IPv4-only VPN interface options in private SharedPreferences.
-/// Missing keys fall back to safe defaults; present but invalid values raise <see cref="TsubasaVpnConfigurationException"/>.
+/// Reads and writes the dual-stack VPN interface options in private SharedPreferences.
+/// Missing keys fall back to safe defaults (including IPv6 enabled for configurations saved before
+/// IPv6 support existed); present but invalid values raise <see cref="TsubasaVpnConfigurationException"/>.
 /// </summary>
 public static class TsubasaVpnOptionsStore
 {
@@ -14,6 +16,10 @@ public static class TsubasaVpnOptionsStore
     public const string AddressKey = "address";
     public const string AddressPrefixLengthKey = "address_prefix_length";
     public const string RoutesKey = "routes";
+    public const string EnableIpv6Key = "enable_ipv6";
+    public const string Ipv6AddressKey = "ipv6_address";
+    public const string Ipv6PrefixLengthKey = "ipv6_address_prefix_length";
+    public const string Ipv6RoutesKey = "ipv6_routes";
     public const string DnsServersKey = "dns_servers";
     public const string AllowedPackagesKey = "allowed_packages";
     public const string DisallowedPackagesKey = "disallowed_packages";
@@ -41,7 +47,18 @@ public static class TsubasaVpnOptionsStore
             var routesText = (preferences.Contains(RoutesKey)
                 ? preferences.GetString(RoutesKey, string.Empty)
                 : TsubasaVpnOptions.DefaultRoutes) ?? string.Empty;
-            var routes = ParseRoutes(routesText);
+            var routes = ParseRoutes(routesText, "IPv4", AddressFamily.InterNetwork);
+            var enableIpv6 = preferences.GetBoolean(EnableIpv6Key, TsubasaVpnOptions.DefaultEnableIpv6);
+            var ipv6AddressText = (preferences.Contains(Ipv6AddressKey)
+                ? preferences.GetString(Ipv6AddressKey, string.Empty)
+                : TsubasaVpnOptions.DefaultIpv6Address) ?? string.Empty;
+            if (!TsubasaVpnOptions.TryParseIPv6Literal(ipv6AddressText, out var ipv6Address))
+                throw new TsubasaVpnConfigurationException("The configured VPN IPv6 address is not a valid IPv6 literal.");
+            var ipv6PrefixLength = preferences.GetInt(Ipv6PrefixLengthKey, TsubasaVpnOptions.DefaultIpv6PrefixLength);
+            var ipv6RoutesText = (preferences.Contains(Ipv6RoutesKey)
+                ? preferences.GetString(Ipv6RoutesKey, string.Empty)
+                : TsubasaVpnOptions.DefaultIpv6Routes) ?? string.Empty;
+            var ipv6Routes = ParseRoutes(ipv6RoutesText, "IPv6", AddressFamily.InterNetworkV6);
             var dnsText = (preferences.Contains(DnsServersKey)
                 ? preferences.GetString(DnsServersKey, string.Empty)
                 : TsubasaVpnOptions.DefaultDnsServers) ?? string.Empty;
@@ -59,6 +76,10 @@ public static class TsubasaVpnOptionsStore
                 Ipv4Address = address,
                 Ipv4PrefixLength = prefixLength,
                 Routes = routes,
+                EnableIpv6 = enableIpv6,
+                Ipv6Address = ipv6Address,
+                Ipv6PrefixLength = ipv6PrefixLength,
+                Ipv6Routes = ipv6Routes,
                 DnsServers = dnsServers,
                 AllowedPackages = allowedPackages,
                 DisallowedPackages = disallowedPackages,
@@ -94,6 +115,10 @@ public static class TsubasaVpnOptionsStore
         editor.PutString(AddressKey, options.Ipv4Address.ToString());
         editor.PutInt(AddressPrefixLengthKey, options.Ipv4PrefixLength);
         editor.PutString(RoutesKey, string.Join("\n", options.Routes.Select(route => route.ToString())));
+        editor.PutBoolean(EnableIpv6Key, options.EnableIpv6);
+        editor.PutString(Ipv6AddressKey, options.Ipv6Address.ToString());
+        editor.PutInt(Ipv6PrefixLengthKey, options.Ipv6PrefixLength);
+        editor.PutString(Ipv6RoutesKey, string.Join("\n", options.Ipv6Routes.Select(route => route.ToString())));
         editor.PutString(DnsServersKey, string.Join(",", options.DnsServers.Select(server => server.ToString())));
         editor.PutStringSet(AllowedPackagesKey, new List<string>(options.AllowedPackages));
         editor.PutStringSet(DisallowedPackagesKey, new List<string>(options.DisallowedPackages));
@@ -103,16 +128,18 @@ public static class TsubasaVpnOptionsStore
         editor.Apply();
     }
 
-    private static IReadOnlyList<TsubasaVpnRoute> ParseRoutes(string text)
+    private static IReadOnlyList<TsubasaVpnRoute> ParseRoutes(string text, string familyName, AddressFamily family)
     {
         var parts = text.Split(new[] { ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length == 0)
-            throw new TsubasaVpnConfigurationException("At least one IPv4 route must be configured.");
+            throw new TsubasaVpnConfigurationException($"At least one {familyName} route must be configured.");
         var routes = new List<TsubasaVpnRoute>(parts.Length);
         foreach (var part in parts)
         {
             if (!TsubasaVpnRoute.TryParse(part, out var route, out var error))
                 throw new TsubasaVpnConfigurationException(error);
+            if (route.NetworkAddress.AddressFamily != family)
+                throw new TsubasaVpnConfigurationException($"Route '{part}' is not an {familyName} route.");
             routes.Add(route);
         }
         return routes;
@@ -122,12 +149,12 @@ public static class TsubasaVpnOptionsStore
     {
         var parts = text.Split(new[] { ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length == 0)
-            throw new TsubasaVpnConfigurationException("At least one IPv4 DNS server must be configured.");
+            throw new TsubasaVpnConfigurationException("At least one DNS server must be configured.");
         var dnsServers = new List<IPAddress>(parts.Length);
         foreach (var part in parts)
         {
-            if (!TsubasaVpnOptions.TryParseIPv4Literal(part, out var address))
-                throw new TsubasaVpnConfigurationException($"DNS server '{part}' is not a valid IPv4 literal.");
+            if (!TsubasaVpnOptions.TryParseIPLiteral(part, out var address))
+                throw new TsubasaVpnConfigurationException($"DNS server '{part}' is not a valid IPv4 or IPv6 literal.");
             dnsServers.Add(address);
         }
         return dnsServers;

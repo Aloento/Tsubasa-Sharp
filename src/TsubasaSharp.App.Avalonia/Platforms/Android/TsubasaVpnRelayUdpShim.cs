@@ -8,6 +8,8 @@ namespace TsubasaSharp.App.Avalonia.Platforms.Android;
 /// The client connects to <see cref="LocalEndPoint"/> on loopback; this shim receives its datagrams and
 /// re-sends them from a VpnService-protected upstream socket to the relay. Replies are delivered from the
 /// protected local socket to the first loopback endpoint that contacted it. One shim serves one client.
+/// The local and upstream sockets use the relay endpoint's address family so an IPv6 relay keeps the
+/// RelayStreamClient's carrier selection on its UDP path.
 /// </summary>
 internal sealed class TsubasaVpnRelayUdpShim : IAsyncDisposable
 {
@@ -28,7 +30,7 @@ internal sealed class TsubasaVpnRelayUdpShim : IAsyncDisposable
         _localSocket = localSocket;
         _upstreamSocket = upstreamSocket;
         LocalEndPoint = localSocket.LocalEndPoint as IPEndPoint
-            ?? throw new InvalidOperationException("The loopback relay socket has no IPv4 endpoint.");
+            ?? throw new InvalidOperationException("The loopback relay socket has no endpoint.");
         _loops = Task.Run(ForwardAsync);
     }
 
@@ -42,19 +44,21 @@ internal sealed class TsubasaVpnRelayUdpShim : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(relayEndPoint);
         ArgumentNullException.ThrowIfNull(protectSocket);
-        if (relayEndPoint.AddressFamily != AddressFamily.InterNetwork)
-            throw new ArgumentException("The Android relay shim requires an IPv4 relay endpoint.", nameof(relayEndPoint));
+        if (relayEndPoint.AddressFamily is not (AddressFamily.InterNetwork or AddressFamily.InterNetworkV6))
+            throw new ArgumentException("The Android relay shim requires an IPv4 or IPv6 relay endpoint.", nameof(relayEndPoint));
+        var addressFamily = relayEndPoint.AddressFamily;
+        IPAddress loopback = addressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Loopback : IPAddress.Loopback;
 
         Socket? localSocket = null;
         Socket? upstreamSocket = null;
         try
         {
-            localSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            localSocket = new Socket(addressFamily, SocketType.Dgram, ProtocolType.Udp);
             if (!protectSocket(localSocket.Handle.ToInt32()))
                 throw new InvalidOperationException("Android could not protect the loopback relay socket.");
-            localSocket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            localSocket.Bind(new IPEndPoint(loopback, 0));
 
-            upstreamSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            upstreamSocket = new Socket(addressFamily, SocketType.Dgram, ProtocolType.Udp);
             if (!protectSocket(upstreamSocket.Handle.ToInt32()))
                 throw new InvalidOperationException("Android could not protect the relay carrier socket.");
             upstreamSocket.Connect(relayEndPoint);
@@ -128,7 +132,8 @@ internal sealed class TsubasaVpnRelayUdpShim : IAsyncDisposable
     private async Task ClientToRelayAsync()
     {
         var buffer = new byte[MaximumDatagramLength];
-        EndPoint anyClient = new IPEndPoint(IPAddress.Any, 0);
+        EndPoint anyClient = new IPEndPoint(
+            _localSocket.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
         try
         {
             while (!_stop.IsCancellationRequested)

@@ -243,9 +243,11 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
     {
         if (IPAddress.TryParse(host, out IPAddress? literal) && literal is not null)
         {
-            if (literal.AddressFamily == AddressFamily.InterNetwork)
-                return literal;
-            throw new IosTunnelSetupException(IosTunnelErrorCodes.RelayResolution, "The tunnel relay must be reachable over IPv4.");
+            IPAddress normalized = literal.IsIPv4MappedToIPv6 ? literal.MapToIPv4() : literal;
+            if ((normalized.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6) &&
+                (normalized.AddressFamily != AddressFamily.InterNetworkV6 || normalized.ScopeId == 0))
+                return normalized;
+            throw new IosTunnelSetupException(IosTunnelErrorCodes.RelayResolution, "The tunnel relay must be reachable over IPv4 or IPv6.");
         }
 
         IPAddress[] addresses;
@@ -262,13 +264,19 @@ public sealed class TsubasaPacketTunnelProvider : NEPacketTunnelProvider
             throw new IosTunnelSetupException(IosTunnelErrorCodes.RelayResolution, "The tunnel relay address could not be resolved.");
         }
 
-        foreach (IPAddress address in addresses)
+        IPAddress? ipv6 = null;
+        foreach (IPAddress raw in addresses)
         {
+            IPAddress address = raw.IsIPv4MappedToIPv6 ? raw.MapToIPv4() : raw;
             if (address.AddressFamily == AddressFamily.InterNetwork)
                 return address;
+            if (ipv6 is null && address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId == 0)
+                ipv6 = address;
         }
 
-        throw new IosTunnelSetupException(IosTunnelErrorCodes.RelayResolution, "The tunnel relay has no IPv4 address.");
+        if (ipv6 is not null)
+            return ipv6;
+        throw new IosTunnelSetupException(IosTunnelErrorCodes.RelayResolution, "The tunnel relay has no IPv4 or IPv6 address.");
     }
 
     private void ThrowIfCancelled(long generation, CancellationToken cancellationToken)

@@ -214,9 +214,9 @@ internal sealed record IosTunnelConfiguration
 
         foreach (string server in DnsServers)
         {
-            if (!IPAddress.TryParse(server, out IPAddress? address) || address.AddressFamily != AddressFamily.InterNetwork)
+            if (!IsSupportedDnsServer(server))
             {
-                error = "The tunnel configuration only accepts IPv4 DNS servers.";
+                error = "The tunnel configuration only accepts IPv4 or IPv6 DNS servers.";
                 return false;
             }
         }
@@ -229,6 +229,18 @@ internal sealed record IosTunnelConfiguration
 
         error = null;
         return true;
+    }
+
+    private static bool IsSupportedDnsServer(string? server)
+    {
+        if (!IPAddress.TryParse(server, out IPAddress? address))
+            return false;
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+            return true;
+        // Accept literal IPv6 resolvers without IPv4-mapped aliases or scoped zone identifiers that
+        // NEDnsSettings cannot carry as tunnel DNS addresses.
+        return address.AddressFamily == AddressFamily.InterNetworkV6 &&
+               !address.IsIPv4MappedToIPv6 && address.ScopeId == 0;
     }
 
     private static bool IsValidProfileId(string? value)
