@@ -26,7 +26,6 @@ public sealed class StreamConnection
     // for type, first, span, k, seed, and coded length.
     private const int WholeRepairHeaderReserve = 20 + 22;
     private const int LocalPathId = 0;
-    private const int MaxDatagramsPerUrgentPacket = 1;
 
     private sealed class SentPacket
     {
@@ -102,6 +101,13 @@ public sealed class StreamConnection
     private readonly bool _reads310;
     private long _malformedPackets;
     private string? _lastWireError;
+    private long _datagramsSent;
+    private long _datagramsDropped;
+    private long _datagramsReceived;
+    private long _datagramsOverrun;
+    private long _datagramCrowdedEventCount;
+    private bool _hasCrowdedAt;
+    private long _crowdedAtMilliseconds;
     private readonly SortedDictionary<ulong, SentPacket> _unacked = new();
     private readonly List<SendStripe> _stripes = new();
     private readonly Queue<PendingRepair> _repairs = new();
@@ -354,6 +360,21 @@ public sealed class StreamConnection
     /// <summary>True when the peer's negotiated capabilities allow the compact Cap312 stream-layer forms.</summary>
     public bool PeerReadsCompactStream { get => _reads312; }
 
+    /// <summary>Datagram frames placed into sent packets; queued frames that expired or were displaced are not included.</summary>
+    public long DatagramsSent { get { lock (_gate) return _datagramsSent; } }
+
+    /// <summary>Queued datagrams discarded because of overflow, expiry, or a vanished stream.</summary>
+    public long DatagramsDropped { get { lock (_gate) return _datagramsDropped; } }
+
+    /// <summary>Datagram frames received for an existing or newly accepted stream, including inbox overruns.</summary>
+    public long DatagramsReceived { get { lock (_gate) return _datagramsReceived; } }
+
+    /// <summary>Inbound datagrams accepted after the per-stream inbox had to discard its oldest entry.</summary>
+    public long DatagramsOverrun { get { lock (_gate) return _datagramsOverrun; } }
+
+    /// <summary>Times a datagram was marked crowded after waiting beyond one brief span, or dropped past its lifetime.</summary>
+    public long DatagramCrowdedEventCount { get { lock (_gate) return _datagramCrowdedEventCount; } }
+
     /// <summary>Latest vanished packet-length finding from the path estimator, or zero.</summary>
     public int VanishedLengthBytes
     {
@@ -369,6 +390,7 @@ public sealed class StreamConnection
     internal object Gate => _gate;
     internal StreamConnectionOptions Options => _options;
     internal bool IsClosedLocked => _closed;
+    internal long NowMilliseconds => _now();
     internal ulong ConnectionPeerMaximum { get => _connPeerMax; set => _connPeerMax = value; }
     internal ulong ConnectionSent { get => _connSent; set => _connSent = value; }
     internal ulong ConnectionConsumed { get => _connConsumed; set => _connConsumed = value; }
@@ -387,8 +409,19 @@ public sealed class StreamConnection
 
     internal void EnqueueDatagramLocked(ulong streamId, byte[] data)
     {
-        if (_datagrams.Count >= MaxOutgoingDatagrams) _datagrams.Dequeue();
+        if (_datagrams.Count >= MaxOutgoingDatagrams)
+        {
+            _datagrams.Dequeue();
+            _datagramsDropped++;
+        }
         _datagrams.Enqueue(new OutgoingDatagram(streamId, data, _now()));
+    }
+
+    private void MarkDatagramCrowdedLocked(long now)
+    {
+        _hasCrowdedAt = true;
+        _crowdedAtMilliseconds = now;
+        _datagramCrowdedEventCount++;
     }
 
     internal static TaskCompletionSource GetSignal(ref TaskCompletionSource? signal)
@@ -889,7 +922,10 @@ public sealed class StreamConnection
                 break;
             case DatagramFrame datagram:
                 if (_channels.TryGetValue(datagram.StreamId, out StreamChannel? datagramChannel))
-                    datagramChannel.PushDatagramLocked(datagram.Data.ToArray());
+                {
+                    if (datagramChannel.PushDatagramLocked(datagram.Data.ToArray())) _datagramsOverrun++;
+                    _datagramsReceived++;
+                }
                 break;
             case AckFrequencyFrame frequency:
                 if (frequency.Sequence > _peerAckFrequencySequence)
@@ -1174,6 +1210,12 @@ public sealed class StreamConnection
         }
     }
 
+    private bool IsBriefCrowdedLocked(long now)
+    {
+        return _hasCrowdedAt
+            && now - _crowdedAtMilliseconds < (long)Math.Ceiling(_congestion.SmoothedRoundTripMilliseconds);
+    }
+
     private void CloseBriefIfDueLocked(long now)
     {
         if (_openBriefStripe is not null && now >= _briefDueAtMilliseconds) CloseOpenBriefStripeLocked();
@@ -1226,7 +1268,10 @@ public sealed class StreamConnection
         int missing = stripe.MissingKnown ? stripe.K - stripe.Got : 0;
         int cap = Math.Min(4 * stripe.K + 8, MaxRepairsPerStripe);
         double lossRate = _congestion.SmoothedLossFraction;
-        int tail = BinomialLossQuantile(stripe.K, lossRate, stripe.Brief ? 0.999 : 0.97);
+        double confidence = stripe.Brief
+            ? (IsBriefCrowdedLocked(_now()) ? 0.5 : 0.999)
+            : 0.97;
+        int tail = BinomialLossQuantile(stripe.K, lossRate, confidence);
         if (tail == 0 && stripe.K >= 2 && (!stripe.Priority || lossRate >= 0.01)) tail = 1;
         int want = Math.Min(cap, Math.Max(0, missing) + tail);
         if (want <= 0) return;
@@ -1398,12 +1443,21 @@ public sealed class StreamConnection
     private int FillDatagramsLocked(WireWriter body, int limit, long now)
     {
         int written = 0;
-        while (_datagrams.Count > 0 && written < MaxDatagramsPerUrgentPacket)
+        while (_datagrams.Count > 0)
         {
             OutgoingDatagram datagram = _datagrams.Peek();
-            if (now - datagram.QueuedAt > DatagramLifetimeMilliseconds || !_channels.ContainsKey(datagram.StreamId))
+            long age = now - datagram.QueuedAt;
+            if (!_channels.ContainsKey(datagram.StreamId))
             {
                 _datagrams.Dequeue();
+                _datagramsDropped++;
+                continue;
+            }
+            if (age > DatagramLifetimeMilliseconds)
+            {
+                _datagrams.Dequeue();
+                _datagramsDropped++;
+                MarkDatagramCrowdedLocked(now);
                 continue;
             }
             int before = body.Length;
@@ -1415,6 +1469,8 @@ public sealed class StreamConnection
             }
             _datagrams.Dequeue();
             written++;
+            _datagramsSent++;
+            if (age > BriefSpanMilliseconds) MarkDatagramCrowdedLocked(now);
         }
         return written;
     }
