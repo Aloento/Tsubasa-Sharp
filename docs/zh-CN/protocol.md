@@ -2,7 +2,7 @@
 
 **简体中文** | [English](../en/protocol.md) · [项目 README](../../README.zh-CN.md)
 
-Tsubasa-Sharp 在受支持的平台上通过 UDP 或 fake-TCP 载体承载版本 2 线协议会话。中继路径另行提供多路复用流与经过认证的 UDP 数据报扩展；可选的后量子协商会升级会话，可选的 Look 封装会改变 UDP 握手外观。本页说明实际分发路径使用什么、各项独立能力在哪里与上游不再互通，以及哪些能力只有库内测试，而非部署级互操作。
+Tsubasa-Sharp 在受支持的平台上通过 UDP 或 fake-TCP 载体承载版本 2 线协议会话。中继路径另行提供多路复用流与经过认证的 UDP 数据报扩展；可选的后量子协商会升级会话，可选的 Look 封装会改变 UDP 握手外观。本页说明实际分发路径使用什么、各项独立能力在哪里与上游不再互通，并区分已验证的干净回环互操作、只有本地测试的能力与尚未实测的路径。
 
 <p align="center"><img src="../../assets/diagrams/architecture.svg" alt="Tsubasa-Sharp 分层数据路径" width="900" /></p>
 
@@ -26,9 +26,9 @@ Tsubasa-Sharp 在受支持的平台上通过 UDP 或 fake-TCP 载体承载版本
 
 ML-KEM-768 位于实际分发的数据路径中。符合条件的端点声明 `CapPq`，并使用 KEM 帧（`0x0e`）协商混合会话。阶段 0 期间禁止应用数据；交换成功后派生升级密钥并切换到阶段 1。交换被拒绝或超时时，服务端与中继会清理会话，不会把它留在阶段 0。
 
-`client`、`server`、`relay`、`socks5` 与 `tun` 都接受 `--pq off|auto|require`。默认是 `auto`：对端支持时声明并尝试混合升级，对端不支持时仍接受未升级的基础会话。`require` 拒绝没有 `CapPq` 的会话。配置档案与 `relay serve` 默认使用机会模式（`auto`）；`serve` 接受 `postQuantum` 的 `off`、`auto`、`require`，`setup server` 生成 `auto` 配置。
+`client`、`server`、`relay`、`socks5` 与 `tun` 都接受 `--pq off|auto|require`。直接命令与配置档案的默认策略是机会模式 `auto`：对端支持时声明并尝试混合升级，对端不支持时仍接受未升级的基础会话；`require` 拒绝没有 `CapPq` 的会话。`serve` 接受 `postQuantum` 的 `off`、`auto`、`require`。`setup server` 默认的 `recommended` 预设写入 `postQuantum=require`，`upstream-compatible`（别名 `basic`）写入 `auto`，显式 `--pq` 覆盖预设值。
 
-Look 模式天然使用混合握手：它结合 X25519 与 ML-KEM-768，并拒绝 `--pq off`（以及 Look 名称与关闭策略同时出现的配置档案）。已确认的上游互通结果仅限基础 v2 **UDP 数据报会话**，其中包含与固定版本上游二进制的双向 ML-KEM 交换测试；不要把该结论扩展到上游流、Look、TUN、中继行为或多路径。`CapPq` 策略是本实现的本地策略；`require` 也不是对上游对等端每项性质的证明。
+Look 模式天然使用混合握手：它结合 X25519 与 ML-KEM-768，并拒绝 `--pq off`（以及 Look 名称与关闭策略同时出现的配置档案）。已确认的上游互通结果包括基础 v2 **UDP 数据报会话**（双向 ML-KEM 交换）与 **CapStream over UDP**（两个方向，详见下文矩阵）；不要把该结论扩展到 Look、TUN、fake-TCP、中继 UDP 扩展或多路径。`CapPq` 策略是本实现的本地策略；`require` 也不是对上游对等端每项性质的证明。
 
 ## 丢包恢复与重排
 
@@ -62,7 +62,7 @@ Fake-TCP 用用户态序列号/ACK 状态机构造形似 TCP 的 IPv4 数据报�
 
 Look（`socks5` 的 `--look quic`、`--look-name NAME`，原始 `relay` 的 `--look-site HOST:PORT [--look-shape PATH]`，`serve` 的 `lookSite`/`lookShapePath` 配置）只通过 UDP 实现：使用 X25519 + ML-KEM-768 的混合 Look 握手、类 Chrome ClientHello/QUIC 外观的报文序列与流量整形器。配置了真实 Look 站点的中继在目标校验与预算范围内把非 Look 数据报转发给该真实 UDP 站点。`serve` 要求关闭混淆并使用 `udp` 或 `auto`；自动模式遇到 Look 会强制选择 UDP，且与 fake-TCP 冲突。
 
-外观形状文件使用 schema 版本 1。第一段有效样本序列提供包大小、流类别与填充；`afterMs` 会被校验，但**不会**作为发送延迟生效。没有形状文件时，第一组报文为两个 1250 字节 UDP 数据报。不会自动探测站点形状，必须提供形状文件。没有 TLS/TCP 版 Look，也没有退到真实 QUIC/TLS 服务器或真实 QUIC/TLS 备用路径的实现。Look 有已知答案/单元测试与本地集成测试，但没有针对上游实现的实机互操作测试；它不同于上游自适应整形，也不同于上文的混淆。
+外观形状文件使用 schema 版本 1。第一段有效样本序列提供包大小、流类别与填充；`afterMs` 会被校验，但**不会**作为发送延迟生效。没有形状文件时，第一组报文为两个 1250 字节 UDP 数据报。不会自动探测站点形状，必须提供形状文件。没有 TLS/TCP 版 Look，也没有退到真实 QUIC/TLS 服务器或真实 QUIC/TLS 备用路径的实现。Look 有已知答案、单元测试与本地集成测试，并与上游捕获的外观对比过合成的 Chrome 风格 ClientHello；但固定上游二进制的 Look 互操作尚未实测（yamabiko harness 也未构建或运行），不计入互通矩阵的通过项。它不同于上游自适应整形，也不同于上文的混淆。
 
 ## 流与中继 UDP
 
@@ -78,7 +78,9 @@ SOCKS5 在本地无认证监听端口接受 RFC 1928 无认证 CONNECT。受限 
 
 `TsubasaSharp.UpstreamStreams` 库独立于 TSMS/1 实现上游流层：能力 `CapStream = 0x8`，包含 REPAIR 的流级 FEC、pacing、拥塞控制、流控与 DATAGRAM。支持它的中继同时声明两种流能力；`upstreamStreams: true` 的配置档案为 `socks5` 与普通 TUN 选择 CapStream，中继的流客户端也会使用它。配置档案编辑器、CLI 配置档案导入/导出与分享 URI 都会保留 `upstreamStreams` 与 `lookName`；没有这些字段的旧分享文档仍可解析。
 
-覆盖来自本仓库自己的协议测试、已知答案向量以及中继集成测试。**没有使用真实上游二进制对该流层做过实机互操作测试，也不能认定其时序行为与上游完全相同。** 应把它看作经过独立测试的 CapStream 实现，而非等价性保证。三层 VPN 只使用 TSMS/1，在创建隧道前拒绝 `upstreamStreams: true` 的配置档案。中继 UDP 扩展 `0x100` 仍与 CapStream 的 DATAGRAM 投递分离。
+本仓库的协议测试、已知答案向量与中继集成测试之外，`scripts/interop/upstream/run.py` 已用真实二进制在干净 UDP 回环上双向验证 CapStream：本仓库 `UpstreamStreams` 测试入口（客户端请求 `CapStream`）到上游 `relay.NewServer` 时协商 `0x8`；上游 `relay.Client`（默认同时声明 CapPq 与 CapStream）到本仓库 CLI 中继时协商 `0x9`。两个方向都通过 131072 字节 TCP 回显。上游 relay 需配置 `Streams: true`，客户端需请求 CapStream，UDP 足够，不需要 fake-TCP。
+
+这次实测也修正了本仓库中继的两个兼容点：采用上游客户端选择的 stream token，并回复 FieldReport/定时链路报告请求；修复前上游在约 62KB 后停滞，尽管 TALLY 仍正常。**这些结果只覆盖干净回环与匹配设置，不代表丢包或高延迟网络下的时序等价。** Look、fake-TCP、TUN、中继 UDP 扩展 `0x100`、TSMS/1、多路径与 yamabiko 均未实测。三层 VPN 只使用 TSMS/1，在创建隧道前拒绝 `upstreamStreams: true` 的配置档案；中继 UDP 扩展 `0x100` 仍与 CapStream 的 DATAGRAM 投递分离。
 
 ## 多路径与漫游
 
@@ -108,19 +110,19 @@ SOCKS5 在本地无认证监听端口接受 RFC 1928 无认证 CONNECT。受限 
 
 ## 上游兼容性
 
-Tsubasa-Sharp 是独立实现。对上文上游 `tsubasa`（提交 `808c8d6b231d4e1fc29f75843717d72ce63227ff`）与 `yamabiko`（`ea74a17`）的引用仅用于协议研究、测试/基准对比与黑盒互操作检查。上游是以 PolyForm Noncommercial 1.0.0 提供的源代码可得软件；没有上游代码被复制进这个 AGPL 产品。参考测试工具不属于 CI，也不表示功能等价。
+Tsubasa-Sharp 是独立实现。互操作 harness 固定上游 `tsubasa`（`github.com/AFK-in-RL/tsubasa`）为 `808c8d6b231d4e1fc29f75843717d72ce63227ff`，并在不同的提交或脏检出时拒绝运行；`yamabiko` 只有参考固定项 `ea74a17ad3838795332a9fcb91438e7d83b1118a`，harness 不构建也不运行它。这些上游项目以 PolyForm Noncommercial 1.0.0 提供源代码；没有上游代码被复制进这个 AGPL 产品，参考 harness 不属于 CI，也不表示功能等价。
 
-**可辩护的互通结论：** 在设置一致时，基础 v2 **UDP 数据报会话**可互通，涵盖 X25519 + Argon2id PSK 认证、AES-GCM 与 TLV 握手、基础 DATA/FRAG/FEC/HARQ/重排与混淆行为，以及已用固定版本上游二进制双向验证的 ML-KEM 交换。它不是完整等价。明显差异包括默认值：Tsubasa-Sharp 默认关闭 HARQ 与重排，上游默认开启；不匹配的调优参数不会在握手时自动协商成兼容设置。
+**已实测的互通结论：** 干净回环、匹配设置下的四个场景全部通过（Windows Release CLI）：基础 v2 **UDP 数据报会话**双向互通并完成 ML-KEM（两个方向都要求并记录混合升级，2048 字节回显经 FRAG 重组）；CapStream over UDP 双向完成 131072 字节 TCP 回显，包含前述 `0x8` 与 `0x9` 两种协商结果。基础场景使用双方一致关闭外层自适应、FEC、HARQ 与重排且关闭混淆的设置。它不是完整等价，也不等于已测量 FEC/HARQ/重排调优、混淆、自适应或丢包网络下的行为。明显差异包括默认值：推荐服务端要求 `obfsPrefix=tls` 与 `postQuantum=require`，上游兼容基线关闭混淆并使用 `postQuantum=auto`；Tsubasa-Sharp 默认关闭 HARQ 与重排，上游默认开启。不匹配的调优参数不会在握手时自动协商成兼容设置。
 
 | 领域 | Tsubasa-Sharp 的行为 | 上游兼容边界 |
 | --- | --- | --- |
-| 基础 v2 UDP 数据报、混淆、ML-KEM 交换 | 直接 `client`/`server` 与协议库；`CapPq` 默认机会模式，可用 `off`/`require` | 在匹配的基础设置与混合 KEM 交换上测试通过；不宣称适用于流、中继、Look、TUN 或多路径。 |
-| 自适应 FEC | 连续两轮送达率不高于 50% 时为一个方向启用代 16 / 修复 8 + HARQ；`--basic` 关闭探测 | 没有上游自适应声明 `Rest`/`Wide`；本地启发式不是其替代声明。设置一致时固定基础 FEC/HARQ/重排可互通。 |
-| 外层 FEC/HARQ/重排 | 只用于直接 UDP；中继流路径不应用 | 显式设置一致时基础机制可互通；中继语义不是上游语义。 |
-| 流 | 默认 TSMS/1（`CapTsm = 0x1000`）；UpstreamStreams 实现 CapStream `0x8`，含 REPAIR/FEC、pacing、拥塞/流控与 DATAGRAM；默认中继同时提供两种流 | CapStream 只有自有测试/KAT，没有针对真实上游二进制的实机互操作测试，也不保证时序一致；TSMS/1 是本项目私有协议。 |
+| 基础 v2 UDP 数据报、ML-KEM 交换 | 直接 `client`/`server` 与协议库；直接命令 `CapPq` 默认 `auto`，可用 `off`/`require`；推荐服务端预设写 `require` | 固定上游 tsubasa 在干净回环上双向通过：双方匹配关闭混淆、自适应、FEC、HARQ、重排，2048 字节 UDP 回显经 FRAG，且都记录 ML-KEM 升级。不宣称覆盖流、中继、Look、TUN 或多路径。 |
+| 自适应 FEC | 连续两轮送达率不高于 50% 时为一个方向启用代 16 / 修复 8 + HARQ；`--basic` 关闭探测 | 没有上游自适应声明 `Rest`/`Wide`；本地启发式不是其替代声明。当前上游 harness 只测量全部关闭的匹配基线，未测 FEC/HARQ/重排调优或自适应时序。 |
+| 外层 FEC/HARQ/重排 | 只用于直接 UDP；中继流路径不应用 | 本次互操作实测关闭了这些可选机制；不把它当作调优或中继语义的对等证明。 |
+| 流 | 默认 TSMS/1（`CapTsm = 0x1000`）；UpstreamStreams 实现 CapStream `0x8`，含 REPAIR/FEC、pacing、拥塞/流控与 DATAGRAM；默认中继同时提供两种流 | 固定上游 tsubasa 的 CapStream over UDP 已双向通过 131072 字节 TCP 回显：本仓库客户端到上游 relay 为 `0x8`，上游客户端到本仓库 relay 为 `0x9`（含 PQ）。上游 relay 需 `Streams:true`；本次只测干净回环、匹配设置，不保证时序一致，TSMS/1 是本项目私有协议。 |
 | 中继 UDP 扩展 | 私有能力 `0x100`，在认证会话上承载目标绑定的流 | 不是上游能力，也不是上游 DATAGRAM/TUN 代理语义。 |
 | 多路径、路径与携带 | 直接 UDP 路径与携带、路径报告/死路径避让、认证漫游与就地放置；CLI `--paths`/`--carry` | 仅本地行为；不进行上游多路径/路径协商；跳数编解码器没有生产调用方；不覆盖中继/移动端。 |
-| Look | 带混合 ML-KEM 的类 QUIC UDP 握手、整形器、形状文件、中继站点转发 | 已实现并有本地测试；没有对上上游 Look 的实机互操作。没有 TLS/TCP 回退或自动形状探测。 |
+| Look | 带混合 ML-KEM 的类 QUIC UDP 握手、整形器、形状文件、中继站点转发 | 已实现并有本地测试；只与上游捕获的外观对比过合成的 Chrome 风格 ClientHello，未用上游二进制实测 Look/QUIC，也未构建或运行 yamabiko harness。没有 TLS/TCP 回退或自动形状探测。 |
 | TUN、移动端与网关 | 本地 TCP 栈经 TSMS/1 或可选 CapStream，UDP 中继扩展，托管移动栈；三层 TSLV/1 原始 IP 网关 | 不是上游 VPN/网关或移动协议兼容实现。三层不是上游线格式兼容协议，且仅为桌面 CLI 功能。 |
 | 载体选择 | UDP + fake-TCP（Linux x64/arm64 与 Windows x64）；`auto`/`udp`/`fake-tcp` 用于中继、SOCKS5、普通 TUN；直接命令仅 UDP | 载体选项是本产品自有设计；不提供迁移、普通 TCP/TLS 回退。 |
 | CLI 名称、配置与 schema | `tsubasa-sharp` 命令与文档中的 JSON/分享格式 | 与上游命令行参数或配置格式不兼容。 |
@@ -128,7 +130,7 @@ Tsubasa-Sharp 是独立实现。对上文上游 `tsubasa`（提交 `808c8d6b231d
 ## 运行影响
 
 - **可达端点。** 中继使用一个端口：基础需要允许入站 UDP；fake-TCP 在同一端口上使用原始套接字构造的类 TCP 数据包，并需要相应平台权限。Look 需要配置一个真实可达的 UDP 站点供流量转发。没有通用 TLS/HTTP upgrade 回退。
-- **策略必须匹配。** 口令、混淆、载体、流模式，以及直接会话的外层 FEC/HARQ/重排与 PQ 策略都会影响建立。中继会话忽略配置档案的 FEC/HARQ/重排设置并给出警告。不匹配通常表现为握手失败或静默。
+- **策略必须匹配。** 口令、混淆（推荐预设为 `tls`）、载体、流模式，以及直接会话的外层 FEC/HARQ/重排与 PQ 策略都会影响建立。中继会话忽略配置档案的 FEC/HARQ/重排设置并给出警告。不匹配通常表现为握手失败或静默。
 - **可靠性的代价。** FEC 修复符号与代刷新定时增加字节和延迟；HARQ 保留代状态并增加反馈；重排缓冲数据包；CapStream 的 pacing/拥塞控制改变突发行为。直接会话丢包探测对送达比例作反应，不衡量页面延迟或 CPU 开销。
 - **有状态的权限。** TUN 路由、DNS 与恢复日志都是本机 OS 状态；三层网关与 fake-TCP 原始套接字同样影响主机网络。应干净停止；TUN 恢复时不要删除日志。不会自动安装防火墙规则。
 - **没有通用透明代理。** 普通 TUN 丢弃 ICMP，只支持文档列出的规则子集。不内置第三方代理核心、订阅加载器、按进程匹配或任意协议透明拦截。只有目标本身提供 TLS 时，TLS 才保持端到端。

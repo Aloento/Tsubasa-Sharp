@@ -26,7 +26,7 @@
 | `src/TsubasaSharp.Cli` | 单一命令行入口与各子命令。 |
 | `src/TsubasaSharp.Config`、`Share`、`Qr`、`Update`、`Rollout`、`SystemProxy`、`TunnelHost` | 配置与分享格式、更新验证、Linux 服务端 rollout、系统代理恢复与宿主设施。 |
 | `tests/` | 与源码项目对应的 .NET 测试工程；`benchmarks/` 与网损、吞吐基准工具。 |
-| `scripts/ci`、`scripts/release`、`packaging`、`.github/workflows` | 检查、发布工具、安装器与工作流。 |
+| `scripts/ci`、`scripts/release`、`scripts/interop/upstream`、`packaging`、`.github/workflows` | 检查、发布工具、上游互操作 harness、安装器与工作流。 |
 
 `TsubasaSharp.slnx` 是主解决方案；`TsubasaSharp.Core.slnf` 是 CI 在桌面与 Linux 运行的核心项目子集（不含 Avalonia 桌面头）。平台移动目标对源码的可见性不同，修改共用文件时要在 CI 中确认对应目标仍能通过。
 
@@ -59,6 +59,23 @@ python scripts/release/selftest.py
 ```
 
 这些脚本在 Linux 与 Windows 都可运行（需要可用的 Python 3；工作流 YAML 校验需要 PyYAML）。
+
+## 上游互操作实测
+
+`scripts/interop/upstream/run.py` 从干净检出构建固定版本的上游 `tsubasa` CLI/Go 驱动与本仓库 CLI，再用真实进程通过干净 UDP 回环运行场景。它需要 .NET 11 SDK、PATH 上的 Go（或 `--go`）、标准库 Python 3 与 `git`，并通过 `--upstream PATH` 或 `TSUBASA_UPSTREAM_DIR` 指向固定提交的干净检出。默认运行全部四个场景并重新构建；`--scenario NAME` 可重复选择场景，`--no-build` 复用已有工作目录。构建产物与运行日志写到仓库之外。
+
+四个默认场景：
+
+- **上游客户端 → 本仓库 CLI 服务端**：基础 v2 UDP、双方匹配设置，2048 字节 UDP 回显经 FRAG 重组；本仓库要求 `--pq require`，双方日志确认 ML-KEM 升级。
+- **本仓库 CLI 客户端 → 上游服务端**：同一基线与后量子要求，反向完成 2048 字节回显与 ML-KEM。
+- **本仓库 C# `UpstreamStreams` 驱动 → 上游 `relay.NewServer`**：驱动请求 CapStream，协商 `0x8`，通过打开的流完成 131072 字节 TCP 回显。上游 relay 配置需要 `Streams:true`、`Transport:"udp"`。
+- **上游 `relay.Client` 驱动 → 本仓库 CLI `relay --carrier udp`**：上游默认声明完整能力，协商 `CapPq + CapStream`（`0x9`），完成 131072 字节 TCP 回显。
+
+基础场景的匹配设置是：上游 `-window none -calibrate=false -fec=false -harq=false -reorder=false -transport udp -paths 1 -obfs=false`，本仓库直接节点使用无混淆的 `--basic --pq require`。`--basic` 关闭本仓库自适应探测，所以两侧都不启用 FEC、HARQ 或重排。CapStream 路径的 UDP 已足够；上游中继必须显式启用流。
+
+**实测结论与边界：** 在干净回环、Windows、Release CLI 上，上述四个场景通过并确认双向基础互操作与双向 CapStream 互操作；上游客户端到本仓库中继的场景还包含后量子升级。这不是丢包或高延迟网络上的时序等价测试。Look/QUIC、fake-TCP、TUN、中继 UDP 扩展 `0x100`、TSMS/1、多路径与 yamabiko 都未实测；harness 只记录 `yamabiko` 参考固定提交 `ea74a17ad3838795332a9fcb91438e7d83b1118a`，不构建也不运行它。
+
+中继为兼容上游做过两项修正：写入上游客户端选择的 stream token，以及应答 `FlagWant`/`ReportsWanted` 的 FieldReport 与定时链路报告。修复前上游在约 62KB 后停滞，尽管流级 TALLY 正常；拥塞窗口依赖这些链路报告增长。完整设置、场景证据与限制见 `scripts/interop/upstream/README.md`，协议结论见[协议](protocol.md)。
 
 ## gVisor 辅助程序
 
@@ -101,7 +118,9 @@ scripts/native/build-gvisor-helper.sh linux-x64 osx-arm64
 | iOS | 自签名 IPA（默认）；完整配置签名机密时另产出 Apple 签名 IPA | 设备构建，包含应用与数据包隧道扩展；**ad-hoc 签名不能启动扩展**，真实使用必须用付费 Apple Developer 团队为应用与扩展重新签名，并为两者配置 Network Extension 与 App Groups。可选的 Apple 签名路径要求仓库中完整配置六个 `IOS_*` 签名机密；只设置一部分时打包失败，不会混用身份。 |
 | 汇总 | `assemble` | 用 `scripts/release/build_release.py` 生成签名清单、更新源、rollout 清单、校验和与发布说明，并通过 `gh` 创建或更新 GitHub Release。 |
 
-服务端 Linux 归档中的 `install.sh` 会校验 `SHA256SUMS`，把 `gvisor-helper` 安装为 `/usr/local/lib/tsubasa-sharp/releases/<版本>/gvisor-helper`（可执行权限）并与 `tsubasa-sharp` 放在一起；使用 `--skip-verify` 会同时跳过对辅助程序的校验。macOS 安装器按发布包中的辅助程序安装桌面与 CLI 文件；Windows 卸载器只删除已知的归属路径，即使目录中存在标记也不扩大删除范围；无关文件会保留，仅当目录为空时移除目录。
+服务端 Linux 归档中的 `install.sh` 会校验 `SHA256SUMS`，把 `gvisor-helper` 安装为 `/usr/local/lib/tsubasa-sharp/releases/<版本>/gvisor-helper`（可执行权限）并与 `tsubasa-sharp` 放在一起；使用 `--skip-verify` 会同时跳过对辅助程序的校验。归档内的 `install.sh` 只放置文件并切换版本，不启动服务；发布根目录的 `install-server-en.sh`/`install-server-zh-CN.sh` 一键包装器下载并校验归档后再调用它，并执行 `rollout bootstrap`。macOS 桌面安装器按发布包中的辅助程序安装桌面与 CLI 文件；Windows 卸载器只删除已知的归属路径，即使目录中存在标记也不扩大删除范围；无关文件会保留，仅当目录为空时移除目录。
+
+发布工作流共上传 **48** 个发布资产。根目录新增的四个一键入口是 `install.ps1`（Windows 桌面，按当前用户安装）、`install.sh`（Linux 桌面）、`install.zsh`（macOS 桌面）与 `install-server.zsh`（macOS arm64 服务端 CLI，当前用户安装，打印前台 `serve` 命令，不安装 launchd 守护进程且不需要 `sudo`）；它们解析最新非预发布版或 `TSUBASA_VERSION` 指定的版本，校验 `SHA256SUMS` 后运行归档中经过校验的安装器。原有四个本地化服务端包装器 `install-server-en.ps1`、`install-server-zh-CN.ps1`、`install-server-en.sh`、`install-server-zh-CN.sh` 继续发布；Windows 的 `-zh-CN` PS1 含 BOM，应作为下载后的文件运行，裸 `irm | iex` 使用英文入口。本地 CI 的 shell 与 PowerShell 语法检查不覆盖 zsh（本机未提供 zsh），Linux 与 macOS 的实际安装路径也未在对应操作系统上执行；新增入口有发布工具自测与包装器脚本校验，不等于已实机执行完整安装。
 
 发布工作流可对同一版本重跑：若目标标签的 Release 已存在，它会更新发布说明与资产，但除非本次运行要求设置，已有发布的草稿与预发布状态保持不变。只有输入 `draft` 为真时才加 `--draft=true`，非稳定版本才加 `--prerelease=true`；不会加 `--draft=false` 或 `--prerelease=false`，因此重跑不会仅因 `draft` 输入为空就发布已有草稿或把预发布改成正式版本。新建发布仍在请求时使用草稿，非稳定版本标为预发布。目标提交以标签指向的提交为准；当 `gh` 报告的分支名不是提交对象时，会通过标签提交的校验与回退确定目标。清理过期暂存文件时，已失效的文件句柄会被忽略，不会因此中断之后的暂存。发布资产只发布到 GitHub Release，不把汇总包上传为 Actions 产物；作业间传递产物保留三天。
 

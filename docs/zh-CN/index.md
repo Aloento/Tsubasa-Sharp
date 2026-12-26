@@ -17,14 +17,14 @@ Tsubasa-Sharp 是用 C# 15 / .NET 11 编写的跨平台隧道服务端与客户�
 
 | 页面 | 内容 |
 | --- | --- |
-| [快速开始](getting-started.md) | 安装服务端、连接客户端、验证连通性，以及首次使用 TUN 的注意事项 |
-| [服务端](server.md) | 运行方式、`server.json`、载体、Windows 服务与 Linux systemd、状态文件 |
+| [快速开始](getting-started.md) | 一键安装服务端与桌面应用、固定版本、连接客户端、验证连通性，以及首次使用 TUN 的注意事项 |
+| [服务端](server.md) | 运行方式、推荐与兼容预设、`server.json`、载体、Windows 服务、Linux systemd 与 macOS CLI、状态文件 |
 | [客户端](client.md) | 桌面 GUI、Android、iOS、CLI 入口、捕获方式与 TUN 提权 |
 | [CLI 参考](cli.md) | 每个命令的参数、JSON 输出模式与退出码 |
-| [配置](configuration.md) | 服务端配置、分享 URI、配置档案、捕获首选项、规则、DNS 与恢复日志 |
+| [配置](configuration.md) | 预设方案、服务端配置、分享 URI、配置档案、捕获首选项、规则、DNS 与恢复日志 |
 | [协议](protocol.md) | 握手、能力协商、后量子升级、数据帧、FEC、TSMS/1、载体、look 与上游兼容性矩阵 |
 | [安全与隐私](security.md) | 威胁模型、密码学、机密处理、特权操作、签名与漏洞报告 |
-| [开发](development.md) | 仓库布局、构建与测试、gVisor 辅助程序、依赖门控 CI、发布与更新源 |
+| [开发](development.md) | 仓库布局、构建与测试、上游互操作实测、gVisor 辅助程序、发布与更新源 |
 | [运维与故障排查](operations.md) | 服务状态、恢复日志、诊断命令、常见故障与限制 |
 
 ## 组件
@@ -36,7 +36,7 @@ Tsubasa-Sharp 是用 C# 15 / .NET 11 编写的跨平台隧道服务端与客户�
 | `src/TsubasaSharp.Share`、`src/TsubasaSharp.Qr` | 分享 URI 的编码与校验、二维码生成 |
 | `src/TsubasaSharp.Client.Net`、`src/TsubasaSharp.Protocol`、`src/TsubasaSharp.Crypto` | v2 会话、握手、密码学与重传/FEC/重排机制 |
 | `src/TsubasaSharp.Client.Relay`、`src/TsubasaSharp.Streams`、`src/TsubasaSharp.TcpStack` | 中继客户端、TSMS/1 多路复用与内置托管 TCP 栈 |
-| `src/TsubasaSharp.Obfs` | PSK 密钥派生的外层混淆（非 TLS，无认证标签） |
+| `src/TsubasaSharp.Obfs` | PSK 密钥派生的外层混淆（TLS 记录外观，不是 TLS 加密，无认证标签） |
 | `src/TsubasaSharp.Tun`、`src/TsubasaSharp.Tun.Runtime`、`src/TsubasaSharp.TunnelHost` | 各平台 TUN 设备、数据面、路由/DNS 接管与恢复日志 |
 | `src/TsubasaSharp.FakeTcp` | 用户态 TCP 状态机与 Linux 原始套接字 / Windows WinDivert 载体 |
 | `native/gvisor-helper`、`native` | Go 编写的 gVisor netstack 辅助程序源码，以及 Wintun、WinDivert、AWS-LC 等原生依赖 |
@@ -50,19 +50,19 @@ Tsubasa-Sharp 是用 C# 15 / .NET 11 编写的跨平台隧道服务端与客户�
 | 系统代理捕获 | GUI 的“系统代理”模式；CLI `socks5 --system-proxy` 或 `system-proxy` 命令 | 不支持 | 不支持 | 支持 |
 | 本地 SOCKS5/HTTP 代理 | 支持 `socks5` | 不支持 | 不支持 | 支持 |
 | fake-TCP 载体 | Linux x64/arm64 原始套接字；Windows x64 使用 WinDivert；macOS 不支持 | 不支持 | 不支持 | 支持（同左）；`tun` 仅按配置档案的载体字段 |
-| 后量子升级 `--pq` | 支持（默认 `auto`） | 遵循配置档案；不提供单独开关 | 遵循配置档案 | `client`/`server`/`relay`/`socks5`/`tun` 均支持 |
+| 后量子升级 `--pq` | 支持；直接命令默认 `auto`，推荐服务端预设写 `require`，可选别的 `--pq` 值 | 遵循配置档案；不提供单独开关 | 遵循配置档案 | `client`/`server`/`relay`/`socks5`/`tun` 均支持 |
 | 原始 IP 三层 VPN（`--l3-vpn`） | 仅 CLI，且要求 `--netstack managed` 与服务端 `vpn` 网关配置 | 不支持 | 不支持 | 支持 |
 | 更新下载 | 桌面“设置”检查官方更新源并暂存已验证的压缩包；CLI `update check/download` | 无应用内更新器 | 无应用内更新器 | 支持检查与暂存，不自动安装 |
-| 配置档案 | GUI 配置档案页与 CLI `profile` 共用同一目录 | 使用活动配置档案 | 使用活动配置档案，密码存入共享钥匙串 | `profile list/show/use/delete/import/export` |
+| 配置档案 | GUI 配置档案页与 CLI `profile` 共用同一目录 | 使用活动配置档案 | 使用活动配置档案，密码存入共享钥匙串 | `profile create/list/show/use/delete/import/export` |
 
 ## 兼容性边界
 
-Tsubasa-Sharp 不是上游 tsubasa 或 yamabiko 的完整替代品。**兼容性按层划分**：基础 v2 UDP 数据报会话可与固定版本的上游 tsubasa/yamabiko 互通，包括已与上游二进制双向验证过的混合 ML-KEM-768 交换。TSMS/1 流、UpstreamStreams（CapStream）、中继 UDP 扩展、Look、Layer 3 TSLV、本地 TUN 与多路径都是独立实现；除[协议](protocol.md)兼容性矩阵所写的内容外，不应假定与上游互通。即使基础会话也有默认值差异：Tsubasa-Sharp 默认关闭 HARQ 与重排，上游默认开启；未匹配的调优设置不会自动协商为兼容设置。
+Tsubasa-Sharp 不是上游 tsubasa 或 yamabiko 的完整替代品。**兼容性按层划分**：固定上游 tsubasa 的真实二进制已在干净回环上双向验证基础 v2 UDP 数据报会话（含 ML-KEM-768 交换）与 CapStream over UDP（含 131072 字节 TCP 回显）；yamabiko 仅有参考提交，互操作 harness 未构建或运行它。TSMS/1 流、中继 UDP 扩展、Look、Layer 3 TSLV、本地 TUN 与多路径等不在此次通过项内，不应假定互通；详见[协议](protocol.md)兼容性矩阵。即使基础会话也有默认值差异：推荐服务端预设启用 TLS 混淆并要求后量子，兼容预设关闭混淆并使用 `postQuantum=auto`；Tsubasa-Sharp 默认关闭 HARQ 与重排，上游默认开启；未匹配的设置不会自动协商为兼容设置。
 
 - **TUN 是本地捕获，不是上游 VPN 网关协议。** 普通 TUN 经 TSMS/1 或 CapStream 转发 TCP，经认证的中继 UDP 扩展转发 UDP，并按策略处理 DNS；Layer 3 VPN 则在配置了 `serve` 网关时以 TSLV/1 承载原始 IPv4/IPv6 包。移动应用使用内置托管栈。
 - **载体有明确限制。** 已建立的会话不会在载体之间迁移，中继不提供普通 TCP/TLS 回退，缺少 gVisor 辅助程序时不会自动改用托管栈。fake-TCP 有平台与权限要求：Linux x64/arm64 使用原始套接字，Windows x64 使用 WinDivert，其他平台明确拒绝。
 - **出口仍可检查流量。** 中继终结隧道，能看到目标地址；除非应用自己使用端到端加密，也能看到应用数据。回环上的本地代理监听器没有认证。见[安全与隐私](security.md)。
-- **部分平台路径的实机验证有限。** 自动化测试覆盖协议状态机、注入进程执行器的宿主逻辑、CLI 与打包；仓库不宣称已在真实提权会话中端到端验证 TUN 路由、真实网络上的 fake-TCP、实体 Android VPN、iOS 扩展执行或 Layer 3 网关运行。CapStream 已有本仓库测试与向量，但未与真实上游二进制互操作，也不保证时序一致；Look 仅经本地测试，未与上游实测。Android 的 IPv6 默认开启并有单元覆盖但未在设备验证；iOS 扩展同样需要在设备上验证。
+- **部分平台路径的实机验证有限。** 自动化测试覆盖协议状态机、注入进程执行器的宿主逻辑、CLI 与打包；仓库不宣称已在真实提权会话中端到端验证 TUN 路由、真实网络上的 fake-TCP、实体 Android VPN、iOS 扩展执行或 Layer 3 网关运行。基础 v2 与 CapStream 已有固定上游 tsubasa 的干净回环实测，但未测丢包或高延迟网络下的时序等价；Look 只与捕获外观做过合成对比，未与上游二进制实测。Android 的 IPv6 默认开启并有单元覆盖但未在设备验证；iOS 扩展同样需要在设备上验证。
 
 逐项对照、能力位与协议细节见[协议](protocol.md)页的兼容性矩阵；压缩包内的第三方说明见 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)。上游 tsubasa 与 yamabiko 采用 PolyForm Noncommercial 许可证，本仓库只在测试与基准测试中把它们作为参考资料。
 

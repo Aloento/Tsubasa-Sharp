@@ -13,10 +13,10 @@
 
 ### 服务安装与升级
 
-- Windows：在提升的 PowerShell 运行归档里的 `install-server.ps1` 会校验文件、安装到 `InstallDir\current`、缺少时生成 `server.json` 并注册由 SCM 启动的自动服务；`-NoStart` 只注册，`-NoService` 只解包。不要直接用终端运行 `serve --windows-service`。卸载时运行 `uninstall-server.ps1`，只有加 `-PurgeConfig` 才删除配置。
-- Linux：`install.sh` 只放置版本目录并切换 `current`，不启动服务；一键脚本 `install-server-zh-CN.sh` 会校验归档、执行 `rollout bootstrap` 并启动、健康检查。服务单元运行 `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`，日志进 systemd journal；`/run/tsubasa-sharp` 是服务可写路径，状态写不进去时中继停止。
+- Windows：在已提升的 PowerShell 运行发布根目录的 `install-server-en.ps1` 一键入口，会解析并校验最新稳定版归档（或 `TSUBASA_VERSION` 指定版本），再调用归档内安装器，安装到 `InstallDir\current`、缺少时生成 `server.json` 并注册由 SCM 启动的自动服务；`-NoStart` 只注册，`-NoService` 只解包。也可手动解压归档后运行其中的安装器。本地化 `install-server-zh-CN.ps1` 含 BOM，应作为下载后的文件运行；直接 `irm | iex` 请用英文入口。不要直接用终端运行 `serve --windows-service`。卸载时运行 `uninstall-server.ps1`，只有加 `-PurgeConfig` 才删除配置。
+- Linux：归档内的 `install.sh` 只放置版本目录并切换 `current`，不启动服务；发布根目录的 `install-server-en.sh`（上面以 `sudo bash` 运行）与 `install-server-zh-CN.sh` 是一键包装器，会校验归档、调用 `install.sh`、执行 `rollout bootstrap` 并启动、健康检查。服务单元运行 `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`，日志进 systemd journal；`/run/tsubasa-sharp` 是服务可写路径，状态写不进去时中继停止。
 - Linux 的版本升级与回滚使用 `upgrade`、`rollback` 与 `rollout` 命令（通常需 root）。它们校验带签名的发布清单、保留上一版本、切换后做健康检查，并在失败时回滚；`rollout status` 查看账本，`rollout recover` 收尾或回退中断事务。需要公钥与密钥 ID 时用 `--public-key FILE --key-id ID` 指定自己信任的发布签名锚。Windows 不使用这组 rollout 命令。
-- macOS 的 CLI 安装包不带系统服务安装器，用 `setup server` 生成配置后以前台或自己的进程管理器运行 `serve --config PATH`。macOS 不支持 fake-TCP，请用 UDP 或 `auto`。
+- macOS：`curl -fsSL https://github.com/Aloento/Tsubasa-Sharp/releases/latest/download/install-server.zsh | zsh` 为 Apple silicon 当前用户安装服务端 CLI 并生成初始配置（默认端口 `8443`），最后打印在前台运行的 `serve` 命令；它不需要 `sudo`，不安装 launchd 守护进程，由你自己的进程管理器托管。也可手动解压归档到用户目录；用 `setup server` 生成配置后运行 `serve --config PATH`。macOS 不支持 fake-TCP，请用 UDP 或 `auto`。
 - 同一发布版本重跑工作流时，已有 Release 的发布说明与资产会更新，但不会清除草稿或预发布状态：只有 `draft` 输入为真时才加 `--draft=true`，非稳定版本才加 `--prerelease=true`，不会加对应的 `=false`。重跑不会仅因草稿输入为空就发布已有草稿，也不会把已有预发布改成正式发布。资产只放在 GitHub Release，不下载 Actions 的汇总包当作成品。
 
 ## 只读恢复检查与离线诊断
@@ -41,9 +41,9 @@ tsubasa-sharp doctor --recovery [--data-dir PATH] [--json]
 ## 无法连接、握手失败或没有流量
 
 - **密码或分享信息不一致**：客户端与服务端的口令必须完全一致；分享 URI 在修改服务端密码后不会自动更新。错误不会回显口令。先确认服务端配置与客户端引用的环境变量都指向正确密码，再检查地址是否可达。
-- **外层设置不匹配**：`obfsPrefix` 必须两边相同（`off`、`random` 或 `tls`）。服务端配有 `lookSite` 时使用 Look；客户端配置 `lookName` 时连接必须走 Look 握手，它要求混淆为 `off`、载体为 UDP（`udp` 或 `auto`）、且不能用 `--pq off`。Look 只接受本产品的 Look 客户端，不是通用 QUIC 服务。
+- **外层设置不匹配**：推荐服务端预设要求客户端使用 `obfsPrefix=tls`，并协商混合后量子（`postQuantum=require`）；旧对端请在服务端使用 `--preset upstream-compatible`（别名 `basic`，`postQuantum=auto`、无混淆）并选择匹配的客户端兼容预设。无论哪种方式，`obfsPrefix` 必须两边相同（`off`、`random` 或 `tls`）。服务端配有 `lookSite` 时使用 Look；客户端配置 `lookName` 时连接必须走 Look 握手，它要求混淆为 `off`、载体为 UDP（`udp` 或 `auto`）、且不能用 `--pq off`。Look 只接受本产品的 Look 客户端，不是通用 QUIC 服务。
 - **载体不匹配或不可用**：`fake-tcp` 只在 Linux x64/arm64（需原始套接字与 RST 抑制）和 Windows x64（需管理员与 WinDivert）可用，macOS、移动端与其他架构不支持。`--carrier auto` 会先尝试 UDP，失败且探测成功时可切到 fake-TCP；显式 `fake-tcp` 不会回退。两边应允许同一 UDP 端口，并确认防火墙没有拦截。
-- **流式功能与上游默认不互通**：`socks5`、普通 TUN 与中继默认使用本项目的 TSMS/1，也可通过 `upstreamStreams=true` 在 `socks5` 与普通 TUN 选择独立实现的 CapStream（含 REPAIR/FEC、pacing、拥塞/流控与 DATAGRAM）。CapStream 只有本仓库测试与已知答案向量，没有针对真实上游二进制的实机互操作测试，也不保证时序完全一致。只有基础 v2 UDP 数据报会话可以按[协议](protocol.md)所列条件互通（其中包括已双向验证的 ML-KEM 交换）；不要把流式、Look、中继 UDP 扩展、Layer 3 VPN 或多路径当作上游协议。
+- **流式功能与上游默认不互通**：`socks5`、普通 TUN 与中继默认使用本项目的 TSMS/1，也可通过 `upstreamStreams=true` 在 `socks5` 与普通 TUN 选择独立实现的 CapStream（含 REPAIR/FEC、pacing、拥塞/流控与 DATAGRAM）。干净 UDP 回环下，CapStream 与固定上游 tsubasa 已双向实测通过（131072 字节 TCP 回显；上游 relay 需 `Streams:true`）；基础 v2 UDP 数据报会话也已双向验证，包括 ML-KEM 交换。这些实测不覆盖丢包或高延迟网络的时序等价，也未覆盖 Look/QUIC、fake-TCP、TUN、中继 UDP 扩展 `0x100`、TSMS/1、多路径或 yamabiko。不要把未通过的路径当作上游协议；详见[协议](protocol.md)矩阵。
 - **UDP 代理失败**：经中继的 UDP 代理与三层 VPN 的 PROXY UDP 依赖私有认证数据报扩展，中继必须支持它；协商不到或拒绝时失败关闭，不直接回退。直连 UDP 需要有效的套接字保护。
 - **自动探测与失败关闭**：`socks5` 不解析目标主机名，中继必须能解析并访问目标。直连 `client`/`server` 的 `--paths` 是本产品多路径实现：本地打开 1..16 条 UDP 套接字、协商路径与漫游并发送 RTT/丢包报告；它不适用于 `socks5`、普通 TUN、中继或移动端，也不是上游多路径格式。
 
@@ -53,7 +53,7 @@ tsubasa-sharp doctor --recovery [--data-dir PATH] [--json]
 - `--rule-manifest PATH` 的清单与数据包按哈希验证；缺失、不可读或校验失败会在创建设备前报 `E_TUN_RULES_UNREADABLE` 或 `E_TUN_RULE_DATA_INVALID`。
 - 开启 `--ipv6` 且不使用 fake-IP 时，CLI 为真实地址解析同时配置直连与代理两个 DNS 层；此模式下非末尾的 `PROXY` 域名规则会被拒绝（真实地址连接无法再映射回域名），非末尾 `REJECT` 只在 DNS 应答阶段生效，不能拦截之后的原始 IP 连接。需要按域名拦截时不要使用这个模式。提供操作系统 IPv6 路由，否则 IPv6 流量不会进入隧道。
 - DNS 的 DoH/DoT 校验主机名与证书，不回退明文。若 DNS 拨号地址或中继地址被错误地送入隧道，会出现解析或握手环回；检查 `--dns-bootstrap`/`--dns-server-name` 与 `--relay-ip`（IPv4）。`--dns` 与 DoH/DoT 参数不得同时使用。
-- 桌面 `capture.json` 不是可选提示：现有文件为空、过大、不可读、格式错误、是目录或有非法值时，设置页显示警告，启动或重启直接失败，不会退回明文 UDP 或系统代理；保存有效选项或选择捕获模式会重写有效文件并清除警告。文件完全不存在时才用平台默认捕获设置。
+- 桌面 `capture.json` 不是可选提示：现有文件为空、过大、不可读、格式错误、是目录或有非法值时，设置页显示警告，启动或重启直接失败，不会退回明文 UDP 或系统代理；保存有效选项或选择捕获模式会重写有效文件并清除警告。文件完全不存在时才用平台默认捕获设置。设置页把 TUN 的接口、MTU、DNS、规则与适配器选项收在**显示高级 TUN 选项**后；已保存的首选项无效时会自动展开该区域，并按平台能力显示。
 - 系统代理只影响遵守系统代理设置的应用；不遵守它的程序可能绕过代理。需要全局接管时用 TUN，并确认其权限与规则。
 
 ## TUN 启动失败与恢复

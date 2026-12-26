@@ -48,6 +48,8 @@ tsubasa-sharp profile show   [ID] [--dir PATH]
 tsubasa-sharp profile use    ID [--dir PATH]
 tsubasa-sharp profile delete ID [--dir PATH]
 tsubasa-sharp profile import (--uri TEXT | --file PATH) [--id ID] [--overwrite] [--dir PATH]
+tsubasa-sharp profile create --server HOST:PORT [--preset recommended|upstream-compatible|basic] [--name NAME]
+    [--look-name NAME] [--carrier auto|udp|fake-tcp] [--env ENV] [--id ID] [--overwrite] [--json] [--dir PATH]
 tsubasa-sharp profile export ID [--json | --share-uri] [--dir PATH]
 ```
 
@@ -56,29 +58,32 @@ tsubasa-sharp profile export ID [--json | --share-uri] [--dir PATH]
 - **`use ID`**（别名 `activate`）校验配置档案，然后以原子写入保存活动指针。它**不会**启动、停止或重启任何客户端进程；`socks5 --profile PATH` 与 `tun --profile PATH` 也不读取这个指针。JSON schema `tsubasa-sharp.profile.use`。
 - **`delete ID`** 删除配置档案文件。如果删除的是活动档案，指针会保持不变并报告 `missingProfile`（与应用目录行为一致），不会自动改选另一个档案。JSON schema `tsubasa-sharp.profile.delete`。
 - **`import`** 解码恰好一个分享 URI 或 UTF-8 分享文件。配置档案 ID 默认由分享名称生成，`--id` 可覆盖它（没有 `--name` 选项）；目标 ID 已存在时必须加 `--overwrite`。如果目录中尚无活动档案，导入的档案会成为活动档案。**密码不会被保存、打印或放入 JSON**：导入后需要自行设置配置档案引用的环境变量，供 `socks5`、`tun` 与桌面应用读取。JSON 输出含 `activated` 与 `passwordStored: false`（schema `tsubasa-sharp.profile.import`）。
+ - **`create`** 按命名预设新建配置档案：默认 `recommended`，等价于 `carrier=auto`、FEC 生成数/修复数 16/0、关闭 HARQ 与重排、`obfsPrefix=tls`；`--preset upstream-compatible`（别名 `basic`）则关闭混淆并保留旧版基线。`--name` 默认是 `recommended-v1` 或 `basic-v1`，ID 默认由名称生成，`--id` 可覆盖；目标 ID 已存在时必须加 `--overwrite`。`--env` 默认 `TSUBASA_PASSWORD`；`--carrier` 覆盖预设载体。`--look-name NAME` 接受合法的 DNS 主机名（不能是 IP 地址），保存该名称并关闭外层混淆；`carrier=auto` 对 Look 仍走 UDP，`fake-tcp` 会被拒绝。客户端档案不保存 PQ 策略。该命令**不读取、生成、保存或打印密码**；如果当时没有活动档案，新档案会成为活动档案。JSON 输出 schema `tsubasa-sharp.profile.create`（`v=1`、`ok=true`、`preset`、`profile`、`activated`、`passwordStored=false`）。
 - **`export ID`** 默认与 `--json` 都输出**不含机密**的 `ShareExport`（schema `tsubasa-sharp.share.export`，`containsSecret=false`），不读取任何密码；默认文本把密码显示为 `<redacted>`。`--share-uri` 是**机密输出**：读取该配置档案引用的环境变量，向标准错误打印警告，并把包含密码的完整分享 URI 写到标准输出；不能与 `--json` 同时使用；环境变量缺失或密码无效时失败且不回显密码值。导入与导出都会保留 `carrier`、`upstreamStreams`（仅在为真时写出）与 `lookName`（设置时写出）；不含这些字段的旧分享仍可解析，载体按 `auto` 处理。
 
-配置档案对象包含：`id`、`name`、`serverHost`、`serverPort`、`passwordEnvironmentVariable`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`、`carrier`、`upstreamStreams`、`lookName`、`active`。`carrier` 为 `auto`、`udp` 或 `fake-tcp`；`upstreamStreams=true` 为 `socks5` 与普通 TUN 选择 `CapStream`（上游风格流层，包含 REPAIR 流级 FEC、pacing、拥塞控制、流控与 DATAGRAM；默认中继同时提供 TSMS/1 与 CapStream）；它由独立测试与已知答案向量覆盖，但没有使用真实上游二进制做实机互操作测试或时序等价性验证；常规路径为 TSMS/1；`lookName` 是 QUIC 外观服务器的可选名称（关闭时为 `null`）。
+配置档案对象包含：`id`、`name`、`serverHost`、`serverPort`、`passwordEnvironmentVariable`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`、`carrier`、`upstreamStreams`、`lookName`、`active`。`carrier` 为 `auto`、`udp` 或 `fake-tcp`；`upstreamStreams=true` 为 `socks5` 与普通 TUN 选择 `CapStream`（上游风格流层，包含 REPAIR 流级 FEC、pacing、拥塞控制、流控与 DATAGRAM；默认中继同时提供 TSMS/1 与 CapStream）。上游互操作测试已用真实二进制在干净回环上双向验证 CapStream：我们的 `UpstreamStreams` harness 到上游 relay，以及上游 relay 客户端到我们的 CLI relay，均通过 131072 字节 TCP 回显；这是无附加丢包的回环结果，不代表有损或高时延条件下的时序等价性。Look/QUIC 不在这项实测范围内；常规路径为 TSMS/1；`lookName` 是 QUIC 外观服务器的可选名称（关闭时为 `null`）。
 
-运行失败退出 1：非 JSON 模式在标准错误打印 `tsubasa-sharp: CODE: message`；`--json` 在标准输出打印 schema `tsubasa-sharp.profile.error`（`v=1`、`ok=false`、`command`、`code`、`message`）。用法错误退出 2。错误码包括 `E_PROFILE_INVALID_ID`、`E_PROFILE_NOT_FOUND`、`E_PROFILE_EXISTS`、`E_PROFILE_PASSWORD_MISSING`、`E_PROFILE_PASSWORD_INVALID`、`E_PROFILE_ACTIVE_MISSING`、`E_PROFILE_ACTIVE_INVALID`、`E_PROFILE_ACTIVE_INVALID_FILE`、`E_PROFILE_INVALID_PROFILE_FILE`、`E_PROFILE_LIMIT_REACHED`、`E_PROFILE_IO_FAILURE`，以及 `E_SHARE_IMPORT_*`、`E_SHARE_URI_*`、`E_PROFILE_EXPORT_*`。
+运行失败退出 1：非 JSON 模式在标准错误打印 `tsubasa-sharp: CODE: message`；`--json` 在标准输出打印 schema `tsubasa-sharp.profile.error`（`v=1`、`ok=false`、`command`、`code`、`message`）。用法错误退出 2。错误码包括 `E_PROFILE_INVALID_ID`、`E_PROFILE_NOT_FOUND`、`E_PROFILE_EXISTS`、`E_PROFILE_PASSWORD_MISSING`、`E_PROFILE_PASSWORD_INVALID`、`E_PROFILE_ACTIVE_MISSING`、`E_PROFILE_ACTIVE_INVALID`、`E_PROFILE_ACTIVE_INVALID_FILE`、`E_PROFILE_INVALID_PROFILE_FILE`、`E_PROFILE_PRESET_INVALID`、`E_PROFILE_LIMIT_REACHED`、`E_PROFILE_IO_FAILURE`，以及 `E_SHARE_IMPORT_*`、`E_SHARE_URI_*`、`E_PROFILE_EXPORT_*`。
 
 ## `setup server`
 
 ```text
 tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--name NAME]
+    [--preset recommended|upstream-compatible|basic] [--look-site HOST:PORT] [--pq off|auto|require]
     [--config PATH] [--uri-file PATH] [--qr-png PATH] [--transport udp|fake-tcp|auto]
     [--force] [--json]
 ```
 
-生成严格 v1 服务端配置并打印分享信息（文本模式含机密；`--json` 不含机密），不安装服务、不启动中继、不修改防火墙、不探测 `lookSite`。默认监听 `*:PORT`（双栈），`--host` 默认选用可用的非回环 IPv4 地址并跳过链路本地地址，没有可用地址时退回 `127.0.0.1` 并警告分享仅限本机；默认名称 `basic-v1`、载体 `auto`、`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`、`obfsPrefix=off`、`postQuantum=auto`。Linux 默认配置文件为 `/etc/tsubasa-sharp/server.json`；Windows 与 macOS 默认位于用户配置目录。已存在的文件拒绝覆盖，除非 `--force`。分享 URI 超过 2331 个 UTF-8 字节时报 `E_SETUP_QR_TOO_LARGE`。JSON 成功输出 schema `tsubasa-sharp.setup.server`（版本 1），错误输出 `tsubasa-sharp.setup.server.error`。字段、默认值与机密文件说明见[服务端](server.md)。
+生成严格 v1 服务端配置并打印分享信息（文本模式含机密；`--json` 不含机密），不安装服务、不启动中继、不修改防火墙、不探测 `lookSite`。默认使用 `--preset recommended`：监听 `*:PORT`（双栈），`--host` 默认选用可用的非回环 IPv4 地址并跳过链路本地地址，没有可用地址时退回 `127.0.0.1` 并警告分享仅限本机；名称 `recommended-v1`、载体 `auto`、`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`、`obfsPrefix=tls`（TLS 记录外层混淆）、`postQuantum=require`。`--preset upstream-compatible`（别名 `basic`）恢复旧版基线：名称 `basic-v1`、载体 `auto`、混淆关闭、无 Look、FEC 16/0、关闭 HARQ/重排、`postQuantum=auto`。显式 `--transport` 或 `--pq` 会覆盖预设值。
 
+`--look-site HOST:PORT` 只适用于推荐预设：要求合法 DNS 主机名（不能是 IP 地址）和 UDP 兼容载体，解析并保存 Look 主机名与端点（优先 IPv4），强制关闭混淆；`auto` 对 Look 走 UDP。它与 fake-TCP、`upstream-compatible` 或 `--pq off` 一起使用会被拒绝；没有探测，也没有回退。Look/QUIC 尚未经过上游互操作实测。Linux 默认配置文件为 `/etc/tsubasa-sharp/server.json`；Windows 与 macOS 默认位于用户配置目录。已存在的文件拒绝覆盖，除非 `--force`。分享 URI 超过 2331 个 UTF-8 字节时报 `E_SETUP_QR_TOO_LARGE`。JSON 成功输出 schema `tsubasa-sharp.setup.server`（版本 1），错误输出 `tsubasa-sharp.setup.server.error`。字段、默认值与机密文件说明见[服务端](server.md)。
 ## `serve`
 
 ```text
 tsubasa-sharp serve --config PATH [--state-file PATH] [--windows-service]
 ```
 
-从严格 v1 配置启动中继（默认 TSMS/1，向请求的客户端提供 CapStream；可带 `postQuantum` 策略、`lookSite`/`lookShapePath` 的 UDP 外观入口以及 `vpn` 的 Layer 3 网关）。省略 `transport` 或 `postQuantum` 时均为 `auto`。中继模式要求 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，否则报 `E_SERVE_PROFILE_UNSUPPORTED`。可以前台运行；它不是服务安装器，也不探测 `lookSite` 或管理 TUN。普通控制台运行无需管理员，绑定特权端口或启用 fake-TCP 可能例外。默认状态文件位于平台默认路径，`--state-file` 可覆盖；状态以 schema `tsubasa-sharp.service-state` 版本 1 写入，监听绑定后才写 `running`，每 5 秒刷新，退出写 `stopped`。状态写入失败会停止中继。`serve.log` 位于状态文件所在目录，不记录密码或分享 URI。`--windows-service` 由 SCM 调用，报告启动待定、就绪、接受停止/关机并报告最终服务状态。退出码：0 正常，1 配置/监听/状态/运行/服务失败，2 用法错误。配置字段见[配置](configuration.md)。
+从严格 v1 配置启动中继（默认 TSMS/1，向请求的客户端提供 CapStream；可带 `postQuantum` 策略、`lookSite`/`lookShapePath` 的 UDP 外观入口以及 `vpn` 的 Layer 3 网关）。通读配置时，省略 `transport` 或 `postQuantum` 均为 `auto`；`setup server --preset recommended` 会写入 `obfsPrefix=tls` 与 `postQuantum=require`，`upstream-compatible`/`basic` 写入 `postQuantum=auto`，显式 `--pq` 覆盖两者。中继模式要求 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，否则报 `E_SERVE_PROFILE_UNSUPPORTED`；流模式不应用这些外层字段。可以前台运行；它不是服务安装器，也不探测 `lookSite` 或管理 TUN。普通控制台运行无需管理员，绑定特权端口或启用 fake-TCP 可能例外。默认状态文件位于平台默认路径，`--state-file` 可覆盖；状态以 schema `tsubasa-sharp.service-state` 版本 1 写入，监听绑定后才写 `running`，每 5 秒刷新，退出写 `stopped`。状态写入失败会停止中继。`serve.log` 位于状态文件所在目录，不记录密码或分享 URI。`--windows-service` 由 SCM 调用，报告启动待定、就绪、接受停止/关机并报告最终服务状态。退出码：0 正常，1 配置/监听/状态/运行/服务失败，2 用法错误。配置字段见[配置](configuration.md)。
 
 ## `share`
 
@@ -114,6 +119,8 @@ tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [opti
 | `--pq off\|auto\|require` | CapPq 协商策略，默认 `auto` |
 
 **自适应 FEC（默认开启）**：当没有显式指定 `--fec`、`--fec-repairs`、`--harq`、`--basic` 等固定设置时，每个方向独立自适应。接收端检测到严重丢包后，通过经认证的私有信号通知该方向的发送端；该发送端在**连续两轮结论明确且应答送达比例至多 50%** 的严重丢包后开启外层 FEC 与 HARQ。零应答或对端不支持到达反馈时无法下结论，不触发切换。切换是单向闩锁，不会因时间重新关闭。`--basic` 与 `--fec-repairs 0` 会关闭探测。这只适用于这里的纯 UDP 数据报会话；`relay`/`socks5`/`tun` 使用的 TSMS/1 流不应用外层 FEC。
+
+这里的 `--basic` 是直连 UDP 命令的固定选项，与 `setup server`/`profile create` 的 `--preset upstream-compatible`（别名 `basic`）不是同一个参数。直连 `client`/`server` 的 `--pq` 默认仍是 `auto`；推荐预设只改变 `setup server` 与 `profile create` 的初始配置。
 
 ## `relay`
 

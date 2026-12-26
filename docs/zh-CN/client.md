@@ -8,20 +8,32 @@ Tsubasa-Sharp 提供桌面 GUI、Android、iOS 与命令行四种客户端形态
 
 桌面应用覆盖 Windows x64/arm64、Linux x64/arm64 与 macOS arm64，是自包含的 Avalonia 应用。
 
+<p align="center"><img src="../../assets/screenshots/profiles-zh.png" alt="配置档案页面" width="900" /></p>
+<p align="center">配置档案列表与活动档案</p>
+
+<p align="center"><img src="../../assets/screenshots/profiles-new-zh.png" alt="新建配置档案" width="900" /></p>
+<p align="center">新建配置档案：初始方案与常用字段</p>
+
+<p align="center"><img src="../../assets/screenshots/settings-zh.png" alt="设置页面" width="900" /></p>
+<p align="center">设置：捕获方式与高级 TUN 选项</p>
+
 ### 配置档案
 
 应用与 `tsubasa-sharp profile` 共用同一套配置档案目录（默认位于当前用户的 `TsubasaSharp/profiles` 下）。配置档案保存名称、服务器地址与端口、密码**环境变量名**、FEC 生成与修复数、HARQ、重排、混淆前缀、载体（`carrier`）、是否使用上游流（`upstreamStreams`）与 `lookName`。文件里没有明文密码：应用从你指定的环境变量读取密码。
 
-- **配置档案页面**负责新建、编辑、导入分享 URI/二维码、删除配置档案，并切换活动档案。`carrier`、`upstreamStreams` 与 `lookName` 在这里设置，不在设置页。
-- `lookName` 要求混淆为 `off`、载体为 UDP（`udp` 或 `auto`），并且必须是合法主机名；使用它时连接先走 QUIC 风格外观握手，该路径具备混合后量子保护。
-- `upstreamStreams=true` 为 `socks5` 与普通 TUN 选择 `CapStream` 上游风格流层（包含 REPAIR 流级 FEC、pacing、拥塞控制、流控与 DATAGRAM）而不是 `CapTsm`/TSMS/1；默认中继同时提供两种流。该实现有本仓库的协议测试、已知答案向量与中继集成测试，但没有使用真实上游二进制做实机互操作测试，也不保证时序行为与上游完全一致。`tun --l3-vpn` 要求 TSMS/1，会在创建隧道前拒绝启用 `upstreamStreams` 的配置档案。
+- **配置档案页面**负责新建、编辑、导入分享 URI/二维码、删除配置档案，并切换活动档案。`carrier`、`upstreamStreams` 与 `lookName` 在这里设置，不在设置页。活动档案带有**活动**标记，不再重复显示“设为活动”。
+- 新建档案从**初始方案**的**推荐**（默认）开始：名称 `recommended-v1`、地址 `127.0.0.1:443`、载体 `auto`、`obfsPrefix=tls`、FEC 16/0、HARQ 与重排关闭、无 Look 主机名。**初始方案**选择器（推荐 / 兼容上游版本）只对新档案显示；切到兼容上游版本会关闭混淆、清除 Look 主机名并恢复上游基线，编辑既有档案时选择器隐藏，不会静默覆盖已保存的字段。名称、服务器地址、端口和口令始终直接显示；“显示高级连接选项”后还有档案 ID、密码环境变量名、FEC、混淆、HARQ/重排、载体、`upstreamStreams` 与 `lookName`。已有非默认连接选项或出现校验错误时，高级区域会自动展开。
+- 在推荐初始方案下填写合法 `lookName` 会自动把 TLS 混淆设为 `off`；Look 要求混淆为 `off`、载体为 UDP（`udp` 或 `auto`），且不能与 fake-TCP 组合。使用它时连接先走 QUIC 风格外观握手，该路径具备混合后量子保护。
+- `upstreamStreams=true` 为 `socks5` 与普通 TUN 选择 `CapStream` 上游风格流层（包含 REPAIR 流级 FEC、pacing、拥塞控制、流控与 DATAGRAM）而不是 `CapTsm`/TSMS/1；默认中继同时提供两种流。真实二进制回环互操作已实测两个方向的 CapStream（本仓库 `UpstreamStreams` 测试入口到上游 `relay.NewServer`，以及上游 `relay.Client` 到本仓库 CLI 中继），上游中继需启用 `Streams:true`，客户端请求 `CapStream`，UDP 即可；详见[协议](protocol.md)。`tun --l3-vpn` 要求 TSMS/1，会在创建隧道前拒绝启用 `upstreamStreams` 的配置档案。
+- 导入的分享与已有档案 ID 相同时，界面把**另存为新档案（保留两者）**作为主要操作：保留原档案，为新副本分配带后缀的新 ID 和独立口令；**替换**是标为危险的操作，会更新现有档案及其本次运行口令。
 - `profile use` 只切换活动指针，不启动、停止或重启会话。桌面应用的“启动”按钮会在当前活动档案上建立会话。
 
 导入与导出只处理分享信息，不会把密码写入配置档案或秘密无关的导出结果；需要含密码的分享 URI 时请显式使用 `profile export --share-uri` 并保护输出。详见[配置](configuration.md)。
 
 ### 捕获方式
 
-在**设置**页选择捕获方式，捕获相关选项都保存在这里：
+在**设置**页选择捕获方式，捕获相关选项都保存在这里。全新安装默认选择 **TUN**（在支持的平台可用）。TUN 的接口、MTU、DNS、规则与适配器选项收在**显示高级 TUN 选项**后，并按平台能力显示；已保存的高级首选项无效时该区域会自动展开并显示警告。
+
 
 | 方式 | 行为 |
 | --- | --- |
@@ -31,7 +43,7 @@ Tsubasa-Sharp 提供桌面 GUI、Android、iOS 与命令行四种客户端形态
 
 设置页还提供：IPv6 开关（默认关闭）、是否使用托管 netstack、规则文件路径与规则清单路径、上游 DNS 服务器列表、DNS 传输方式（UDP、TCP、DoH、DoT）、DoH URL、DoT 主机与端口（默认 853）、DNS bootstrap 地址、TLS 服务器名称、中继 IP、MTU（默认 1400）、接口名、系统 DNS 覆盖、Linux DNS 后端、恢复日志路径、Windows 的 Wintun 适配器创建选项与 DLL 路径。输入的校验失败（例如地址列表非法或 URL 不是 HTTPS）会在启动前报错。首选项保存在应用数据目录下的 `capture.json`，其中没有凭据。文件完全不存在时使用该平台的默认捕获设置；现有文件为空、过大、不可读、格式错误、是目录或含非法值时会被报告为无效：设置页显示警告，启动或重启直接失败，不会回退到明文 UDP、系统代理或其他默认捕获。保存有效选项或重新选择捕获模式会重写有效文件并清除警告。捕获模式的切换是串行的：启动期间切换模式、在启动被无效首选项阻止期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的辅助程序；重试会等待上一个辅助程序退出并清理。
 
-TUN 子进程使用与 GUI 相同的捕获设置。GUI 会把 `--netstack gvisor|managed`、`--ipv6`、规则与 DNS 选项等传给 `tun`。GUI **不提供** `--gvisor-helper`、`--l3-vpn`、`--pq`、`--run-seconds` 或明文密码参数：辅助程序按可执行文件位置自动定位，后量子使用会话默认值（`auto`），原始 IP 三层 VPN 仅通过 CLI 使用。TUN 子进程同样不接受通过 `--password` 覆盖密码。应用不提供切断系统网络的“断开开关（kill switch）”。
+TUN 子进程使用与 GUI 相同的捕获设置。GUI 会把 `--netstack gvisor|managed`、`--ipv6`、规则与 DNS 选项等传给 `tun`。GUI **不提供** `--gvisor-helper`、`--l3-vpn`、`--pq`、`--run-seconds` 或明文密码参数：辅助程序按可执行文件位置自动定位；配置档案不保存 `--pq`，连接时按服务端要求与会话默认策略协商。原始 IP 三层 VPN 仅通过 CLI 使用。TUN 子进程同样不接受通过 `--password` 覆盖密码。应用不提供切断系统网络的“断开开关（kill switch）”。
 
 ### TUN 的运行方式与权限
 
@@ -89,11 +101,11 @@ iOS 应用是一个容器应用加一个 Network Extension 数据包隧道扩展
 | `relay` | 在本地监听并终结 Tsubasa 客户端会话的代理服务，提供上游流或 TSMS/1 流入口；与中继服务端共享同一套 v2 会话与会话协商代码 |
 | `socks5` | 无需特权即可使用的本地混合 SOCKS5/HTTP 代理，默认监听 `127.0.0.1:1080`，可从 `--profile PATH` 或命令行直接提供配置 |
 | `tun` | 创建系统隧道接口，支持 Windows/Linux/macOS；默认 gVisor 辅助程序，可选托管栈；支持规则、DNS、IPv6 与原始 IP 三层 VPN 模式 |
-| `profile` | 管理共享配置档案目录：列出、查看、设为活动、删除、导入与导出，不启动流量 |
+| `profile` | 管理共享配置档案目录：创建、列出、查看、设为活动、删除、导入与导出，不启动流量 |
 
 ### 配置档案参数与活动指针
 
-`socks5 --profile PATH`、`tun --profile PATH` 以及桌面应用接受的是配置档案文件或共享目录中的文件，不是配置档案 ID。`profile use ID` 只写活动指针供桌面与移动界面使用；命令行入口不会因为活动指针改变而改用另一个配置档案。`profile import` 接受分享 URI 或 UTF-8 文件，`--id` 可指定配置档案 ID（没有 `--name` 选项），已存在相同 ID 的配置档案时需 `--overwrite`。
+`socks5 --profile PATH`、`tun --profile PATH` 以及桌面应用接受的是配置档案文件或共享目录中的文件，不是配置档案 ID。`profile use ID` 只写活动指针供桌面与移动界面使用；命令行入口不会因为活动指针改变而改用另一个配置档案。`profile create` 按预设新建档案，必须提供 `--server HOST:PORT`，可选 `--preset recommended|upstream-compatible|basic`、`--name`、`--look-name`、`--carrier auto|udp|fake-tcp`、`--env`、`--id`、`--overwrite` 与 `--json`；它只保存密码环境变量名，不读取或保存密码。当前没有活动档案时，新创建或导入的档案会成为活动档案。`profile import` 接受分享 URI 或 UTF-8 文件，`--id` 可指定配置档案 ID（没有 `--name` 选项），已存在相同 ID 的配置档案时需 `--overwrite`。
 
 ### 载体选择
 
@@ -109,4 +121,4 @@ iOS 应用是一个容器应用加一个 Network Extension 数据包隧道扩展
 
 - 桌面 GUI 的 TUN 使用 gVisor 或托管栈；原始 IP 三层 VPN（`--l3-vpn`）、显式 `--pq`、`--gvisor-helper` 与 `--run-seconds` 仅 CLI 提供。原始 IP 三层 VPN 要求托管 netstack，并拒绝 `upstreamStreams=true` 的配置档案。
 - Android 不支持 fake-TCP、系统代理捕获或自定义规则文件；iOS 不支持 fake-TCP、系统代理、自定义规则文件或 gVisor 辅助程序，并且扩展启动依赖 Apple 签名授权。
-- 任何平台都不提供内核级断网开关；系统代理捕获只影响遵守系统代理设置的应用；不提供真实 QUIC/TLS 回退，也不实现与上游 VPN 协议的互操作。
+- 任何平台都不提供内核级断网开关；系统代理捕获只影响遵守系统代理设置的应用；不提供真实 QUIC/TLS 回退。与上游 Tsubasa 的互操作范围以[协议](protocol.md)的实测矩阵为准：基础 v2 与 CapStream 已有干净回环实测，Look/QUIC、fake-TCP、TUN 与其他扩展仍未实测。
