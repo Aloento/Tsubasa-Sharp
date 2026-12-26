@@ -172,8 +172,10 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
                     continue;
 
                 Span<byte> raw = buffer.AsSpan(0, received);
-                if (!address.HasValidIpChecksum || !address.HasValidTcpChecksum)
-                    CompleteOffloadedChecksums(raw, !address.HasValidIpChecksum, !address.HasValidTcpChecksum);
+                // Loopback packets captured after injection can have a valid-checksum flag
+                // while still carrying incomplete checksum fields. Repair by parsing the
+                // packet contents, never by trusting the offload metadata alone.
+                CompleteCapturedChecksums(raw);
                 if (!Ipv4Tcp.TryParse(raw, out ParsedTcpPacket segment, out _))
                     continue;
                 if (segment.DestinationPort != _port)
@@ -236,13 +238,12 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
     }
 
     /// <summary>
-    /// WinDivert reports whether each checksum was valid on capture. A NIC checksum-offload path
-    /// can hand over a packet with its checksum left incomplete; such a packet is marked invalid.
-    /// Complete only the checksum fields that the address marks invalid in the private, consumed
-    /// receive buffer, so the portable parser can validate the resulting packet. Captured packets
-    /// are never re-injected.
+    /// Recompute the IPv4 and TCP checksum fields in the private receive buffer before parsing.
+    /// Packets with checksum offload can carry incomplete checksum fields even when WinDivert's
+    /// address flags mark them valid; loopback packet injection can exhibit the same behavior.
+    /// The consumed packet is repaired in place and is never re-injected.
     /// </summary>
-    private static void CompleteOffloadedChecksums(Span<byte> packet, bool ipChecksumMissing, bool tcpChecksumMissing)
+    private static void CompleteCapturedChecksums(Span<byte> packet)
     {
         if (packet.Length < Ipv4HeaderLengthForSend || (packet[0] >> 4) != 4 || packet[9] != 6)
             return;
@@ -257,20 +258,15 @@ internal sealed class WindowsRawTcpSocket : IRawTcpSocket, IDisposable
         if (tcpHeaderLength < 20 || tcpHeaderLength > tcp.Length)
             return;
 
-        if (ipChecksumMissing)
-        {
-            packet[10] = 0;
-            packet[11] = 0;
-            BinaryPrimitives.WriteUInt16BigEndian(packet[10..], Ipv4Tcp.InternetChecksum(packet[..ipHeaderLength]));
-        }
-        if (tcpChecksumMissing)
-        {
-            Ipv4Address source = new(packet[12], packet[13], packet[14], packet[15]);
-            Ipv4Address destination = new(packet[16], packet[17], packet[18], packet[19]);
-            tcp[16] = 0;
-            tcp[17] = 0;
-            BinaryPrimitives.WriteUInt16BigEndian(tcp[16..], Ipv4Tcp.TcpChecksum(source, destination, tcp));
-        }
+        packet[10] = 0;
+        packet[11] = 0;
+        BinaryPrimitives.WriteUInt16BigEndian(packet[10..], Ipv4Tcp.InternetChecksum(packet[..ipHeaderLength]));
+
+        Ipv4Address source = new(packet[12], packet[13], packet[14], packet[15]);
+        Ipv4Address destination = new(packet[16], packet[17], packet[18], packet[19]);
+        tcp[16] = 0;
+        tcp[17] = 0;
+        BinaryPrimitives.WriteUInt16BigEndian(tcp[16..], Ipv4Tcp.TcpChecksum(source, destination, tcp));
     }
 
     private static nint OpenHandle(IWinDivertApi api, string filter, short priority, ulong flags, string role)

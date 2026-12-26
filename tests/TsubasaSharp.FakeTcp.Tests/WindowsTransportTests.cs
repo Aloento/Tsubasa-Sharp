@@ -256,6 +256,29 @@ public sealed class WindowsTransportTests
     }
 
     [Fact]
+    public async Task Socket_RepairsMissingChecksumsEvenWhenWinDivertFlagsClaimTheyAreValid()
+    {
+        var api = new RecordingWinDivertApi();
+        var received = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        byte[] packet = TestHelpers.BuildPacket(TcpFlags.Ack | TcpFlags.Psh, 21, 22, "loopback-offload"u8,
+            srcPort: 50000, dstPort: 4433, source: Ipv4Address.Parse("127.0.0.1"), destination: Ipv4Address.Parse("127.0.0.1"));
+        byte[] offloaded = packet.ToArray();
+        offloaded[10] = 0;
+        offloaded[11] = 0;
+        offloaded[20 + 16] = 0;
+        offloaded[20 + 17] = 0;
+
+        using (WindowsRawTcpSocket socket = WindowsRawTcpSocket.Open(api, 4433))
+        {
+            socket.Start((_, _, raw) => received.TrySetResult(raw.ToArray()), () => { });
+            api.Enqueue(offloaded, validChecksumFlags: true);
+            byte[] delivered = await received.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(Ipv4Tcp.TryParse(delivered, out _, out FakeTcpParseError error), error.ToString());
+            Assert.Equal(packet, delivered);
+        }
+    }
+
+    [Fact]
     public void Open_WhenSendHandleFails_ClosesReceiveHandleAndExplainsAdministratorRequirement()
     {
         var api = new RecordingWinDivertApi { FailOpenAtCall = 1, OpenFailureError = 5 };
