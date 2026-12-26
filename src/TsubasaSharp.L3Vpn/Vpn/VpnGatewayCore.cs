@@ -608,13 +608,17 @@ public sealed class VpnGatewayCore : IAsyncDisposable
 
     private static VpnSessionCloseReason ClosingReason(VpnPeerDirectory next, VpnPeer credential)
     {
+        bool nameRemains = false;
         foreach (VpnPeer peer in next.Peers)
         {
             if (!string.Equals(peer.Name, credential.Name, StringComparison.Ordinal)) continue;
+            nameRemains = true;
             if (!CryptographicOperations.FixedTimeEquals(peer.PskSpan, credential.PskSpan)) continue;
             return peer.IsRefused ? VpnSessionCloseReason.PeerRefused : VpnSessionCloseReason.PeerChanged;
         }
-        return VpnSessionCloseReason.PeerRemoved;
+        // A client whose name still exists under a new key has changed credentials;
+        // only a name that disappeared from the file counts as removed.
+        return nameRemains ? VpnSessionCloseReason.PeerChanged : VpnSessionCloseReason.PeerRemoved;
     }
 
     private static HashSet<string> CollectNames(VpnPeerDirectory directory)
