@@ -352,6 +352,8 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__PREFIX__", request.PrefixLength.ToString(CultureInfo.InvariantCulture)),
             ("__TUNNEL_PREFIX__", GetTunnelNetworkPrefix(request)),
             ("__GATEWAY_B64__", B64(gateway.ToString())),
+            ("__UP_INDEX__", state.UpstreamInterfaceIndex.ToString(CultureInfo.InvariantCulture)),
+            ("__EXPECTED_INDEX__", state.InterfaceIndex.ToString(CultureInfo.InvariantCulture)),
             ("__REMOVE_BYPASS_B64__", B64(removeJson)),
             ("__DHCP_B64__", B64(state.Dhcp)),
             ("__ORIGINAL_MTU__", state.Mtu.ToString(CultureInfo.InvariantCulture)),
@@ -360,6 +362,7 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             ("__ADDRESS6_B64__", B64((request.Ipv6TunnelAddress ?? IPAddress.IPv6Any).ToString())),
             ("__PREFIX6__", (request.EnableIpv6 ? request.Ipv6PrefixLength : 0).ToString(CultureInfo.InvariantCulture)),
             ("__GATEWAY6_B64__", B64(request.EnableIpv6 ? state.Ipv6UpstreamGateway! : "::")),
+            ("__UP_INDEX6__", (request.EnableIpv6 ? state.Ipv6UpstreamInterfaceIndex : 0).ToString(CultureInfo.InvariantCulture)),
             ("__REMOVE_BYPASS6_B64__", B64(removeJson6)),
             ("__DHCP6_B64__", B64(request.EnableIpv6 ? state.Ipv6Dhcp! : "Disabled")),
             ("__ORIGINAL_MTU6__", (request.EnableIpv6 ? state.Ipv6Mtu ?? state.Mtu : state.Mtu).ToString(CultureInfo.InvariantCulture)));
@@ -778,6 +781,9 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         $address = Decode-B64 '__ADDRESS_B64__'
         $prefix = __PREFIX__
         $gateway = Decode-B64 '__GATEWAY_B64__'
+        $upIndex = __UP_INDEX__
+        $upIndex6 = __UP_INDEX6__
+        $expectedIndex = __EXPECTED_INDEX__
         $removeBypass = Decode-B64StringArray '__REMOVE_BYPASS_B64__'
         $dhcpOriginal = Decode-B64 '__DHCP_B64__'
         $originalMtu = __ORIGINAL_MTU__
@@ -791,16 +797,19 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
         $originalMtu6 = __ORIGINAL_MTU6__
         foreach ($entry in $removeBypass) {
             $prefix32 = [string]$entry + '/32'
-            $routes = @(Get-NetRoute -DestinationPrefix $prefix32 -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { [string]$_.NextHop -eq $gateway })
+            # Only remove the host route this session installed: same destination, captured upstream
+            # interface and gateway. A route for the same destination via the same gateway on another
+            # interface is not ours.
+            $routes = @(Get-NetRoute -DestinationPrefix $prefix32 -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { [string]$_.NextHop -eq $gateway -and [int]$_.InterfaceIndex -eq $upIndex })
             foreach ($route in $routes) {
-                Remove-NetRoute -DestinationPrefix $prefix32 -InterfaceIndex ([int]$route.InterfaceIndex) -NextHop $gateway -AddressFamily IPv4 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
+                Remove-NetRoute -DestinationPrefix $prefix32 -InterfaceIndex $upIndex -NextHop $gateway -AddressFamily IPv4 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
             }
         }
         foreach ($entry in $removeBypass6) {
             $prefix128 = [string]$entry + '/128'
-            $routes = @(Get-NetRoute -DestinationPrefix $prefix128 -AddressFamily IPv6 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { [string]$_.NextHop -eq $gateway6 })
+            $routes = @(Get-NetRoute -DestinationPrefix $prefix128 -AddressFamily IPv6 -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { [string]$_.NextHop -eq $gateway6 -and [int]$_.InterfaceIndex -eq $upIndex6 })
             foreach ($route in $routes) {
-                Remove-NetRoute -DestinationPrefix $prefix128 -InterfaceIndex ([int]$route.InterfaceIndex) -NextHop $gateway6 -AddressFamily IPv6 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
+                Remove-NetRoute -DestinationPrefix $prefix128 -InterfaceIndex $upIndex6 -NextHop $gateway6 -AddressFamily IPv6 -PolicyStore ActiveStore -Confirm:$false -ErrorAction Stop | Out-Null
             }
         }
         $adapter = @(Get-NetAdapter -Name $name -ErrorAction SilentlyContinue)
@@ -809,6 +818,12 @@ public sealed class WindowsTunnelPlatform : ITunnelPlatform
             exit 0
         }
         $ifIndex = [int]$adapter[0].ifIndex
+        if ($ifIndex -ne $expectedIndex) {
+            # The adapter carrying the captured name is no longer the one this session changed; never
+            # apply the captured DNS/MTU/DHCP/routes to a replacement or unrelated interface.
+            '{"ok":true,"interfacePresent":false}'
+            exit 0
+        }
         foreach ($destination in @('0.0.0.0/1', '128.0.0.0/1', $tunnelPrefix)) {
             $routes = @(Get-NetRoute -DestinationPrefix $destination -InterfaceIndex $ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
             foreach ($route in $routes) {

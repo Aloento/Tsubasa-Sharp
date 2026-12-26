@@ -1,4 +1,5 @@
 using System.Net;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using TsubasaSharp.Tun.Runtime;
@@ -454,6 +455,243 @@ public sealed class WindowsTunnelPlatformTests
         TunnelPlatformException missingError = await Assert.ThrowsAsync<TunnelPlatformException>(async () =>
             await new WindowsTunnelPlatform(missingRunner).CaptureAsync(TestPlatformRequests.CreateIpv6()));
         Assert.Contains("missing ipv6DefaultRoutes", missingError.Message);
+    }
+
+    [Fact]
+    public async Task Restore_script_scopes_bypass_route_cleanup_to_the_captured_upstream_interface()
+    {
+        var runner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CaptureJsonWithIpv6()) };
+        var platform = new WindowsTunnelPlatform(runner);
+        TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6();
+        TunnelPlatformSnapshot snapshot = await platform.CaptureAsync(request);
+        runner.Calls.Clear();
+        runner.Handler = (_, _) => FakeTunnelProcessRunner.Ok("""{"ok":true,"interfacePresent":true}""");
+
+        await platform.RestoreAsync(snapshot, request);
+
+        string script = DecodeScript(Assert.Single(runner.Calls));
+        Assert.Contains("$expectedIndex = 17", script);
+        Assert.Contains("$upIndex = 4", script);
+        Assert.Contains("$upIndex6 = 6", script);
+        Assert.Contains("[string]$_.NextHop -eq $gateway -and [int]$_.InterfaceIndex -eq $upIndex", script);
+        Assert.Contains("[string]$_.NextHop -eq $gateway6 -and [int]$_.InterfaceIndex -eq $upIndex6", script);
+        Assert.Contains("Remove-NetRoute -DestinationPrefix $prefix32 -InterfaceIndex $upIndex -NextHop $gateway", script);
+        Assert.Contains("Remove-NetRoute -DestinationPrefix $prefix128 -InterfaceIndex $upIndex6 -NextHop $gateway6", script);
+        string bypassCleanup = script[..script.IndexOf("$adapter = @(Get-NetAdapter", StringComparison.Ordinal)];
+        Assert.Contains("-InterfaceIndex $upIndex", bypassCleanup);
+        Assert.Contains("-InterfaceIndex $upIndex6", bypassCleanup);
+        int guard = script.IndexOf("if ($ifIndex -ne $expectedIndex)", StringComparison.Ordinal);
+        int firstMutation = script.IndexOf("foreach ($destination in @('0.0.0.0/1'", StringComparison.Ordinal);
+        Assert.True(guard > 0 && guard < firstMutation, "The ifIndex guard must run before adapter mutations.");
+        Assert.True(guard > script.IndexOf("$adapter = @(Get-NetAdapter", StringComparison.Ordinal), "Bypass cleanup must run before the adapter guard.");
+        Assert.DoesNotContain("__", script);
+    }
+
+    [Fact]
+    public async Task Windows_restore_skips_adapter_mutations_when_replacement_adapter_has_a_different_index()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string tempDirectory = Path.Combine(Path.GetTempPath(), "tsubasa-restore-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        try
+        {
+            string logPath = Path.Combine(tempDirectory, "calls.log");
+            var captureRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CaptureJsonWithIpv6()) };
+            var capturePlatform = new WindowsTunnelPlatform(captureRunner);
+            TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6();
+            TunnelPlatformSnapshot snapshot = await capturePlatform.CaptureAsync(request);
+            var runner = new PowerShellRestoreTestRunner(adapterIndex: 18, logPath);
+
+            await new WindowsTunnelPlatform(runner).RestoreAsync(snapshot, request);
+
+            Assert.Equal(1, runner.Invocations);
+            Assert.Contains("\"interfacePresent\":false", runner.LastOutput);
+            string[] calls = await File.ReadAllLinesAsync(logPath);
+            Assert.Equal(
+                new[]
+                {
+                    "Get-NetRoute dst=192.0.2.53/32 family=IPv4 index=0",
+                    "Remove-NetRoute dst=192.0.2.53/32 index=4 next=192.0.2.1 family=IPv4 store=ActiveStore",
+                    "Get-NetRoute dst=2001:db8:1::10/128 family=IPv6 index=0",
+                    "Remove-NetRoute dst=2001:db8:1::10/128 index=6 next=fe80::1 family=IPv6 store=ActiveStore",
+                    "Get-NetAdapter name=tsubasa0",
+                },
+                calls);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Windows_restore_deletes_only_bypass_routes_owned_by_the_captured_upstream_interface()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string tempDirectory = Path.Combine(Path.GetTempPath(), "tsubasa-restore-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDirectory);
+        try
+        {
+            string logPath = Path.Combine(tempDirectory, "calls.log");
+            var captureRunner = new FakeTunnelProcessRunner { Handler = (_, _) => FakeTunnelProcessRunner.Ok(CaptureJsonWithIpv6()) };
+            var capturePlatform = new WindowsTunnelPlatform(captureRunner);
+            TunnelPlatformRequest request = TestPlatformRequests.CreateIpv6();
+            TunnelPlatformSnapshot snapshot = await capturePlatform.CaptureAsync(request);
+            var runner = new PowerShellRestoreTestRunner(adapterIndex: 17, logPath);
+
+            await new WindowsTunnelPlatform(runner).RestoreAsync(snapshot, request);
+
+            Assert.Equal(1, runner.Invocations);
+            Assert.Contains("\"interfacePresent\":true", runner.LastOutput);
+            string[] calls = await File.ReadAllLinesAsync(logPath);
+            Assert.DoesNotContain(calls, static line => line.Contains("index=9", StringComparison.Ordinal));
+            Assert.Equal(1, calls.Count(static line => line == "Remove-NetRoute dst=192.0.2.53/32 index=4 next=192.0.2.1 family=IPv4 store=ActiveStore"));
+            Assert.Equal(1, calls.Count(static line => line == "Remove-NetRoute dst=2001:db8:1::10/128 index=6 next=fe80::1 family=IPv6 store=ActiveStore"));
+            Assert.Contains("Get-NetAdapter name=tsubasa0", calls);
+            Assert.Contains("Remove-NetRoute dst=0.0.0.0/1 index=17 next= family=IPv4 store=ActiveStore", calls);
+            Assert.Contains("Remove-NetRoute dst=128.0.0.0/1 index=17 next= family=IPv4 store=ActiveStore", calls);
+            Assert.Contains("Remove-NetRoute dst=10.111.222.0/30 index=17 next= family=IPv4 store=ActiveStore", calls);
+            Assert.Contains("Get-NetIPAddress index=17 family=IPv4 address=10.111.222.1", calls);
+            Assert.Contains("Remove-NetIPAddress index=17 family=IPv4 address=10.111.222.1 prefix=30", calls);
+            Assert.Contains("Remove-NetRoute dst=::/1 index=17 next= family=IPv6 store=ActiveStore", calls);
+            Assert.Contains("Remove-NetRoute dst=8000::/1 index=17 next= family=IPv6 store=ActiveStore", calls);
+            Assert.Contains("Remove-NetRoute dst=fd00:111:222::/126 index=17 next= family=IPv6 store=ActiveStore", calls);
+            Assert.Contains("Get-NetIPAddress index=17 family=IPv6 address=fd00:111:222::1", calls);
+            Assert.Contains("Remove-NetIPAddress index=17 family=IPv6 address=fd00:111:222::1 prefix=126", calls);
+            Assert.Contains("Set-DnsClientServerAddress index=17 reset=True", calls);
+            Assert.Contains("Set-NetIPInterface index=17 family=IPv4 mtu=1500 dhcp=", calls);
+            Assert.Contains("Set-NetIPInterface index=17 family=IPv4 mtu=0 dhcp=Enabled", calls);
+            Assert.Contains("Set-NetIPInterface index=17 family=IPv6 mtu=1460 dhcp=", calls);
+            Assert.Contains("Set-NetIPInterface index=17 family=IPv6 mtu=0 dhcp=Disabled", calls);
+        }
+        finally
+        {
+            Directory.Delete(tempDirectory, recursive: true);
+        }
+    }
+
+    private sealed class PowerShellRestoreTestRunner : ITunnelProcessRunner
+    {
+        private readonly int _adapterIndex;
+        private readonly string _logPath;
+
+        public PowerShellRestoreTestRunner(int adapterIndex, string logPath)
+        {
+            _adapterIndex = adapterIndex;
+            _logPath = logPath;
+        }
+
+        public int Invocations { get; private set; }
+        public string LastOutput { get; private set; } = string.Empty;
+        public string LastError { get; private set; } = string.Empty;
+
+        public async ValueTask<TunnelProcessResult> RunAsync(string fileName, IReadOnlyList<string> arguments, CancellationToken cancellationToken = default)
+        {
+            Invocations++;
+            Assert.Equal(WindowsTunnelPlatform.DefaultPowerShellExecutable, fileName);
+            string restoreScript = Encoding.Unicode.GetString(Convert.FromBase64String(arguments[6]));
+            string tempDirectory = Path.Combine(Path.GetTempPath(), "tsubasa-restore-script-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDirectory);
+            string scriptPath = Path.Combine(tempDirectory, "restore.ps1");
+            try
+            {
+                File.WriteAllText(scriptPath, RestoreStubScript(_adapterIndex, _logPath) + "\n" + restoreScript, new UTF8Encoding(false));
+                var startInfo = new ProcessStartInfo(fileName)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                foreach (string argument in new[] { "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath })
+                    startInfo.ArgumentList.Add(argument);
+                using Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start PowerShell.");
+                Task<string> outputTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+                Task<string> errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(30));
+                try
+                {
+                    await process.WaitForExitAsync(timeout.Token);
+                }
+                catch
+                {
+                    try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                    throw;
+                }
+                LastOutput = await outputTask;
+                LastError = await errorTask;
+                return new TunnelProcessResult(process.ExitCode, LastOutput, LastError);
+            }
+            finally
+            {
+                Directory.Delete(tempDirectory, recursive: true);
+            }
+        }
+    }
+
+    private static string RestoreStubScript(int adapterIndex, string logPath)
+    {
+        string logLiteral = logPath.Replace("'", "''", StringComparison.Ordinal);
+        const string template = """
+            $script:TestLogPath = '__LOG_PATH__'
+            $script:TestAdapterIndex = __ADAPTER_INDEX__
+            function Write-TestLog([string]$message) { Add-Content -LiteralPath $script:TestLogPath -Value $message }
+            function Get-NetAdapter {
+                [CmdletBinding()]
+                param([string]$Name)
+                Write-TestLog ("Get-NetAdapter name=" + $Name)
+                if ($script:TestAdapterIndex -gt 0) {
+                    [pscustomobject]@{ Name = $Name; ifIndex = $script:TestAdapterIndex }
+                }
+            }
+            function Get-NetRoute {
+                [CmdletBinding()]
+                param([string]$DestinationPrefix, [string]$AddressFamily, [string]$PolicyStore, [int]$InterfaceIndex = 0)
+                Write-TestLog ("Get-NetRoute dst=" + $DestinationPrefix + " family=" + $AddressFamily + " index=" + $InterfaceIndex)
+                if ($DestinationPrefix -eq '192.0.2.53/32') {
+                    [pscustomobject]@{ DestinationPrefix = $DestinationPrefix; NextHop = '192.0.2.1'; InterfaceIndex = 4; AddressFamily = 'IPv4' }
+                    [pscustomobject]@{ DestinationPrefix = $DestinationPrefix; NextHop = '192.0.2.1'; InterfaceIndex = 9; AddressFamily = 'IPv4' }
+                } elseif ($DestinationPrefix -eq '2001:db8:1::10/128') {
+                    [pscustomobject]@{ DestinationPrefix = $DestinationPrefix; NextHop = 'fe80::1'; InterfaceIndex = 6; AddressFamily = 'IPv6' }
+                    [pscustomobject]@{ DestinationPrefix = $DestinationPrefix; NextHop = 'fe80::1'; InterfaceIndex = 9; AddressFamily = 'IPv6' }
+                } else {
+                    [pscustomobject]@{ DestinationPrefix = $DestinationPrefix; NextHop = $null; InterfaceIndex = $InterfaceIndex; AddressFamily = $AddressFamily }
+                }
+            }
+            function Remove-NetRoute {
+                [CmdletBinding(SupportsShouldProcess = $true)]
+                param([string]$DestinationPrefix, [int]$InterfaceIndex, [string]$NextHop = '', [string]$AddressFamily, [string]$PolicyStore)
+                Write-TestLog ("Remove-NetRoute dst=" + $DestinationPrefix + " index=" + $InterfaceIndex + " next=" + $NextHop + " family=" + $AddressFamily + " store=" + $PolicyStore)
+            }
+            function Get-NetIPAddress {
+                [CmdletBinding()]
+                param([int]$InterfaceIndex, [string]$AddressFamily, [string]$IPAddress)
+                Write-TestLog ("Get-NetIPAddress index=" + $InterfaceIndex + " family=" + $AddressFamily + " address=" + $IPAddress)
+                if ($InterfaceIndex -eq 17) {
+                    $prefixLength = if ($AddressFamily -eq 'IPv6') { 126 } else { 30 }
+                    [pscustomobject]@{ InterfaceIndex = $InterfaceIndex; AddressFamily = $AddressFamily; IPAddress = $IPAddress; PrefixLength = $prefixLength }
+                }
+            }
+            function Remove-NetIPAddress {
+                [CmdletBinding(SupportsShouldProcess = $true)]
+                param([int]$InterfaceIndex, [string]$AddressFamily, [string]$IPAddress, [int]$PrefixLength)
+                Write-TestLog ("Remove-NetIPAddress index=" + $InterfaceIndex + " family=" + $AddressFamily + " address=" + $IPAddress + " prefix=" + $PrefixLength)
+            }
+            function Set-DnsClientServerAddress {
+                [CmdletBinding(SupportsShouldProcess = $true)]
+                param([int]$InterfaceIndex, [switch]$ResetServerAddresses)
+                Write-TestLog ("Set-DnsClientServerAddress index=" + $InterfaceIndex + " reset=" + [bool]$ResetServerAddresses)
+            }
+            function Set-NetIPInterface {
+                [CmdletBinding(SupportsShouldProcess = $true)]
+                param([int]$InterfaceIndex, [string]$AddressFamily, [int]$NlMtuBytes = 0, [string]$Dhcp = '')
+                Write-TestLog ("Set-NetIPInterface index=" + $InterfaceIndex + " family=" + $AddressFamily + " mtu=" + $NlMtuBytes + " dhcp=" + $Dhcp)
+            }
+            """;
+        return template
+            .Replace("__LOG_PATH__", logLiteral, StringComparison.Ordinal)
+            .Replace("__ADAPTER_INDEX__", adapterIndex.ToString(), StringComparison.Ordinal);
     }
 
     private static string CaptureJsonWithIpv6()

@@ -430,9 +430,10 @@ public sealed class TunDataPlane : IAsyncDisposable
             Task upload = PumpL3DeviceToSessionAsync(_device, session, maxPacketBytes, linked.Token);
             Task download = PumpL3SessionToDeviceAsync(session, _device, maxPacketBytes, linked.Token);
             Task first = await Task.WhenAny(upload, download).ConfigureAwait(false);
-            if (ReferenceEquals(first, upload) && upload.IsCompletedSuccessfully)
-                await session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+            bool sendBye = ReferenceEquals(first, upload) && upload.IsCompletedSuccessfully;
             await linked.CancelAsync().ConfigureAwait(false);
+            if (sendBye)
+                await CloseL3VpnSessionBestEffortAsync(session).ConfigureAwait(false);
             try
             {
                 await Task.WhenAll(upload, download).ConfigureAwait(false);
@@ -446,7 +447,7 @@ public sealed class TunDataPlane : IAsyncDisposable
         {
             Volatile.Write(ref _l3Active, 0);
             if (session is not null)
-                await session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+                await CloseL3VpnSessionBestEffortAsync(session).ConfigureAwait(false);
             if (stream is not null)
             {
                 try { await stream.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
@@ -456,6 +457,19 @@ public sealed class TunDataPlane : IAsyncDisposable
                 try { await relay.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
             }
         }
+    }
+
+    /// <summary>
+    /// A bounded best-effort bye for the Layer 3 session. The stream can apply backpressure from a
+    /// stalled relay flow-control window; writing the bye with an infinite token would keep the run
+    /// loop (and therefore TUN teardown and OS state restore) blocked indefinitely.
+    /// </summary>
+    internal static readonly TimeSpan L3VpnCloseTimeout = TimeSpan.FromSeconds(2);
+
+    internal static async Task CloseL3VpnSessionBestEffortAsync(L3VpnClientSession session)
+    {
+        using var timeout = new CancellationTokenSource(L3VpnCloseTimeout);
+        await session.CloseAsync(timeout.Token).ConfigureAwait(false);
     }
 
     private async Task PumpL3DeviceToSessionAsync(ITunDevice device, L3VpnClientSession session, int maxPacketBytes, CancellationToken cancellationToken)
