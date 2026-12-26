@@ -2,53 +2,65 @@
 
 **简体中文** | [English](../en/cli.md) · [项目 README](../../README.zh-CN.md)
 
-`tsubasa-sharp` 是一个单独的 NativeAOT 可执行文件（Windows 为 `tsubasa-sharp.exe`），服务端命令与客户端命令都在其中。本页按命令组列出语法、选项、行为、JSON 结构与退出码；协议与配置细节见[协议](protocol.md)与[配置](configuration.md)。
+`tsubasa-sharp` 是发布包中的 NativeAOT 命令行程序，同一个可执行文件提供中继服务端、本地代理、TUN、配置档案、服务状态、发布与更新命令。每个命令都支持 `tsubasa-sharp COMMAND --help`。需要后台运行的 TUN 不在此列：`tun` 是前台进程，由桌面应用或终端负责启动和停止。
 
 ## 约定
 
-- 语法：`tsubasa-sharp <command> [subcommand] [options]`。每个命令都接受 `--help` / `-h`；`tsubasa-sharp --help` 列出命令组。
-- 退出码：`0` 成功；`1` 运行失败或校验失败；`2` 用法错误。个别命令另有说明（例如 `serve` 正常 Ctrl+C 退出为 0，`doctor` 在任一已执行检查失败时为 1）。
-- 错误格式：文本模式在标准错误输出 `tsubasa-sharp: <CODE>: <message>`；使用 `--json` 的命令把错误 JSON 写到标准输出，用法错误仍写标准错误。错误消息从不回显配置内容、密码、分享 URI 或密钥材料。
-- `--json` 输出单个紧凑的 UTF-8 JSON 对象，每个命令有自己的 `schema` 与版本号（通常 `v:1`）。
-- 密码来源：`--password PW` 会出现在进程列表中，建议改用环境变量。直接 `client`/`server` 在省略 `--password` 时读取 `TSUBASA_PASSWORD`；`socks5`/`tun` 使用配置档案指定的环境变量名（缺省 `TSUBASA_PASSWORD`）。
-- `--carrier` 只属于 `relay` 与 `socks5`（以及配置档案的 `carrier` 字段）；直接 `client`/`server` 是 UDP，传入 `--carrier` 会得到用法错误。
-- `relay` 与 `socks5` 的载体取值为 `auto`（默认）、`udp`、`fake-tcp`。`fake-tcp` 只在 Linux x64/arm64 且有 raw socket 与 RST 抑制权限时可用；不支持时显式选择会失败，`auto` 则只用 UDP。
-- 修改配置档案的命令只操作文件，不启动或停止任何会话。
+- 退出码 0 表示成功，1 表示运行或校验失败，2 表示用法错误（未知命令、缺少参数或非法参数值）。
+- 需要密码时优先读取环境变量 `TSUBASA_PASSWORD`；`--password PW` 可覆盖它，但明文密码会出现在进程命令行中，只应在受控环境使用。密码从不会被打印或写入 JSON。
+- `--json` 输出结构化结果；**成功与错误均不会包含密码或完整分享 URI**，除非命令明确标注为机密输出。
+- `--control` 的 NDJSON 事件写到标准输出，日志与错误写到标准错误；不使用 `--control` 时标准输出只用于命令结果。
 
-## 全局命令（version、doctor、status）
-
-### `version`
+## `version`
 
 ```text
 tsubasa-sharp version [--json]
 tsubasa-sharp --version [--json]
 ```
 
-输出构建版本、源码提交、运行时形态（`CoreCLR` 或 `NativeAOT`）、运行时版本与 RID。JSON 结构为 `tsubasa-sharp.version` v1：`version`、`buildCommit`、`runtime`、`runtimeVersion`、`runtimeIdentifier`。退出码 0 成功，2 用法错误。
+打印构建与运行环境元数据。`--version --json` 等价于 `version --json`。
 
-### `doctor`
+## `doctor`
 
 ```text
 tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]
 ```
 
-`doctor` 是离线预检，从不联系服务器、不修改系统。默认检查运行时与平台、可执行文件可读性与内嵌密码学自测（Argon2id、X25519、AES-256-GCM），并报告本机载体与 fake-TCP 能力（carrier/fakeTcp）。可选检查：
+执行离线预检，检查平台能力、辅助程序、Wintun、fake-TCP（含细节）等。`--check` 是仅报告的自动化模式，不提示也不修复；`--profile PATH` 校验配置文件；`--listen HOST:PORT` 与 `--transport udp|tcp` 检查该地址在检查时刻能否绑定。无法在离线进程检查的项目列在 `notRun`（`runtime-only` 或 `unavailable`），不计为通过。
 
-- `--profile PATH`：严格加载并校验一个版本 1 配置档案；不会读取或打印它指向的密码环境变量。
-- `--listen HOST:PORT`：校验监听地址（数字 IP、`*` 或 `localhost`，不做 DNS 解析）并尝试绑定一次；`--transport udp|tcp`（默认 `udp`）选择探测 UDP 还是 TCP，端口需在 1..65535。
-- `--check`：仅报告模式，不提示也不修复。
-- `--recovery`：追加本地文件系统的只读检查（`checks[].id="recovery"`）。默认在桌面数据目录中检查 TUN 恢复日志与系统代理恢复账本；`--data-dir PATH` 指定其它目录并隐含 `--recovery`，且优先于 `TSUBASA_ELEVATION_DATA_DIR`。两份文件都不存在时通过；有效的待恢复文件返回 `E_DOCTOR_RECOVERY_PENDING`（实时捕获期间也可能存在，需先停止捕获再重试）；另有 `E_DOCTOR_RECOVERY_CORRUPT`、`E_DOCTOR_RECOVERY_UNREADABLE`、`E_DOCTOR_RECOVERY_DATA_DIRECTORY`。`data` 给出 `dataDirectory`、`tunnelJournal`、`systemProxyLedger`（`absent`/`present`/`corrupt`/`unreadable`），不包含文件内容。该检查不创建目录或锁，不恢复、不删除任何文件，也不验证实时操作系统路由、DNS、代理设置或捕获所有权。未传 `--recovery` 时检查集合与输出不变。
-- `--json`：输出 `tsubasa-sharp.doctor` v1：`mode:'preflight'`、`ok`、`complete:false`、`check`、`checkedAt`、`summary:{pass,fail,skipped,runtimeOnly,unavailable}`、`checks:[{id,status,code,detail,data}]`、`notRun:[{id,status:'runtime-only|unavailable',code,detail}]`。
+`--recovery` 增加只读恢复检查（`checks[].id = "recovery"`），只检查 TUN 恢复日志与系统代理恢复账本文件，不检查操作系统的实时路由、DNS 或代理状态，也不确认当前捕获归属；它不创建目录、锁，不恢复或删除任何文件。`--data-dir PATH` 隐含启用该检查，并为记录文件选择数据目录；它覆盖 `TSUBASA_ELEVATION_DATA_DIR`。两个文件都不存在时通过；存在有效待恢复记录时失败 `E_DOCTOR_RECOVERY_PENDING`（活动捕获期间可能是正常状态，停止后重跑）；文件损坏、不可读或数据目录不可用时分别报 `E_DOCTOR_RECOVERY_CORRUPT`、`E_DOCTOR_RECOVERY_UNREADABLE`、`E_DOCTOR_RECOVERY_DATA_DIRECTORY`。JSON 的 `data` 只给出 `dataDirectory`、`tunnelJournal`、`systemProxyLedger` 各自的 `absent`、`present`、`corrupt` 或 `unreadable`，从不输出文件内容。不加 `--recovery` 时行为与输出不变。退出码：0 所有已执行检查通过，1 有已执行检查失败，2 用法错误。
 
-`ok` 只根据已执行的检查计算；`notRun` 中的项目（服务、时钟偏差、对外可达性、本地握手、监听器健康、TUN、实时路由/DNS/代理残留、安装权限）不计为通过。成功绑定只证明检查时可用。`--recovery` 只查看本地恢复文件，不能验证实时路由、DNS 或系统代理状态。退出码：0 所有已执行检查通过，1 至少一项失败，2 用法错误。
-
-### `status`
+## `status`
 
 ```text
 tsubasa-sharp status [--json] [--state-file PATH]
 ```
 
-读取 `serve` 写入的服务状态文件并交叉检查进程。默认位置：Linux `/run/tsubasa-sharp/status.json`；Windows `C:\ProgramData\TsubasaSharp\status.json`；macOS `/Library/Application Support/TsubasaSharp/status.json`。状态文件 schema 为 `tsubasa-sharp.service-state` v1。心跳超过 30 秒、文件缺失、进程不存在或内容非法都会反映在报告中（`stale`、`unknown` 及原因）；只要产出报告就以 0 退出，用法错误为 2。`--json` 的报告 schema 为 `tsubasa-sharp.status`。
+从服务状态文件报告 `stopped`、`running` 或 `unknown`，并给出证据来源（进程 PID、启动时间、心跳时间与监听地址）。未传 `--state-file` 时使用平台默认路径。无论报告哪种状态（包括 `unknown`）都退出 0；只有用法错误退出 2。状态语义见[服务端](server.md)与[运维与故障排查](operations.md)。
+
+## `profile`
+
+管理桌面/移动界面共享的配置档案目录。`--dir PATH` 可以指向另一个目录（`list` 支持）。目录默认为当前用户的 `TsubasaSharp/profiles`。
+
+```text
+tsubasa-sharp profile list   [--json] [--dir PATH]
+tsubasa-sharp profile show   [ID] [--dir PATH]
+tsubasa-sharp profile use    ID [--dir PATH]
+tsubasa-sharp profile delete ID [--dir PATH]
+tsubasa-sharp profile import (--uri TEXT | --file PATH) [--id ID] [--overwrite] [--dir PATH]
+tsubasa-sharp profile export ID [--json | --share-uri] [--dir PATH]
+```
+
+- **`list`** 列出有效配置档案与无法解析的条目，并用星号标记活动档案。JSON 模式（schema `tsubasa-sharp.profile.list`）包含 `directory`、`active {status,id,message}`、`profiles` 与 `invalid`。`active.status` 为 `none`、`active`、`missingProfile`、`invalidProfile`、`invalidActiveFile`。活动指针损坏或指向不存在的档案时仍会列出其余档案并退出 0。
+- **`show [ID]`** 显示不含机密的配置档案对象；省略 ID 时显示活动档案。活动指针缺失或损坏、指定档案不存在或无效时退出 1。JSON schema `tsubasa-sharp.profile.show` 包含 `active`、`profile`、`activeStatus`、`activeId`。
+- **`use ID`**（别名 `activate`）校验配置档案，然后以原子写入保存活动指针。它**不会**启动、停止或重启任何客户端进程；`socks5 --profile PATH` 与 `tun --profile PATH` 也不读取这个指针。JSON schema `tsubasa-sharp.profile.use`。
+- **`delete ID`** 删除配置档案文件。如果删除的是活动档案，指针会保持不变并报告 `missingProfile`（与应用目录行为一致），不会自动改选另一个档案。JSON schema `tsubasa-sharp.profile.delete`。
+- **`import`** 解码恰好一个分享 URI 或 UTF-8 分享文件。配置档案 ID 默认由分享名称生成，`--id` 可覆盖它（没有 `--name` 选项）；目标 ID 已存在时必须加 `--overwrite`。如果目录中尚无活动档案，导入的档案会成为活动档案。**密码不会被保存、打印或放入 JSON**：导入后需要自行设置配置档案引用的环境变量，供 `socks5`、`tun` 与桌面应用读取。JSON 输出含 `activated` 与 `passwordStored: false`（schema `tsubasa-sharp.profile.import`）。
+- **`export ID`** 默认与 `--json` 都输出**不含机密**的 `ShareExport`（schema `tsubasa-sharp.share.export`，`containsSecret=false`），不读取任何密码；默认文本把密码显示为 `<redacted>`。`--share-uri` 是**机密输出**：读取该配置档案引用的环境变量，向标准错误打印警告，并把包含密码的完整分享 URI 写到标准输出；不能与 `--json` 同时使用；环境变量缺失或密码无效时失败且不回显密码值。导入与导出都会保留 `carrier`、`upstreamStreams`（仅在为真时写出）与 `lookName`（设置时写出）；不含这些字段的旧分享仍可解析，载体按 `auto` 处理。
+
+配置档案对象包含：`id`、`name`、`serverHost`、`serverPort`、`passwordEnvironmentVariable`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`、`carrier`、`upstreamStreams`、`lookName`、`active`。`carrier` 为 `auto`、`udp` 或 `fake-tcp`；`upstreamStreams=true` 选择 `CapStream` 上游风格流层（部分实现的测试路径，不保证与上游流实现互通，常规路径为 TSMS/1）；`lookName` 是 QUIC 外观服务器的可选名称（关闭时为 `null`）。
+
+运行失败退出 1：非 JSON 模式在标准错误打印 `tsubasa-sharp: CODE: message`；`--json` 在标准输出打印 schema `tsubasa-sharp.profile.error`（`v=1`、`ok=false`、`command`、`code`、`message`）。用法错误退出 2。错误码包括 `E_PROFILE_INVALID_ID`、`E_PROFILE_NOT_FOUND`、`E_PROFILE_EXISTS`、`E_PROFILE_PASSWORD_MISSING`、`E_PROFILE_PASSWORD_INVALID`、`E_PROFILE_ACTIVE_MISSING`、`E_PROFILE_ACTIVE_INVALID`、`E_PROFILE_ACTIVE_INVALID_FILE`、`E_PROFILE_INVALID_PROFILE_FILE`、`E_PROFILE_LIMIT_REACHED`、`E_PROFILE_IO_FAILURE`，以及 `E_SHARE_IMPORT_*`、`E_SHARE_URI_*`、`E_PROFILE_EXPORT_*`。
 
 ## `setup server`
 
@@ -58,25 +70,16 @@ tsubasa-sharp setup server --port PORT [--host HOST] [--listen HOST:PORT] [--nam
     [--force] [--json]
 ```
 
-生成 `server.json` 并打印保密的分享材料。默认值：`--listen *:PORT`（IPv4 与 IPv6 全部接口）、`--name basic-v1`、`--transport auto`、FEC 代大小 16、修复数 0、HARQ 与重排关闭、混淆关闭；`--host` 省略时自动选择第一个可用对外 IPv4（否则 `127.0.0.1` 并警告）。`--config` 默认 Linux `/etc/tsubasa-sharp/server.json`、Windows 与 macOS 用户数据目录下的 `TsubasaSharp/server.json`。
-
-行为：
-
-- 写入的配置、`--uri-file` 与 `--qr-png` 路径必须互不相同；已存在时默认拒绝，`--force` 才覆盖；Unix 上文件为仅所有者可读（0600），写入是原子的。
-- 文本模式打印警告、完整分享 URI 与终端二维码；`--uri-file` 把 URI 写入文件并隐藏终端 URI 与二维码；`--qr-png` 写入包含完整机密的二维码 PNG，文本模式仍会打印 URI，除非同时使用 `--uri-file`。二维码载荷超过 2331 个 UTF-8 字节返回 `E_SETUP_QR_TOO_LARGE`。
-- 不安装或启动服务，不修改防火墙，不探测对外可达性。
-- `--json` 成功输出 `tsubasa-sharp.setup.server` v1：`ok`、`started:false`、`serviceManaged:false`、`lookSiteChecked:false`、`containsSecret`、`configContainsSecret`、`configPath`、`shareUri:null`、`uriFile`、`name`、`advertise`、`listen`、`transport`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`、`terminalQr:false`、`qrPng`、`qrPngContainsSecret`、`warning`、`nextSteps`。JSON 从不包含 URI、密码或二维码。
-- JSON 错误使用 `tsubasa-sharp.setup.server.error` v1：`{ ok:false, started:false, code, message }`。退出码 0 创建成功，1 运行/配置失败，2 用法错误。
+生成严格 v1 服务端配置并打印分享信息（文本模式含机密；`--json` 不含机密），不安装服务、不启动中继、不修改防火墙、不探测 `lookSite`。默认监听 `*:PORT`（双栈），`--host` 优先选用可用的非回环 IPv4 地址，否则 IPv6，仍无则 `127.0.0.1`；默认名称 `basic-v1`、载体 `auto`、`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`、`obfsPrefix=off`、`postQuantum=auto`。Linux 默认配置文件为 `/etc/tsubasa-sharp/server.json`；Windows 与 macOS 默认位于用户配置目录。已存在的文件拒绝覆盖，除非 `--force`。分享 URI 超过 2331 个 UTF-8 字节时报 `E_SETUP_QR_TOO_LARGE`。JSON 成功输出 schema `tsubasa-sharp.setup.server`（版本 1），错误输出 `tsubasa-sharp.setup.server.error`。字段、默认值与机密文件说明见[服务端](server.md)。
 
 ## `serve`
 
 ```text
-tsubasa-sharp serve --config PATH [--state-file PATH]
+tsubasa-sharp serve --config PATH [--state-file PATH] [--windows-service]
 ```
 
-在 `server.json` 指定的监听端点上运行中继，直到 Ctrl+C。配置是严格的 `tsubasa-sharp.server.config` v1；可选的根字段 `transport` 为 `udp`、`fake-tcp` 或 `auto`（缺省 `auto`）。`serve` 只接受基线调优（`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`），其它值返回 `E_SERVE_PROFILE_UNSUPPORTED`。`transport=udp` 只监听 UDP；`fake-tcp` 只监听 fake-TCP（不支持的平台/权限返回 `E_TRANSPORT_UNSUPPORTED`）；`auto` 在 IPv4 监听且运行时探测成功时同时绑定 UDP 与同一端口的 fake-TCP，否则留在 UDP 并记录原因；显式绑定失败返回 `E_TRANSPORT_BIND_FAILED`。
+从严格 v1 配置启动真正的中继（v2 + TSMS/1，可带 `vpn` 三层网关）。中继模式要求 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`，否则报 `E_SERVE_PROFILE_UNSUPPORTED`。可以前台运行；它不是服务安装器，也不探测 `lookSite` 或管理 TUN。默认状态文件位于平台默认路径，`--state-file` 可覆盖；状态以 schema `tsubasa-sharp.service-state` 版本 1 写入，监听绑定后才写 `running`，每 5 秒刷新，退出写 `stopped`。状态写入失败会停止中继。`serve.log` 位于状态文件所在目录，不记录密码或分享 URI。`--windows-service` 由 SCM 调用，报告启动待定、就绪、接受停止/关机并报告最终服务状态。退出码：0 正常，1 配置/监听/状态/运行失败，2 用法错误。
 
-状态文件缺省为 `status` 的默认路径；监听器绑定成功后才写入 `running`，每 5 秒刷新，Ctrl+C 时写入 `stopped`，写入失败会让中继停止。退出码 0 正常停止，1 配置/监听/状态/运行失败，2 用法错误。`serve` 不安装服务、不运行 TUN、不探测对外可达性。
 ## `share`
 
 ```text
@@ -85,86 +88,67 @@ tsubasa-sharp share export  (--uri TEXT | --file PATH) [--json]
 tsubasa-sharp share qr      (--uri TEXT | --file PATH) [--png PATH] [--terminal] [--json] [--force]
 ```
 
-- `inspect` / `export`：校验一个分享 URI（或包含分享 URI 的 UTF-8 文件），输出脱敏的配置档案描述；两者输出相同。密码显示为非机密占位符，`containsSecret=false`、`encrypted=false`、`integritySha256` 为不带密钥的完整性摘要（不是签名）。不访问网络、不保存配置档案、不修改环境。JSON 使用 `tsubasa-sharp.share.export`，`schemaVersion` 为 2（识别旧版 1，缺少 `carrier` 时按 `auto` 读取）；`profile.carrier` 为 `auto|udp|fake-tcp`。
-- `qr`：**机密输出**。校验同一输入并把完整分享 URI 渲染为二维码。文本模式默认在终端打印二维码并给出警告；`--png PATH` 写入仅所有者可读的原子 PNG 并代替终端二维码（`--terminal` 可同时打印两者）；`--png` 不能与 `--file` 相同；已有 PNG 除非 `--force` 否则拒绝。`--json` 永不输出终端二维码、URI、密码或载荷字节（同时给出 `--terminal` 时 JSON 优先）。JSON 成功为 `tsubasa-sharp.share.qr` v1，含 `ok:true`、`containsSecret:true`（表示操作涉及机密）、`jsonContainsSecret:false`、`terminalQr:false`、`pngWritten`、`pngPath`、`pngContainsSecret`、`warning`。
-- 输入错误退出 1：文本模式在标准错误打印 `tsubasa-sharp: CODE: message`；`--json` 在标准输出给出 `tsubasa-sharp.share.error` v1（`schema`、`v`、`ok:false`、`code`、`importError`、`uriError`、`message`）。错误码为 `E_SHARE_URI_<原因>` 或 `E_SHARE_IMPORT_<原因>`。用法错误退出 2。
-- 二维码相关错误：`E_SHARE_QR_TOO_LARGE`（超过 2331 个 UTF-8 字节）、`E_SHARE_QR_PNG_EXISTS`、`E_SHARE_QR_PNG_WRITE_FAILED`。
+- **`inspect` 与 `export`** 校验恰好一个分享 URI 或文件并输出**不含机密**的描述，二者输出相同：文本来自 `ShareExport.ToText`（密码以 `<redacted>` 显示），JSON 的 schema 为 `tsubasa-sharp.share.export`、`schemaVersion=2`、`containsSecret=false`、`encrypted=false`，含警告、`profile`（包括 `carrier`）与 `integritySha256`。旧版 `schemaVersion=1` 导出仍有效，缺失的载体按 `auto` 读取。它们不打印 URI 或密码，不生成二维码、不保存配置档案、不修改环境或访问网络。错误退出 1，`--json` 输出 schema `tsubasa-sharp.share.error`，代码为 `E_SHARE_URI_*` 或 `E_SHARE_IMPORT_*`。
+- **`qr`** 是**机密输出**：把完整分享 URI（含密码）渲染为二维码。文本模式默认在终端打印终端二维码并给出警告；`--png PATH` 改写仅属主可读的原子 PNG 而不再打印终端二维码，`--terminal` 可同时打印两者；已存在 PNG 需 `--force` 才覆盖；`--png` 不能与 `--file` 相同。渲染失败使用 `E_SHARE_QR_TOO_LARGE`（最多 2331 UTF-8 字节）、`E_SHARE_QR_PNG_EXISTS`、`E_SHARE_QR_PNG_WRITE_FAILED` 等代码且不回显机密。`--json` **从不打印**终端二维码、URI、密码或负载字节（与 `--terminal` 同用时 JSON 优先）；JSON 成功 schema `tsubasa-sharp.share.qr`，含 `containsSecret=true`（表示操作处理了机密）、`jsonContainsSecret=false`、`terminalQr=false`、`pngWritten`、`pngPath`、`pngContainsSecret` 与警告。
 
-## `profile`
-
-管理客户端的配置档案目录。默认目录是当前用户的本地应用数据 `TsubasaSharp/profiles`（与桌面 GUI 的 `ClientProfileCatalog` 相同，版本 1 格式，最多 64 个配置档案；不可用时回退到用户目录或临时目录）；`--dir PATH` 指向另一个目录。配置档案文件只保存密码环境变量名，从不保存密码。
+## `client` / `server`：直连 UDP 隧道
 
 ```text
-tsubasa-sharp profile list   [--json] [--dir PATH]
-tsubasa-sharp profile show   [ID] [--json] [--dir PATH]
-tsubasa-sharp profile use    ID [--json] [--dir PATH]
-tsubasa-sharp profile activate ID [--json] [--dir PATH]
-tsubasa-sharp profile delete ID [--json] [--dir PATH]
-tsubasa-sharp profile import (--uri TEXT | --file PATH) [--id ID] [--overwrite] [--json] [--dir PATH]
-tsubasa-sharp profile export ID [--json | --share-uri] [--dir PATH]
+tsubasa-sharp client --listen HOST:PORT --server HOST:PORT --password PW [options]
+tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT --password PW [options]
 ```
 
-| 子命令 | 行为 |
+`client` 绑定本地 UDP 套接字，把每个应用对端的数据报经 v2 隧道转发到服务端地址；`server` 解密后转发到 `--upstream` 指定的 UDP 目标并回传应答。它们只提供这个点对点 UDP 隧道，不使用 TSMS/1、流、DNS、TUN 或目标名称解析。密码省略时使用 `TSUBASA_PASSWORD`。
+
+| 选项 | 说明 |
 | --- | --- |
-| `list` | 列出有效的配置档案（`*` 标记当前激活项）与无法解析的无效文件，并报告激活指针状态。JSON `tsubasa-sharp.profile.list` v1：`ok`、`directory`、`active{status,id,message}`、`profiles[]`、`invalid[]`；`active.status` 为 `none`、`active`、`missingProfile`、`invalidProfile` 或 `invalidActiveFile`。激活指针不可用仍以 0 退出。 |
-| `show [ID]` | 省略 ID 显示当前激活项（没有激活项也以 0 退出）；给出 ID 显示该配置档案与是否为激活项；激活指针损坏时退出 1。JSON `tsubasa-sharp.profile.show` v1：`ok`、`active`、`profile`、`activeStatus`、`activeId`。 |
-| `use ID` / `activate ID` | 校验配置档案并原子写入激活指针；不启动、停止或重启任何客户端会话，文本输出提醒已有会话不受影响。JSON `tsubasa-sharp.profile.use`：`ok`、`profile`、`active`。 |
-| `delete ID` | 删除配置档案文件。如果删除的是激活项，激活指针保持原样并因此变成 `missingProfile`，输出带警告。不存在时返回 `E_PROFILE_NOT_FOUND`。JSON `tsubasa-sharp.profile.delete`：`ok`、`id`、`deleted`、`wasActive`、`active`、`warning`。 |
-| `import (--uri TEXT \| --file PATH) [--id ID] [--overwrite]` | 解码一个分享 URI 或 UTF-8 分享文件并保存为配置档案。`--id` 省略时使用 GUI 为分享名称生成的 slug；ID 必须匹配 `[a-z0-9][a-z0-9-]{0,39}` 且不能是 Windows 保留设备名。已存在同名配置档案时需要 `--overwrite`，否则返回 `E_PROFILE_EXISTS`。如果当前没有激活项，导入的配置档案会成为激活项。分享中的密码不会被保存、打印或写入 JSON，输出只提示你设置对应的环境变量。JSON `tsubasa-sharp.profile.import`：`ok`、`profile`、`activated`、`passwordStored:false`。 |
-| `export ID` | 默认与 `--json` 输出不含机密的 `ShareExport`（`tsubasa-sharp.share.export`，`containsSecret=false`，不读取密码，不回显 URI），可重新导入或分享。`--share-uri` 为**机密输出**：读取该配置档案指定的环境变量中的密码，在标准错误给出警告后把完整分享 URI 打印到标准输出，不能与 `--json` 合用；环境变量缺失或密码非法时返回 `E_PROFILE_PASSWORD_MISSING` / `E_PROFILE_PASSWORD_INVALID`，且不回显密码。 |
+| `--fec[=N]` | 显式固定外层 FEC，每代 N 个修复（默认 1） |
+| `--fec-repairs N` | 每代修复数 0..256；`0` 关闭 FEC 与自适应探测 |
+| `--fec-gen N` | 每代源符号数 1..256，默认 16 |
+| `--harq` | 与 FEC 一起启用：收到 NACK 时发送新的修复符号并请求缺失符号；默认关闭 |
+| `--reorder[=DEPTH\|Nms]`、`--reorder-depth N`、`--reorder-hold MS`、`--reorder-late MS` | 接收端按内层 DATA/FRAG 序列重排，默认关闭。深度默认 256（1..1048576，向上取 2 的幂且至少 8），等待默认 40 ms（1..60000），迟到窗口默认 1000 ms（0..600000，0 丢弃迟到数据） |
+| `--basic` | 关闭自适应探测，使用纯 DATA/FRAG，不启用 FEC |
+| `--paths N`（仅 client） | 打开 N 条本地路径（1..16，默认 1），每条路径一个 UDP 套接字并发送报告/保活 |
+| `--carry N`（仅 client） | 声明可同时承载流量的最大路径数（0..16，0 表示不限） |
+| `--obfs`、`--obfs-prefix STYLE` | 启用外层混淆（所有命令支持）；STYLE 为 `none`、`random`（默认，随机 5 字节前缀）或 `tls`（`17 03 03` 加长度） |
+| `--pq off\|auto\|require` | CapPq 协商策略，默认 `auto` |
 
-配置档案对象（JSON 中的 `profile`）包含 `id`、`name`、`serverHost`、`serverPort`、`passwordEnvironmentVariable`、`fecGeneration`、`fecRepairs`、`harq`、`reorder`、`obfsPrefix`、`carrier`，在列表中还有 `active`。校验规则：端口 1..65535，FEC 代大小 1..256，修复数 0..256，名称最长 64，环境变量名最长 128，`carrier` 必须是 `auto|udp|fake-tcp`（字段缺省为 `auto`），未知字段被拒绝。
-
-失败时退出 1（文本模式打印 `tsubasa-sharp: CODE: message`；`--json` 在标准输出给出 `tsubasa-sharp.profile.error` v1：`ok:false`、`command`、`code`、`message`）；用法错误退出 2。常见错误码：`E_PROFILE_INVALID_ID`、`E_PROFILE_NOT_FOUND`、`E_PROFILE_EXISTS`、`E_PROFILE_PASSWORD_MISSING`、`E_PROFILE_PASSWORD_INVALID`、`E_PROFILE_ACTIVE_MISSING`、`E_PROFILE_ACTIVE_INVALID`、`E_PROFILE_ACTIVE_INVALID_FILE`、`E_PROFILE_INVALID_PROFILE_FILE`、`E_PROFILE_LIMIT_REACHED`、`E_PROFILE_IO_FAILURE`、`E_SHARE_IMPORT_*`、`E_SHARE_URI_*`、`E_PROFILE_EXPORT_*`。
-
-## `client` / `server`（直连 UDP 隧道）
-
-```text
-tsubasa-sharp client --listen HOST:PORT --server HOST:PORT [--password PW]
-    [--basic] [--fec[=N] | --fec-repairs N] [--fec-gen N] [--harq] [--reorder[=DEPTH|Nms]]
-    [--reorder-depth N] [--reorder-hold MS] [--reorder-late MS] [--obfs] [--obfs-prefix none|random|tls]
-tsubasa-sharp server --listen HOST:PORT --upstream HOST:PORT [--password PW] [同样的调优与混淆选项]
-```
-
-`client` 在 `--listen` 上接收本地 UDP 应用数据报，为每个应用对端向 `--server` 建立一条独立的 v2 UDP 会话（重试时重新握手：初始 250 毫秒，逐次翻倍到 5 秒），应答发回原应用地址。`server` 在 `--listen` 上接受 v2 纯 UDP 握手与加密会话，为每个会话打开到 `--upstream` 的 UDP 套接字并转发。两者都只支持 UDP，**拒绝 `--carrier`**。
-
-调优选项：
-
-| 选项 | 含义 |
-| --- | --- |
-| `--basic` | 关闭自适应探测，使用基础会话设置。 |
-| `--fec[=N]` | 启用外层 FEC，`N` 是修复数（默认 1）；与 `--fec-repairs` 二选一。 |
-| `--fec-repairs N` | 修复数 0..256；0 关闭 FEC 与自适应。 |
-| `--fec-gen N` | FEC 代大小 1..256（默认 16）。 |
-| `--harq` | 启用 HARQ，需要 FEC 修复数大于 0，否则用法错误。 |
-| `--reorder[=DEPTH\|Nms]` | 启用重排：可给深度（最大 1048576，最小环 8）或带 `ms` 后缀的时间；默认深度 256。 |
-| `--reorder-depth N`、`--reorder-hold MS`、`--reorder-late MS` | 重排深度（1..1048576）、缺口保持时间（1..60000，默认 40）与迟到数据接受时间（0..600000，默认 1000）。 |
-| `--obfs`、`--obfs-prefix none\|random\|tls` | PSK 混淆；`none` 与 `random` 都使用 5 字节随机前缀，`tls` 使用 TLS 记录风格前缀。 |
-
-未显式指定 FEC 且未加 `--basic` 时启用自适应探测：若某一方向连续两轮结论明确的探测中，应答送达率均不超过 50%，该方向的接收端会通知该方向的发送端，由后者改用 `fecGeneration=16`、`fecRepairs=8` 并启用 HARQ。零应答或对端不提供到达反馈的轮次不参与判定。外层的加密与 FEC 只作用于这些直接 UDP 隧道；中继与 TSMS/1 不使用这些设置。
+**自适应 FEC（默认开启）**：当没有显式指定 `--fec`、`--fec-repairs`、`--harq`、`--basic` 等固定设置时，每个方向独立自适应。接收端检测到严重丢包后，通过经认证的私有信号通知该方向的发送端；该发送端在**连续两轮结论明确且应答送达比例至多 50%** 的严重丢包后开启外层 FEC 与 HARQ。零应答或对端不支持到达反馈时无法下结论，不触发切换。切换是单向闩锁，不会因时间重新关闭。`--basic` 与 `--fec-repairs 0` 会关闭探测。这只适用于这里的纯 UDP 数据报会话；`relay`/`socks5`/`tun` 使用的 TSMS/1 流不应用外层 FEC。
 
 ## `relay`
 
 ```text
-tsubasa-sharp relay --listen HOST:PORT [--password PW] [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE]
+tsubasa-sharp relay --listen HOST:PORT --password PW [--carrier udp|fake-tcp|auto]
+    [--obfs] [--pq off|auto|require]
+    [--look quic --look-site HOST:PORT [--look-shape PATH]]
 ```
 
-在 `--listen` 上接受 v2 中继会话（密码 PSK，能力位 `0x8` 的流，加上可选的经认证 UDP 数据报扩展 `0x100`），解码 TSMS/1 STREAM 帧，为每条流的目标建立 TCP 连接并转发数据报；域名在运行 `relay` 的主机上解析。不做外层 FEC、重排或 PQ。`--carrier` 默认 `auto`：先监听 UDP，运行时探测成功时在同一端口尝试 fake-TCP，不支持时只保留 UDP 并说明原因。`--obfs` 让本地中继只接受带 PSK 混淆的对端。没有 `--profile` 参数；没有 `--control` 标志。
+在本地监听并终结 Tsubasa 客户端会话的代理入口。它协商 `CapStream 0x8`（上游 Tsubasa 流层）或 `CapTsm 0x1000`（TSMS/1），由客户端选择，并协商 `CapPq 0x1` 与可选的私有 UDP 数据报能力 `0x100`；目标名称由它解析。它不应用外层 FEC、HARQ 或重排。
+
+- `--carrier` 默认 `auto`，`udp` 与 `fake-tcp` 只在相应平台可用；不支持时不回退。
+- `--look quic` 使用 QUIC 外观握手并以 QUIC 1-RTT 短头部数据报承载会话；它与 `--obfs` 互斥（外观替换混淆），不能与 fake-TCP 或 `--pq off` 组合。`--look-site HOST:PORT` 指定真实 HTTP/3 站点：不携带本中继外观握手的 UDP 数据报会被送往该站点，使外观具有真实回退目的地。`--look-shape PATH` 是 `schemaVersion` 为 1 的校准 JSON，第一个有效样本设置服务器首包数据报的大小、包类别与填充；默认是两个 1250 字节数据报（带 ACK+ServerHello 的 Initial，随后是 Handshake）。`afterMs` 会被校验但不会作为发送延迟生效。
+- `--carrier auto`（默认）先使用 UDP；连接无响应且本机 fake-TCP 探测可用时尝试 fake-TCP，否则留在 UDP；`udp` 与 `fake-tcp` 固定载体，不可用时不回退。
 
 ## `socks5`
 
 ```text
-tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW]
-    [--carrier udp|fake-tcp|auto] [--obfs] [--obfs-prefix STYLE] [--control]
-tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT [--password PW] [--carrier ...] [--control]
+tsubasa-sharp socks5 --listen HOST:PORT --server HOST:PORT --password PW [options]
+tsubasa-sharp socks5 --profile PATH [--listen HOST:PORT] [--server HOST:PORT] [--password PW] [options]
 ```
 
-在同一个 TCP 端口上提供无认证的混合 SOCKS5 + HTTP 代理，经 TSMS/1 over v2 UDP 或 fake-TCP 会话（能力位 `0x8`）连接中继，目标域名只由中继解析。
+在单个 TCP 端口上提供**无认证的混合 SOCKS5 + HTTP 代理**：SOCKS5 支持 CONNECT（IPv4、IPv6 与域名）；HTTP 支持 CONNECT 与单条 absolute-form 的明文 HTTP/1.x 请求。BIND 与 UDP ASSOCIATE 被拒绝；一个 HTTP 连接只处理一条请求，不提供 keep-alive 或 WebSocket 升级。目标域名始终由远端中继解析。默认监听 `127.0.0.1:1080`。`--profile PATH` 读取配置档案中的服务器、混淆、密码环境变量、载体、`upstreamStreams` 与 `lookName`；命令行 `--server`、`--carrier`、`--password` 等优先。`--carrier` 可取 `udp`、`fake-tcp`、`auto`（默认 `auto`）。`--look quic --look-name NAME` 启用 QUIC 外观并以 NAME 作为 ClientHello 的 SNI；`--look` 替换 `--obfs`，不能与混淆组合。
 
-- `--profile PATH`：严格加载版本 1 配置档案，提供服务器地址、混淆前缀、密码环境变量名与载体；`--listen` 默认变为 `127.0.0.1:1080`。`--listen` 允许端口 0 由操作系统分配，实际地址见 `--control` 的 `ready` 事件。命令行标志优先于配置档案：`--server`、`--listen`、`--password`、`--carrier`、`--obfs-prefix` 覆盖对应值，`--obfs` 启用混淆。配置档案的 FEC/HARQ/重排字段被忽略，并输出一次标准错误警告。
-- 协议支持：SOCKS5 `CONNECT` 的 IPv4、IPv6 与域名目标；HTTP 绝对形式请求与 `CONNECT` 隧道；每条客户端连接处理一个请求，转发 HTTP 时去掉逐跳代理头并从请求目标重写 Host，中转请求体与响应。`BIND` 与 `UDP ASSOCIATE` 被拒绝。
-- `--control`：在标准输出写逐行 UTF-8 JSON（每个事件立即刷新），人类可读日志留在标准错误。事件包括 `ready`（`v:1`、`event:'ready'`、`command:'socks5'`、`listen`、`server`）、每 500 毫秒的 `stats`（`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`）、对保留探测流做存活性检查后的 `health`（`peerReachable`），以及尽力输出的 `stopped`。
-- 退出码：0 正常停止，1 运行失败，2 用法错误。
+**`--control`** 在标准输出写 NDJSON 事件，日志仍在标准错误：
+
+- `ready`：监听器已绑定（若启用系统代理，也已在应用系统代理之后）发出；
+- `stats`：每 500 毫秒一次的计数器，含 `v=1`、`event`、`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`；
+- `health`：对中继做保活探测后的 `peerReachable`，收到经认证中继对预留探测流的应答时为 `true`（被拒绝也计为可达）；
+- `stopped`：尽力发出的终止事件。
+
+只发送这些事件。没有 `--control` 时标准输出不被占用。
+
+**`--system-proxy [--system-proxy-data-dir DIR]`** 在监听器就绪后应用本机手动系统代理，并在会话退出（包括 Ctrl+C 或失败）时恢复原设置。恢复账本在修改系统设置前写入，使用与桌面应用相同的平台后端与共享账本；启动时会先恢复遗留账本。不使用该选项时不会读取或修改操作系统代理设置。
+
 ## `tun`
 
 ```text
@@ -172,78 +156,91 @@ tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest
     [--dns IP[,IP]] [--relay-ip IP] [--interface NAME] [--mtu N] [--journal PATH]
     [--wintun-dll PATH] [--create-adapter] [--linux-dns-backend resolvectl|resolvconf]
     [--system-dns IP[,IP]] [--run-seconds N] [--dns-protocol udp|tcp|doh|dot]
-    [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT] [--dns-bootstrap IP[,IP]]
-    [--dns-server-name HOST] [--netstack gvisor|managed] [--gvisor-helper PATH]
-    [--ipv6] [--control]
+    [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]
+    [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]
+    [--netstack gvisor|managed] [--gvisor-helper PATH] [--ipv6]
+    [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]
+    [--pq off|auto|require]
 ```
 
-创建系统 TUN 设备并运行本地数据面：TCP 由选定的 netstack 终结后经 TSMS/1 中继，UDP 经经认证的中继数据报扩展转发（未协商或拒绝时该流故障关闭，不回退直连），DNS 由主进程拦截处理。需要管理员/root；macOS 没有宿主 TUN 适配器，`tun` 只在 Windows 与 Linux 可用。
+以前台进程创建系统隧道。`--profile PATH` 是配置档案文件路径，提供服务器、载体、混淆、密码环境变量、`upstreamStreams` 与 `lookName`；配置档案缺失或无效、规则错误或选项不合法时会在创建设备或修改系统状态前失败。
 
-| 选项 | 说明 |
-| --- | --- |
-| `--profile PATH` | 客户端配置档案，提供服务器、端口、密码环境变量、混淆前缀、载体与调优字段（外层 FEC/HARQ/重排对 TSMS/1 不生效，中继载体由 `carrier` 决定）。 |
-| `--password PW` | 覆盖配置档案指定的环境变量中的密码；会出现在进程列表中，建议改用环境变量。 |
-| `--rules PATH` | 规则文件；省略时使用 `GROUP g type=manual nodes=relay selected=relay` 加 `RULE MATCH,PROXY(g)`（全部走代理）。 |
-| `--rule-manifest PATH` | 本地规则数据包（哈希校验，GEOSITE 与仅域名 RULE-SET 数据集），不会下载数据；缺失/不可读 `E_TUN_RULES_UNREADABLE`，非法/被篡改/不支持 `E_TUN_RULE_DATA_INVALID`，均在修改系统状态前校验。 |
-| `--dns IP[,IP]` | 上游 DNS 列表；默认 `1.1.1.1,9.9.9.9`，明文 UDP。不能与 DoH/DoT 同用。 |
-| `--dns-protocol udp\|tcp\|doh\|dot`、`--doh-url URL`、`--dot-host HOST`、`--dot-port PORT` | 选择 DNS 协议；`--doh-url` 或 `--dot-host` 会隐含选择 `doh`/`dot`。DoH/DoT 始终校验证书与主机名，没有明文回退。 |
-| `--dns-bootstrap IP[,IP]`、`--dns-server-name HOST` | 固定 DoH/DoT 服务器的 IPv4 拨号地址（并加入系统绕过列表），或设置 TLS/HTTP 的 SNI/Host；未给出 `--dns-bootstrap` 时主机名在修改路由前解析一次。 |
-| `--relay-ip IP` | 中继连接的 IPv4 地址并加入绕过路由；省略时在修改路由前从配置档案的服务器解析一次。 |
-| `--interface NAME`、`--mtu N` | 接口名（默认 `tsubasa0`）与 MTU（默认 1400）。 |
-| `--journal PATH` | 覆盖恢复日志路径（默认用户本地应用数据 `TsubasaSharp/tunnel-host.journal.json`）。日志记录路由、DNS、代理状态与 IPv6 设置；schema 2 保存 IPv6，读取 schema 1 时 IPv6 视为关闭。 |
-| `--wintun-dll PATH`、`--create-adapter` | Windows：`wintun.dll` 位置，以及在没有现成 Wintun 适配器时创建它。 |
-| `--linux-dns-backend resolvectl\|resolvconf`、`--system-dns IP[,IP]` | Linux：选择系统 DNS 后端（默认 `resolvectl`；`resolvconf` 原子改写 `/etc/resolv.conf` 并记录恢复信息）；`--system-dns` 覆盖写入系统的隧道内 DNS 接收地址（必须是隧道子网内的可用主机地址，不能是隧道地址、上游或绕过地址）。默认接收地址是隧道地址 +1。 |
-| `--run-seconds N` | 1..86400 秒后自动正常停止并恢复；用于自动化验证。 |
-| `--netstack gvisor\|managed`、`--gvisor-helper PATH` | 默认 `gvisor`：使用可执行文件旁的辅助程序、`--gvisor-helper` 或 `TSUBASA_GVISOR_HELPER`；缺失直接返回 `E_TUN_GVISOR_HELPER`，不静默回退。`managed` 是显式的进程内 TCP 终结器。 |
-| `--ipv6` | 启用 IPv6 包处理（TCP 经 gVisor、UDP NAT 与 DNS 支持 IPv6 应答），默认 IPv6 隧道地址 `fd00:111:222::1`、前缀长度 126；Windows 与 Linux 的捕获/应用/恢复包含 IPv6 地址、路由与 DNS。需要操作系统 IPv6 路由。`TunnelHostOptions.Validate` 在 `EnableIpv6` 与 fake-IP 同时启用时故障关闭；`tun` 在 `--ipv6` 下关闭 TUN 自身的 fake-IP，并同时配置直接与代理 DNS 层返回真实 A/AAAA 记录；非 MATCH 的 `PROXY` 规则会被拒绝（真实 IP 流无法重新关联域名），非 MATCH 的 `REJECT` 只在 DNS 层生效；直接规则依然需要显式套接字保护器。 |
-| `--control` | 标准输出 NDJSON 事件：`ready`（`command:'tun'`、`interface`、`netstack`、`ipv6`、`server`）、周期性 `stats`（`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`）与 `stopped`；日志写标准错误。 |
+### 本地 TCP 栈与 IPv6
 
-规则子集：只接受 `GROUP`、`DOMAIN`/`DOMAIN-SUFFIX`/`DOMAIN-KEYWORD` 到 `PROXY`/`REJECT` 的规则、仅由这些类型组成的 GEOSITE 与 RULE-SET 数据集，以及最后的 `MATCH,PROXY(group)`、`MATCH,REJECT` 或 `MATCH,DIRECT`。非 `MATCH` 的 `DIRECT`、`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME`、包含 `DOMAIN-REGEX` 的 GEOSITE 以及混合/IP 型数据集都会被拒绝。`MATCH,DIRECT`（以及任何 DIRECT 规则）只在平台提供套接字保护器时可用：Linux 为 `SO_BINDTODEVICE` 加 CAP_NET_RAW，Windows 为 `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 加上游绑定；此时默认 DNS 解析器改为直连的真实 IP DNS。
+- `--netstack gvisor`（默认）使用 Go 编写的 gVisor netstack 辅助程序终止 TCP；`--netstack managed` 使用进程内的托管 TCP 栈。两者都处理 IPv4 TCP，并在 `--ipv6` 下处理 IPv6 TCP。`--gvisor-helper PATH` 仅在 gVisor 模式下有效。
+- gVisor 辅助程序的查找顺序：显式 `--gvisor-helper` → `TSUBASA_GVISOR_HELPER` → 可执行文件旁 → 可执行文件所在目录向下与向上最多 8 层的 `native/<RID>/` 与 `native/gvisor-helper/bin/<RID>/` → `PATH`。缺失是硬错误，不会回退到托管栈。当前平台 RID 为六者之一：`win-x64`、`win-arm64`、`linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。辅助程序只终止 TCP，UDP、DNS、TUN 设备、路由、策略与恢复由宿主完成。
+- `--ipv6` 开启 IPv6 数据包处理（gVisor 或托管栈处理 TCP、UDP NAT 与 DNS）并返回 IPv6 DNS 应答；它依赖平台提供的系统 IPv6 路由。默认关闭。Android 与 iOS 的 VPN 宿主默认开启 IPv6。关闭 fake-IP 而使用真实地址解析时，CLI 同时为直连与代理两个 DNS 层解析真实的 A/AAAA；该模式拒绝非 `MATCH` 的 `PROXY` 域名规则，非 `MATCH` 的 `REJECT` 只在 DNS 应答阶段生效，不拦截之后直接发往原始 IP 的连接。
+- UDP 与 DNS 不经过 gVisor；DNS 由宿主的解析器处理，代理策略的 UDP 经认证的中继数据报扩展转发。
 
-常见错误码：`E_TUN_RULES_UNREADABLE`、`E_TUN_RULE_DATA_INVALID`、`E_TUN_RULES_INVALID`、`E_TUN_RULES_UNSUPPORTED`、`E_TUN_RELAY_ADDRESS`、`E_TUN_OPTIONS_INVALID`、`E_TUN_RUN_FAILED`、`E_TUN_STOP_FAILED`、`E_TUN_RESTORE_PENDING`。退出码 0 正常停止并恢复，1 失败，2 用法错误。
+### 规则
+
+- 默认规则是 `GROUP g type=manual nodes=relay selected=relay` 与 `RULE MATCH,PROXY(g)`，全部流量走中继代理组。
+- `--rules PATH` 读取不超过 1 MiB 的规则文件。接受 `GROUP`；`DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`；只含这三类域名条目的 `GEOSITE` 与 `RULE-SET`；域名规则的动作可为 `PROXY` 或 `REJECT`；最后一条必须为 `MATCH,PROXY(group)`、`MATCH,REJECT` 或 `MATCH,DIRECT`。
+- 非结尾 `DIRECT` 被拒绝。`MATCH,DIRECT` 仅在当前操作系统能构造捕获上游套接字的保护时允许：Linux 使用 `SO_BINDTODEVICE`，Windows 使用 `IP_UNICAST_IF`/`IPV6_UNICAST_IF` 与上游绑定；否则在启动隧道前失败。存在 `MATCH,DIRECT` 时解析器默认真实 IP 直连 DNS，否则代理 DNS 使用 fake-IP 并由中继解析。
+- 不支持的条目包括混合或仅 IP 的 `RULE-SET`、含 `DOMAIN-REGEX` 的 `GEOSITE`、`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME`。`--rule-manifest PATH` 引用本地规则包清单（哈希校验，不下载）并配合 `--rules`；不可读或校验失败报 `E_TUN_RULES_UNREADABLE` / `E_TUN_RULE_DATA_INVALID`。
+
+### DNS
+
+- `--dns IP[,IP]` 指定明文上游解析器，默认 `1.1.1.1,9.9.9.9`。默认 `--dns-protocol udp` 走端口 53；`tcp` 走端口 53。`doh` 需要 `--doh-url https://HOST/PATH`，`dot` 需要 `--dot-host HOST`（端口由 `--dot-port` 指定，默认 853）。只给 `--doh-url` 或 `--dot-host` 且未显式指定协议时自动采用对应协议。DoH/DoT 始终校验证书与主机名，失败不回退明文。`--dns` 不能与 DoH/DoT 选项同时使用。
+- `--dns-bootstrap IP[,IP]` 固定拨号地址（IPv4），不通过 DNS 再解析主机名；`--dns-server-name HOST` 设置 TLS 证书校验与 HTTP 使用的服务器名称。未提供 bootstrap 时主机名在修改路由前解析一次；拨号地址自动加入操作系统绕过路由，永不经过 TUN。`--relay-ip IP` 必须是 IPv4，用于中继连接与绕过路由；省略时在修改路由前从配置档案的服务器解析一次。
+- 系统 DNS 默认指向隧道内的接收地址（隧道地址 + 1）；`--system-dns IP[,IP]` 可覆盖，但地址必须是隧道子网内可用的主机，不能是隧道地址、上游解析器或中继绕过地址。Linux 的 `--linux-dns-backend` 默认 `resolvectl`（按链路设置），也可用 `resolvconf`（原子改写 `/etc/resolv.conf` 并记录原符号链接或文件，退出时恢复；在隔离的命名空间中同样工作）。关闭 fake-IP 且使用真实地址解析时（例如 `--ipv6` 下的真实 A/AAAA 解析），直连与代理两个 DNS 层都会被配置；此模式下非 `MATCH` 的 `PROXY` 域名规则被拒绝，非 `MATCH` 的 `REJECT` 只在 DNS 阶段生效。
+
+### 平台、截断与恢复
+
+- **Windows**：使用 Wintun。默认加载可执行文件旁的 `wintun.dll`，`--wintun-dll PATH` 可覆盖；默认附着已有适配器，`--create-adapter` 创建自己的适配器并在退出时移除。需要管理员权限。
+- **Linux**：需要 root 或 `CAP_NET_ADMIN`、`iproute2` 以及 `resolvectl`（或 `resolvconf`）；使用 `SO_BINDTODEVICE` 的直连规则额外需要 `CAP_NET_RAW`。
+- **macOS**：需要 root 或系统网络权限；通过 utun 控制套接字创建接口，并以 `ifconfig`、`route`、`networksetup` 接管接口、路由与所有启用网络服务的 DNS。
+- 默认接口名为 `tsubasa0`（Linux/Windows）或 `utun`（macOS，内核选择 `utunN`）；`--interface NAME` 覆盖。`--mtu N` 默认 1400。`--journal PATH` 覆盖恢复日志位置。`--password PW` 覆盖环境变量中的密码（会出现在进程命令行，优先使用环境变量；密码不会打印）。
+- 进入 TUN 前记录恢复日志（原路由、DNS、适配器状态），退出、失败或收到取消信号时恢复；启动时若发现遗留日志会先恢复。`--run-seconds N`（1..86400）把超时链接到取消并执行同样的清理。
+
+### 原始 IP 三层 VPN（`--l3-vpn`）
+
+`--l3-vpn` 把 TUN 切换为承载完整 IPv4/IPv6 原始 IP 包的**三层 VPN**：TCP、UDP 与发往网关拥有地址的 ICMP echo 包经认证的中继流转发，转发范围由服务端 `vpn` 网关的允许列表决定。它只支持托管 netstack（`--netstack managed` 必须显式指定），关闭 fake-IP、规则引擎与进程内 DNS 拦截；系统 DNS 保持在配置的绕过路径，除非使用 `--system-dns`。`--l3-address IP` 默认 `10.111.222.1`；同时使用 `--ipv6` 时可加 `--l3-ipv6-address IP` 指定 IPv6 身份。代理的 UDP 依赖经认证并协商成功的中继数据报扩展，对端不支持或拒绝时失败（不回退直连）；`DIRECT` 的 TCP/UDP 需要有效的套接字保护；代理流永不回退直连。它要求 TSMS/1，因此会拒绝 `upstreamStreams=true` 的配置档案；外观（`lookName`）自带混合后量子保护，`--pq off` 会被拒绝，`auto`/`require` 满足要求。服务端没有对应的 `vpn` 网关配置时无法使用。
+
+### 控制事件与错误
+
+`--control` 在标准输出写 NDJSON：`ready`（`command=tun`、`interface`、`netstack`、`ipv6`、`server`）、周期性 `stats`（`timestampMs`、`activeConnections`、`totalConnections`、`bytesUp`、`bytesDown`）与 `stopped`；日志与错误在标准错误。错误码包括 `E_TUN_RULES_UNREADABLE`、`E_TUN_RULE_DATA_INVALID`、`E_TUN_RULES_INVALID`、`E_TUN_RULES_UNSUPPORTED`、`E_TUN_RELAY_ADDRESS`、`E_TUN_OPTIONS_INVALID`、`E_TUN_RUN_FAILED`、`E_TUN_STOP_FAILED`、`E_TUN_RESTORE_PENDING`。退出码 0 表示干净停止，1 表示运行错误，2 表示用法错误。
 
 ## `upgrade` / `rollback` / `rollout`
 
-Linux 服务端布局下的签名升级、回滚与状态管理（`src/TsubasaSharp.Cli/RolloutCommand.cs`）：
-
 ```text
-tsubasa-sharp upgrade --manifest PATH --artifact-dir DIR [--version SEMVER] [deployment options] [--json]
-tsubasa-sharp rollback [deployment options] [--json]
-tsubasa-sharp rollout recover [deployment options] [--json]
-tsubasa-sharp rollout bootstrap --version SEMVER --release-dir DIR [deployment options] [--json]
-tsubasa-sharp rollout status [--root DIR] [--json]
+tsubasa-sharp upgrade --manifest PATH --artifact-dir DIR [--version SEMVER] [--root DIR] [--public-key FILE] [--key-id ID] [--json]
+tsubasa-sharp rollback [--root DIR] [--public-key FILE] [--key-id ID] [--json]
+tsubasa-sharp rollout status [--json]
+tsubasa-sharp rollout recover [--json]
+tsubasa-sharp rollout bootstrap --version SEMVER --release-dir DIR [options] [--json]
 ```
 
-部署选项：`--root DIR`（rollout 账本与发布根，默认 Linux `/var/lib/tsubasa-sharp/rollout`）、`--public-key FILE`（信任的 ECDSA P-256 发布公钥，默认 `/etc/tsubasa-sharp/release-public.pem`）、`--key-id ID`（默认 `release`）、`--runtime-id RID`、`--unit NAME`（默认 `tsubasa-sharp.service`）、`--executable REL`（默认 `tsubasa-sharp`）、`--systemctl PATH`、`--current-link PATH`（默认 Linux `/usr/local/lib/tsubasa-sharp/current`，`none` 禁用）、`--health-state-file PATH`（默认与 `status` 相同，`none` 只检查 systemd）、`--health-timeout SECONDS`（1..120，默认 15，等待启动后的状态文件）、`--json`。
-
-`upgrade` 在解包前校验签名清单与产物摘要；`rollback` 使用保留的上一版本；两者都会排空、备份、切换、启动并做健康检查，失败时自动恢复旧版本或如实报告 `RollbackFailed`。`bootstrap` 从已安装的本地负载初始化空的 rollout 根，是显式的本地信任根操作，不会覆盖已有状态。systemd 单元必须通过稳定链接解析当前版本。`--json` 输出不含机密的单个 JSON 对象，错误使用 `tsubasa-sharp.rollout.error`。退出码：0 成功或已是活动版本；1 失败、已回滚、回滚失败或取消；2 用法错误（退出 1 且状态为 `rolledBack` 表示旧版本已恢复并健康，其余字段见 JSON）。
+管理 Linux 上带稳定启动链接与 systemd 单元的版本化 rollout 布局。升级与回滚校验带签名的发布清单，保留上一版本目录，在切换后做健康检查并在失败时自动回滚。`rollout bootstrap` 播种 rollout 账本与状态、原子更新 `current` 链接并启动与健康检查服务；`status` 读取账本；`recover` 完成或回退中断的事务。可以使用 `--public-key FILE` 与 `--key-id ID` 指定签名信任锚。运行这些命令需要 rollout 目录的写权限（通常为 root）。Windows 服务更新由安装脚本完成，不使用这组命令。
 
 ## `update check` / `update download`
 
 ```text
-tsubasa-sharp update check [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk]
-    [--public-key FILE --key-id ID] [--json]
-tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk]
-    [--public-key FILE --key-id ID] [--updates-dir DIR] [--json]
+tsubasa-sharp update check    [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--public-key FILE --key-id ID] [--json]
+tsubasa-sharp update download [--feed URL] [--channel CHANNEL] [--asset-kind cli|desktop|installer|apk] [--public-key FILE --key-id ID] [--updates-dir DIR] [--json]
 ```
 
-- CLI 的 `check` 获取并校验签名更新源，选择本设备的产物并比较版本；`download` 在校验后下载并暂存所选产物。两者都**不会安装、解包或执行**任何下载内容，也没有启动时检查。
-- 桌面应用在**设置 → 更新**提供独立的用户触发流程（移动端不显示）：默认检查最新官方已签名更新源（`stable` 通道、`desktop` 产物），只使用内置演示信任库 `UpdateTrustStore.Default`；没有自定义信任公钥输入，其它密钥签名的更新源会被拒绝。环境变量 `TSUBASA_UPDATE_FEED`、`TSUBASA_UPDATE_CHANNEL` 同样覆盖桌面设置的默认更新源与通道；`stable` 以外的桌面通道必须显式设置更新源 URL；下面的公钥对只用于 CLI。点击**下载并暂存**会重新检查，显示进度并可取消，只把大小与 SHA-256 校验通过的归档暂存到私有目录，不解包、不启动、不安装，也没有自动安装衔接。验证并暂存成功后，卡片显示归档的本机路径与**打开所在文件夹**操作；资源文件链接以配置的逻辑更新源 URL 为基准解析，不使用重定向后的 CDN 目标。
-- CLI 的更新源 URL 来自 `--feed` 或环境变量 `TSUBASA_UPDATE_FEED`；CLI 没有内置 URL，启动时也不会自动获取。feed 与产物 URL 必须是 HTTPS，重定向次数受限且不允许 HTTPS 跳到 HTTP。资源文件链接从配置的逻辑更新源地址解析，不取自 feed 的重定向目标。在信任版本、发布说明或产物字段之前先校验 ECDSA P-256 签名与 v1 schema。
-- `--channel` 缺省取 `TSUBASA_UPDATE_CHANNEL`，否则 `stable`；签名 feed 的通道必须匹配。`--asset-kind` 默认 `cli`，可选 `desktop`、`installer`、`apk`；桌面产物的平台与运行时由当前进程检测。
-- 信任设置：不带选项时使用内置演示公钥（`tsubasa-demo-2026`）。对于由其它密钥签名的 feed，必须同时提供 `--public-key FILE` 与 `--key-id ID`，或同时设置 `TSUBASA_UPDATE_PUBLIC_KEY`（文件路径）与 `TSUBASA_UPDATE_KEY_ID`。公钥文件必须恰好包含一个 ECDSA P-256 SubjectPublicKeyInfo PUBLIC KEY PEM 块；私钥、多个块、尾部多余数据与超大文件会被拒绝。密钥 ID 只来自本地配置，不取自 feed。只给其中一个值是用法错误。信任信息不会打印。
-- `download` 只有在大小与 SHA-256 都与签名 feed 匹配后才提交暂存：每次尝试用唯一资源文件名写入，不覆盖旧产物；写完整的新状态临时文件后，以替换 `state.json` 作为提交点。提交前失败或取消只清理本次尝试，保留原有已验证条目及其状态；提交后对旧文件的删除是尽力而为，锁定或进程崩溃等可能留下未被引用的文件。对同一暂存条目的并发下载未做串行化。它只写入暂存根内，`state.json` 不含机密；默认暂存根为用户本地应用数据 `TsubasaSharp/updates`，可用 `--updates-dir DIR` 指定。
-- 退出码：`check` 0 表示 `upToDate`、`available` 或 `noReleaseForPlatform`，1 表示错误或取消，2 用法错误；`download` 0 表示 `staged`、`upToDate` 或 `noReleaseForPlatform`，1 错误或取消，2 用法错误。状态为 `upToDate`/`noReleaseForPlatform` 的下载退出 0，`ok:true`、`staged:false`、无 `stagedPath`。
-- JSON：`tsubasa-sharp.update.check` v1 含 `schema`、`v`、`ok`、`status`（`upToDate|available|noReleaseForPlatform|error`）、`currentVersion`、`latestVersion`、`channel`、`platform`、`assetKind`、`asset`、`releaseNotes`、`error`；`tsubasa-sharp.update.stage` v1 含 `schema`、`v`、`ok`、`status`（`staged|upToDate|noReleaseForPlatform|error`）、`staged`、`currentVersion`、`version`、`channel`、`platform`、`assetKind`、`sha256`、`sizeBytes`、`stagedAt`、`stagedPath`、`statePath`、`executed:false`、`installed:false`、`error`。错误码包括 `invalidCurrentVersion`、`invalidFeed`、`feedTooLarge`、`invalidSignature`、`unknownSigningKey`、`unsupportedSignatureAlgorithm`、`insecureUri`、`redirectRejected`、`httpError`、`timeout`、`networkError`、`minimumVersionNotMet`、`feedNotConfigured`、`invalidChannel`、`invalidFeedUrl`、`channelMismatch`、`invalidDescriptor`、`sizeExceedsLimit`、`sizeMismatch`、`sizeExceeded`、`hashMismatch`、`downloadHttpError`、`downloadTimeout`、`downloadNetworkError`、`downloadIoError`、`cancelled` 等。
+检查并暂存由 **ECDSA P-256 / SHA-256** 签名的更新源（schema `tsubasa.update-feed` 版本 1）。签名信封为 `{algorithm, keyId, value}`，签名针对规范化 JSON；验证失败的字段不会被信任。更新源地址来自 `--feed` 或 `TSUBASA_UPDATE_FEED`，必须是绝对 HTTPS URL，输出不会回显 URL 或响应体；**CLI 没有内置地址，也不会在启动时联网**。频道未指定时取 `TSUBASA_UPDATE_CHANNEL`，再默认为 `stable`。频道来自 `--channel` 或 `TSUBASA_UPDATE_CHANNEL`；非稳定频道在桌面端必须显式提供更新源。信任锚可用 `--public-key FILE` + `--key-id ID`，或成对使用环境变量 `TSUBASA_UPDATE_PUBLIC_KEY`（公钥文件路径）与 `TSUBASA_UPDATE_KEY_ID`。默认信任库只固定发布构建使用的演示密钥 ID `tsubasa-demo-2026`，仓库不包含生产签名密钥；要用自己的更新源，请提供自己的公钥与密钥 ID。更新源还可规定最低版本 `minVersion`，目标版本必须更新才可下载。
 
-## 退出码与 JSON
+`download` 只在签名验证通过且资源哈希匹配后把资产**暂存**到更新目录（默认是当前用户本地应用数据目录下的 `TsubasaSharp/updates`，`--updates-dir` 可覆盖），从不安装、执行或解包资产，也从不自动回滚。桌面应用的“设置”可以用官方更新源检查版本并暂存已验证的桌面归档，随后显示暂存路径与“打开文件夹”，仍需用户手动处理。桌面应用不会在启动时自动检查，也没有定时轮询或自动安装；移动端没有应用内更新器。
 
-| 场景 | 退出码 | 输出 |
-| --- | --- | --- |
-| 成功 | 0 | 文本或命令的 JSON 结构 |
-| 运行/校验失败 | 1 | 文本模式：标准错误 `tsubasa-sharp: CODE: message`；`--json`：标准输出命令特定的错误 JSON（如 `tsubasa-sharp.profile.error`、`tsubasa-sharp.setup.server.error`、`tsubasa-sharp.share.error`、`tsubasa-sharp.rollout.error`） |
-| 用法错误 | 2 | 标准错误中的用法提示（即使带 `--json`） |
+## `system-proxy`
 
-`profile`、`share`、`setup server`、`rollout` 与 `update` 的 JSON 错误对象都包含稳定的 `code` 与 `message`，`--json` 成功/失败时都只写一个 stdout 对象；`update check`/`download` 把错误也放进带 `status:'error'` 的自身 schema（退出 1 或 2）。脚本应根据退出码判断结果，按 `schema` 区分对象，不要解析人类可读文本。
+```text
+tsubasa-sharp system-proxy status  [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy enable  --endpoint HOST:PORT [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy disable [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy recover [--data-dir DIR] [--json]
+```
 
-`doctor` 与 `status` 在生成报告时以 0 退出（失败项体现在 `ok:false` 或 `stale` 等字段），用法错误为 2；`serve` 在 Ctrl+C 正常停止时退出 0。
+通过桌面应用使用的同一平台后端修改或恢复本机**手动系统代理**设置，并共用恢复账本目录（默认共享应用数据目录）。`enable` 必须提供 `--endpoint HOST:PORT`；它先记录原设置再应用代理，并保留账本供 `disable` 恢复。`recover` 用于在异常退出后恢复遗留账本。`status` 只报告当前记录的代理与账本状态。只有遵守系统代理设置的应用会受影响。`socks5 --system-proxy` 使用同一机制且会在会话退出时自动恢复。
+
+## 退出码与 JSON 摘要
+
+| 项目 | 规则 |
+| --- | --- |
+| 成功 | 退出码 0；结构化成功通常带 `"ok": true` 与具体 schema |
+| 运行/校验失败 | 退出码 1；文本模式在标准错误打印 `tsubasa-sharp: CODE: message`，`--json` 在标准输出打印对应错误 schema（如 `tsubasa-sharp.profile.error`、`tsubasa-sharp.share.error`、`tsubasa-sharp.setup.server.error`）且不含机密 |
+| 用法错误 | 退出码 2；命令、选项缺失或值非法 |
+| 机密输出 | `profile export ID --share-uri`、`share qr` 的文本/PNG（`--json` 元数据除外）、`setup server` 的文本模式会输出密码或含密码的 URI；其余 JSON 输出不含密码与分享 URI |
+| 状态命令 | `status` 对任何已报告状态（含 `unknown`）退出 0；`doctor` 有已执行检查失败时退出 1 |

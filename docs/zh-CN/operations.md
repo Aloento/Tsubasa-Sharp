@@ -2,79 +2,94 @@
 
 **简体中文** | [English](../en/operations.md) · [项目 README](../../README.zh-CN.md)
 
-Tsubasa-Sharp 把防火墙、DNS 与操作系统服务管理留给您和您的平台。本页涵盖日常检查、升级与回滚、TUN 恢复、卸载与常见问题。完整选项与退出码见 [CLI 参考](cli.md)；路径与格式见[配置](configuration.md)。
+本页按常见故障给出检查顺序、命令和恢复办法。命令参数以 [CLI 参考](cli.md) 为准，配置与文件位置见[配置](configuration.md)。排查时先保留错误代码与日志，不要把密码、分享 URI、令牌或完整数据目录内容贴到公开渠道。
 
-## 服务端运维
+## 服务端的检查顺序
 
-1. **确认进程在运行。** `tsubasa-sharp version` 报告二进制版本与构建信息。`tsubasa-sharp status --json` 读取 `serve` 写入的状态文件：Linux 为 `/run/tsubasa-sharp/status.json`，Windows 为 `%ProgramData%\TsubasaSharp\status.json`，macOS 为 `/Library/Application Support/TsubasaSharp/status.json`。`running` 要求心跳新鲜（约每 5 秒刷新，超过 30 秒为 `stale`/`unknown`）、PID 与进程启动时间一致且架构有效。只要生成报告，`status` 总以 0 退出（包括 `unknown`）；退出 2 表示用法错误。
-2. **Linux：** `systemctl status tsubasa-sharp.service` 与 `journalctl -u tsubasa-sharp.service`。一键安装脚本 `install-server-*.sh` 会复制版本负载、建立 `/usr/local/lib/tsubasa-sharp/current`、按需生成 `/etc/tsubasa-sharp/server.json`、运行 `rollout bootstrap` 并启用单元 `tsubasa-sharp.service`；单元只绑定 `CAP_NET_BIND_SERVICE`，`ProtectSystem=strict`、`ProtectHome`、`NoNewPrivileges`，运行目录 `/run/tsubasa-sharp`。手动 `install.sh` 不启用或启动单元。
-3. **Windows：** 使用 `Get-ScheduledTask -TaskName 'Tsubasa-Sharp Server'` 或任务计划程序，而不是 `Get-Service`。服务端是登录时启动的**按用户计划任务**（`AtLogOn`），不是 Windows SCM 服务，在该用户登录前不会运行；可用 `Start-ScheduledTask` 手动启动。
-4. **macOS：** 只有 CLI 归档包，没有 launchd 单元或服务安装脚本，请自行前台运行 `serve` 或使用自己的进程管理方式。
-5. **防火墙：** `setup server` 与安装脚本不修改防火墙。请放行服务端端口的 UDP；若启用 fake-TCP（`transport` 为 `auto` 且探测成功或显式 `fake-tcp`），还须放行同一端口的 TCP。
+1. **运行状态**：`tsubasa-sharp status --json`（必要时加 `--state-file PATH`）。状态 `running` 只表示服务曾成功绑定监听并持续写入心跳；`health` 固定为 `unknown`，不替代真实连通性测试。`unknown` 表示心跳来自已不存在或与进程启动时间不匹配的旧记录，`stopped` 表示正常写入的停止状态。`status` 对这些状态都退出 0，所以还要看 JSON 中的证据字段与退出码 0 之外的结果。
+2. **配置与监听**：`serve` 的退出码 1 与错误代码要按 stdout/stderr 的原样保留；`E_SERVE_PROFILE_UNSUPPORTED` 表示中继模式要求 `fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`；服务端不支持在基础中继上启用这些选项。配置是严格 JSON：未知或重复成员、缺少必填字段与非法值都会被拒绝，而且不回显配置内容。
+3. **日志**：前台运行时看标准错误；Windows 服务看状态文件旁的 `serve.log`；Linux systemd 用 `systemctl status tsubasa-sharp` 和 `journalctl -u tsubasa-sharp` 查看单元状态与日志。状态写入失败会让中继停止，不要只看监听端口是否打开。
+4. **网络**：确认防火墙允许配置的监听 UDP 端口；分享 URI 中的 `host`、`port` 必须是客户端实际可达的 `advertise` 地址，不是仅在服务器本机可用的回环地址。`--host` 只影响 `setup server` 选择的地址。
 
-`serve` 只接受基线调优（`fecGeneration=16`、`fecRepairs=0`、`harq=false`、`reorder=false`），其它值返回 `E_SERVE_PROFILE_UNSUPPORTED`。传输载体：`udp` 只监听 UDP；`fake-tcp` 只监听 fake-TCP（仅 Linux x64/arm64，需要 raw socket 与 iptables/nftables RST 抑制）；`auto`（默认或缺省）在运行时探测成功时于同一端口同时绑定 UDP 与 fake-TCP，否则说明原因并只保留 UDP。显式绑定失败为 `E_TRANSPORT_BIND_FAILED`，平台不支持为 `E_TRANSPORT_UNSUPPORTED`。状态文件写入失败会使 `serve` 停止。参见[服务端](server.md)。
+### 服务安装与升级
 
-## doctor 与 status
+- Windows：在提升的 PowerShell 运行归档里的 `install-server.ps1` 会校验文件、安装到 `InstallDir\current`、缺少时生成 `server.json` 并注册由 SCM 启动的自动服务；`-NoStart` 只注册，`-NoService` 只解包。不要直接用终端运行 `serve --windows-service`。卸载时运行 `uninstall-server.ps1`，只有加 `-PurgeConfig` 才删除配置。
+- Linux：`install.sh` 只放置版本目录并切换 `current`，不启动服务；一键脚本 `install-server-zh-CN.sh` 会校验归档、执行 `rollout bootstrap` 并启动、健康检查。服务单元运行 `/usr/local/lib/tsubasa-sharp/current/tsubasa-sharp`，日志进 systemd journal；`/run/tsubasa-sharp` 是服务可写路径，状态写不进去时中继停止。
+- Linux 的版本升级与回滚使用 `upgrade`、`rollback` 与 `rollout` 命令（通常需 root）。它们校验带签名的发布清单、保留上一版本、切换后做健康检查，并在失败时回滚；`rollout status` 查看账本，`rollout recover` 收尾或回退中断事务。需要公钥与密钥 ID 时用 `--public-key FILE --key-id ID` 指定自己信任的发布签名锚。Windows 不使用这组 rollout 命令。
+- macOS 的 CLI 安装包不带系统服务安装器，用 `setup server` 生成配置后以前台或自己的进程管理器运行 `serve --config PATH`。macOS 不支持 fake-TCP，请用 UDP 或 `auto`。
+- 同一发布版本重跑工作流时，已有 Release 的发布说明与资产会更新，但不会清除草稿或预发布状态：只有 `draft` 输入为真时才加 `--draft=true`，非稳定版本才加 `--prerelease=true`，不会加对应的 `=false`。重跑不会仅因草稿输入为空就发布已有草稿，也不会把已有预发布改成正式发布。资产只放在 GitHub Release，不下载 Actions 的汇总包当作成品。
 
-`tsubasa-sharp doctor [--json] [--check] [--profile PATH] [--listen HOST:PORT] [--transport udp|tcp] [--recovery [--data-dir PATH]]` 是**离线、只读**的预检：检查运行时、可执行文件、密码学自检，按需校验配置档案架构或做本地监听绑定预检，并报告载体与 fake-TCP 的能力细节（raw socket/RST 抑制是否可用及原因）。`--check` 以只报告模式适配自动化。`--profile` 不读取密码环境变量。退出码：0 表示所有已执行的检查通过；1 表示已执行的检查失败；2 表示用法错误。
+## 只读恢复检查与离线诊断
 
-报告中的 `notRun` 列出需要实时环境的检查（`service`、`clock-skew`、`look-site`、`local-handshake`、`listener-health`），`unavailable` 列出当前平台或环境无法执行的检查（`tun`、`route-dns-proxy-residue`、`install-permissions`）；它们**不算通过**。`doctor` 不检查远程服务器、防火墙、时钟偏差、实时系统路由或 DNS。JSON 架构为 `tsubasa-sharp.doctor` v1。`--recovery` 仅在桌面数据目录（或 `--data-dir PATH`）只读检查 TUN 恢复日志与系统代理账本文件是否存在/有效；它不恢复也不验证实时操作系统状态。`E_DOCTOR_RECOVERY_PENDING` 表示有效文件存在，也可能属于正在进行的捕获，应先停止捕获再重试；`E_DOCTOR_RECOVERY_CORRUPT` 与 `E_DOCTOR_RECOVERY_UNREADABLE` 应保留文件并按恢复说明处理。
+`tsubasa-sharp doctor` 在离线状态下检查平台能力、gVisor 辅助程序、Wintun、fake-TCP 等，并把运行时才能判断的项目放入 `notRun`；`--check` 只报告，不提示或修复。可用 `--profile PATH` 验证配置档案，用 `--listen HOST:PORT` 与 `--transport udp|tcp` 检查该地址在检查时能否绑定。
 
-`status` 的状态 JSON 架构为 `tsubasa-sharp.status` v1，读取的状态文件架构为 `tsubasa-sharp.service-state` v1；`serve` 在监听器绑定后才写 `running`，状态只包含 PID、进程启动时间、监听地址、健康标记与心跳，不包含隧道负载或机密。心跳超过 30 秒（或来自过远的未来超过 5 秒）会报告为陈旧。`status` 只能证明某个进程最近写过状态文件，不能证明客户端可达或转发正常。
+### `doctor --recovery`
 
-## TUN 恢复与日志
+```text
+tsubasa-sharp doctor --recovery [--data-dir PATH] [--json]
+```
 
-`tun` 在修改系统路由与 DNS 前，把原始设置写入恢复日志（默认当前用户本地应用数据 `TsubasaSharp/tunnel-host.journal.json`，`--journal PATH` 可覆盖）。日志 schema 2 保存 IPv6 相关设置，读取 schema 1 时 IPv6 视为关闭。正常停止（包括 `--run-seconds` 到期）会恢复路由、DNS 与代理设置并清理日志；失败时返回 `E_TUN_RESTORE_PENDING` 并保留待恢复记录。
+`--recovery` 增加一项只读检查（`checks[].id = "recovery"`），只验证 TUN 恢复日志与系统代理恢复账本文件；`--data-dir PATH` 隐含启用该检查并覆盖提升数据目录的环境变量。记录文件都位于默认的桌面数据目录，或用 `--data-dir` 指定的目录。
 
-- **TUN 崩溃或未正常恢复后**，不要先删除待恢复日志或手动改写路由。重新运行**同一个** `tun` 命令（同一个配置档案、接口与恢复日志）使宿主进程完成已记录的恢复；恢复后检查 `ip route`/`ip -6 route` 与解析器设置。保留带外访问方式。
-- **提权与辅助程序：** 未以管理员/root 运行时 `tun` 会失败，GUI 会提供“以管理员身份重启”（Windows UAC、Linux pkexec；macOS 没有 TUN 主机实现，不提供捕获提权）；操作系统提权提示未在本地验证。缺少 gVisor 辅助程序时返回 `E_TUN_GVISOR_HELPER`，不会静默回退：把辅助程序放到可执行文件旁的 `native/<rid>/`、用 `--gvisor-helper` 或 `TSUBASA_GVISOR_HELPER` 指定，或显式使用 `--netstack managed`。
-- **Windows** 需要已有的 Wintun 适配器与兼容的 `wintun.dll`（在应用目录、加载路径或用 `--wintun-dll PATH` 指定），或 `--create-adapter`；**Linux** 需要 `CAP_NET_ADMIN`（或 root）、iproute2、`resolvectl`（默认；`--linux-dns-backend resolvconf` 可改），直连规则还需要 `CAP_NET_RAW`。系统 DNS 指向隧道内接收地址（默认隧道地址 +1）；`--system-dns` 可覆盖，但必须是隧道子网内的可用主机地址。
-- **规则被拒绝：** `tun` 只接受域名规则、GEOSITE/仅域名 RULE-SET 与末尾 MATCH；`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME` 与含 `DOMAIN-REGEX` 的 GEOSITE 会被拒绝（`E_TUN_RULES_UNSUPPORTED` / `E_TUN_RULE_DATA_INVALID`）。`DIRECT`（含 `MATCH,DIRECT`）只在平台套接字保护器可用时运行。
-- **DNS 与 IPv6：** `--dns` 与 DoH/DoT 不能同时使用；DoH/DoT 校验证书与主机名且没有明文回退。`--ipv6` 需要操作系统 IPv6 路由，默认隧道 IPv6 地址 `fd00:111:222::1`/126；TUN fake-IP 与 `--ipv6` 互斥（`tun` 在 `--ipv6` 下自动关闭 TUN fake-IP）；`--ipv6` 同时配置直接与代理 DNS 层返回真实 A/AAAA 记录，拒绝非 MATCH 的 `PROXY` 规则，非 MATCH 的 `REJECT` 只在 DNS 层生效。
-- **移动端崩溃：** Android 通过系统 VPN 机制管理接口，卸载或撤销 VPN 授权会移除它；iOS 通过系统 Network Extension 管理，但发布的 ad-hoc IPA 无法激活扩展。
-- **桌面系统代理账本：** 如果系统代理指向失效的本地端口，重新启动 GUI 并打开设置以触发恢复；如果恢复仍未运行，在操作系统网络设置中还原原始代理设置。损坏或来源不明的 `system-proxy-ledger.json` 会被保留，而不是被覆盖。
-- **只读查看恢复文件：** `tsubasa-sharp doctor --json --recovery [--data-dir PATH]` 只检查本地恢复日志/代理账本，不修改或恢复它们，也不验证实时路由、DNS 或系统代理。有效文件返回 `E_DOCTOR_RECOVERY_PENDING`（活动会话结束后应消失）；损坏或不可读则分别报告并提示保留文件。
-- **证据：** 真实操作系统的路由/DNS 变更与完整 TUN 路径仅在 Windows/Linux 上经过单元与模拟验证；没有完成提权后的端到端运行验证。TUN 使用 fake-TCP 需要把中继地址加入绕过列表，且未做运行时验证。
+- 两个文件都不存在：通过。
+- 存在有效的待恢复记录：失败，`E_DOCTOR_RECOVERY_PENDING`。活动捕获或代理会话期间出现待恢复记录可能是正常状态；先停止捕获或会话，再运行检查。
+- 文件损坏、不可读或数据目录本身不可用：分别报 `E_DOCTOR_RECOVERY_CORRUPT`、`E_DOCTOR_RECOVERY_UNREADABLE`、`E_DOCTOR_RECOVERY_DATA_DIRECTORY`。
+- JSON 的 `data` 只用 `dataDirectory`、`tunnelJournal`、`systemProxyLedger` 字段报告 `absent`、`present`、`corrupt` 或 `unreadable` 状态，从不输出文件内容、路径列表或机密。
 
-## 故障排查表
+该检查不创建目录或锁，不恢复、不删除任何东西，也不检查操作系统的实时路由、DNS、代理状态或进程当前是否拥有捕获。它判断的是记录本身；真正恢复仍要退出或下一次启动捕获，或按下面的系统代理步骤执行。成功退出 0，任一检查失败退出 1，用法错误退出 2。不加 `--recovery` 时 `doctor` 的行为与输出保持不变。
 
-| 症状 | 检查内容 |
-| --- | --- |
-| `serve` 立即退出或状态 `unknown` | 前台查看标准错误。检查严格 JSON、基线调优（`E_SERVE_PROFILE_UNSUPPORTED`）、载体选择（`E_TRANSPORT_UNSUPPORTED` / `E_TRANSPORT_BIND_FAILED`）、端口权限或冲突、状态文件写入权限 |
-| Windows 任务存在但服务端不可达 | 任务在所属用户登录时才启动，必要时 `Start-ScheduledTask`；确认任务动作、配置路径与可执行文件存在；放行 UDP（以及启用 fake-TCP 时的 TCP） |
-| Linux 单元已停止或被禁用 | `systemctl status tsubasa-sharp.service`，`systemctl cat` 与 journal；手动 `install.sh` 不会启用单元，请按[服务端](server.md)启用 |
-| 客户端启动但没有流量 | 两端密码与混淆设置一致；从外部验证公布的地址与端口；放行 UDP，若使用 fake-TCP 还要放行 TCP。`doctor` 无法测试这些 |
-| 浏览器或应用不走隧道 | 确认 GUI 捕获方式：TUN 捕获整个系统（需要权限与 Wintun，macOS 无 TUN）；系统代理只影响遵守系统代理的应用，QUIC/HTTP3 或有独立代理设置的应用可能绕过。捕获方式与 TUN 选项只能在未连接时修改，保存后下次启动生效 |
-| TUN 启动失败 | 是否以管理员/root 运行；Windows 是否有 Wintun；Linux 是否有 iproute2 与 resolvectl；gVisor 辅助程序是否存在；规则是否被拒绝或缺少套接字保护器；`--dns` 是否与 DoH/DoT 混用；`--ipv6` 是否需要系统 IPv6 路由 |
-| 本地连接被拒绝或端口被占用 | `socks5` 默认监听 `127.0.0.1:1080`；用 `--listen` 指定其它端口（端口 0 由系统分配，实际地址见 `--control` 的 `ready` 事件）。监听器没有身份验证，请保持在回环 |
-| 代理能连但目标超时或失败 | `socks5` 只转发 TCP（SOCKS5 `CONNECT` 与 HTTP 代理模式，不支持 `BIND`、`UDP ASSOCIATE` 或 keep-alive）；域名由中继解析。TUN 的 UDP 通过经认证的中继数据报扩展，未协商时该流故障关闭；检查中继 DNS 与目标本身 |
-| 代理忽略 FEC/HARQ/重排设置 | `socks5` 流路径不使用外层 FEC/HARQ/重排，会警告并忽略配置档案中的这些字段；它们只作用于直连 `client`/`server` UDP 隧道，`serve` 只接受基线中继调优 |
-| 客户端报密码缺失 | 客户端只读取配置档案指定的环境变量（默认 `TSUBASA_PASSWORD`）或显式 `--password`，不会回退到默认变量。请在进程所在环境导出；`profile import` 不保存密码 |
-| `fake-tcp` 不可用 | 只支持 Linux x64/arm64，需要 raw socket 与 RST 抑制权限；其它平台或 IPv6 端点保持 UDP（`auto`）或返回 `PlatformNotSupportedException`/`E_TRANSPORT_UNSUPPORTED`（显式要求）。`doctor --json` 说明探测结果；连接建立后不会在载体间迁移 |
-| CLI `update check` 失败 | CLI 没有内置更新源 URL：传入 `--feed` 或设置 `TSUBASA_UPDATE_FEED`，必须是 HTTPS。未提供信任选项时使用内置演示公钥；自定义密钥须同时提供 `--public-key FILE --key-id ID`（或成对的环境变量）。`update download` 只暂存校验过的文件，不安装。桌面设置默认使用最新官方已签名更新源与内置演示信任库；可用 `TSUBASA_UPDATE_FEED`/`TSUBASA_UPDATE_CHANNEL` 覆盖默认更新源与通道，非 `stable` 通道必须显式提供更新源 URL，其错误只显示本地化固定文本，不包含更新源内容；验证并暂存后显示归档本机路径与打开所在文件夹操作 |
-| Linux `upgrade` 被拒绝 | 在 `/etc/tsubasa-sharp/release-public.pem` 或 `--public-key` 提供受信任的 ECDSA P-256 公钥与匹配的 `--key-id`；清单须为更新的 SemVer 且产物哈希匹配。被中断时先 `rollout status`，再用 `rollout recover`，不要删除状态 |
-| 卸载后仍有残留数据 | 见下文；配置、分享导出文件、恢复日志与暂存更新不会自动清除 |
+## 无法连接、握手失败或没有流量
 
-## 已知限制与常见问题
+- **密码或分享信息不一致**：客户端与服务端的口令必须完全一致；分享 URI 在修改服务端密码后不会自动更新。错误不会回显口令。先确认服务端配置与客户端引用的环境变量都指向正确密码，再检查地址是否可达。
+- **外层设置不匹配**：`obfsPrefix` 必须两边相同（`off`、`random` 或 `tls`）。服务端配有 `lookSite` 时使用 Look；客户端配置 `lookName` 时连接必须走 Look 握手，它要求混淆为 `off`、载体为 UDP（`udp` 或 `auto`）、且不能用 `--pq off`。Look 只接受本产品的 Look 客户端，不是通用 QUIC 服务。
+- **载体不匹配或不可用**：`fake-tcp` 只在 Linux x64/arm64（需原始套接字与 RST 抑制）和 Windows x64（需管理员与 WinDivert）可用，macOS、移动端与其他架构不支持。`--carrier auto` 会先尝试 UDP，失败且探测成功时可切到 fake-TCP；显式 `fake-tcp` 不会回退。两边应允许同一 UDP 端口，并确认防火墙没有拦截。
+- **流式功能与上游不互通**：SOCKS5、TUN 与中继的流数据面使用 TSMS/1；上游风格流 `upstreamStreams=true` 只是部分实现的测试路径，不保证被上游对端接受。只有基础 v2 UDP 数据报会话可以按[协议](protocol.md)所列条件互通；不要把流式、Look、后量子升级或三层 VPN 连到上游服务端。
+- **UDP 代理失败**：经中继的 UDP 代理与三层 VPN 的 PROXY UDP 依赖私有认证数据报扩展，中继必须支持它；协商不到或拒绝时失败关闭，不直接回退。直连 UDP 需要有效的套接字保护。
+- **自动探测与失败关闭**：`socks5` 不解析目标主机名，中继必须能解析并访问目标。`--paths` 只打开本地套接字与发送报告，线路仍只使用路径 0，不提供多路径。
 
-**如何升级与回滚？** Linux 服务端使用签名流程：`upgrade --manifest <manifest> --artifact-dir <dir>` 用公钥校验 ECDSA P-256 清单、解包前检查产物摘要、要求更新的 SemVer、切换版本、重启 systemd 并做健康检查，失败自动回滚；`rollback` 使用保留的上一版本；`rollout recover` 重试被中断的日志；`rollout bootstrap` 从已安装负载初始化空的 rollout 根（不下载、不校验签名，拒绝覆盖已有状态）。Windows/macOS 服务端、桌面、移动端与 CLI 都没有自动安装衔接。桌面**设置 → 更新**可检查官方已签名更新源（或环境变量覆盖的更新源），并把经校验的桌面归档暂存；它不会安装或启动归档，也没有自定义信任公钥输入。仍请下载、校验并手动替换或重装较新的归档，并自行备份 `/etc/tsubasa-sharp` 与配置档案。
+### 适配器、DNS 与 IPv6
 
-**如何卸载与清理？** Linux 服务端运行 `sudo /usr/local/lib/tsubasa-sharp/uninstall.sh`（停止并禁用单元，默认保留 `/etc/tsubasa-sharp`；`--purge` 移除默认配置目录；永远不会删除 `/var/lib/tsubasa-sharp/rollout`）。Windows 服务端运行归档中的 `uninstall-server.ps1` 移除按用户计划任务与文件。桌面应用使用其安装包的卸载脚本（`uninstall.ps1`、`uninstall.sh` 或 `uninstall.zsh`）。桌面卸载通常保留本地数据：配置档案与 `capture.json` 在本地应用数据 `TsubasaSharp` 下；仅在确认代理不再指向本应用后移除 `system-proxy-ledger.json`；待恢复的 `tunnel-host.journal.json` 必须在路由/DNS 恢复之后才可删除。Android 卸载会移除应用数据与 VPN 授权。卸载不会吊销分享 URI 中的凭据：请重新生成服务端密码并更新合法客户端。
+- 规则文件中的 `MATCH,DIRECT` 只有在平台能保护直连上游套接字时才被接受，否则启动前拒绝；非结尾的 `DIRECT`、混合或仅 IP 的 `RULE-SET`、含 `DOMAIN-REGEX` 的 `GEOSITE`、`IP-CIDR`、`IP-CIDR6`、`DST-PORT`、`GEOIP`、`PROCESS-NAME` 都不支持。删除这些规则或改用代理策略。
+- `--rule-manifest PATH` 的清单与数据包按哈希验证；缺失、不可读或校验失败会在创建设备前报 `E_TUN_RULES_UNREADABLE` 或 `E_TUN_RULE_DATA_INVALID`。
+- 开启 `--ipv6` 且不使用 fake-IP 时，CLI 为真实地址解析同时配置直连与代理两个 DNS 层；此模式下非末尾的 `PROXY` 域名规则会被拒绝（真实地址连接无法再映射回域名），非末尾 `REJECT` 只在 DNS 应答阶段生效，不能拦截之后的原始 IP 连接。需要按域名拦截时不要使用这个模式。提供操作系统 IPv6 路由，否则 IPv6 流量不会进入隧道。
+- DNS 的 DoH/DoT 校验主机名与证书，不回退明文。若 DNS 拨号地址或中继地址被错误地送入隧道，会出现解析或握手环回；检查 `--dns-bootstrap`/`--dns-server-name` 与 `--relay-ip`（IPv4）。`--dns` 与 DoH/DoT 参数不得同时使用。
+- 桌面 `capture.json` 不是可选提示：现有文件为空、过大、不可读、格式错误、是目录或有非法值时，设置页显示警告，启动或重启直接失败，不会退回明文 UDP 或系统代理；保存有效选项或选择捕获模式会重写有效文件并清除警告。文件完全不存在时才用平台默认捕获设置。
+- 系统代理只影响遵守系统代理设置的应用；不遵守它的程序可能绕过代理。需要全局接管时用 TUN，并确认其权限与规则。
 
-**有 Windows 服务吗？** 没有。Windows 服务端是登录时启动的按用户计划任务，不是 Windows SCM 服务。Linux 是 systemd 服务。macOS 只有 CLI 归档。
+## TUN 启动失败与恢复
 
-**桌面 GUI 支持 TUN 吗？** 在 Windows 与 Linux 上支持，且需要管理员/root 权限。那里全新安装默认捕获方式为 TUN（需要 Wintun 于 Windows），可在设置改为系统代理或无。GUI 提供受管 netstack、IPv6、规则文件，以及 DNS 协议（UDP、DoH 或 DoT）及对应的端点、可选引导 IPv4 地址和可选 TLS 服务器名；这些选项在保存时持久化并在下次启动/重启时生效，当前启用的加密 DNS 设置无效时保存会被拒绝。明文 TCP DNS、自定义 DoT 端口、规则清单加载与其它高级 CLI 标志仅在 CLI 提供。macOS 没有 TUN 宿主实现：全新安装默认系统代理，设置页隐藏 TUN 选项并给出说明，旧的 TUN 存储值会归一化为系统代理。
+1. **权限**：Windows 用管理员并随包提供 Wintun；Linux 需要 root 或 `CAP_NET_ADMIN`，直连保护另需 `CAP_NET_RAW`；macOS 需要 root 或系统网络授权。GUI 在缺少提升时不会静默降级。
+2. **gVisor 辅助程序**：默认 TUN 使用 gVisor。检查版本目录、桌面可执行文件旁、`native/<RID>/`、`TSUBASA_GVISOR_HELPER` 或 `PATH` 中是否有匹配当前 RID 的 `gvisor-helper`（Windows 为 `.exe`）。找不到是硬错误，不会改用托管栈；用 `--gvisor-helper PATH` 指定，或安装/构建当前 RID 的辅助程序。`--netstack managed` 是显式的替代选择。
+3. **捕获首选项损坏**：按上一节修复 `capture.json`；设置页的“保存”或重新选择捕获模式会写回有效文件。捕获模式切换是串行的：在启动期间切换模式、在受限启动期间更新首选项，或就绪超时后重试，都不会留下孤立的后台进程或重叠的辅助程序；重试会等上一个辅助程序退出并清理。
+4. **被中断的会话**：进入 TUN 前写入恢复日志；正常退出、失败或取消都会恢复，下一次启动发现遗留日志会先恢复。恢复失败会保留日志并报 `E_TUN_STOP_FAILED` 或 `E_TUN_RESTORE_PENDING`。用 `doctor --recovery` 看记录状态；在确认没有活动捕获后重启应用让其恢复，或按日志里的接口、路由与 DNS 信息手动核对。不要把待恢复记录当作可以随意删除的缓存。
+5. **DNS 与路由残留**：Linux 的 `resolvectl` 与 `resolvconf` 后端由 `--linux-dns-backend` 选择；macOS 通过 `networksetup` 恢复所有启用网络服务的 DNS。若进程被强制杀死，系统不会自动撤销已经写入的路由与 DNS；重启应用或重新启动捕获会先完成恢复。
+6. **gVisor 与托管栈的选择**：GUI 的“托管 netstack”或 `--netstack managed` 使用进程内 TCP 栈；默认不是它。原始 IP 三层 VPN（`tun --l3-vpn`）只用托管栈、拒绝 `upstreamStreams=true` 的配置档案，且需要服务端启用 `vpn` 网关与允许网段。
 
-**本地代理支持 UDP 吗？** 本地混合监听器只支持 TCP 的 SOCKS5 `CONNECT` 与有限的 HTTP 代理模式；UDP 只能通过中继的经认证数据报扩展供 TUN 使用。
+## 系统代理恢复
 
-**可以导入 Clash/Mihomo/sing-box 订阅吗？** 不能。Tsubasa-Sharp 使用自己的严格配置档案与分享 URI。`tun --rules` 只接受域名规则子集；`--rule-manifest` 只读取本地哈希校验的数据包。
+桌面应用的“系统代理”模式、`socks5 --system-proxy` 与 `tsubasa-sharp system-proxy` 共用同一平台后端与恢复账本。启用前先记录原设置；退出、失败或 Ctrl+C 时自动恢复；启动时若发现遗留账本会先恢复原设置。
 
-**Android 与 iOS 可以直接当 VPN 用吗？** Android APK 包含真实的 `VpnService` 隧道引擎并会在启动时请求 VPN 授权，但未在实体硬件上验证，需自行在设备上确认。iOS 含 Network Extension packet-tunnel 扩展，但随发布的 ad-hoc IPA 无法在零售设备上激活它；需用付费 Apple Developer 团队重新签名应用与扩展后才能使用，否则仅能管理配置档案。两者都不通过应用商店分发。
+```text
+tsubasa-sharp system-proxy status  [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy disable [--data-dir DIR] [--json]
+tsubasa-sharp system-proxy recover [--data-dir DIR] [--json]
+```
 
-**忘了服务端密码怎么办？** 它是 `server.json` 中的 `password` 字段，作为服务器所有者可以读取；客户端配置档案不含密码。若密码泄漏，用 `setup server --force` 重新生成配置并重启服务端，再更新所有客户端配置档案。
+`status` 只报告当前记录的代理与账本状态；`disable` 按账本恢复并保留结果；`recover` 用于异常退出后的恢复。`--data-dir` 必须与当初启用的数据目录一致（默认是共享应用数据目录；`socks5 --system-proxy-data-dir` 可覆盖），否则找不到账本。账本读不了或恢复失败时不要先删除它，先修复权限或按日志中的原设置核对。`doctor --recovery` 可在不修改系统状态的前提下查看账本文件是否损坏或待恢复。
 
-**会记录日志或回传数据吗？** 没有内置遥测或云同步。服务端可观察目标地址、它解析的 DNS 名、时序与流量体积，详见[安全与隐私](security.md)。
+## 更新、暂存与发布
 
-**完整兼容性列表在哪里？** 参见[协议](protocol.md#upstream-compatibility)与[客户端](client.md)。只有基础 v2 UDP 数据报会话可与固定版本上游互通；fake-TCP、TSMS/1、多路径等不在上游互通范围内。
+- `update check` 只检查与显示；`update download` 只把通过 ECDSA P-256 签名与资产哈希校验的文件暂存到更新目录（默认当前用户本地应用数据目录下的 `TsubasaSharp/updates`）。两者都不安装或执行资产，桌面应用需要用户自己打开暂存目录处理。
+- 更新源地址必须由 `--feed` 或 `TSUBASA_UPDATE_FEED` 显式提供为绝对 HTTPS；CLI 没有内置源，也不在启动时联网。非稳定频道在桌面端须同时显式提供源。默认信任锚只有演示密钥 `tsubasa-demo-2026`；正式发布用自己的签名时，必须用 `--public-key FILE --key-id ID`（或成对的环境变量）配置自己的公钥与 ID。签名或哈希不匹配时不要绕过。
+- 过期暂存清理若遇到已经失效的文件句柄，会忽略该句柄而继续后续暂存，不会因此让所有后续下载都失败；可以重新运行 `update download`。
+- 移动端没有应用内更新器。iOS 自签名 IPA 不能启动数据包隧道扩展，需用自己的 Apple 开发者团队与正确能力重新签名；这是签名要求，不是网络故障。
 
-**为什么 Android/iOS 没有 IPv6 隧道？** 移动端引擎按 IPv4 故障关闭实现；iOS 扩展虽请求 `NEIPv6` 路由但禁用 IPv6。TUN IPv6（`--ipv6`）只在 Windows 与 Linux 的 `tun` 上提供。
+## 移动端故障速查
+
+- **Android**：数据面引擎只按配置档案 ID 从目录解析密码，不会回退到另一个同显示名称的档案。界面中切换选择或配置档案后，旧密码提示会失效，避免把口令输入给错误档案。
+- **iOS**：应用到扩展的密码保存在共享 App Groups 钥匙串，删除配置档案会移除对应条目；应用回到前台时通过单一串行入口接管已在运行的隧道，避免重复建立。扩展启动需要 Apple 签发的 Network Extension 能力与 App Groups 及对应配置描述文件；ad-hoc 或自签名 IPA 无法启动扩展。
+- 不支持 fake-TCP、系统代理捕获或自定义规则文件；iOS 也不使用 gVisor 辅助程序。Android、iOS 仍需要系统 VPN 授权；拒绝授权或系统撤销 VPN 后，应用不能建立隧道。
+
+## 收集诊断信息
+
+记录：出错的命令或界面动作、时间、操作系统与版本、错误代码和原始错误消息、`version --json`、`doctor --check --json`、相关 `status --json` 与 `doctor --recovery --json` 输出。若涉及更新失败，提供 `--json` 摘要与是否使用了自定义公钥/密钥 ID，但不要提供私钥、密码、完整分享 URI、二维码、环境变量值、未脱敏的配置文件或未经检查的日志。先按本页的机密清单删除敏感字段再提交报告。
