@@ -49,6 +49,8 @@ internal sealed class ServerPeer
         Action<ServerPeer>? onExchangeFailed = null,
         TimeSpan? postQuantumExchangeTimeout = null)
     {
+        if (adaptive && fecRepairs > 0)
+            throw new ArgumentException("Adaptive FEC selects its own redundancy and cannot be combined with fixed repairs.", nameof(fecRepairs));
         _session = session;
         _clientEndpoint = clientEndpoint;
         _sendWire = sendWire;
@@ -62,24 +64,41 @@ internal sealed class ServerPeer
         _upstream = UdpSupport.Connect(upstreamEndpoint);
         _harq = harq;
         _adaptive = adaptive;
-        int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
-        byte[] fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
+        // Continuous adaptation publishes FieldFEC declarations and enables HARQ itself.
+        // Fixed HARQ retains its explicit signaling fields.
+        byte[] fields = !adaptive && harq
+            ? FecFieldConfig.Build(fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs, harq: true, keep: true)
+            : Array.Empty<byte>();
         _receiver = new TunnelDatagramReceiver(harq || adaptive, null, fields, reorder, null, _multipath);
         _deferToUpstream = DeferToUpstream;
-        _fastReceive = !harq && reorder is null;
+        _fastReceive = !harq && !adaptive && reorder is null;
         _reorderTick = reorder is null
             ? TimeSpan.FromMilliseconds(5)
             : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
         _sender = new TunnelDatagramSender(
             session,
             wire => SendPathWire(wire, 0),
-            fecRepairs,
+            adaptive ? 0 : fecRepairs,
             fecGeneration,
-            harq,
-            sendWireFast is null ? null : wire => sendWireFast(wire, _multipath.RemoteEndpoint(0) ?? _clientEndpoint),
-            adaptive,
+            adaptive ? false : harq,
+            adaptive || sendWireFast is null ? null : wire => sendWireFast(wire, _multipath.RemoteEndpoint(0) ?? _clientEndpoint),
+            false,
             _multipath,
-            SendPathWire);
+            SendPathWire)
+        {
+            FlushInterval = adaptive ? TimeSpan.FromMilliseconds(25) : TimeSpan.FromMilliseconds(20),
+        };
+        if (_adaptive)
+        {
+            if (!_sender.EnableContinuousAdaptiveFec(new FecAdaptiveOptions
+                {
+                    MaxGeneration = fecGeneration,
+                    FlushInterval = TimeSpan.FromMilliseconds(25),
+                    Harq = true,
+                }))
+                throw new InvalidOperationException("continuous adaptive FEC could not be enabled on a fresh server sender");
+            _sender.AttachAdaptivePeer(_receiver);
+        }
         if (session.Has(ProtocolV2.CapPq) && session.CanUpgradePostQuantum && session.SendPhase == 0)
         {
             _postQuantum = new PostQuantumResponderDriver(session);
@@ -192,20 +211,6 @@ internal sealed class ServerPeer
             try
             {
                 _receiver.AcceptFast(_session, datagram, _deferToUpstream, remote);
-                if (_adaptive)
-                {
-                    IReadOnlyList<NackEntry> fastNacks = _receiver.TakeReceivedNacks();
-                    if (fastNacks.Count > 0)
-                    {
-                        NackEntry[] fastReceived = fastNacks as NackEntry[] ?? fastNacks.ToArray();
-                        int answeredFast = _sender.AnswerNack(fastReceived);
-                        if (answeredFast > 0)
-                            CliLog.Info("server", $"session {_session.SessionId:x8}: fec harq answered repairs={answeredFast} entries={fastReceived.Length}");
-                    }
-                    long fastRecovered = _receiver.RecoveredSymbols;
-                    if (fastRecovered != recovered)
-                        CliLog.Info("server", $"session {_session.SessionId:x8}: fec recovered symbols={fastRecovered}");
-                }
             }
             catch (ObjectDisposedException)
             {
@@ -304,8 +309,7 @@ internal sealed class ServerPeer
         Task flusher = _sender.FlushLoopAsync(pair.Token);
         Task nacks = NackLoopAsync(pair.Token);
         Task releases = ReorderLoopAsync(pair.Token);
-        AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(_sender, _receiver, "server", log: message => CliLog.Info("server", message)) : null;
-        Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
+        Task probing = Task.Delay(Timeout.InfiniteTimeSpan, pair.Token);
         Task controls = ControlLoopAsync(pair.Token);
         try
         {

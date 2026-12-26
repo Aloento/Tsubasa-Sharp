@@ -158,6 +158,8 @@ internal sealed class TunnelPeer
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(paths, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(paths, ProtocolConstants.MaxPaths);
+        if (adaptive && fecRepairs > 0)
+            throw new ArgumentException("Adaptive FEC selects its own redundancy and cannot be combined with fixed repairs.", nameof(fecRepairs));
         if (carry is int carryPaths)
         {
             ArgumentOutOfRangeException.ThrowIfNegative(carryPaths);
@@ -177,8 +179,11 @@ internal sealed class TunnelPeer
         _obfs = obfs;
         _postQuantum = postQuantum;
         _onMultipathCreated = onMultipathCreated;
-        int signalingRepairs = fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs;
-        _fields = harq || adaptive ? FecFieldConfig.Build(signalingRepairs, harq: true, keep: true) : Array.Empty<byte>();
+        // Continuous adaptation publishes FieldFEC declarations and enables HARQ itself.
+        // Fixed HARQ retains its explicit signaling fields.
+        _fields = !adaptive && harq
+            ? FecFieldConfig.Build(fecRepairs > 0 ? fecRepairs : AdaptivePathMonitor.DefaultRepairs, harq: true, keep: true)
+            : Array.Empty<byte>();
         _reorderTick = reorder is null
             ? TimeSpan.FromMilliseconds(5)
             : TimeSpan.FromMilliseconds(Math.Clamp(reorder.Hold.TotalMilliseconds / 4.0, 1.0, 5.0));
@@ -194,7 +199,7 @@ internal sealed class TunnelPeer
         }
         _outbound = new TunnelOutboundQueue(512);
         _deliverToApp = DeliverToApp;
-        _fastReceive = obfs is null && !harq && reorder is null && fecRepairs == 0;
+        _fastReceive = obfs is null && !harq && !adaptive && reorder is null && fecRepairs == 0;
     }
 
     private void DeliverToApp(ReadOnlySpan<byte> payload) => _appSocket.SendTo(payload, _appPeer);
@@ -260,16 +265,29 @@ internal sealed class TunnelPeer
             var datagramSender = new TunnelDatagramSender(
                 session,
                 wire => SendWireOnPath(wire, 0),
-                _fecRepairs,
+                _adaptive ? 0 : _fecRepairs,
                 _fecGeneration,
-                _harq,
-                _obfs is null && _multipath is null ? SendWireFast : null,
-                _adaptive,
+                _adaptive ? false : _harq,
+                !_adaptive && _obfs is null && _multipath is null ? SendWireFast : null,
+                false,
                 _multipath,
-                _multipath is null ? null : SendWireOnPath);
+                _multipath is null ? null : SendWireOnPath)
+            {
+                FlushInterval = _adaptive ? TimeSpan.FromMilliseconds(25) : TimeSpan.FromMilliseconds(20),
+            };
+            if (_adaptive)
+            {
+                if (!datagramSender.EnableContinuousAdaptiveFec(new FecAdaptiveOptions
+                    {
+                        MaxGeneration = _fecGeneration,
+                        FlushInterval = TimeSpan.FromMilliseconds(25),
+                        Harq = true,
+                    }))
+                    throw new InvalidOperationException("continuous adaptive FEC could not be enabled on a fresh tunnel sender");
+                datagramSender.AttachAdaptivePeer(_receiver);
+            }
             if (_fastReceive) Volatile.Write(ref _directSender, datagramSender);
-            AdaptivePathMonitor? adaptiveMonitor = _adaptive ? new AdaptivePathMonitor(datagramSender, _receiver, "client", log: message => CliLog.Info("client", message)) : null;
-            Task probing = adaptiveMonitor is null ? Task.Delay(Timeout.InfiniteTimeSpan, pair.Token) : adaptiveMonitor.RunAsync(pair.Token);
+            Task probing = Task.Delay(Timeout.InfiniteTimeSpan, pair.Token);
             Task sender = SendLoopAsync(datagramSender, pair.Token);
             Task flusher = datagramSender.FlushLoopAsync(pair.Token);
             Task receiver = ReceiveLoopAsync(session, datagramSender, pair.Token);
@@ -520,23 +538,6 @@ internal sealed class TunnelPeer
             if (_fastReceive)
             {
                 _receiver.AcceptFast(session, wirePayload, _deliverToApp, receivingRemote);
-                if (_adaptive)
-                {
-                    IReadOnlyList<NackEntry> fastNacks = _receiver.TakeReceivedNacks();
-                    if (fastNacks.Count > 0)
-                    {
-                        NackEntry[] fastReceived = fastNacks as NackEntry[] ?? fastNacks.ToArray();
-                        int answeredFast = sender.AnswerNack(fastReceived);
-                        if (answeredFast > 0)
-                            CliLog.Info("client", $"fec harq answered repairs={answeredFast} entries={fastReceived.Length}");
-                    }
-                    long fastRecovered = _receiver.RecoveredSymbols;
-                    if (fastRecovered != recovered)
-                    {
-                        recovered = fastRecovered;
-                        CliLog.Info("client", $"fec recovered symbols={recovered}");
-                    }
-                }
                 continue;
             }
             IReadOnlyList<NackEntry> nacks;

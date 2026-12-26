@@ -29,6 +29,12 @@ public sealed class DirectRuntimePostQuantumTests
         await RunDirectAsync(PostQuantumPolicy.Opportunistic, PostQuantumPolicy.Opportunistic, useObfs: true, expectEcho: true);
     }
 
+    [Fact]
+    public async Task DirectUdpRuntime_ContinuousAdaptiveFecRelaysApplicationData()
+    {
+        await RunDirectAsync(PostQuantumPolicy.Opportunistic, PostQuantumPolicy.Opportunistic, useObfs: false, expectEcho: true, adaptive: true);
+    }
+
     [Theory]
     [InlineData(PostQuantumPolicy.Required, PostQuantumPolicy.Disabled)]
     [InlineData(PostQuantumPolicy.Disabled, PostQuantumPolicy.Required)]
@@ -37,7 +43,7 @@ public sealed class DirectRuntimePostQuantumTests
         await RunDirectAsync(clientPolicy, serverPolicy, useObfs: false, expectEcho: false);
     }
 
-    private static async Task RunDirectAsync(PostQuantumPolicy clientPolicy, PostQuantumPolicy serverPolicy, bool useObfs, bool expectEcho)
+    private static async Task RunDirectAsync(PostQuantumPolicy clientPolicy, PostQuantumPolicy serverPolicy, bool useObfs, bool expectEcho, bool adaptive = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         CancellationToken ct = timeout.Token;
@@ -54,10 +60,10 @@ public sealed class DirectRuntimePostQuantumTests
         IPEndPoint clientListen = new(IPAddress.Loopback, clientPort);
         Task<int> serverTask = Task.Run(() => ServerRuntime.RunAsync(
             serverListen, new IPEndPoint(IPAddress.Loopback, echo.Port), psk, serverCts.Token,
-            obfs: serverCodec, postQuantum: serverPolicy));
+            obfs: serverCodec, postQuantum: serverPolicy, adaptive: adaptive));
         Task<int> clientTask = Task.Run(() => ClientRuntime.RunAsync(
             clientListen, serverEndpoint, psk, clientCts.Token,
-            obfs: clientCodec, postQuantum: clientPolicy));
+            obfs: clientCodec, postQuantum: clientPolicy, adaptive: adaptive));
 
         try
         {

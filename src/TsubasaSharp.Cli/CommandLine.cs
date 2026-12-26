@@ -109,11 +109,11 @@ internal static class CommandLine
         writer.WriteLine("  --control              (socks5 and http) Emit newline-delimited JSON ready/stats/health/stopped events on stdout; logs stay on stderr.");
         writer.WriteLine("  --system-proxy         (socks5 mixed and http) Apply this machine's manual system proxy to the bound listener once the listener and relay session are up; restore the original settings when the session exits.");
         writer.WriteLine("  --system-proxy-data-dir DIR  With --system-proxy: directory holding the restore ledger (default: the shared app-data directory).");
-        writer.WriteLine("  --basic                Disable the adaptive loss-probe default; use fixed plain DATA/FRAG (no FEC).");
+        writer.WriteLine("  --basic                Disable continuous adaptive FEC/HARQ and send plain DATA/FRAG frames.");
         writer.WriteLine("  --fec[=N]              Explicit fixed outer FEC with N repairs per generation (default N=1).");
-        writer.WriteLine("  --fec-repairs N        Repairs per generation, 0..256; 0 disables FEC and adaptive probing.");
+        writer.WriteLine("  --fec-repairs N        Fixed repairs per generation, 0..256; 0 disables FEC and adaptive protection.");
         writer.WriteLine("  --fec-gen N            FEC sources per generation, 1..256 (default 16).");
-        writer.WriteLine("  --harq                 With FEC, answer NACKs with fresh repairs and request missing symbols (default off).");
+        writer.WriteLine("  --harq                 With fixed FEC, request missing symbols and answer NACKs; adaptive mode enables HARQ itself.");
         writer.WriteLine("  --reorder[=DEPTH|Nms]  Enable receive reorder on the inner DATA/FRAG sequence (default off). DEPTH sets the ring depth; an Nms value sets the hold timer.");
         writer.WriteLine("  --reorder-depth N      Enable reorder and set ring depth, 1..1048576 (rounded up to a power of two, minimum 8; default 256).");
         writer.WriteLine("  --reorder-hold MS      Enable reorder and set the hold timer in milliseconds, 1..60000 (default 40; a trailing 'ms' is accepted).");
@@ -137,19 +137,15 @@ internal static class CommandLine
         writer.WriteLine("Readiness and errors go to stderr. Stop with Ctrl+C.");
         writer.WriteLine("By default the handshake advertises CapPq (capabilities=0x1) and both peers complete the ML-KEM-768 exchange before");
         writer.WriteLine("application data is sent. --pq off advertises no capability (0x0); --pq require rejects peers without CapPq.");
-        writer.WriteLine("Client/server also use adaptive loss protection by default:");
-        writer.WriteLine("small encrypted PROBEREQ/PROBE rounds measure directional delivery. Two consecutive");
-        writer.WriteLine("conclusive rounds with at most 50% reply delivery enable outer FEC (gen=16, repairs=8)");
-        writer.WriteLine("and HARQ for that direction's sender; zero-reply and legacy rounds are inconclusive.");
-        writer.WriteLine("Lossless paths stay on basic DATA/FRAG. --basic disables probing for a fixed basic");
-        writer.WriteLine("tunnel. --fec keeps capabilities at 0 and wraps DATA/FRAG in upstream-compatible outer");
-        writer.WriteLine("FECDATA/FECREPAIR frames, flushing a partial generation every 20 ms. --harq adds");
-        writer.WriteLine("a NACK-driven repair loop and retains recent sealed generations for it; it");
-        writer.WriteLine("requires FEC and keeps capabilities at 0. Without --harq the FEC");
-        writer.WriteLine("frames are unchanged. --reorder opts into receive-side reordering of the inner");
-        writer.WriteLine("DATA/FRAG sequence after fragment reassembly and outer FEC recovery, with a");
-        writer.WriteLine("hold timer and bounded late-accept window. Without it the immediate-");
-        writer.WriteLine("delivery path is unchanged. PROBEREQ/PROBE are used only for adaptive loss detection.");
+        writer.WriteLine("Client/server also enable continuous adaptive outer FEC and HARQ by default. Each");
+        writer.WriteLine("direction measures inbound loss on finalized FEC generations, and FieldFEC declarations");
+        writer.WriteLine("ask the peer for Wilson-bound repairs sized for the residual-loss target (1e-3).");
+        writer.WriteLine("A clean path rests and larger busy generations can widen; new loss stirs an immediate ask.");
+        writer.WriteLine("HARQ requests missing symbols after a peer declaration confirms support. Capabilities");
+        writer.WriteLine("stay at CapPq. --basic disables adaptive protection; fixed --fec/--fec-repairs overrides");
+        writer.WriteLine("adaptation and flushes each generation on the timer. Fixed --harq adds a NACK-driven");
+        writer.WriteLine("repair loop and retains recent sealed generations; it requires FEC. --reorder opts into");
+        writer.WriteLine("receive-side reordering with a hold timer and bounded late-accept window.");
     }
 
     public static void WriteClient(TextWriter writer)
