@@ -38,6 +38,12 @@ public sealed class ObfsCodec : IDisposable
     /// <summary>The largest datagram this codec accepts, and the default maximum.</summary>
     public const int DefaultMaxDatagramSize = 65535;
 
+    /// <summary>Short-header packet header bytes; its nonce is the first twelve sealed bytes.</summary>
+    public const int ShortHeaderLength = 8;
+
+    /// <summary>Shortest acceptable packet: header plus the sixteen-byte AEAD tag.</summary>
+    public const int ShortMinimumLength = ShortHeaderLength + 16;
+
     private const int BlockSize = 16;
 
     private static ReadOnlySpan<byte> KeyDomain => "tsubasa-obfs-v1\0"u8;
@@ -212,6 +218,98 @@ public sealed class ObfsCodec : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Wraps a session packet that uses short headers by hiding only its eight-byte header.
+    /// The first twelve sealed bytes serve as the AES-CTR nonce; the ciphertext and tag are
+    /// carried verbatim. In <see cref="ObfsPrefixStyle.TlsRecord"/> mode a five-byte TLS
+    /// application-data record header precedes the short packet; in Random mode there is no
+    /// prefix. Receivers recognize the record header by its exact length.
+    /// </summary>
+    /// <param name="packet">Short-header session packet, at least <see cref="ShortMinimumLength"/> bytes.</param>
+    /// <returns>The bare short packet in Random mode, or the record prefixed packet in TlsRecord mode.</returns>
+    /// <exception cref="ArgumentException">The packet is too short, or the wrapped datagram would exceed <see cref="MaxDatagramSize"/>.</exception>
+    /// <exception cref="ObjectDisposedException">The codec has been disposed.</exception>
+    public byte[] WrapShort(ReadOnlySpan<byte> packet)
+    {
+        ThrowIfDisposed();
+        if (packet.Length < ShortMinimumLength)
+            throw new ArgumentException($"obfs: short-header packet must be at least {ShortMinimumLength} bytes.", nameof(packet));
+
+        ObfsPrefixStyle style = PrefixStyle;
+        int prefix = style == ObfsPrefixStyle.TlsRecord ? PrefixLength : 0;
+        if (packet.Length > MaxDatagramSize - prefix)
+            throw new ArgumentException($"obfs: wrapped short-header packet of {packet.Length + prefix} bytes exceeds the maximum of {MaxDatagramSize} bytes.", nameof(packet));
+
+        byte[] wrapped = GC.AllocateUninitializedArray<byte>(prefix + packet.Length);
+        if (prefix != 0)
+        {
+            Span<byte> header = wrapped.AsSpan(0, PrefixLength);
+            header[0] = 0x17;
+            header[1] = 0x03;
+            header[2] = 0x03;
+            BinaryPrimitives.WriteUInt16BigEndian(header[3..], checked((ushort)packet.Length));
+        }
+        packet.CopyTo(wrapped.AsSpan(prefix));
+        Span<byte> zeros = stackalloc byte[BlockSize];
+        Span<byte> mask = stackalloc byte[BlockSize];
+        XorKeystream(wrapped.AsSpan(prefix + ShortHeaderLength, NonceLength), zeros, mask);
+        for (int i = 0; i < ShortHeaderLength; i++)
+            wrapped[prefix + i] ^= mask[i];
+        return wrapped;
+    }
+
+    /// <summary>
+    /// Unwraps a short-header packet, backing out a TLS record prefix when present. Like
+    /// upstream, any datagram that does not carry the exact record shape is treated as bare.
+    /// This layer does not authenticate: tampered packets still unmask and fail at the AEAD.
+    /// </summary>
+    /// <returns><c>true</c> when the wrapped datagram has a valid length and at least <see cref="ShortMinimumLength"/> packet bytes.</returns>
+    /// <exception cref="ObjectDisposedException">The codec has been disposed.</exception>
+    public bool TryUnwrapShort(ReadOnlySpan<byte> datagram, out byte[] packet)
+    {
+        ThrowIfDisposed();
+        packet = [];
+        if (datagram.Length > MaxDatagramSize)
+            return false;
+        ReadOnlySpan<byte> body = BehindShortRecord(datagram);
+        if (body.Length < ShortMinimumLength)
+            return false;
+
+        byte[] plaintext = body.ToArray();
+        Span<byte> zeros = stackalloc byte[BlockSize];
+        Span<byte> mask = stackalloc byte[BlockSize];
+        XorKeystream(plaintext.AsSpan(ShortHeaderLength, NonceLength), zeros, mask);
+        for (int i = 0; i < ShortHeaderLength; i++)
+            plaintext[i] ^= mask[i];
+        packet = plaintext;
+        return true;
+    }
+
+    /// <summary>
+    /// Reads the session id of a wrapped short-header packet without changing the input.
+    /// </summary>
+    /// <returns><c>true</c> when the wrapped datagram has a valid length and at least <see cref="ShortMinimumLength"/> packet bytes.</returns>
+    /// <exception cref="ObjectDisposedException">The codec has been disposed.</exception>
+    public bool TryPeekSessionIdShort(ReadOnlySpan<byte> datagram, out uint sessionId)
+    {
+        ThrowIfDisposed();
+        sessionId = 0;
+        if (datagram.Length > MaxDatagramSize)
+            return false;
+        ReadOnlySpan<byte> body = BehindShortRecord(datagram);
+        if (body.Length < ShortMinimumLength)
+            return false;
+
+        Span<byte> zeros = stackalloc byte[BlockSize];
+        Span<byte> mask = stackalloc byte[BlockSize];
+        XorKeystream(body.Slice(ShortHeaderLength, NonceLength), zeros, mask);
+        Span<byte> first = stackalloc byte[sizeof(uint)];
+        for (int i = 0; i < first.Length; i++)
+            first[i] = (byte)(body[i] ^ mask[i]);
+        sessionId = BinaryPrimitives.ReadUInt32BigEndian(first);
+        return true;
+    }
+
     /// <summary>Releases the underlying AES handle. The instance cannot be used afterwards.</summary>
     public void Dispose()
     {
@@ -267,6 +365,14 @@ public sealed class ObfsCodec : IDisposable
         prefix[1] = 0x03;
         prefix[2] = 0x03;
         BinaryPrimitives.WriteUInt16BigEndian(prefix[3..], checked((ushort)(NonceLength + payloadLength)));
+    }
+
+    private static ReadOnlySpan<byte> BehindShortRecord(ReadOnlySpan<byte> datagram)
+    {
+        if (datagram.Length > PrefixLength && datagram[0] == 0x17 && datagram[1] == 0x03 && datagram[2] == 0x03
+            && BinaryPrimitives.ReadUInt16BigEndian(datagram.Slice(3, 2)) == datagram.Length - PrefixLength)
+            return datagram[PrefixLength..];
+        return datagram;
     }
 
     private bool IsValidDatagramLength(int length) => length >= Overhead && length <= MaxDatagramSize;
