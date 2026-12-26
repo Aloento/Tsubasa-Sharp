@@ -892,4 +892,139 @@ public sealed class ProfilesTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new ProfilesViewModel(catalog, loc, null, TimeSpan.Zero));
         Assert.Throws<ArgumentOutOfRangeException>(() => new ProfilesViewModel(catalog, loc, null, TimeSpan.FromHours(1)));
     }
+
+    [Fact]
+    public async Task Create_NewEditor_ShowsAdvancedOnlyOnRequest_AndPersistsOptionalFields()
+    {
+        using var f = new Fixture();
+        await f.Vm.LoadAsync();
+        f.Vm.BeginCreate();
+
+        Assert.False(f.Vm.IsAdvancedEditorOpen);
+        Assert.False(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorAdvancedShow], f.Vm.AdvancedEditorToggleLabel);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorAdvancedHint], f.Vm.AdvancedEditorHint);
+        Assert.Equal(string.Empty, f.Vm.EditorLookName);
+        Assert.False(f.Vm.EditorUpstreamStreams);
+
+        f.Vm.EditorId = "office";
+        f.Vm.EditorName = "Office";
+        f.Vm.EditorServerHost = "node.example";
+        f.Vm.EditorPasswordEnv = "OFFICE_PASSWORD";
+        f.Vm.EditorUpstreamStreams = true;
+        f.Vm.EditorLookName = "  edge.example.com  ";
+        Assert.True(f.Vm.EditorUsesAdvancedOptions);
+        Assert.False(f.Vm.IsAdvancedEditorOpen);
+
+        f.Vm.ToggleAdvancedEditor();
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.Equal(f.Loc[LocKeys.NodesEditorAdvancedHide], f.Vm.AdvancedEditorToggleLabel);
+
+        await f.Vm.SaveEditorAsync();
+
+        Assert.False(f.Vm.IsEditorOpen);
+        Assert.False(f.Vm.HasLookNameError);
+        ProfileItemViewModel item = Assert.Single(f.Vm.Profiles);
+        ClientProfile saved = await f.Catalog.ReadAsync("office");
+        Assert.Equal("OFFICE_PASSWORD", saved.PasswordEnvironmentVariable);
+        Assert.True(saved.UpstreamStreams);
+        Assert.Equal("edge.example.com", saved.LookName);
+        Assert.Equal("OFFICE_PASSWORD", item.PasswordEnvironmentVariable);
+
+        f.Vm.BeginEditSelected();
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.Equal("OFFICE_PASSWORD", f.Vm.EditorPasswordEnv);
+        Assert.True(f.Vm.EditorUpstreamStreams);
+        Assert.Equal("edge.example.com", f.Vm.EditorLookName);
+
+        f.Vm.CancelEditor();
+        f.Vm.BeginCreate();
+        Assert.False(f.Vm.IsAdvancedEditorOpen);
+        Assert.False(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal(string.Empty, f.Vm.EditorLookName);
+        Assert.False(f.Vm.EditorUpstreamStreams);
+    }
+
+    [Fact]
+    public async Task Create_InvalidLookName_RevealsAdvancedAndExplainsConflictsWithoutSaving()
+    {
+        using var f = new Fixture();
+        await f.Vm.LoadAsync();
+        f.Vm.BeginCreate();
+        f.Vm.EditorId = "look";
+        f.Vm.EditorName = "Look";
+        f.Vm.EditorServerHost = "node.example";
+        f.Vm.EditorLookName = "bad name";
+
+        await f.Vm.SaveEditorAsync();
+
+        Assert.True(f.Vm.IsEditorOpen);
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.HasLookNameError);
+        Assert.Equal(f.Loc[LocKeys.NodesErrorLookName], f.Vm.LookNameErrorText);
+        Assert.Equal(0, f.Hooked.SaveCalls);
+
+        f.Vm.EditorLookName = " edge.example.com ";
+        f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Tls);
+        await f.Vm.SaveEditorAsync();
+
+        Assert.True(f.Vm.HasLookNameError);
+        Assert.Equal(f.Loc[LocKeys.NodesErrorLookNameObfs], f.Vm.LookNameErrorText);
+        Assert.Equal(0, f.Hooked.SaveCalls);
+
+        f.Vm.SelectedObfs = f.Vm.ObfsOptions.Single(o => o.Value == ObfsPrefix.Off);
+        f.Vm.SelectedCarrier = f.Vm.CarrierOptions.Single(o => o.Value == CarrierSelectionMode.FakeTcp);
+        await f.Vm.SaveEditorAsync();
+
+        Assert.True(f.Vm.HasLookNameError);
+        Assert.Equal(f.Loc[LocKeys.NodesErrorLookNameCarrier], f.Vm.LookNameErrorText);
+        Assert.Equal(0, f.Hooked.SaveCalls);
+
+        f.Vm.EditorLookName = "   ";
+        f.Vm.SelectedCarrier = f.Vm.CarrierOptions.Single(o => o.Value == CarrierSelectionMode.Auto);
+        await f.Vm.SaveEditorAsync();
+
+        Assert.False(f.Vm.IsEditorOpen);
+        Assert.False(f.Vm.HasLookNameError);
+        ClientProfile saved = await f.Catalog.ReadAsync("look");
+        Assert.Null(saved.LookName);
+        Assert.False(saved.UpstreamStreams);
+    }
+
+    [Fact]
+    public async Task Edit_StandardProfileKeepsAdvancedCollapsed_AndExoticProfileRevealsSavedValues()
+    {
+        using var f = new Fixture();
+        await SeedAsync(f,
+            ("plain", TestData.Profile(name: "Plain")),
+            ("custom", TestData.Profile(name: "Custom") with
+            {
+                PasswordEnvironmentVariable = "CUSTOM_PASSWORD",
+                FecGeneration = 12,
+                FecRepairs = 4,
+                Harq = true,
+                Reorder = true,
+                UpstreamStreams = true,
+                LookName = "edge.example.com",
+            }));
+        await f.Vm.LoadAsync();
+
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "plain");
+        f.Vm.BeginEditSelected();
+        Assert.False(f.Vm.IsAdvancedEditorOpen);
+        Assert.False(f.Vm.EditorUsesAdvancedOptions);
+        f.Vm.CancelEditor();
+
+        f.Vm.SelectedProfile = f.Vm.Profiles.Single(p => p.Id == "custom");
+        f.Vm.BeginEditSelected();
+        Assert.True(f.Vm.IsAdvancedEditorOpen);
+        Assert.True(f.Vm.EditorUsesAdvancedOptions);
+        Assert.Equal("CUSTOM_PASSWORD", f.Vm.EditorPasswordEnv);
+        Assert.Equal("12", f.Vm.EditorFecGeneration);
+        Assert.Equal("4", f.Vm.EditorFecRepairs);
+        Assert.True(f.Vm.EditorHarq);
+        Assert.True(f.Vm.EditorReorder);
+        Assert.True(f.Vm.EditorUpstreamStreams);
+        Assert.Equal("edge.example.com", f.Vm.EditorLookName);
+    }
 }

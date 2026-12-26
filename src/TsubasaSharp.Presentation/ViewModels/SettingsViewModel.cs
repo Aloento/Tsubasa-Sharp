@@ -163,6 +163,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         SelectSystemProxyCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.SystemProxy), () => CanChangeCaptureMode);
         SelectNoCaptureCommand = new AsyncRelayCommand(() => SelectCaptureModeAsync(ClientCaptureMode.None), () => CanChangeCaptureMode);
         SaveCaptureOptionsCommand = new AsyncRelayCommand(SaveCaptureOptionsAsync, () => CanChangeCaptureOptions);
+        ToggleCaptureAdvancedCommand = new RelayCommand(ToggleCaptureAdvanced, () => HasCaptureControl && IsCaptureTun);
         ElevationCommand = new AsyncRelayCommand(RequestElevationAsync, () => CanRequestElevation);
 
         if (_captureControl is not null)
@@ -189,6 +190,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
             _journalPath = capture.JournalPath ?? string.Empty;
             _wintunDllPath = capture.WintunDllPath ?? string.Empty;
             _selectedDnsProtocolOption = DnsProtocolOptions.First(o => o.Protocol == _dnsProtocol);
+            _isCaptureAdvancedOpen = HasInvalidStoredCapturePreferences;
         }
 
         CheckForUpdatesCommand = new AsyncRelayCommand(CheckForUpdatesAsync, () => CanCheckForUpdates);
@@ -210,6 +212,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand SelectSystemProxyCommand { get; }
     public AsyncRelayCommand SelectNoCaptureCommand { get; }
     public AsyncRelayCommand SaveCaptureOptionsCommand { get; }
+    public RelayCommand ToggleCaptureAdvancedCommand { get; }
     public AsyncRelayCommand ElevationCommand { get; }
     public AsyncRelayCommand CheckForUpdatesCommand { get; }
     public AsyncRelayCommand DownloadUpdateCommand { get; }
@@ -322,6 +325,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     private string _journalPath = string.Empty;
     private string _wintunDllPath = string.Empty;
     private DnsProtocolOptionViewModel _selectedDnsProtocolOption;
+    private bool _isCaptureAdvancedOpen;
 
     public bool HasCaptureControl => _captureControl is not null;
     /// <summary>Whether this desktop platform has a TUN host (Windows, Linux and macOS).</summary>
@@ -340,6 +344,10 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool HasCaptureError => !string.IsNullOrEmpty(_captureError);
     public string CaptureErrorText => _captureError ?? string.Empty;
     public bool CaptureSaved => _captureSaved;
+    /// <summary>Optional TUN tuning stays collapsed until requested, or immediately when stored options need review.</summary>
+    public bool IsCaptureAdvancedOpen => _isCaptureAdvancedOpen;
+    public string CaptureAdvancedToggleLabel => _loc[_isCaptureAdvancedOpen ? LocKeys.SettingsCaptureAdvancedHide : LocKeys.SettingsCaptureAdvancedShow];
+    public string CaptureAdvancedHint => _loc[LocKeys.SettingsCaptureAdvancedHint];
 
     public bool UseManagedNetstack
     {
@@ -547,6 +555,16 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
     public bool CanRequestElevation => HasCaptureControl && NeedsElevation && !_captureBusy;
     private bool IsCaptureLive => _session.Snapshot.State is ClientConnectionState.Connecting or ClientConnectionState.Connected;
 
+    /// <summary>Expands or collapses optional TUN settings without changing any draft value.</summary>
+    public void ToggleCaptureAdvanced()
+    {
+        if (_captureControl is null || !IsCaptureTun)
+            return;
+        _isCaptureAdvancedOpen = !_isCaptureAdvancedOpen;
+        RaisePropertyChanged(nameof(IsCaptureAdvancedOpen));
+        RaisePropertyChanged(nameof(CaptureAdvancedToggleLabel));
+    }
+
     /// <summary>Selects TUN, system proxy, or no capture and persists the choice.</summary>
     public async Task<bool> SelectCaptureModeAsync(ClientCaptureMode mode)
     {
@@ -722,6 +740,7 @@ public sealed class SettingsViewModel : ObservableObject, IDisposable
         SelectSystemProxyCommand.NotifyCanExecuteChanged();
         SelectNoCaptureCommand.NotifyCanExecuteChanged();
         SaveCaptureOptionsCommand.NotifyCanExecuteChanged();
+        ToggleCaptureAdvancedCommand.NotifyCanExecuteChanged();
         ElevationCommand.NotifyCanExecuteChanged();
     }
 

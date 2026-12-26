@@ -1,6 +1,7 @@
 using TsubasaSharp.Client.Core;
 using TsubasaSharp.Presentation.Localization;
 using TsubasaSharp.Share;
+using System.Globalization;
 
 namespace TsubasaSharp.Presentation;
 
@@ -48,6 +49,7 @@ public sealed class ShareImportViewModel : ObservableObject, IDisposable
         CloseCommand = new RelayCommand(Close, () => !IsBusy);
         ImportTextCommand = new AsyncRelayCommand(ImportTextAsync, () => !IsBusy && !HasPendingOverwrite);
         ConfirmOverwriteCommand = new AsyncRelayCommand(ConfirmOverwriteAsync, () => !IsBusy && HasPendingOverwrite);
+        ImportAsCopyCommand = new AsyncRelayCommand(ImportAsCopyAsync, () => !IsBusy && HasPendingOverwrite);
         CancelOverwriteCommand = new RelayCommand(CancelOverwrite, () => !IsBusy && HasPendingOverwrite);
         DismissSuccessCommand = new RelayCommand(DismissSuccess);
         _loc.LanguageChanged += OnLanguageChanged;
@@ -57,6 +59,8 @@ public sealed class ShareImportViewModel : ObservableObject, IDisposable
     public RelayCommand CloseCommand { get; }
     public AsyncRelayCommand ImportTextCommand { get; }
     public AsyncRelayCommand ConfirmOverwriteCommand { get; }
+    /// <summary>Imports the pending share under the next free copy id, keeping the existing profile untouched.</summary>
+    public AsyncRelayCommand ImportAsCopyCommand { get; }
     public RelayCommand CancelOverwriteCommand { get; }
     public RelayCommand DismissSuccessCommand { get; }
 
@@ -194,6 +198,89 @@ public sealed class ShareImportViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Saves the pending share as a new profile when its preferred id is already taken. The existing
+    /// profile and its password stay untouched; the copy gets its own password entry and the active
+    /// profile only moves when no profile was active yet. A failed save keeps the pending share so the
+    /// user can retry or cancel.
+    /// </summary>
+    public async Task ImportAsCopyAsync()
+    {
+        if (IsBusy || !HasPendingOverwrite)
+            return;
+        ClearError();
+        SetBusy(true);
+        try
+        {
+            (string? copyId, int copyNumber) = await FindAvailableCopyIdAsync(_pendingId!).ConfigureAwait(true);
+            if (copyId is null)
+            {
+                SetError(LocKeys.ShareErrorCopyUnavailable, null);
+                return;
+            }
+
+            ClientProfile copyProfile = _pendingProfile! with { Name = BuildCopyName(_pendingProfile!.Name, copyNumber) };
+            copyProfile.Validate();
+            await SaveAsync(copyId, copyProfile, _pendingShare!).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            SetError(LocKeys.ShareErrorCheckFailed, ex.Message);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    /// <summary>Builds a valid copy id for <paramref name="copyNumber"/> (2 or higher), shortened to the catalog limit.</summary>
+    public static string BuildCopyId(string baseId, int copyNumber)
+    {
+        if (copyNumber < 2 || baseId.Length == 0)
+            throw new ArgumentOutOfRangeException(nameof(copyNumber));
+        string suffix = "-" + copyNumber.ToString(CultureInfo.InvariantCulture);
+        int room = ClientProfileCatalog.MaxIdLength - suffix.Length;
+        string stem = (baseId.Length > room ? baseId[..Math.Max(room, 0)] : baseId).TrimEnd('-');
+        if (stem.Length == 0)
+            stem = "profile";
+        return stem + suffix;
+    }
+
+    /// <summary>Gives a copied profile a distinct display name so both rows stay easy to tell apart.</summary>
+    public static string BuildCopyName(string baseName, int copyNumber)
+    {
+        if (copyNumber < 2 || string.IsNullOrWhiteSpace(baseName))
+            throw new ArgumentOutOfRangeException(nameof(copyNumber));
+        string suffix = copyNumber == 2 ? " (copy)" : " (copy " + (copyNumber - 1).ToString(CultureInfo.InvariantCulture) + ")";
+        int room = Math.Max(ClientProfile.MaxNameLength - suffix.Length, 0);
+        string stem = baseName.Trim();
+        if (stem.Length > room)
+        {
+            stem = stem[..room];
+            if (stem.Length > 0 && char.IsHighSurrogate(stem[^1]))
+                stem = stem[..^1];
+            stem = stem.TrimEnd();
+        }
+
+        if (stem.Length == 0)
+            stem = "profile";
+        return stem + suffix;
+    }
+
+    private async Task<(string? Id, int CopyNumber)> FindAvailableCopyIdAsync(string baseId)
+    {
+        for (int copyNumber = 2; copyNumber <= 10000; copyNumber++)
+        {
+            string candidate = BuildCopyId(baseId, copyNumber);
+            if (!ClientProfileCatalog.IsValidId(candidate))
+                continue;
+            if (!await _catalog.ExistsAsync(candidate).ConfigureAwait(true))
+                return (candidate, copyNumber);
+        }
+
+        return (null, 0);
+    }
+
     public void CancelOverwrite()
     {
         if (IsBusy || !HasPendingOverwrite)
@@ -295,7 +382,7 @@ public sealed class ShareImportViewModel : ObservableObject, IDisposable
             _isOpen = false;
             RaisePropertyChanged(nameof(IsOpen));
         }
-        SetSuccess(successKey, share.Name, successDetail);
+        SetSuccess(successKey, profile.Name, successDetail);
         NotifyCommands();
 
         if (_onSaved is not null)
@@ -306,7 +393,7 @@ public sealed class ShareImportViewModel : ObservableObject, IDisposable
             }
             catch (Exception ex)
             {
-                SetSuccess(LocKeys.ShareSuccessRefreshFailed, share.Name, ex.Message);
+                SetSuccess(LocKeys.ShareSuccessRefreshFailed, profile.Name, ex.Message);
             }
         }
     }
@@ -426,6 +513,7 @@ public sealed class ShareImportViewModel : ObservableObject, IDisposable
         CloseCommand.NotifyCanExecuteChanged();
         ImportTextCommand.NotifyCanExecuteChanged();
         ConfirmOverwriteCommand.NotifyCanExecuteChanged();
+        ImportAsCopyCommand.NotifyCanExecuteChanged();
         CancelOverwriteCommand.NotifyCanExecuteChanged();
         DismissSuccessCommand.NotifyCanExecuteChanged();
     }
@@ -448,4 +536,3 @@ public sealed class ShareImportViewModel : ObservableObject, IDisposable
         _shareTextInput = string.Empty;
     }
 }
-

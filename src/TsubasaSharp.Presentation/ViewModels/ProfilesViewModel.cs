@@ -169,9 +169,9 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     private string _editorFecRepairs = string.Empty;
     private bool _editorHarq;
     private bool _editorReorder;
-    // The editor does not expose these advanced connection options yet; preserve them across edits.
     private bool _editorUpstreamStreams;
     private string? _editorLookName;
+    private bool _isAdvancedEditorOpen;
     private ObfsOptionViewModel _selectedObfs;
     private CarrierOptionViewModel _selectedCarrier;
 
@@ -182,6 +182,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     private string? _envErrorKey;
     private string? _fecGenErrorKey;
     private string? _fecRepErrorKey;
+    private string? _lookNameErrorKey;
     private string? _editorGeneralKey;
     private string? _editorGeneralDetail;
 
@@ -233,6 +234,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         ProbeSelectedCommand = new AsyncRelayCommand(ProbeSelectedAsync, () => SelectedProfile is not null && _probe is not null && !_isProbing);
         CancelEditorCommand = new RelayCommand(CancelEditor, () => _editorOpen && !_isSaving);
         SaveEditorCommand = new AsyncRelayCommand(SaveEditorAsync, () => _editorOpen && !_isSaving);
+        ToggleAdvancedEditorCommand = new RelayCommand(ToggleAdvancedEditor, () => _editorOpen && !_isSaving);
         CancelDeleteCommand = new RelayCommand(CancelDelete, () => _pendingDelete is not null && !_isSaving);
         ConfirmDeleteCommand = new AsyncRelayCommand(ConfirmDeleteAsync, () => _pendingDelete is not null && !_isSaving);
         RetryLoadCommand = new AsyncRelayCommand(LoadAsync, () => !_isLoading && !_isSaving);
@@ -256,6 +258,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public AsyncRelayCommand ProbeSelectedCommand { get; }
     public RelayCommand CancelEditorCommand { get; }
     public AsyncRelayCommand SaveEditorCommand { get; }
+    public RelayCommand ToggleAdvancedEditorCommand { get; }
     public RelayCommand CancelDeleteCommand { get; }
     public AsyncRelayCommand ConfirmDeleteCommand { get; }
     public AsyncRelayCommand RetryLoadCommand { get; }
@@ -332,6 +335,12 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public bool IsEditorNew => _editorIsNew;
     public bool IsEditorIdReadOnly => !_editorIsNew;
     public string EditorTitle => _loc[_editorIsNew ? LocKeys.NodesEditorNewTitle : LocKeys.NodesEditorEditTitle];
+    /// <summary>True when optional protocol settings are expanded. Basic connection fields are always visible.</summary>
+    public bool IsAdvancedEditorOpen => _isAdvancedEditorOpen;
+    public string AdvancedEditorToggleLabel => _loc[_isAdvancedEditorOpen ? LocKeys.NodesEditorAdvancedHide : LocKeys.NodesEditorAdvancedShow];
+    public string AdvancedEditorHint => _loc[LocKeys.NodesEditorAdvancedHint];
+    /// <summary>True when any draft value differs from the safe defaults or explicitly enables an optional protocol.</summary>
+    public bool EditorUsesAdvancedOptions => _editorOpen && HasNonDefaultAdvancedOptions();
 
     public string EditorId { get => _editorId; set => SetProperty(ref _editorId, value ?? string.Empty); }
     public string EditorName { get => _editorName; set => SetProperty(ref _editorName, value ?? string.Empty); }
@@ -346,6 +355,14 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public string EditorFecRepairs { get => _editorFecRepairs; set => SetProperty(ref _editorFecRepairs, value ?? string.Empty); }
     public bool EditorHarq { get => _editorHarq; set => SetProperty(ref _editorHarq, value); }
     public bool EditorReorder { get => _editorReorder; set => SetProperty(ref _editorReorder, value); }
+    /// <summary>Opt-in upstream reliable stream protocol; most servers keep this off.</summary>
+    public bool EditorUpstreamStreams { get => _editorUpstreamStreams; set => SetProperty(ref _editorUpstreamStreams, value); }
+    /// <summary>Optional QUIC look host name. Blank means the default v2 handshake.</summary>
+    public string EditorLookName
+    {
+        get => _editorLookName ?? string.Empty;
+        set => SetProperty(ref _editorLookName, value ?? string.Empty);
+    }
 
     public ObfsOptionViewModel SelectedObfs
     {
@@ -385,6 +402,8 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
     public string FecGenerationErrorText => _fecGenErrorKey is null ? string.Empty : _loc[_fecGenErrorKey];
     public bool HasFecRepairsError => _fecRepErrorKey is not null;
     public string FecRepairsErrorText => _fecRepErrorKey is null ? string.Empty : _loc[_fecRepErrorKey];
+    public bool HasLookNameError => _lookNameErrorKey is not null;
+    public string LookNameErrorText => _lookNameErrorKey is null ? string.Empty : _loc[_lookNameErrorKey];
     public bool HasEditorGeneralError => _editorGeneralKey is not null;
     public string EditorGeneralErrorText => _editorGeneralKey is null ? string.Empty : _loc[_editorGeneralKey];
     public string EditorGeneralErrorDetail => _editorGeneralDetail ?? string.Empty;
@@ -539,6 +558,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorLookName = defaults.LookName;
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == defaults.ObfsPrefix) ?? ObfsOptions[0];
         _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == defaults.Carrier) ?? CarrierOptions[0];
+        _isAdvancedEditorOpen = false;
         _pendingDelete = null;
         _editorOpen = true;
         RaiseAllPropertiesChanged();
@@ -568,6 +588,9 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _editorLookName = profile.LookName;
         _selectedObfs = ObfsOptions.FirstOrDefault(o => o.Value == profile.ObfsPrefix) ?? ObfsOptions[0];
         _selectedCarrier = CarrierOptions.FirstOrDefault(o => o.Value == profile.Carrier) ?? CarrierOptions[0];
+        // Show optional settings immediately when the profile already relies on them, so an edit
+        // never looks like a plain connection while silently keeping a custom protocol setup.
+        _isAdvancedEditorOpen = HasNonDefaultAdvancedOptions();
         _pendingDelete = null;
         _editorOpen = true;
         RaiseAllPropertiesChanged();
@@ -585,6 +608,39 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         NotifyCommands();
     }
 
+    /// <summary>Shows or hides optional protocol settings without changing any draft value.</summary>
+    public void ToggleAdvancedEditor()
+    {
+        if (!_editorOpen || _isSaving)
+            return;
+        SetAdvancedEditorOpen(!_isAdvancedEditorOpen);
+    }
+
+    private bool HasNonDefaultAdvancedOptions()
+    {
+        ClientProfile defaults = ClientProfile.DefaultLossy;
+        return _editorPasswordEnv != defaults.PasswordEnvironmentVariable
+            || _editorFecGeneration != defaults.FecGeneration.ToString(CultureInfo.InvariantCulture)
+            || _editorFecRepairs != defaults.FecRepairs.ToString(CultureInfo.InvariantCulture)
+            || _editorHarq != defaults.Harq
+            || _editorReorder != defaults.Reorder
+            || _editorUpstreamStreams != defaults.UpstreamStreams
+            || !string.IsNullOrWhiteSpace(_editorLookName)
+            || (_selectedObfs?.Value ?? ObfsPrefix.Off) != defaults.ObfsPrefix
+            || (_selectedCarrier?.Value ?? CarrierSelectionMode.Auto) != defaults.Carrier;
+    }
+
+    private void SetAdvancedEditorOpen(bool value)
+    {
+        if (_isAdvancedEditorOpen == value)
+            return;
+        _isAdvancedEditorOpen = value;
+        RaisePropertyChanged(nameof(IsAdvancedEditorOpen));
+        RaisePropertyChanged(nameof(AdvancedEditorToggleLabel));
+        RaisePropertyChanged(nameof(EditorUsesAdvancedOptions));
+        NotifyCommands();
+    }
+
     /// <summary>Validates and saves the editor form. Persistence errors keep the form open.</summary>
     public async Task SaveEditorAsync()
     {
@@ -597,6 +653,9 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         ClientProfile? profile = BuildValidatedProfile(id);
         if (profile is null)
         {
+            if (HasIdError || HasPasswordEnvError || HasFecGenerationError || HasFecRepairsError
+                || HasLookNameError || HasEditorGeneralError)
+                SetAdvancedEditorOpen(true);
             RaiseAllPropertiesChanged();
             return;
         }
@@ -607,6 +666,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             if (_editorIsNew && await _catalog.ExistsAsync(id).ConfigureAwait(true))
             {
                 _idErrorKey = LocKeys.NodesErrorIdExists;
+                SetAdvancedEditorOpen(true);
                 return;
             }
 
@@ -716,6 +776,24 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             ok = false;
         }
 
+        string lookName = (_editorLookName ?? string.Empty).Trim();
+        bool hasLookName = lookName.Length > 0;
+        if (hasLookName && !ClientProfile.IsValidLookName(lookName))
+        {
+            _lookNameErrorKey = LocKeys.NodesErrorLookName;
+            ok = false;
+        }
+        else if (hasLookName && (_selectedObfs?.Value ?? ObfsPrefix.Off) != ObfsPrefix.Off)
+        {
+            _lookNameErrorKey = LocKeys.NodesErrorLookNameObfs;
+            ok = false;
+        }
+        else if (hasLookName && (_selectedCarrier?.Value ?? CarrierSelectionMode.Auto) == CarrierSelectionMode.FakeTcp)
+        {
+            _lookNameErrorKey = LocKeys.NodesErrorLookNameCarrier;
+            ok = false;
+        }
+
         if (!ok)
             return null;
 
@@ -732,7 +810,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
             ObfsPrefix = _selectedObfs?.Value ?? ObfsPrefix.Off,
             Carrier = _selectedCarrier?.Value ?? CarrierSelectionMode.Auto,
             UpstreamStreams = _editorUpstreamStreams,
-            LookName = _editorLookName,
+            LookName = hasLookName ? lookName : null,
         };
 
         try
@@ -802,6 +880,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         _envErrorKey = null;
         _fecGenErrorKey = null;
         _fecRepErrorKey = null;
+        _lookNameErrorKey = null;
         _editorGeneralKey = null;
         _editorGeneralDetail = null;
     }
@@ -994,6 +1073,7 @@ public sealed class ProfilesViewModel : ObservableObject, IActiveProfileSource, 
         ProbeSelectedCommand.NotifyCanExecuteChanged();
         CancelEditorCommand.NotifyCanExecuteChanged();
         SaveEditorCommand.NotifyCanExecuteChanged();
+        ToggleAdvancedEditorCommand.NotifyCanExecuteChanged();
         CancelDeleteCommand.NotifyCanExecuteChanged();
         ConfirmDeleteCommand.NotifyCanExecuteChanged();
         RetryLoadCommand.NotifyCanExecuteChanged();
