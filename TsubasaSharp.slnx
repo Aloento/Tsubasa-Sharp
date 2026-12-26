@@ -17,6 +17,8 @@
   <Project Path="tests/TsubasaSharp.Config.Tests/TsubasaSharp.Config.Tests.csproj" />
   <Project Path="src/TsubasaSharp.UpstreamStreams/TsubasaSharp.UpstreamStreams.csproj" />
   <Project Path="tests/TsubasaSharp.UpstreamStreams.Tests/TsubasaSharp.UpstreamStreams.Tests.csproj" />
+  <Project Path="src/TsubasaSharp.RelayPaths/TsubasaSharp.RelayPaths.csproj" />
+  <Project Path="tests/TsubasaSharp.RelayPaths.Tests/TsubasaSharp.RelayPaths.Tests.csproj" />
   <Project Path="src/TsubasaSharp.Look/TsubasaSharp.Look.csproj" />
   <Project Path="tests/TsubasaSharp.Look.Tests/TsubasaSharp.Look.Tests.csproj" />
   <Project Path="src/TsubasaSharp.NetemBench/TsubasaSharp.NetemBench.csproj" />
