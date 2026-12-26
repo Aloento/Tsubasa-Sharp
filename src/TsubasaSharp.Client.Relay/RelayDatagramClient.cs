@@ -13,19 +13,14 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
     private readonly object _gate = new();
     private readonly object _closePumpGate = new();
     private readonly Dictionary<uint, RelayUdpFlow> _flows = new();
-    private readonly Channel<uint> _pendingCloseFrames = Channel.CreateBounded<uint>(new BoundedChannelOptions(MaxPendingCloseFrames)
-    {
-        SingleReader = true,
-        SingleWriter = false,
-        FullMode = BoundedChannelFullMode.DropOldest,
-        AllowSynchronousContinuations = false,
-    });
+    private readonly Channel<uint> _pendingCloseFrames;
     private uint _nextFlowId;
     private int _disposed;
     private Task? _disposeTask;
     private Task? _closePump;
     private long _unknownFrames;
     private long _invalidFrames;
+    private long _droppedCloseFrames;
 
     public RelayDatagramClient(Action<byte[]> sendFrame, RelayUdpOptions options, TimeProvider timeProvider)
     {
@@ -36,6 +31,13 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
         _sendFrame = sendFrame;
         _options = options;
         _timeProvider = timeProvider;
+        _pendingCloseFrames = Channel.CreateBounded<uint>(new BoundedChannelOptions(MaxPendingCloseFrames)
+        {
+            SingleReader = true,
+            SingleWriter = false,
+            FullMode = BoundedChannelFullMode.DropOldest,
+            AllowSynchronousContinuations = false,
+        }, _ => Interlocked.Increment(ref _droppedCloseFrames));
     }
 
     public int ActiveFlows
@@ -49,6 +51,9 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
     public long UnknownFrames => Interlocked.Read(ref _unknownFrames);
 
     public long InvalidFrames => Interlocked.Read(ref _invalidFrames);
+
+    /// <summary>Best-effort CLOSE frames dropped because the background pump was stalled and the bounded queue was full.</summary>
+    public long DroppedCloseFrames => Interlocked.Read(ref _droppedCloseFrames);
 
     public async ValueTask<RelayUdpFlow> OpenAsync(string host, int port, CancellationToken ct)
     {
@@ -171,6 +176,15 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
         catch (Exception) { }
     }
 
+    /// <summary>The background close pump, or a completed task when no close was queued. Disposal must let it drain while the carrier is still usable.</summary>
+    internal Task ClosePumpCompletion
+    {
+        get
+        {
+            lock (_closePumpGate) return _closePump ?? Task.CompletedTask;
+        }
+    }
+
     private bool RemoveFlow(RelayUdpFlow flow)
     {
         lock (_gate)
@@ -208,29 +222,22 @@ internal sealed class RelayDatagramClient : IAsyncDisposable
             if (_disposeTask is null)
             {
                 Volatile.Write(ref _disposed, 1);
-                _disposeTask = DisposeCoreAsync();
+                // Complete every live flow and enqueue its best-effort CLOSE. The single close
+                // pump serializes those sends off this thread, so disposal cannot block behind a
+                // carrier send that is already waiting for window space.
+                RelayUdpFlow[] flows = new RelayUdpFlow[_flows.Count];
+                _flows.Values.CopyTo(flows, 0);
+                _flows.Clear();
+                foreach (RelayUdpFlow flow in flows)
+                {
+                    flow.CompleteFromDispose();
+                    QueueClose(flow.FlowId);
+                }
+                _pendingCloseFrames.Writer.TryComplete();
+                _disposeTask = Task.CompletedTask;
             }
             return new ValueTask(_disposeTask);
         }
-    }
-
-    private Task DisposeCoreAsync()
-    {
-        _pendingCloseFrames.Writer.TryComplete();
-        RelayUdpFlow[] flows;
-        lock (_gate)
-        {
-            flows = new RelayUdpFlow[_flows.Count];
-            _flows.Values.CopyTo(flows, 0);
-            _flows.Clear();
-        }
-        foreach (RelayUdpFlow flow in flows)
-        {
-            flow.CompleteFromDispose();
-            try { _sendFrame(RelayDatagramProtocol.BuildCloseFrame(flow.FlowId, RelayDatagramCloseReason.Normal)); }
-            catch (Exception) { }
-        }
-        return Task.CompletedTask;
     }
 
     private uint NextFlowIdLocked()

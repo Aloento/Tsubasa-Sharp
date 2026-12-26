@@ -33,6 +33,7 @@ namespace TsubasaSharp.Client.Relay;
 public sealed class RelayStreamClient : IAsyncDisposable
 {
     private const int UdpBufferSize = 65535;
+    private const int DisposeGracePeriodMilliseconds = 2000;
     private static ulong RequiredCapabilities(RelayStreamClientOptions options) =>
         options.UseUpstreamStreams ? ProtocolV2.CapStream : ProtocolV2.CapTsm;
 
@@ -60,7 +61,7 @@ public sealed class RelayStreamClient : IAsyncDisposable
     private int _alive = 1;
     private int _disposed;
 
-    private RelayStreamClient(IRelayWireTransport wire, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider)
+    internal RelayStreamClient(IRelayWireTransport wire, Session session, ObfsCodec? obfs, StreamMuxOptions muxOptions, IPEndPoint remoteEndPoint, RelayUdpOptions udpOptions, TimeProvider timeProvider)
     {
         _wire = wire;
         _selectedCarrier = wire.Carrier;
@@ -634,7 +635,10 @@ public sealed class RelayStreamClient : IAsyncDisposable
             if (_disposeTask is null)
             {
                 lock (_stateGate) Volatile.Write(ref _disposed, 1);
-                _disposeTask = DisposeCoreAsync();
+                // Graceful sends (RESET frames, UDP CLOSE frames) can wait behind a full carrier
+                // send window. Run disposal off the caller thread so callers never block in that
+                // wait and the watchdog below can abort the wire if the graceful path stalls.
+                _disposeTask = Task.Run(DisposeCoreAsync);
             }
             return new ValueTask(_disposeTask);
         }
@@ -642,6 +646,8 @@ public sealed class RelayStreamClient : IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
+        using var watchdogCancellation = new CancellationTokenSource();
+        Task watchdog = AbortStalledSendAsync(watchdogCancellation.Token);
         try
         {
             // Local streams fail immediately and best-effort RESET frames notify the relay while the
@@ -649,16 +655,32 @@ public sealed class RelayStreamClient : IAsyncDisposable
             try { if (_mux is not null) await _mux.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
             try { _upstream?.Close(); } catch (Exception) { }
             try { await _udp.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+            // Disposing the UDP client queues CLOSE frames for live flows on its background pump.
+            // Let that pump drain while the carrier is still open; the watchdog aborts the wire if
+            // a send stalls, so this wait is bounded.
+            try { await _udp.ClosePumpCompletion.ConfigureAwait(false); } catch (Exception) { }
             try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
-            try { _wire.Dispose(); } catch (ObjectDisposedException) { }
+            try { _wire.Dispose(); } catch (Exception) { }
             try { await _receiveTask.ConfigureAwait(false); } catch (Exception) { }
             try { await _tickTask.ConfigureAwait(false); } catch (Exception) { }
             _session.Dispose();
         }
         finally
         {
+            watchdogCancellation.Cancel();
+            try { await watchdog.ConfigureAwait(false); } catch (Exception) { }
             _stop.Dispose();
         }
+    }
+
+    private async Task AbortStalledSendAsync(CancellationToken cancellationToken)
+    {
+        try { await Task.Delay(DisposeGracePeriodMilliseconds, cancellationToken).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+        // The graceful path is still inside a best-effort send. Abort the carrier so a blocked
+        // reliable send wakes with a transport error and teardown can finish.
+        try { _stop.Cancel(); } catch (ObjectDisposedException) { } catch (AggregateException) { }
+        try { _wire.Dispose(); } catch (Exception) { }
     }
 
     private bool IsUnavailable()
