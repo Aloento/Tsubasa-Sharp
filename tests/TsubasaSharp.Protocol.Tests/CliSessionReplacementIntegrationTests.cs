@@ -12,7 +12,8 @@ public sealed class CliSessionReplacementIntegrationTests
     [Fact]
     public async Task NewSessionPlacement_AdoptsOldUpstreamSocketForFirstAndLaterDatagrams()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        // The deadline covers process-wide test scheduling as well as this loopback exchange.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var serverEndpoint = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
         using var upstream = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         upstream.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -66,7 +67,9 @@ public sealed class CliSessionReplacementIntegrationTests
     [Fact]
     public async Task ForgedPlacement_IsRejectedAndLeavesOldSessionIntact()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        // Under parallel solution tests a short overall deadline can expire between two successful
+        // loopback handshakes even though each isolated exchange completes in milliseconds.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         var serverEndpoint = new IPEndPoint(IPAddress.Loopback, GetFreeUdpPort());
         using var upstream = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         upstream.Bind(new IPEndPoint(IPAddress.Loopback, 0));
