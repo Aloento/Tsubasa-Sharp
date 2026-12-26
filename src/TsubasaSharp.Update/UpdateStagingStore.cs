@@ -82,7 +82,9 @@ public sealed class UpdateStagingStore
     /// <summary>
     /// Removes one staged update: its state file, asset file and known temp files, then empty parent directories up
     /// to (but not including) the staged root. Only files described by the state and at the deterministic layout
-    /// location are touched. Returns true if a state or asset file was removed.
+    /// location are touched. The current state.json must still identify the same asset, digest, size, source,
+    /// timestamp and variant as the supplied handle; a stale handle after a later restage is a no-op returning
+    /// false, so it can never delete the newer staged entry. Returns true if a state or asset file was removed.
     /// </summary>
     public bool Remove(StagedUpdate update)
     {
@@ -105,6 +107,21 @@ public sealed class UpdateStagingStore
             !UpdateStagingPaths.IsValidStagedAssetFileName(UpdateStagingPaths.GetSafeAssetFileName(update.DownloadUri), assetFileName))
         {
             throw new ArgumentException("The staged update does not belong to this store.", nameof(update));
+        }
+
+        // A handle from an earlier download is not authority to delete whatever is in this slot now. Re-read
+        // state.json and require full identity before touching either the current state or its asset. Without
+        // this check, removing a superseded handle would erase the new state and orphan its unique asset file.
+        StagedUpdateRecord? current = TryReadStateRecord(directory, out string currentDirectory, out string currentStatePath);
+        if (current is null || !PathsEqual(currentDirectory, directory) || !PathsEqual(currentStatePath, statePath)) return false;
+        if (current.Platform != update.Platform || current.Kind != update.Kind || current.Version != update.Version ||
+            !string.Equals(current.Rid, update.Rid, StringComparison.Ordinal) || !SequencesEqual(current.Abis, update.Abis) ||
+            !string.Equals(current.DownloadUri.AbsoluteUri, update.DownloadUri.AbsoluteUri, StringComparison.Ordinal) ||
+            !string.Equals(current.Sha256, update.Sha256, StringComparison.Ordinal) || current.SizeBytes != update.SizeBytes ||
+            current.StagedAt != update.StagedAt || current.State != update.State ||
+            !string.Equals(current.AssetFile, assetFileName, StringComparison.Ordinal))
+        {
+            return false;
         }
 
         bool removed = DeleteFileIfExists(statePath);

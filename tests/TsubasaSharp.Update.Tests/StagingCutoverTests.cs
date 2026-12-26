@@ -108,6 +108,39 @@ public sealed class StagingCutoverTests
     }
 
     [Fact]
+    public async Task RemovingSupersededHandle_DoesNotDeleteTheNewStagedEntry()
+    {
+        using var workspace = new TestSupport.TestWorkspace();
+        using var key = TestSupport.NewKey();
+        byte[] first = Encoding.UTF8.GetBytes("superseded staged payload");
+        byte[] second = Encoding.UTF8.GetBytes("replacement staged payld!");
+        var (firstFeed, firstAsset) = CreateVerifiedFeed(key, first);
+        var (secondFeed, secondAsset) = CreateVerifiedFeed(key, second);
+        byte[] served = first;
+        var handler = new TestSupport.StubHttpHandler((_, _) => Task.FromResult(TestSupport.OkBytesWithLength(served)));
+        using var http = new HttpClient(handler);
+        using var downloader = new UpdateDownloader(workspace.Root, null, http);
+        StagedUpdate oldHandle = await downloader.DownloadAsync(firstFeed, firstAsset);
+        served = second;
+        StagedUpdate current = await downloader.DownloadAsync(secondFeed, secondAsset);
+        byte[] currentState = await File.ReadAllBytesAsync(current.StatePath);
+
+        Assert.False(downloader.Store.Remove(oldHandle));
+        Assert.Equal(currentState, await File.ReadAllBytesAsync(current.StatePath));
+        Assert.Equal(second, await File.ReadAllBytesAsync(current.AssetPath));
+        StagedUpdate? found = downloader.Store.FindStagedUpdate(secondFeed, secondAsset, verifyHash: true);
+        Assert.NotNull(found);
+        Assert.Equal(current.AssetPath, found.AssetPath);
+        Assert.Equal(current.Sha256, found.Sha256);
+        Assert.Single(downloader.Store.GetStagedUpdates(verifyHash: true));
+
+        Assert.True(downloader.Store.Remove(found));
+        Assert.False(File.Exists(current.StatePath));
+        Assert.False(File.Exists(current.AssetPath));
+        Assert.Empty(downloader.Store.GetStagedUpdates());
+    }
+
+    [Fact]
     public async Task SuccessfulRestageSurvivesBestEffortOldAssetDeletionFailure()
     {
         using var workspace = new TestSupport.TestWorkspace();
