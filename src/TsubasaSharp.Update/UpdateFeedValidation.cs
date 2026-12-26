@@ -80,7 +80,9 @@ internal static class UpdateFeedValidation
         if (value[0] == '/' || value[^1] == '/') return false;
         foreach (char c in value)
         {
-            if (c == '\\' || c == ':' || c < 0x20 || c == 0x7F) return false;
+            // Percent-encoding, query strings and fragments can make a relative-looking name resolve to a
+            // different URL semantics after Uri normalization. Feed file names are literal plain names only.
+            if (c == '\\' || c == ':' || c == '%' || c == '?' || c == '#' || c < 0x20 || c == 0x7F) return false;
         }
 
         foreach (string segment in value.Split('/'))

@@ -146,6 +146,13 @@ def parse_semver(value: Any, where: str = "version") -> tuple[int, int, int, tup
     return numbers[0], numbers[1], numbers[2], prerelease, build
 
 
+def parse_feed_semver(value: Any, where: str = "version") -> tuple[int, int, int, tuple[str, ...], tuple[str, ...]]:
+    parsed = parse_semver(value, where)
+    if parsed[4]:
+        raise SchemaError(f"{where} must not include build metadata")
+    return parsed
+
+
 def is_release_version(value: Any) -> bool:
     """True for a strict SemVer usable in release artifact names (no build metadata)."""
     try:
@@ -199,7 +206,7 @@ def _check_segment(segment: str, where: str) -> None:
         raise SchemaError(f"{where} uses a reserved Windows device name: {segment!r}")
 
 
-def validate_relative_path(value: Any, where: str = "file", max_length: int = MAX_ARTIFACT_PATH) -> str:
+def validate_relative_path(value: Any, where: str = "file", max_length: int = MAX_ARTIFACT_PATH, *, forbid_url_delimiters: bool = False) -> str:
     value = _require_string(value, where)
     if not 1 <= len(value) <= max_length:
         raise SchemaError(f"{where} must be 1-{max_length} characters")
@@ -209,6 +216,8 @@ def validate_relative_path(value: Any, where: str = "file", max_length: int = MA
         code = ord(char)
         if code < 0x20 or code == 0x7F:
             raise SchemaError(f"{where} contains a control character")
+        if forbid_url_delimiters and char in "%?#":
+            raise SchemaError(f"{where} must not contain percent encoding, a query or a fragment")
     for segment in value.split("/"):
         _check_segment(segment, where)
     return value
@@ -285,14 +294,14 @@ def validate_update_feed(document: Any, *, require_signature: bool = True) -> No
     if _require_int(document["schemaVersion"], "feed.schemaVersion") != SCHEMA_VERSION:
         raise SchemaError(f"feed.schemaVersion must be {SCHEMA_VERSION}")
     validate_channel(document["channel"], "feed.channel")
-    version = parse_semver(document["version"], "feed.version")
+    version = parse_feed_semver(document["version"], "feed.version")
     commit = _require_string(document["commit"], "feed.commit")
     if not _COMMIT_RE.fullmatch(commit):
         raise SchemaError("feed.commit must be 7-40 lowercase hexadecimal characters")
     validate_iso_utc(document["publishedAt"], "feed.publishedAt")
     validate_iso_utc(document["generatedAt"], "feed.generatedAt")
     if "minVersion" in document:
-        minimum = parse_semver(document["minVersion"], "feed.minVersion")
+        minimum = parse_feed_semver(document["minVersion"], "feed.minVersion")
         if compare_semver(minimum, version) > 0:
             raise SchemaError("feed.minVersion must not be greater than feed.version")
     if "releaseNotes" in document:
@@ -312,7 +321,7 @@ def validate_update_feed(document: Any, *, require_signature: bool = True) -> No
         kind = _require_string(asset["kind"], f"{where}.kind")
         if kind not in FEED_KINDS:
             raise SchemaError(f"{where}.kind must be one of {FEED_KINDS}")
-        file_name = validate_relative_path(asset["file"], f"{where}.file")
+        file_name = validate_relative_path(asset["file"], f"{where}.file", forbid_url_delimiters=True)
         if file_name in seen_files:
             raise SchemaError(f"{where}.file duplicates another asset: {file_name}")
         seen_files.add(file_name)

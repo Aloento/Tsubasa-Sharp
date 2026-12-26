@@ -20,7 +20,7 @@ internal static class UpdateUriPolicy
     public static bool TryResolveAssetUri(Uri feedUri, string relativeFile, bool allowInsecureLoopbackForTests, out Uri resolved)
     {
         resolved = null!;
-        if (!feedUri.IsAbsoluteUri) return false;
+        if (!feedUri.IsAbsoluteUri || !UpdateFeedValidation.IsValidRelativePath(relativeFile)) return false;
         try
         {
             resolved = new Uri(feedUri, relativeFile);
@@ -29,6 +29,22 @@ internal static class UpdateUriPolicy
         {
             return false;
         }
-        return IsAllowedFetchUri(resolved, allowInsecureLoopbackForTests, previousUri: null);
+        if (resolved.Query.Length != 0 || resolved.Fragment.Length != 0)
+        {
+            resolved = null!;
+            return false;
+        }
+        if (!IsAllowedFetchUri(resolved, allowInsecureLoopbackForTests, previousUri: null))
+        {
+            resolved = null!;
+            return false;
+        }
+        Uri directory = new(feedUri, ".");
+        if (!resolved.AbsolutePath.StartsWith(directory.AbsolutePath, StringComparison.Ordinal))
+        {
+            resolved = null!;
+            return false;
+        }
+        return true;
     }
 }
