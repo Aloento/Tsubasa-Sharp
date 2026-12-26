@@ -6,6 +6,7 @@ using TsubasaSharp.Client.Core;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.Dns;
+using TsubasaSharp.L3Vpn;
 using TsubasaSharp.Obfs;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Routing;
@@ -17,11 +18,10 @@ using TunnelHostClass = TsubasaSharp.TunnelHost.TunnelHost;
 
 namespace TsubasaSharp.Cli;
 
+/// <summary>Parsed options of the Layer 3-only <c>tun</c> command.</summary>
 internal sealed record TunCliOptions(
     string ProfilePath,
     string? PasswordOverride,
-    string? RulesPath,
-    IReadOnlyList<IPAddress> DnsServers,
     IPAddress? RelayAddress,
     string InterfaceName,
     int Mtu,
@@ -29,23 +29,14 @@ internal sealed record TunCliOptions(
     bool CreateAdapter,
     string? WintunDllPath,
     LinuxDnsBackend LinuxDnsBackend = LinuxDnsBackend.Resolvectl,
-    IReadOnlyList<IPAddress>? SystemDnsServers = null,
     int? RunSeconds = null,
-    DnsTransportProtocol DnsProtocol = DnsTransportProtocol.Udp,
-    Uri? DohUrl = null,
-    string? DotHost = null,
-    int? DotPort = null,
-    IReadOnlyList<IPAddress>? DnsBootstrapAddresses = null,
-    string? DnsServerName = null,
-    bool DnsSpecified = false,
-    string? RuleManifestPath = null,
-    bool EnableIpv6 = false,
     bool Control = false,
-    bool L3Vpn = false,
-    IPAddress? L3Address = null,
-    IPAddress? L3Ipv6Address = null,
     PostQuantumPolicy PostQuantum = PostQuantumPolicy.Opportunistic,
-    bool StopOnStdinEof = false);
+    bool StopOnStdinEof = false,
+    bool RequireL3Vpn = false,
+    L3VpnIpv6Mode Ipv6Mode = L3VpnIpv6Mode.Auto,
+    IPAddress? L3Address = null,
+    IPAddress? L3Ipv6Address = null);
 
 internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, ObfsCodec? obfs, int serverPort = 0) : IDisposable
 {
@@ -62,110 +53,82 @@ internal sealed class TunPreparedHost(TunnelHostOptions options, byte[] psk, Obf
 }
 
 /// <summary>
-/// Foreground desktop TUN command. It composes a real TUN device, OS routes/DNS ownership, the
-/// rule/DNS router and the authenticated relay; it refuses rule sets that the DNS bridge cannot
-/// represent safely. Requires OS privileges and the platform TUN adapter (bundled Wintun DLL on
-/// Windows or utun on macOS). Windows creates and removes its own adapter only with <c>--create-adapter</c>.
+/// Opens the negotiated Layer 3 transport on an already authenticated relay client. Returns null only
+/// when the server does not offer the Layer 3 gateway (the caller may then fall back to client-local
+/// termination in auto mode). A non-null transport must carry raw IP packets exclusively on the
+/// negotiated datagram channel; when it is returned, Owner must dispose the relay last.
+/// </summary>
+internal delegate ValueTask<L3VpnDatagramSessionTransport?> L3VpnRelayTransportConnector(RelayStreamClient relay, CancellationToken cancellationToken);
+
+/// <summary>
+/// Foreground desktop TUN command. TUN is always Layer 3: it composes a real TUN device, OS routes/DNS
+/// ownership and a TSLV/1 session with the authenticated relay gateway. The legacy local rule/fake-IP/
+/// DNS-interception pipeline is no longer selectable; it survives only as the internal managed
+/// client-local termination fallback for auto mode when the server has no Layer 3 gateway. Requires OS
+/// privileges and the platform TUN adapter (bundled Wintun DLL on Windows or utun on macOS). Windows
+/// creates and removes its own adapter only with <c>--create-adapter</c>.
 /// </summary>
 internal static class TunCommand
 {
-    public const string DefaultRulesText = "GROUP g type=manual nodes=relay selected=relay\nRULE MATCH,PROXY(g)";
-    public const string DefaultDnsText = "1.1.1.1,9.9.9.9";
     public const int DefaultMtu = TunnelHostOptions.DefaultMtu;
-    private const long MaxRulesBytes = 1_048_576;
+    public const string DefaultDnsText = "1.1.1.1,9.9.9.9";
+    public const string DefaultRulesText = "GROUP g type=manual nodes=relay selected=relay\nRULE MATCH,PROXY(g)";
 
     public static void WriteHelp(TextWriter writer)
     {
         writer.WriteLine("Usage:");
-        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--rules PATH] [--rule-manifest PATH] [--dns IP[,IP]]");
-        writer.WriteLine("      [--relay-ip IP] [--interface NAME] [--mtu N] [--journal PATH] [--wintun-dll PATH] [--create-adapter]");
-        writer.WriteLine("      [--linux-dns-backend resolvectl|resolvconf] [--system-dns IP[,IP]] [--run-seconds N]");
-        writer.WriteLine("      [--dns-protocol udp|tcp|doh|dot] [--doh-url https://HOST/PATH] [--dot-host HOST] [--dot-port PORT]");
-        writer.WriteLine("      [--dns-bootstrap IP[,IP]] [--dns-server-name HOST]");
-        writer.WriteLine("      [--ipv6]");
-        writer.WriteLine("      [--l3-vpn] [--l3-address IP] [--l3-ipv6-address IP] [--control]");
-        writer.WriteLine("      [--pq off|auto|require]");
+        writer.WriteLine("  tsubasa-sharp tun --profile PATH [--password PW] [--interface NAME] [--mtu N] [--journal PATH]");
+        writer.WriteLine("      [--relay-ip IP] [--linux-dns-backend resolvectl|resolvconf] [--run-seconds N]");
+        writer.WriteLine("      [--create-adapter] [--wintun-dll PATH] [--l3 auto|require] [--ipv6 [auto|off|require]]");
+        writer.WriteLine("      [--l3-address IP] [--l3-ipv6-address IP] [--pq off|auto|require] [--control]");
         writer.WriteLine("      [--stop-on-stdin-eof]");
         writer.WriteLine("--control writes newline-delimited JSON events on stdout instead of human status lines:");
-        writer.WriteLine("ready (command=tun, interface, ipv6, server), periodic stats (timestampMs,");
-        writer.WriteLine("activeConnections, totalConnections, bytesUp, bytesDown) and stopped. Logs and errors stay on stderr.");
+        writer.WriteLine("ready (command=tun, interface, ipv6, ipv6Mode, mtu, l3, backend, server), periodic stats");
+        writer.WriteLine("(timestampMs, activeConnections, totalConnections, bytesUp, bytesDown) and stopped. Logs and errors stay on stderr.");
         writer.WriteLine("");
-        writer.WriteLine("Starts an elevated, foreground TUN session from a version-1 client profile.");
-        writer.WriteLine("TCP is terminated by the built-in in-process managed netstack (IPv4 and IPv6); no external helper");
-        writer.WriteLine("process is used. --ipv6 enables IPv6 packet handling (TCP, UDP NAT and DNS) and IPv6 DNS answers;");
-        writer.WriteLine("it requires OS IPv6 routes supplied by the platform.");
-        writer.WriteLine("--ipv6 disables fake-IP and resolves real A/AAAA through the configured resolver in both PROXY and");
-        writer.WriteLine("DIRECT policy tiers, so the default MATCH,PROXY works. Flow routing cannot recover a domain from a");
-        writer.WriteLine("real IP, so non-MATCH PROXY rules are refused with --ipv6; non-MATCH REJECT rules remain accepted.");
-        writer.WriteLine("The default rules are GROUP g type=manual nodes=relay selected=relay + RULE MATCH,PROXY(g).");
-        writer.WriteLine("--rules reads a rule file (max 1 MiB). The command accepts GROUP lines; DOMAIN, DOMAIN-SUFFIX and");
-        writer.WriteLine("DOMAIN-KEYWORD rules; GEOSITE sites whose entries are DOMAIN, DOMAIN-SUFFIX or DOMAIN-KEYWORD (no");
-        writer.WriteLine("DOMAIN-REGEX entry); and domain-only RULE-SET datasets (only those three domain entry kinds). Those");
-        writer.WriteLine("rules accept PROXY or REJECT. Add a final MATCH,PROXY(group), MATCH,REJECT or MATCH,DIRECT.");
-        writer.WriteLine("Non-MATCH DIRECT is refused: domain-dependent DIRECT is not supported end to end");
-        writer.WriteLine("by the DNS bridge and flow router. MATCH,DIRECT is accepted only when the selected OS platform can");
-        writer.WriteLine("construct captured-upstream socket protection for direct TCP and UDP sockets (SO_BINDTODEVICE on");
-        writer.WriteLine("Linux; IP_UNICAST_IF or IPV6_UNICAST_IF plus an upstream bind on Windows); otherwise it is refused");
-        writer.WriteLine("before tunnel start. With MATCH,DIRECT the resolver default is direct real-IP DNS, so unmatched");
-        writer.WriteLine("names resolve without fake-IP and connections use protected direct sockets.");
-        writer.WriteLine("Mixed or IP-only RULE-SETs, GEOSITE sites containing DOMAIN-REGEX entries, and IP/process rules");
-        writer.WriteLine("(IP-CIDR, IP-CIDR6, DST-PORT, GEOIP, PROCESS-NAME) are refused because the DNS bridge and flow");
-        writer.WriteLine("router cannot apply them consistently to fake-IP connections. Other rule types remain rejected.");
-        writer.WriteLine("--rule-manifest PATH loads and hash-verifies a local rule-data bundle manifest (no downloads) and adds");
-        writer.WriteLine("its GEOSITE and RULE-SET datasets to the built-in example datasets for --rules. A missing or unreadable");
-        writer.WriteLine("manifest is E_TUN_RULES_UNREADABLE; invalid,");
-        writer.WriteLine("tampered or unsupported bundle data is E_TUN_RULE_DATA_INVALID. Rule data is validated before any");
-        writer.WriteLine("device or OS state mutation.");
-        writer.WriteLine("--l3-vpn switches from the proxy pipeline to the raw IP Layer 3 tunnel. It exchanges complete");
-        writer.WriteLine("IPv4/IPv6 packets (TCP, UDP and ICMP echo to gateway-owned addresses) over the authenticated");
-        writer.WriteLine("relay stream; the server gateway's network allowlists govern forwarding. --l3-address selects");
-        writer.WriteLine("the client IPv4 identity (default 10.111.222.1); --ipv6 plus --l3-ipv6-address selects the optional");
-        writer.WriteLine("IPv6 identity. Layer 3 mode disables fake-IP, rules and the in-process");
-        writer.WriteLine("DNS interceptor; OS DNS remains on the configured bypass unless --system-dns selects another sink.");
-        writer.WriteLine("TCP and UDP are forwarded. PROXY UDP uses the authenticated, capability-negotiated relay");
-        writer.WriteLine("datagram extension and fails that flow closed if the relay does not negotiate or rejects it;");
-        writer.WriteLine("proxy flows never fall back to direct. DIRECT TCP and UDP both require an active socket protector.");
-        writer.WriteLine("--l3-vpn requires the TSMS/1 stream layer: a profile with upstreamStreams=true is refused before");
-        writer.WriteLine("any TUN device or relay connection is created. --pq off|auto|require selects the post-quantum");
-        writer.WriteLine("policy (default auto). A profile with lookName uses the inherently hybrid post-quantum QUIC");
-        writer.WriteLine("look handshake, so --pq off is refused while auto and require are satisfied by look.");
-        writer.WriteLine("--dns defaults to 1.1.1.1,9.9.9.9 for the upstream resolver and stays in the OS bypass. It is plain UDP");
-        writer.WriteLine("by default; --dns-protocol tcp uses TCP port 53. Encrypted DNS: --dns-protocol doh --doh-url URL or");
-        writer.WriteLine("--dns-protocol dot --dot-host HOST [--dot-port PORT] (default 853); --doh-url or --dot-host also implies");
-        writer.WriteLine("the protocol when --dns-protocol is omitted. TLS certificate and host-name validation are always enabled");
-        writer.WriteLine("and there is no plaintext fallback. --dns-bootstrap IP[,IP] pins IPv4 dial addresses and");
-        writer.WriteLine("--dns-server-name HOST sets the TLS/HTTP server name. Without --dns-bootstrap a hostname is resolved once");
-        writer.WriteLine("before routes change; all dial addresses join the OS bypass and are never resolved through the TUN.");
-        writer.WriteLine("--dns cannot be combined with DoH or DoT; use --dns-bootstrap instead. --dns-protocol udp keeps the");
-        writer.WriteLine("legacy resolver path. Examples: --doh-url https://cloudflare-dns.com/dns-query; --dot-host dns.google;");
-        writer.WriteLine("or --dot-host dns.quad9.net.");
-        writer.WriteLine("proxy DNS uses fake-IP and is resolved at the relay. By default the OS DNS sink is the tunnel peer");
-        writer.WriteLine("address (TunnelAddress + 1), so normal application queries enter the TUN, earn fake-IP answers and");
-        writer.WriteLine("follow domain rules. --system-dns overrides that sink; it must be a usable host in the tunnel subnet");
-        writer.WriteLine("and must not equal the tunnel address, an upstream resolver or a relay bypass address.");
-        writer.WriteLine("--linux-dns-backend resolvectl (default) uses per-link resolvectl DNS. resolvconf is Linux-only,");
-        writer.WriteLine("atomically writes the tunnel sink to /etc/resolv.conf, journals the prior symlink target or file");
-        writer.WriteLine("contents, and restores it exactly; it is intended for isolated namespaces without netns-aware resolved.");
-        writer.WriteLine("--relay-ip must be an IPv4 address used both for the relay connection and");
-        writer.WriteLine("its bypass route; when omitted it is resolved once from the profile server before routes change.");
-        writer.WriteLine("--interface defaults to tsubasa0 on Linux/Windows and to utun on macOS (the kernel chooses utunN);");
-        writer.WriteLine("--mtu defaults to 1400. --journal overrides the recovery journal path.");
-        writer.WriteLine("`--password` overrides the profile's password environment variable. Its value is visible in the");
-        writer.WriteLine("process command line; prefer the environment variable. This command never prints the value.");
-        writer.WriteLine("Windows uses the wintun.dll bundled next to tsubasa-sharp.exe (or --wintun-dll PATH) and attaches to");
-        writer.WriteLine("an existing adapter unless --create-adapter is passed, in which case it creates and later removes its own.");
-        writer.WriteLine("Linux needs CAP_NET_ADMIN/root and");
-        writer.WriteLine("iproute2 plus resolvectl (or the resolvconf backend); SO_BINDTODEVICE needs CAP_NET_RAW. macOS needs");
-        writer.WriteLine("root or the system networking entitlement and uses a utun control-socket interface with ifconfig, route");
-        writer.WriteLine("and networksetup for interface, route and DNS ownership. Cancel with");
-        writer.WriteLine("--run-seconds N (1..86400) links a timeout into the session cancellation and stops cleanly, restoring");
-        writer.WriteLine("routes, DNS and the journal; it is meant for automated validation. Without it tun runs until");
-        writer.WriteLine("Ctrl+C; Stop restores routes, DNS and the proxy journal state. --stop-on-stdin-eof opts into");
-        writer.WriteLine("treating standard-input end-of-file as the same graceful stop request; without the flag, scripts");
-        writer.WriteLine("running with redirected or closed stdin continue normally until cancellation or --run-seconds.");
-        writer.WriteLine("Errors: E_TUN_RULES_UNREADABLE, E_TUN_RULE_DATA_INVALID, E_TUN_RULES_INVALID, E_TUN_RULES_UNSUPPORTED, E_TUN_RELAY_ADDRESS,");
-        writer.WriteLine("E_TUN_OPTIONS_INVALID, E_TUN_RUN_FAILED, E_TUN_STOP_FAILED, E_TUN_RESTORE_PENDING.");
-        writer.WriteLine("Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error.");
+        writer.WriteLine("Starts an elevated, foreground Layer 3 TUN VPN session from a version-1 client profile.");
+        writer.WriteLine("TUN is always Layer 3: after authenticating the relay the client opens the TSLV/1 control handshake");
+        writer.WriteLine("and exchanges complete raw IPv4/IPv6 packets (TCP, UDP and ICMP as produced by the OS) with the");
+        writer.WriteLine("server gateway. The gateway owns forwarding: its network allowlists decide what may be reached and");
+        writer.WriteLine("the server sends ICMP errors on behalf of the tunnel. The client never loads routing rules, fake-IP");
+        writer.WriteLine("or an in-process DNS interceptor for the Layer 3 path. The in-tunnel DNS sink provided by the gateway");
+        writer.WriteLine("is installed as the OS resolver (10.111.222.2, and the gateway IPv6 DNS sink when IPv6 is granted).");
+        writer.WriteLine("--l3 auto (default) negotiates Layer 3 first. When the authenticated server does not offer the Layer 3");
+        writer.WriteLine("gateway, the session falls back to client-local managed termination over the same relay (reported as");
+        writer.WriteLine("backend=local-termination with IPv6 blocked) so the TUN still carries traffic; raw IP is never sent");
+        writer.WriteLine("over the legacy reliable stream. --l3 require fails closed before any TUN device or OS state is");
+        writer.WriteLine("created when the server does not offer Layer 3.");
+        writer.WriteLine("Raw IP packets are carried only by the negotiated Layer 3 datagram channel. If the server offers");
+        writer.WriteLine("Layer 3 but the datagram channel is unavailable, the session fails visibly.");
+        writer.WriteLine("--ipv6 auto (default) offers the optional IPv6 identity. The server grants IPv6 only when its gateway");
+        writer.WriteLine("supports it; if it denies IPv6 the client installs an IPv6 leak block (routes into the TUN without a");
+        writer.WriteLine("usable IPv6 address, DNS or relay bypass) and restores the captured OS state on stop. --ipv6 off");
+        writer.WriteLine("never offers IPv6. --ipv6 require fails the negotiation unless IPv6 is granted. A bare legacy --ipv6");
+        writer.WriteLine("means auto. --l3-address selects the IPv4 identity (default 10.111.222.1); --l3-ipv6-address selects");
+        writer.WriteLine("the optional IPv6 identity (default fd74:7375:6261::1).");
+        writer.WriteLine("--l3-vpn is accepted as a no-op for compatibility; Layer 3 is always selected.");
+        writer.WriteLine("Legacy local-pipeline options (--rules, --rule-manifest, --netstack, --gvisor-helper, --dns,");
+        writer.WriteLine("--dns-protocol, --doh-url, --dot-host, --dot-port, --dns-bootstrap, --dns-server-name, --system-dns)");
+        writer.WriteLine("are rejected: use the HTTP/SOCKS5 proxy for rule-based routing and custom DNS.");
+        writer.WriteLine("--pq off|auto|require selects the post-quantum policy (default auto). A profile with lookName uses");
+        writer.WriteLine("the inherently hybrid post-quantum QUIC look handshake, so --pq off is refused while auto and require");
+        writer.WriteLine("are satisfied by look.");
+        writer.WriteLine("--relay-ip must be an IPv4 address used both for the relay connection and its bypass route; when");
+        writer.WriteLine("omitted it is resolved once from the profile server before routes change. The relay bypass exception");
+        writer.WriteLine("never covers ordinary IPv6 traffic: IPv6 bypass entries are installed only when IPv6 was granted.");
+        writer.WriteLine("--linux-dns-backend resolvectl (default) uses per-link resolvectl DNS; resolvconf is Linux-only and");
+        writer.WriteLine("atomically writes and restores /etc/resolv.conf for isolated namespaces.");
+        writer.WriteLine("--interface defaults to tsubasa0 on Linux/Windows and to utun on macOS; --mtu defaults to 1400 and is");
+        writer.WriteLine("requested in the TSLV/1 hello (the negotiated value is applied). --journal overrides the recovery");
+        writer.WriteLine("journal path. OS state captured before changes is restored on stop or failure.");
+        writer.WriteLine("--password overrides the profile password environment variable.");
+        writer.WriteLine("Windows uses wintun.dll next to tsubasa-sharp.exe (or --wintun-dll PATH) and attaches to an existing");
+        writer.WriteLine("adapter unless --create-adapter is passed. Linux needs CAP_NET_ADMIN/root and iproute2 plus resolvectl");
+        writer.WriteLine("(or resolvconf). macOS needs root or the networking entitlement and uses utun with ifconfig, route and");
+        writer.WriteLine("networksetup. --run-seconds N (1..86400) stops cleanly after N seconds and restores OS state.");
+        writer.WriteLine("Without it tun runs until Ctrl+C; --stop-on-stdin-eof also treats stdin EOF as a graceful stop request.");
+        writer.WriteLine("Errors: E_TUN_OPTIONS_INVALID, E_TUN_RELAY_ADDRESS, E_TUN_RUN_FAILED, E_TUN_STOP_FAILED,");
+        writer.WriteLine("E_TUN_RESTORE_PENDING. Exit codes: 0 stopped cleanly, 1 operation failed, 2 usage error.");
     }
 
     internal static async Task<int> RunAsync(
@@ -175,7 +138,8 @@ internal static class TunCommand
         CancellationToken cancellationToken,
         Func<string, string?>? environment = null,
         Func<string, IPAddress[]>? resolveHost = null,
-        TextReader? standardInput = null)
+        TextReader? standardInput = null,
+        L3VpnRelayTransportConnector? l3TransportConnector = null)
     {
         environment ??= static name => Environment.GetEnvironmentVariable(name);
         TunCliOptions parsed = Parse(args);
@@ -185,7 +149,7 @@ internal static class TunCommand
             ? new StdinStopWatcher(standardInput ?? Console.In, cancellationToken, useBlockingConsoleReader: standardInput is null)
             : null;
         CancellationToken operationToken = stdinWatcher?.Token ?? cancellationToken;
-        using TunPreparedHost prepared = await PrepareAsync(parsed, operationToken, resolveHost, environment).ConfigureAwait(false);
+        using TunPreparedHost prepared = await PrepareAsync(parsed, operationToken, resolveHost, environment, l3TransportConnector: l3TransportConnector).ConfigureAwait(false);
         using CancellationTokenSource? runCancellation = CreateRunCancellation(operationToken, parsed.RunSeconds);
         CancellationToken runToken = runCancellation?.Token ?? operationToken;
         await using var host = new TunnelHostClass(prepared.Options);
@@ -195,7 +159,11 @@ internal static class TunCommand
         try
         {
             await host.StartAsync(runToken).ConfigureAwait(false);
-            activeInterface = host.GetSnapshot().InterfaceName;
+            TunnelHostSnapshot started = host.GetSnapshot();
+            activeInterface = started.InterfaceName;
+            bool ipv6Granted = started.Ipv6Negotiated == true;
+            string ipv6ModeText = FormatIpv6Mode(started.Ipv6Mode);
+            int negotiatedMtu = started.NegotiatedMtu ?? prepared.Options.Mtu;
             if (control is not null)
             {
                 string server = prepared.Options.RelayBypassAddresses.Count > 0
@@ -203,12 +171,16 @@ internal static class TunCommand
                     : string.Empty;
                 control.WriteReady(
                     activeInterface,
-                    prepared.Options.EnableIpv6,
-                    server);
+                    ipv6Granted,
+                    server,
+                    started.IsLayer3,
+                    started.L3Backend,
+                    ipv6ModeText,
+                    negotiatedMtu);
             }
             else
             {
-                stdout.WriteLine($"tun: running interface={activeInterface} state={host.State}");
+                stdout.WriteLine($"tun: running interface={activeInterface} state={host.State} l3={started.IsLayer3.ToString().ToLowerInvariant()} backend={started.L3Backend ?? "none"} ipv6={ipv6Granted.ToString().ToLowerInvariant()} mtu={negotiatedMtu.ToString(CultureInfo.InvariantCulture)}");
             }
             using CancellationTokenSource? statsCancellation = control is null
                 ? null
@@ -269,6 +241,39 @@ internal static class TunCommand
         }
         return exitCode;
     }
+
+    /// <summary>Formats the negotiated IPv6 mode for the control ready event and diagnostics.</summary>
+    internal static string FormatIpv6Mode(L3VpnIpv6Mode? mode) => mode switch
+    {
+        L3VpnIpv6Mode.Disabled => "off",
+        L3VpnIpv6Mode.Require => "require",
+        _ => "auto",
+    };
+
+    /// <summary>Reads the aggregate counters exposed by the control stats event for the active backend.</summary>
+    internal static (long ActiveConnections, long TotalConnections, long BytesUp, long BytesDown) ReadControlStats(TunnelHostSnapshot snapshot)
+    {
+        TunDataPlaneSnapshot plane = snapshot.DataPlane;
+        return snapshot.IsLayer3
+            ? (0, 0, plane.L3Vpn.BytesToRelay, plane.L3Vpn.BytesFromRelay)
+            : (plane.TcpFlow.Active, plane.TcpFlow.Handled, plane.Pipeline.BytesIn, plane.Pipeline.BytesOut);
+    }
+
+    private static async Task PumpControlStatsAsync(TunnelHostClass host, TunControlStream control, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(500, cancellationToken).ConfigureAwait(false);
+            (long active, long total, long bytesUp, long bytesDown) = ReadControlStats(host.GetSnapshot());
+            control.WriteStats(
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                active,
+                total,
+                bytesUp,
+                bytesDown);
+        }
+    }
+
 
     /// <summary>
     /// Opt-in child-process stop signal for hosts that close standard input. EOF requests the same
@@ -352,21 +357,6 @@ internal static class TunCommand
         }
     }
 
-    private static async Task PumpControlStatsAsync(TunnelHostClass host, TunControlStream control, CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            await Task.Delay(500, cancellationToken).ConfigureAwait(false);
-            TunDataPlaneSnapshot plane = host.GetSnapshot().DataPlane;
-            control.WriteStats(
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                plane.TcpFlow.Active,
-                plane.TcpFlow.Handled,
-                plane.Pipeline.BytesIn,
-                plane.Pipeline.BytesOut);
-        }
-    }
-
     internal static CancellationTokenSource? CreateRunCancellation(CancellationToken cancellationToken, int? runSeconds)
     {
         if (runSeconds is null)
@@ -386,18 +376,24 @@ internal static class TunCommand
         return linked;
     }
 
+    /// <summary>Composes validated Layer 3 tunnel host options without opening a device or touching OS state.</summary>
     internal static async Task<TunPreparedHost> PrepareAsync(
         TunCliOptions parsed,
         CancellationToken cancellationToken,
         Func<string, IPAddress[]>? resolveHost = null,
         Func<string, string?>? environment = null,
-        ITunnelPlatform? platform = null)
+        ITunnelPlatform? platform = null,
+        L3VpnRelayTransportConnector? l3TransportConnector = null)
     {
         environment ??= static name => Environment.GetEnvironmentVariable(name);
         if (!Enum.IsDefined(parsed.LinuxDnsBackend))
             throw new CommandLineException("--linux-dns-backend: unknown value. Expected resolvectl or resolvconf.");
         if (!Enum.IsDefined(parsed.PostQuantum))
             throw new CommandLineException("--pq: unknown value. Expected off, auto or require.");
+        if (!Enum.IsDefined(parsed.Ipv6Mode))
+            throw new CommandLineException("--ipv6: unknown value. Expected auto, off or require.");
+        if (parsed.Ipv6Mode == L3VpnIpv6Mode.Disabled && parsed.L3Ipv6Address is not null)
+            throw new CommandLineException("--l3-ipv6-address cannot be combined with --ipv6 off because IPv6 is never offered in that mode.");
         if (parsed.LinuxDnsBackend == LinuxDnsBackend.ResolvConf && !OperatingSystem.IsLinux())
             throw new CommandLineException("--linux-dns-backend resolvconf is only supported on Linux. No tunnel was started.");
         platform ??= OperatingSystem.IsLinux()
@@ -420,8 +416,6 @@ internal static class TunCommand
         {
             throw new CommandLineException($"--profile: {ex.Message}");
         }
-        if (parsed.L3Vpn && profile.UpstreamStreams)
-            throw new CommandLineException($"--l3-vpn requires the TSMS/1 stream layer, but profile '{profile.Name}' sets upstreamStreams=true. No tunnel was started.");
         if (parsed.PostQuantum == PostQuantumPolicy.Disabled && profile.LookName is not null)
             throw new CommandLineException($"--pq off cannot be used with profile '{profile.Name}' because its lookName uses the inherently hybrid post-quantum QUIC look handshake; use --pq auto or require. No tunnel was started.");
 
@@ -435,137 +429,7 @@ internal static class TunCommand
             throw new CommandLineException($"missing password: environment variable {profile.PasswordEnvironmentVariable} named by profile '{profile.Name}' is not set or empty (or pass --password PW)");
         }
 
-        string rulesText = DefaultRulesText;
-        if (parsed.RulesPath is not null)
-        {
-            FileInfo info;
-            try
-            {
-                info = new FileInfo(parsed.RulesPath);
-                if (!info.Exists) throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rules file does not exist or is not a file: {parsed.RulesPath}");
-                if (info.Length > MaxRulesBytes) throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rules file is larger than {MaxRulesBytes} bytes.");
-                rulesText = await File.ReadAllTextAsync(parsed.RulesPath, cancellationToken).ConfigureAwait(false);
-            }
-            catch (CliOperationException)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rules file could not be read: {parsed.RulesPath}: {ex.Message}");
-            }
-        }
-
-        RuleEngineOptions? ruleOptions = null;
-        if (parsed.RuleManifestPath is not null)
-        {
-            string manifestPath = parsed.RuleManifestPath;
-            try
-            {
-                if (!File.Exists(manifestPath))
-                    throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rule-manifest file does not exist or is not a file: {manifestPath}. No tunnel was started.");
-                RuleDataBundle bundle = RuleDataLoader.LoadBundle(manifestPath);
-                ruleOptions = bundle.ToRuleEngineOptions(RuleEngineOptions.Default);
-            }
-            catch (CliOperationException)
-            {
-                throw;
-            }
-            catch (RuleDatasetException ex) when (ex.InnerException is IOException or UnauthorizedAccessException)
-            {
-                throw new CliOperationException("E_TUN_RULES_UNREADABLE", $"--rule-manifest file could not be read: {manifestPath}: {ex.Message}");
-            }
-            catch (Exception ex) when (ex is RuleDatasetException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                throw new CliOperationException("E_TUN_RULE_DATA_INVALID", $"--rule-manifest: rule data is invalid: {ex.Message} No tunnel was started.");
-            }
-        }
-
-        RuleCompileResult compiled;
-        if (ruleOptions is null)
-        {
-            compiled = RuleEngine.Compile(rulesText);
-        }
-        else
-        {
-            try
-            {
-                compiled = RuleEngine.Compile(rulesText, ruleOptions);
-            }
-            catch (Exception ex) when (ex is ArgumentException or RuleDatasetException)
-            {
-                throw new CliOperationException("E_TUN_RULE_DATA_INVALID", "--rule-manifest: rule data is invalid: " + ex.Message + " No tunnel was started.");
-            }
-        }
-        if (!compiled.Success || compiled.Engine is null)
-        {
-            string detail = string.Join("; ", compiled.Diagnostics.Take(5).Select(static d => d.ToString()));
-            throw new CliOperationException("E_TUN_RULES_INVALID", "rules did not compile: " + detail);
-        }
-        RuleEngine engine = compiled.Engine;
-        foreach (CompiledRule rule in engine.Rules)
-        {
-            if (rule.Action.Kind == RuleActionKind.Direct && rule.Type != RuleType.Match)
-            {
-                throw new CliOperationException(
-                    "E_TUN_RULES_UNSUPPORTED",
-                    $"rule {rule.Index} ({rule.Type},DIRECT) is refused: domain-dependent DIRECT is not supported end to end by the current DNS bridge and flow router (direct DNS returns a real address, so a domain rule cannot be matched at flow time and traffic could fall through to PROXY). Use PROXY or REJECT for domain rules. Only the final MATCH,DIRECT form is accepted, and only with an active socket protector. No tunnel was started.");
-            }
-            if (rule.Type == RuleType.Match)
-            {
-                if (rule.Action.Kind == RuleActionKind.Direct && platform?.SupportsSocketProtection != true)
-                {
-                    throw new CliOperationException(
-                        "E_TUN_RULES_UNSUPPORTED",
-                        $"rule {rule.Index} (MATCH,DIRECT) is refused: the selected OS platform cannot construct captured-upstream socket protection for direct TCP and UDP sockets, so DIRECT traffic could loop back into the TUN. Use MATCH,PROXY or MATCH,REJECT, or run on Linux/Windows where a protector is available. No tunnel was started.");
-                }
-                if (rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject or RuleActionKind.Direct)
-                    continue;
-                throw UnsupportedRule(rule);
-            }
-            bool domainScoped = false;
-            if (rule.Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject)
-            {
-                switch (rule.Type)
-                {
-                    case RuleType.Domain:
-                    case RuleType.DomainSuffix:
-                    case RuleType.DomainKeyword:
-                        domainScoped = true;
-                        break;
-                    case RuleType.GeoSite:
-                        ValidateGeoSiteRule(engine, rule);
-                        domainScoped = true;
-                        break;
-                    case RuleType.RuleSet:
-                        ValidateRuleSetRule(engine, rule);
-                        domainScoped = true;
-                        break;
-                }
-            }
-            if (!domainScoped)
-                throw UnsupportedRule(rule);
-            if (parsed.EnableIpv6 && rule.Action.Kind == RuleActionKind.Proxy)
-            {
-                throw new CliOperationException(
-                    "E_TUN_RULES_UNSUPPORTED",
-                    $"rule {rule.Index} ({rule.Type},PROXY) is refused with --ipv6: IPv6 mode disables fake-IP and resolves real addresses, so a non-MATCH domain-scoped PROXY rule cannot select flows by domain at TCP/UDP time and could fall through to the final MATCH action. Use REJECT for domain rules under --ipv6 and a final MATCH, or omit --ipv6 to keep fake-IP domain routing. No tunnel was started.");
-            }
-        }
-        DnsPolicyBridgeResult bridge = DnsPolicyRoutingBridge.Build(engine);
-        // MATCH becomes the bridge's default action; pass it to the resolver so MATCH,DIRECT resolves
-        // real addresses (and MATCH,REJECT blocks) instead of remaining at the Proxy fake-IP default.
-        // Domain-scoped DIRECT is refused above until the flow router can recover a domain for it.
-        // GEOSITE/RULE-SET shapes are prevalidated below so the bridge and flow router agree;
-        // the StopGap check remains as a fail-closed backstop.
-        if (bridge.StopGap is { } gap &&
-            !(gap.RuleType == RuleType.Match && engine.Rules[gap.RuleIndex].Action.Kind is RuleActionKind.Proxy or RuleActionKind.Reject or RuleActionKind.Direct))
-        {
-            throw new CliOperationException("E_TUN_RULES_UNSUPPORTED", $"DNS policy translation stopped at rule {gap.RuleIndex} ({gap.RuleType}); no tunnel was started.");
-        }
-
         IPAddress relayAddress = parsed.RelayAddress ?? await ResolveRelayAddressAsync(profile, cancellationToken, resolveHost).ConfigureAwait(false);
-        DnsCliPlan dnsPlan = await PrepareDnsAsync(parsed, cancellationToken, resolveHost).ConfigureAwait(false);
         ObfsPrefixStyle? obfsStyle = profile.ObfsPrefix switch
         {
             ObfsPrefix.Tls => ObfsPrefixStyle.TlsRecord,
@@ -579,40 +443,59 @@ internal static class TunCommand
             obfs = obfsStyle is { } style ? new ObfsCodec(psk, style) : null;
             var relayEndPoint = new IPEndPoint(relayAddress, profile.ServerPort);
             ObfsCodec? capturedObfs = obfs;
+            // The negotiated Layer 3 datagram rail options are added by the relay transport worker;
+            // this dictionary-free options object stays the single place the relay client is configured.
             var relayOptions = new RelayStreamClientOptions { Carrier = profile.Carrier, UseUpstreamStreams = profile.UpstreamStreams, LookName = profile.LookName, PostQuantum = parsed.PostQuantum };
-            IReadOnlyList<IPAddress>? systemDnsServers = parsed.SystemDnsServers;
-            if (!parsed.L3Vpn && systemDnsServers is null)
-            {
-                // Fake-IP answers only work when ordinary OS queries enter the TUN instead of a bypassed
-                // upstream resolver. Use the tunnel peer address when it is safe; otherwise leave the sink
-                // off (legacy OS DNS) rather than silently colliding with the relay or upstream resolver.
-                var defaults = new TunnelHostOptions();
-                IPAddress? peer = TunnelHostOptions.GetTunnelPeerAddress(defaults.TunnelAddress, defaults.PrefixLength);
-                if (peer is not null && !peer.Equals(relayAddress) && !dnsPlan.Servers.Contains(peer))
-                    systemDnsServers = [peer];
-            }
             ValueTask<RelayStreamClient> RelayClientFactory(CancellationToken ct) =>
                 RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: ct);
+            ValueTask<L3VpnDatagramSessionTransport?> L3VpnTransportFactory(CancellationToken ct) =>
+                OpenL3VpnTransportAsync(relayEndPoint, psk, capturedObfs, relayOptions, l3TransportConnector, ct);
+
+            // The defaults below configure only the internal client-local termination fallback used by
+            // --l3 auto when the baseline relay has no Layer 3 gateway. They are never selectable by the
+            // user and never carry raw IP packets for a server that offers Layer 3.
+            bool requireL3 = parsed.RequireL3Vpn;
+            RuleEngine engine = CompileFallbackRules();
+            DnsPolicyBridgeResult bridge = DnsPolicyRoutingBridge.Build(engine);
+            if (bridge.StopGap is { } gap)
+                throw new InvalidOperationException($"The built-in fallback rule set is not representable by the DNS policy bridge (rule {gap.RuleIndex}).");
+            IReadOnlyList<IPAddress> dnsServers = ParseIPv4List(DefaultDnsText, "internal fallback DNS");
             TunnelHostOptions hostDefaults = new();
+            IPAddress l3Ipv4 = parsed.L3Address ?? hostDefaults.TunnelAddress;
+            IPAddress l3Ipv6 = parsed.L3Ipv6Address ?? hostDefaults.L3VpnIpv6Address;
+            IReadOnlyList<IPAddress>? systemDnsServers = null;
+            if (!requireL3)
+            {
+                // Fake-IP answers only work when ordinary OS queries enter the TUN instead of a bypassed
+                // upstream resolver. Use the tunnel peer address when it is safe; otherwise leave the
+                // sink off (legacy OS DNS) rather than colliding with the relay or upstream resolver.
+                IPAddress? peer = TunnelHostOptions.GetTunnelPeerAddress(hostDefaults.TunnelAddress, hostDefaults.PrefixLength);
+                if (peer is not null && !peer.Equals(relayAddress) && !dnsServers.Contains(peer))
+                    systemDnsServers = [peer];
+            }
             var hostOptions = new TunnelHostOptions
             {
                 InterfaceName = parsed.InterfaceName,
                 Mtu = parsed.Mtu,
-                TunnelAddress = parsed.L3Vpn ? parsed.L3Address ?? hostDefaults.TunnelAddress : hostDefaults.TunnelAddress,
-                Ipv6TunnelAddress = parsed.L3Vpn ? parsed.L3Ipv6Address ?? hostDefaults.Ipv6TunnelAddress : hostDefaults.Ipv6TunnelAddress,
-                DnsServers = dnsPlan.Servers,
-                DnsTransportConfig = parsed.L3Vpn ? null : dnsPlan.TransportConfig,
+                TunnelAddress = l3Ipv4,
+                Ipv6TunnelAddress = hostDefaults.Ipv6TunnelAddress,
+                DnsServers = dnsServers,
+                DnsTransportConfig = null,
                 SystemDnsServers = systemDnsServers,
                 RelayBypassAddresses = [relayAddress],
-                RuleEngine = parsed.L3Vpn ? null : engine,
-                DnsPolicyRules = parsed.L3Vpn ? null : bridge.Rules,
-                DnsPolicyDefaultAction = parsed.L3Vpn ? DnsPolicyAction.Direct : bridge.DefaultAction,
-                // The core contract rejects EnableFakeIp together with EnableIpv6; IPv6 sessions resolve real addresses.
-                EnableFakeIp = !parsed.EnableIpv6 && !parsed.L3Vpn,
-                EnableIpv6 = parsed.EnableIpv6,
-                EnableL3Vpn = parsed.L3Vpn,
-                RelayClientFactory = RelayClientFactory,
-                ProxyUdpTransport = parsed.L3Vpn ? null : RelayProxyUdpTransport.FromRelayClient(cancellationToken2 =>
+                RuleEngine = requireL3 ? null : engine,
+                DnsPolicyRules = requireL3 ? null : bridge.Rules,
+                DnsPolicyDefaultAction = requireL3 ? DnsPolicyAction.Direct : bridge.DefaultAction,
+                EnableFakeIp = !requireL3,
+                EnableIpv6 = false,
+                EnableL3Vpn = true,
+                RequireL3Vpn = requireL3,
+                L3VpnTransportFactory = L3VpnTransportFactory,
+                L3VpnIpv6Mode = parsed.Ipv6Mode,
+                L3VpnIpv6Address = l3Ipv6,
+                L3VpnIpv6PrefixLength = 64,
+                RelayClientFactory = requireL3 ? null : RelayClientFactory,
+                ProxyUdpTransport = requireL3 ? null : RelayProxyUdpTransport.FromRelayClient(cancellationToken2 =>
                     RelayStreamClient.ConnectAsync(relayEndPoint, psk, capturedObfs, options: relayOptions, ct: cancellationToken2)),
                 DeviceOptions = new TunDeviceOptions
                 {
@@ -641,228 +524,76 @@ internal static class TunCommand
         }
     }
 
+    private static RuleEngine CompileFallbackRules()
+    {
+        RuleCompileResult compiled = RuleEngine.Compile(DefaultRulesText);
+        if (!compiled.Success || compiled.Engine is null)
+            throw new InvalidOperationException("The built-in client-local termination fallback rules could not be compiled.");
+        return compiled.Engine;
+    }
+
+    /// <summary>
+    /// Opens one fresh authenticated relay for the Layer 3 datagram transport. The connector returns null
+    /// only when the server does not offer the Layer 3 gateway; the relay is then disposed and auto mode
+    /// uses client-local termination. Any failure disposes the relay and surfaces without fallback.
+    /// </summary>
+    private static async ValueTask<L3VpnDatagramSessionTransport?> OpenL3VpnTransportAsync(
+        IPEndPoint relayEndPoint,
+        byte[] psk,
+        ObfsCodec? obfs,
+        RelayStreamClientOptions relayOptions,
+        L3VpnRelayTransportConnector? connector,
+        CancellationToken cancellationToken)
+    {
+        RelayStreamClient relay = await RelayStreamClient.ConnectAsync(relayEndPoint, psk, obfs, options: relayOptions, ct: cancellationToken).ConfigureAwait(false);
+        try
+        {
+            L3VpnDatagramSessionTransport? transport = await (connector ?? DefaultL3VpnRelayTransportConnectorAsync)(relay, cancellationToken).ConfigureAwait(false);
+            if (transport is null)
+            {
+                await relay.DisposeAsync().ConfigureAwait(false);
+                return null;
+            }
+            return transport;
+        }
+        catch
+        {
+            await relay.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Default relay-to-transport connector. When the authenticated relay does not negotiate the Layer 3
+    /// VPN capability, the server has no gateway: returning null lets --l3 auto select client-local
+    /// termination. When the server does offer Layer 3, raw IP may travel only on the negotiated datagram
+    /// rail; this build does not yet contain that client rail, so it refuses instead of using the legacy
+    /// reliable stream. Integration note: after merging the relay datagram rail, open the control stream
+    /// with <c>relay.OpenL3VpnAsync</c>, take the negotiated <c>relay.L3DatagramChannel</c> (never null for
+    /// an offered gateway) and return an <see cref="L3VpnDatagramSessionTransport"/> with that stream, that
+    /// channel and <c>Owner = relay</c>; enable the rail in RelayStreamClientOptions above.
+    /// </summary>
+    internal static ValueTask<L3VpnDatagramSessionTransport?> DefaultL3VpnRelayTransportConnectorAsync(RelayStreamClient relay, CancellationToken cancellationToken)
+    {
+        if (!relay.SupportsL3Vpn)
+            return ValueTask.FromResult<L3VpnDatagramSessionTransport?>(null);
+        throw new InvalidOperationException("The server offers the Layer 3 VPN gateway, but this client build does not carry the negotiated Layer 3 datagram channel. Raw IP packets are never sent over the legacy reliable stream; update the client or use the HTTP/SOCKS5 proxy.");
+    }
+
     /// <summary>
     /// Formats the single stderr line for a TUN run failure. Device-open failures keep the stable
     /// code and generic message but append the underlying Wintun/OS diagnostic (missing DLL, wrong
-    /// architecture, access denied, adapter name conflict), so GUI and interactive users can act on it.
+    /// architecture, access denied, adapter name conflict); negotiation failures append the transport
+    /// diagnostic, so GUI and interactive users can act on them.
     /// </summary>
     internal static string FormatRunFailure(TunnelHostException exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
-        string detail = exception.Code == TunnelHostErrorCode.DeviceOpenFailed &&
+        string detail = exception.Code is TunnelHostErrorCode.DeviceOpenFailed or TunnelHostErrorCode.L3VpnNegotiationFailed &&
             exception.InnerException is { } inner && !string.IsNullOrWhiteSpace(inner.Message)
                 ? " " + inner.Message
                 : string.Empty;
         return $"tsubasa-sharp: E_TUN_RUN_FAILED: {exception.Code}: {exception.Message}{detail}";
-    }
-
-    private static CliOperationException UnsupportedRule(CompiledRule rule) => new(
-        "E_TUN_RULES_UNSUPPORTED",
-        $"rule {rule.Index} ({rule.Type},{rule.Action.Kind}) is not representable by the current DNS-policy bridge for fake-IP connections; tun accepts DOMAIN, DOMAIN-SUFFIX and DOMAIN-KEYWORD rules, GEOSITE sites with only DOMAIN, DOMAIN-SUFFIX or DOMAIN-KEYWORD entries, and domain-only RULE-SETs (all with PROXY or REJECT), plus a final MATCH,PROXY, MATCH,REJECT or protected MATCH,DIRECT. GEOIP, IP-CIDR, IP-CIDR6, DST-PORT, PROCESS-NAME, regex-bearing GEOSITE sites and mixed or IP RULE-SETs are refused. Non-MATCH DIRECT is refused. No tunnel was started.");
-
-    private static void ValidateGeoSiteRule(RuleEngine engine, CompiledRule rule)
-    {
-        bool found = false;
-        foreach (GeoSiteDataset dataset in engine.GeoSiteDatasets)
-        {
-            foreach (GeoSiteEntry entry in dataset.Entries)
-            {
-                if (!string.Equals(entry.Site, rule.Value, StringComparison.Ordinal))
-                    continue;
-                found = true;
-                if (entry.MatchKind == GeoSiteMatchKind.DomainRegex)
-                {
-                    throw new CliOperationException(
-                        "E_TUN_RULES_UNSUPPORTED",
-                        $"rule {rule.Index} (GEOSITE,{rule.Action.Kind}) is refused: GEOSITE site '{rule.Value}' contains a DOMAIN-REGEX entry. Regex entries are intentionally refused because they are not supported consistently by the DNS-policy bridge and flow router. Use a regex-free GEOSITE site or explicit domain rules. No tunnel was started.");
-                }
-                if (entry.MatchKind is not (GeoSiteMatchKind.Domain or GeoSiteMatchKind.DomainSuffix or GeoSiteMatchKind.DomainKeyword))
-                {
-                    throw new CliOperationException(
-                        "E_TUN_RULES_UNSUPPORTED",
-                        $"rule {rule.Index} (GEOSITE,{rule.Action.Kind}) is refused: GEOSITE site '{rule.Value}' contains an unsupported match kind. No tunnel was started.");
-                }
-            }
-        }
-        if (!found)
-        {
-            throw new CliOperationException(
-                "E_TUN_RULES_UNSUPPORTED",
-                $"rule {rule.Index} (GEOSITE,{rule.Action.Kind}) is refused: GEOSITE site '{rule.Value}' is not present in the configured datasets. No tunnel was started.");
-        }
-    }
-
-    private static void ValidateRuleSetRule(RuleEngine engine, CompiledRule rule)
-    {
-        if (!engine.TryGetRuleSet(rule.Value, out RuleSetDataset? dataset) || dataset is null)
-        {
-            throw new CliOperationException(
-                "E_TUN_RULES_UNSUPPORTED",
-                $"rule {rule.Index} (RULE-SET,{rule.Action.Kind}) is refused: RULE-SET dataset '{rule.Value}' is not present in the configured datasets. No tunnel was started.");
-        }
-        foreach (RuleSetEntry entry in dataset.Entries)
-        {
-            if (entry.Type is not (RuleType.Domain or RuleType.DomainSuffix or RuleType.DomainKeyword))
-            {
-                throw new CliOperationException(
-                    "E_TUN_RULES_UNSUPPORTED",
-                    $"rule {rule.Index} (RULE-SET,{rule.Action.Kind}) is refused: RULE-SET '{rule.Value}' contains a non-domain {entry.Type} entry. Only domain-only RULE-SETs (DOMAIN, DOMAIN-SUFFIX, DOMAIN-KEYWORD) are supported end to end; mixed and IP RULE-SETs are refused because the DNS-policy bridge would skip that entry while the flow router evaluates it. No tunnel was started.");
-            }
-        }
-    }
-
-    private sealed record DnsCliPlan(IReadOnlyList<IPAddress> Servers, DnsTransportStackConfig? TransportConfig);
-
-    private static DnsTransportStackConfig BuildDnsTransportConfig(TunCliOptions parsed, DnsNameserverConfig[] direct)
-    {
-        if (!parsed.EnableIpv6)
-            return new DnsTransportStackConfig { Direct = direct };
-        // --ipv6 disables fake-IP, so policy-Proxy queries must also reach the configured resolver
-        // instead of selecting an empty Proxy tier (which would turn every A/AAAA lookup into SERVFAIL).
-        DnsNameserverConfig[] proxy = direct.Select(static (entry, index) => entry with
-        {
-            Name = "proxy-" + DnsProtocolTierName(entry.Protocol) + "-" + (index + 1).ToString(CultureInfo.InvariantCulture),
-        }).ToArray();
-        return new DnsTransportStackConfig { Direct = direct, Proxy = proxy };
-    }
-
-    private static string DnsProtocolTierName(DnsTransportProtocol protocol) => protocol switch
-    {
-        DnsTransportProtocol.Udp => "udp",
-        DnsTransportProtocol.Tcp => "tcp",
-        DnsTransportProtocol.DnsOverHttp => "doh",
-        DnsTransportProtocol.DnsOverTls => "dot",
-        _ => "dns",
-    };
-
-    private static async Task<DnsCliPlan> PrepareDnsAsync(
-        TunCliOptions parsed,
-        CancellationToken cancellationToken,
-        Func<string, IPAddress[]>? resolveHost)
-    {
-        if (!Enum.IsDefined(parsed.DnsProtocol))
-            throw new CommandLineException("--dns-protocol: unknown value. Expected udp, tcp, doh or dot.");
-        if (parsed.DnsProtocol is DnsTransportProtocol.Udp or DnsTransportProtocol.Tcp)
-        {
-            if (parsed.DohUrl is not null || parsed.DotHost is not null || parsed.DotPort is not null
-                || parsed.DnsBootstrapAddresses is not null || parsed.DnsServerName is not null)
-            {
-                throw new CommandLineException("--doh-url, --dot-host, --dot-port, --dns-bootstrap and --dns-server-name require --dns-protocol doh or dot. No tunnel was started.");
-            }
-            if (parsed.DnsProtocol == DnsTransportProtocol.Udp)
-            {
-                if (!parsed.EnableIpv6)
-                    return new DnsCliPlan(parsed.DnsServers, null);
-                DnsNameserverConfig[] udpDirect = parsed.DnsServers.Select(static server => new DnsNameserverConfig
-                {
-                    Protocol = DnsTransportProtocol.Udp,
-                    Server = new IPEndPoint(server, 53),
-                    Name = "udp:" + server,
-                }).ToArray();
-                return new DnsCliPlan(parsed.DnsServers, BuildDnsTransportConfig(parsed, udpDirect));
-            }
-            DnsNameserverConfig[] tcpDirect = parsed.DnsServers.Select(static server => new DnsNameserverConfig
-            {
-                Protocol = DnsTransportProtocol.Tcp,
-                Server = new IPEndPoint(server, 53),
-                Name = "tcp:" + server,
-            }).ToArray();
-            return new DnsCliPlan(parsed.DnsServers, BuildDnsTransportConfig(parsed, tcpDirect));
-        }
-
-        if (parsed.DnsSpecified)
-        {
-            throw new CommandLineException("--dns is for plain UDP/TCP DNS and cannot be combined with --dns-protocol doh/dot; use --dns-bootstrap IP[,IP] to pin the encrypted resolver dial address or omit --dns-bootstrap to resolve its hostname before routes change. No tunnel was started.");
-        }
-
-        string targetHost;
-        if (parsed.DnsProtocol == DnsTransportProtocol.DnsOverHttp)
-        {
-            if (parsed.DotHost is not null || parsed.DotPort is not null)
-                throw new CommandLineException("--dot-host and --dot-port require --dns-protocol dot and cannot be combined with DoH. No tunnel was started.");
-            if (parsed.DohUrl is not { } url || !url.IsAbsoluteUri
-                || !string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-                || string.IsNullOrEmpty(url.Host) || !string.IsNullOrEmpty(url.UserInfo) || !string.IsNullOrEmpty(url.Fragment))
-            {
-                throw new CommandLineException("--dns-protocol doh requires --doh-url with an absolute https URL without user info or a fragment. No tunnel was started.");
-            }
-            targetHost = url.DnsSafeHost;
-        }
-        else
-        {
-            if (parsed.DohUrl is not null)
-                throw new CommandLineException("--doh-url requires --dns-protocol doh and cannot be combined with DoT. No tunnel was started.");
-            if (string.IsNullOrWhiteSpace(parsed.DotHost))
-                throw new CommandLineException("--dns-protocol dot requires --dot-host HOST (for example one.one.one.one). No tunnel was started.");
-            if (parsed.DotPort is < 1 or > 65535)
-                throw new CommandLineException("--dot-port: expected an integer in 1..65535. No tunnel was started.");
-            targetHost = parsed.DotHost;
-        }
-        if (parsed.DnsServerName is not null && string.IsNullOrWhiteSpace(parsed.DnsServerName))
-            throw new CommandLineException("--dns-server-name: expected a DNS host name without a port. No tunnel was started.");
-
-        IPAddress? literal = null;
-        if (IPAddress.TryParse(targetHost, out IPAddress? parsedLiteral))
-        {
-            if (parsedLiteral.AddressFamily != AddressFamily.InterNetwork)
-                throw new CommandLineException($"DNS server '{targetHost}' is not IPv4; the desktop TUN manages IPv4 dial addresses only. Pass --dns-bootstrap IP[,IP] or use an IPv4 host. No tunnel was started.");
-            literal = parsedLiteral;
-        }
-
-        IReadOnlyList<IPAddress> bootstraps;
-        if (parsed.DnsBootstrapAddresses is { } pinned)
-        {
-            if (pinned.Count is 0 or > 8)
-                throw new CommandLineException("--dns-bootstrap: expected 1..8 comma-separated IPv4 addresses. No tunnel was started.");
-            foreach (IPAddress? address in pinned)
-            {
-                if (address is null || address.AddressFamily != AddressFamily.InterNetwork)
-                    throw new CommandLineException("--dns-bootstrap: expected IPv4 addresses only. No tunnel was started.");
-            }
-            bootstraps = pinned.Distinct().ToArray();
-        }
-        else if (literal is not null)
-        {
-            bootstraps = [literal];
-        }
-        else
-        {
-            IPAddress[] resolved;
-            try
-            {
-                resolved = resolveHost is not null
-                    ? resolveHost(targetHost)
-                    : await System.Net.Dns.GetHostAddressesAsync(targetHost, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is SocketException or ArgumentException)
-            {
-                throw new CommandLineException($"DNS server host '{targetHost}' could not be resolved to IPv4 before tunnel start: {ex.Message} Pass --dns-bootstrap IP[,IP] to skip this lookup. No tunnel was started.");
-            }
-            bootstraps = resolved
-                .Where(static address => address is not null && address.AddressFamily == AddressFamily.InterNetwork)
-                .Distinct()
-                .Take(8)
-                .ToArray();
-            if (bootstraps.Count == 0)
-                throw new CommandLineException($"DNS server host '{targetHost}' has no IPv4 address; pass --dns-bootstrap IP[,IP] or use an IPv4 endpoint. No tunnel was started.");
-        }
-
-        string protocolName = parsed.DnsProtocol == DnsTransportProtocol.DnsOverHttp ? "doh" : "dot";
-        DnsNameserverConfig[] direct = bootstraps.Select(bootstrap => new DnsNameserverConfig
-        {
-            Protocol = parsed.DnsProtocol,
-            Endpoint = parsed.DnsProtocol == DnsTransportProtocol.DnsOverHttp ? parsed.DohUrl : null,
-            Host = parsed.DnsProtocol == DnsTransportProtocol.DnsOverTls ? parsed.DotHost : null,
-            Port = parsed.DnsProtocol == DnsTransportProtocol.DnsOverTls ? parsed.DotPort : null,
-            BootstrapAddress = bootstrap,
-            ServerName = parsed.DnsServerName,
-            Name = protocolName + ":" + targetHost + "@" + bootstrap,
-        }).ToArray();
-        return new DnsCliPlan(bootstraps, BuildDnsTransportConfig(parsed, direct));
     }
 
     private static async Task<IPAddress> ResolveRelayAddressAsync(
@@ -898,16 +629,6 @@ internal static class TunCommand
     {
         string? profilePath = null;
         string? password = null;
-        string? rulesPath = null;
-        string? ruleManifestPath = null;
-        string dnsText = DefaultDnsText;
-        bool dnsSpecified = false;
-        string? dnsProtocolText = null;
-        string? dohUrlText = null;
-        string? dotHostText = null;
-        int? dotPortValue = null;
-        string? dnsBootstrapText = null;
-        string? dnsServerName = null;
         string? relayIpText = null;
         string interfaceName = OperatingSystem.IsMacOS() ? "utun" : "tsubasa0";
         int mtu = DefaultMtu;
@@ -915,12 +636,11 @@ internal static class TunCommand
         bool createAdapter = false;
         string? wintunDll = null;
         string linuxDnsBackendText = "resolvectl";
-        string? systemDnsText = null;
         int? runSeconds = null;
-        bool enableIpv6 = false;
         bool control = false;
         bool stopOnStdinEof = false;
-        bool l3Vpn = false;
+        bool requireL3 = false;
+        L3VpnIpv6Mode ipv6Mode = L3VpnIpv6Mode.Auto;
         IPAddress? l3Address = null;
         IPAddress? l3Ipv6Address = null;
         PostQuantumPolicy postQuantum = PostQuantumPolicy.Opportunistic;
@@ -943,37 +663,6 @@ internal static class TunCommand
                     break;
                 case "--password":
                     password = TakeValue();
-                    break;
-                case "--rules":
-                    rulesPath = TakeValue();
-                    break;
-                case "--rule-manifest":
-                    ruleManifestPath = TakeValue();
-                    break;
-                case "--dns":
-                    dnsText = TakeValue();
-                    dnsSpecified = true;
-                    break;
-                case "--dns-protocol":
-                    dnsProtocolText = TakeValue();
-                    break;
-                case "--doh-url":
-                    dohUrlText = TakeValue();
-                    break;
-                case "--dot-host":
-                    dotHostText = TakeValue();
-                    break;
-                case "--dot-port":
-                    string dotPortText = TakeValue();
-                    if (!int.TryParse(dotPortText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedDotPort) || parsedDotPort is < 1 or > 65535)
-                        throw new CommandLineException($"--dot-port: expected an integer in 1..65535, got '{dotPortText}'");
-                    dotPortValue = parsedDotPort;
-                    break;
-                case "--dns-bootstrap":
-                    dnsBootstrapText = TakeValue();
-                    break;
-                case "--dns-server-name":
-                    dnsServerName = TakeValue();
                     break;
                 case "--relay-ip":
                     relayIpText = TakeValue();
@@ -999,21 +688,11 @@ internal static class TunCommand
                 case "--linux-dns-backend":
                     linuxDnsBackendText = TakeValue();
                     break;
-                case "--system-dns":
-                    systemDnsText = TakeValue();
-                    break;
                 case "--run-seconds":
                     string runSecondsText = TakeValue();
                     if (!int.TryParse(runSecondsText, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedRunSeconds) || parsedRunSeconds is < 1 or > 86400)
                         throw new CommandLineException($"--run-seconds: expected an integer in 1..86400, got '{runSecondsText}'");
                     runSeconds = parsedRunSeconds;
-                    break;
-                case "--netstack":
-                case "--gvisor-helper":
-                    throw new CommandLineException($"{name}: this option was removed. The TUN data plane is always the built-in in-process managed netstack; no external helper process is used. No tunnel was started.");
-                case "--ipv6":
-                    if (inline is not null) throw new CommandLineException("--ipv6 takes no value");
-                    enableIpv6 = true;
                     break;
                 case "--control":
                     if (inline is not null) throw new CommandLineException("--control takes no value");
@@ -1023,9 +702,40 @@ internal static class TunCommand
                     if (inline is not null) throw new CommandLineException("--stop-on-stdin-eof takes no value");
                     stopOnStdinEof = true;
                     break;
+                case "--l3":
+                    requireL3 = TakeValue().ToLowerInvariant() switch
+                    {
+                        "auto" => false,
+                        "require" => true,
+                        var other => throw new CommandLineException($"--l3: expected auto or require, got '{other}'"),
+                    };
+                    break;
                 case "--l3-vpn":
                     if (inline is not null) throw new CommandLineException("--l3-vpn takes no value");
-                    l3Vpn = true;
+                    // Compatibility no-op: TUN is always Layer 3.
+                    break;
+                case "--ipv6":
+                    string ipv6Text;
+                    if (inline is not null)
+                    {
+                        ipv6Text = inline;
+                    }
+                    else if (i + 1 < args.Length && args[i + 1] is "auto" or "off" or "require")
+                    {
+                        ipv6Text = args[++i];
+                    }
+                    else
+                    {
+                        // A bare legacy --ipv6 flag now means automatic negotiation.
+                        ipv6Text = "auto";
+                    }
+                    ipv6Mode = ipv6Text.ToLowerInvariant() switch
+                    {
+                        "auto" => L3VpnIpv6Mode.Auto,
+                        "off" => L3VpnIpv6Mode.Disabled,
+                        "require" => L3VpnIpv6Mode.Require,
+                        var other => throw new CommandLineException($"--ipv6: expected auto, off or require, got '{other}'"),
+                    };
                     break;
                 case "--l3-address":
                     l3Address = ParseL3Address(TakeValue(), "--l3-address", AddressFamily.InterNetwork);
@@ -1043,108 +753,35 @@ internal static class TunCommand
                         _ => throw new CommandLineException($"--pq: expected off, auto or require, got '{postQuantumText}'"),
                     };
                     break;
+                case "--rules":
+                case "--rule-manifest":
+                case "--dns":
+                case "--dns-protocol":
+                case "--doh-url":
+                case "--dot-host":
+                case "--dot-port":
+                case "--dns-bootstrap":
+                case "--dns-server-name":
+                case "--system-dns":
+                case "--netstack":
+                case "--gvisor-helper":
+                    throw new CommandLineException($"{name} is not supported: tun is always the Layer 3 VPN and no longer runs the legacy local rule, fake-IP or DNS-interception pipeline. Layer 3 DNS servers are supplied by the gateway; use the HTTP/SOCKS5 proxy for rule-based routing and custom DNS. No tunnel was started.");
                 default:
                     throw new CommandLineException($"unknown option '{name}'");
             }
         }
         if (string.IsNullOrEmpty(profilePath)) throw new CommandLineException("missing required option --profile PATH");
-        if (rulesPath is not null && rulesPath.Length == 0) throw new CommandLineException("--rules requires a non-empty path");
-        if (ruleManifestPath is not null && string.IsNullOrWhiteSpace(ruleManifestPath)) throw new CommandLineException("--rule-manifest requires a non-empty path. No tunnel was started.");
         if (journalPath is not null && journalPath.Length == 0) throw new CommandLineException("--journal requires a non-empty path");
         if (wintunDll is not null && wintunDll.Length == 0) throw new CommandLineException("--wintun-dll requires a non-empty path");
         if (password is not null && password.Length == 0) throw new CommandLineException("--password: value must not be empty");
-        if (!l3Vpn && (l3Address is not null || l3Ipv6Address is not null))
-            throw new CommandLineException("--l3-address and --l3-ipv6-address require --l3-vpn");
-        if (l3Vpn)
-        {
-            if (rulesPath is not null || ruleManifestPath is not null)
-                throw new CommandLineException("--l3-vpn uses gateway network allowlists and cannot be combined with --rules or --rule-manifest");
-            if (l3Ipv6Address is not null && !enableIpv6)
-                throw new CommandLineException("--l3-ipv6-address requires --ipv6");
-        }
-
-        DnsTransportProtocol dnsProtocol;
-        if (dnsProtocolText is not null)
-        {
-            dnsProtocol = dnsProtocolText.ToLowerInvariant() switch
-            {
-                "udp" => DnsTransportProtocol.Udp,
-                "tcp" => DnsTransportProtocol.Tcp,
-                "doh" => DnsTransportProtocol.DnsOverHttp,
-                "dot" => DnsTransportProtocol.DnsOverTls,
-                _ => throw new CommandLineException($"--dns-protocol: expected udp, tcp, doh or dot, got '{dnsProtocolText}'"),
-            };
-        }
-        else if (dohUrlText is not null && dotHostText is not null)
-        {
-            throw new CommandLineException("--doh-url and --dot-host select different DNS protocols; pass --doh-url for DoH or --dot-host for DoT, not both. No tunnel was started.");
-        }
-        else if (dohUrlText is not null)
-        {
-            dnsProtocol = DnsTransportProtocol.DnsOverHttp;
-        }
-        else if (dotHostText is not null)
-        {
-            dnsProtocol = DnsTransportProtocol.DnsOverTls;
-        }
-        else
-        {
-            dnsProtocol = DnsTransportProtocol.Udp;
-        }
-
-        Uri? dohUrl = null;
-        string? dotHost = null;
-        int? dotPort = null;
-        if (dnsProtocol == DnsTransportProtocol.DnsOverHttp)
-        {
-            if (dohUrlText is null)
-                throw new CommandLineException("--dns-protocol doh requires --doh-url https://HOST/PATH (for example https://cloudflare-dns.com/dns-query). No tunnel was started.");
-            if (!Uri.TryCreate(dohUrlText, UriKind.Absolute, out Uri? parsedDohUrl)
-                || !string.Equals(parsedDohUrl.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-                || string.IsNullOrEmpty(parsedDohUrl.Host) || !string.IsNullOrEmpty(parsedDohUrl.UserInfo) || !string.IsNullOrEmpty(parsedDohUrl.Fragment))
-            {
-                throw new CommandLineException($"--doh-url: expected an absolute https URL without user info or a fragment, got '{dohUrlText}'. No tunnel was started.");
-            }
-            if (dotHostText is not null || dotPortValue is not null)
-                throw new CommandLineException("--dot-host and --dot-port require --dns-protocol dot and cannot be combined with DoH. No tunnel was started.");
-            dohUrl = parsedDohUrl;
-        }
-        else if (dnsProtocol == DnsTransportProtocol.DnsOverTls)
-        {
-            if (dohUrlText is not null)
-                throw new CommandLineException("--doh-url requires --dns-protocol doh and cannot be combined with DoT. No tunnel was started.");
-            if (string.IsNullOrWhiteSpace(dotHostText))
-                throw new CommandLineException("--dns-protocol dot requires --dot-host HOST (for example one.one.one.one). No tunnel was started.");
-            dotHost = dotHostText;
-            dotPort = dotPortValue;
-        }
-        else if (dohUrlText is not null || dotHostText is not null || dotPortValue is not null)
-        {
-            throw new CommandLineException("--doh-url, --dot-host and --dot-port require --dns-protocol doh or dot. No tunnel was started.");
-        }
-        if (l3Vpn && dnsProtocol != DnsTransportProtocol.Udp)
-            throw new CommandLineException("--l3-vpn accepts only --dns-protocol udp; the in-process encrypted DNS transport is not used by the raw Layer 3 path");
-        if ((dnsProtocol is DnsTransportProtocol.DnsOverHttp or DnsTransportProtocol.DnsOverTls) && dnsSpecified)
-            throw new CommandLineException("--dns is for plain UDP/TCP DNS and cannot be combined with --dns-protocol doh/dot; use --dns-bootstrap IP[,IP] instead. No tunnel was started.");
-        if (dnsProtocol is DnsTransportProtocol.Udp or DnsTransportProtocol.Tcp)
-        {
-            if (dnsBootstrapText is not null)
-                throw new CommandLineException("--dns-bootstrap requires --dns-protocol doh or dot. No tunnel was started.");
-            if (dnsServerName is not null)
-                throw new CommandLineException("--dns-server-name requires --dns-protocol doh or dot. No tunnel was started.");
-        }
-        if (dnsServerName is not null && string.IsNullOrWhiteSpace(dnsServerName))
-            throw new CommandLineException("--dns-server-name: expected a DNS host name without a port. No tunnel was started.");
-
-        IReadOnlyList<IPAddress> dnsServers = ParseIPv4List(dnsText, "--dns");
-        IReadOnlyList<IPAddress>? dnsBootstrapAddresses = dnsBootstrapText is null ? null : ParseIPv4List(dnsBootstrapText, "--dns-bootstrap", maxCount: 8);
+        if (ipv6Mode == L3VpnIpv6Mode.Disabled && l3Ipv6Address is not null)
+            throw new CommandLineException("--l3-ipv6-address cannot be combined with --ipv6 off because IPv6 is never offered in that mode.");
         if (linuxDnsBackendText.Length == 0 || linuxDnsBackendText.All(char.IsDigit) ||
             !Enum.TryParse<LinuxDnsBackend>(linuxDnsBackendText, ignoreCase: true, out LinuxDnsBackend linuxDnsBackend) ||
             !Enum.IsDefined(linuxDnsBackend))
         {
             throw new CommandLineException($"--linux-dns-backend: expected resolvectl or resolvconf, got '{linuxDnsBackendText}'");
         }
-        IReadOnlyList<IPAddress>? systemDnsServers = systemDnsText is null ? null : ParseIPv4List(systemDnsText, "--system-dns");
         IPAddress? relayAddress = null;
         if (relayIpText is not null)
         {
@@ -1153,12 +790,9 @@ internal static class TunCommand
             relayAddress = parsedRelay;
         }
         return new TunCliOptions(
-            profilePath, password, rulesPath, dnsServers, relayAddress, interfaceName, mtu, journalPath, createAdapter, wintunDll,
-            linuxDnsBackend, systemDnsServers, runSeconds,
-            DnsProtocol: dnsProtocol, DohUrl: dohUrl, DotHost: dotHost, DotPort: dotPort,
-            DnsBootstrapAddresses: dnsBootstrapAddresses, DnsServerName: dnsServerName, DnsSpecified: dnsSpecified,
-            RuleManifestPath: ruleManifestPath, EnableIpv6: enableIpv6, Control: control,
-            L3Vpn: l3Vpn, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address, PostQuantum: postQuantum, StopOnStdinEof: stopOnStdinEof);
+            profilePath, password, relayAddress, interfaceName, mtu, journalPath, createAdapter, wintunDll,
+            linuxDnsBackend, runSeconds, Control: control, PostQuantum: postQuantum, StopOnStdinEof: stopOnStdinEof,
+            RequireL3Vpn: requireL3, Ipv6Mode: ipv6Mode, L3Address: l3Address, L3Ipv6Address: l3Ipv6Address);
     }
 
     private static IPAddress ParseL3Address(string text, string optionName, AddressFamily family)
@@ -1182,3 +816,4 @@ internal static class TunCommand
         return result;
     }
 }
+
