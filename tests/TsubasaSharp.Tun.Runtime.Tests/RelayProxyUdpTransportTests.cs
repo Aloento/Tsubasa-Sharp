@@ -1,11 +1,14 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Text;
+using TsubasaSharp.Carrier;
 using TsubasaSharp.Client.Relay;
 using TsubasaSharp.Crypto;
 using TsubasaSharp.Protocol;
 using TsubasaSharp.Rules;
+using TsubasaSharp.Streams;
 
 namespace TsubasaSharp.Tun.Runtime.Tests;
 
@@ -527,6 +530,100 @@ public sealed class RelayProxyUdpTransportTests
             }
         }
         return null;
+    }
+
+    [Fact]
+    public async Task Release_WhileFlowOpenIsBlockedInCarrierSend_DoesNotHoldTransportLock()
+    {
+        using var wire = new BlockingRelayWire();
+        byte[] key = RelayTestData.NewPsk();
+        ulong capabilities = ProtocolV2.CapTsm | RelayDatagramProtocol.Capability;
+        Session session = Session.CreateFromKeys(0x52, initiator: true, version: 2, capabilities, capabilities, key, key);
+        var muxOptions = new StreamMuxOptions
+        {
+            TickInterval = TimeSpan.FromMinutes(10),
+            RetransmitTimeout = TimeSpan.FromMinutes(10),
+            MaxRetransmitTimeout = TimeSpan.FromMinutes(10),
+            OpenTimeout = TimeSpan.FromMinutes(10),
+        };
+        var client = new RelayStreamClient(
+            wire,
+            session,
+            obfs: null,
+            muxOptions,
+            new IPEndPoint(IPAddress.Loopback, 4444),
+            new RelayUdpOptions { OpenTimeout = TimeSpan.FromMilliseconds(300), OpenRetryInterval = TimeSpan.FromMilliseconds(50) },
+            TimeProvider.System);
+        var transport = new RelayProxyUdpTransport(client, new RelayProxyUdpTransportOptions { OpenTimeout = TimeSpan.FromSeconds(5) });
+        using var sendCts = new CancellationTokenSource();
+        Task? sendTask = null;
+        try
+        {
+            sendTask = Task.Run(async () => await transport.SendAsync(45000, Loopback(5353), new byte[] { 1, 2, 3 }, sendCts.Token));
+            Assert.True(wire.WaitForBlockedSend(TimeSpan.FromSeconds(5)), "opening the flow should reach the blocked carrier send");
+
+            Task releaseTask = Task.Run(() => transport.Release(45000));
+            bool releasedBeforeUnblock = false;
+            try
+            {
+                await releaseTask.WaitAsync(TimeSpan.FromSeconds(2));
+                releasedBeforeUnblock = true;
+            }
+            catch (TimeoutException)
+            {
+            }
+            Assert.True(releasedBeforeUnblock, "Release must not wait for an OPEN send blocked behind a full carrier window");
+        }
+        finally
+        {
+            sendCts.Cancel();
+            wire.UnblockAll();
+            if (sendTask is not null)
+            {
+                try { await sendTask.WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (Exception) { }
+            }
+            await transport.DisposeAsync();
+        }
+    }
+
+    private sealed class BlockingRelayWire : IRelayWireTransport
+    {
+        private readonly ManualResetEventSlim _blockedSend = new(false);
+        private readonly ManualResetEventSlim _release = new(false);
+        private int _blockFirstSend = 1;
+        private int _closed;
+
+        public CarrierKind Carrier => CarrierKind.FakeTcp;
+
+        public bool WaitForBlockedSend(TimeSpan timeout) => _blockedSend.Wait(timeout);
+
+        public void UnblockAll()
+        {
+            Volatile.Write(ref _closed, 1);
+            _release.Set();
+        }
+
+        public void Send(ReadOnlySpan<byte> data)
+        {
+            if (Volatile.Read(ref _closed) != 0) throw new ObjectDisposedException(nameof(BlockingRelayWire));
+            if (Interlocked.Exchange(ref _blockFirstSend, 0) != 0)
+            {
+                _blockedSend.Set();
+                if (!_release.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("test carrier send was never released");
+                throw new ObjectDisposedException(nameof(BlockingRelayWire));
+            }
+            throw new IOException("the test carrier refuses further sends");
+        }
+
+        public ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken ct) =>
+            ValueTask.FromException<int>(new NotSupportedException("the transport test does not start a receive loop"));
+
+        public void Dispose()
+        {
+            Volatile.Write(ref _closed, 1);
+            _release.Set();
+        }
     }
 }
 

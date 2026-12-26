@@ -238,7 +238,10 @@ public sealed class RelayProxyUdpTransport : IDatagramTransport
                     throw;
                 }
                 if (target.IsHostname) Interlocked.Increment(ref _fakeIpHostBindings);
-                binding.OpenTask = OpenBindingAsync(binding);
+                // Start the open on the thread pool: the first OPEN is sent synchronously
+                // by the relay client and may wait behind a stalled carrier send. Never run
+                // that work while holding _gate, or every Release/return would queue behind it.
+                binding.OpenTask = Task.Run(() => OpenBindingAsync(binding));
             }
         }
         RelayUdpFlow flow;
