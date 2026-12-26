@@ -10,10 +10,21 @@ set -euo pipefail
 umask 022
 
 SELF=${0##*/}
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+SCRIPT_PATH=${BASH_SOURCE[0]:-}
+if [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ]; then
+  SCRIPT_DIR=$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd -P)
+  HAVE_SCRIPT_FILE=1
+else
+  # 通过管道执行（curl ... | bash）时没有脚本目录，不能从 $PWD 猜测本地压缩包。
+  SCRIPT_DIR=$PWD
+  HAVE_SCRIPT_FILE=0
+fi
 REPO=Aloento/Tsubasa-Sharp
 ROLLOUT_STATE=${TSB_TEST_ROLLOUT_STATE:-/var/lib/tsubasa-sharp/rollout/state.json}
-REQUESTED_VERSION=latest
+SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+REQUESTED_VERSION=${TSUBASA_VERSION:-latest}
+RELEASE_BASE=${TSUBASA_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}
+LATEST_URL=${TSUBASA_LATEST_URL:-https://github.com/$REPO/releases/latest}
 RID=""
 ARCHIVE=""
 PORT=443
@@ -25,9 +36,25 @@ SKIP_VERIFY=0
 say() { printf "%s: %s\n" "$SELF" "$*"; }
 die() { printf "%s: error: %s\n" "$SELF" "$*" >&2; exit 1; }
 
+trim_slashes() {
+  local value=$1
+  while [ "${#value}" -gt 0 ] && [ "${value%/}" != "$value" ]; do value=${value%/}; done
+  printf "%s" "$value"
+}
+
+validate_url() {
+  local url=$1 label=$2
+  case "$url" in
+    https://?*) return 0 ;;
+    http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*|http://\[::1\]|http://\[::1\][:/]*) return 0 ;;
+  esac
+  die "$label 必须使用 https（只有回环测试服务器允许明文 http）：$url"
+}
+
 usage() {
   cat <<EOF
 用法：sudo bash install-server-zh-CN.sh [选项]
+      curl -fsSL <release>/install-server-zh-CN.sh | sudo bash
 
 下载并为本机安装 Tsubasa-Sharp Linux 服务器，然后以 systemd 单元
 tsubasa-sharp.service 启动并在开机时启用。
@@ -42,6 +69,12 @@ tsubasa-sharp.service 启动并在开机时启用。
   --no-service        只安装文件；不创建配置、不执行 bootstrap、不设置启用。
   --skip-verify       跳过 SHA-256 校验（仅用于本地开发）。
   -h, --help          显示本帮助。
+
+环境变量：
+  TSUBASA_VERSION            未传 --version 时使用的默认发布版本。
+  TSUBASA_RELEASE_BASE_URL   发布下载基础地址（默认：GitHub Releases）。
+  TSUBASA_LATEST_URL         通过重定向解析最新版本的 URL。
+除回环测试服务器外，URL 必须使用 https。
 
 离线使用：把 install-server-zh-CN.sh、SHA256SUMS 和
 tsubasa-sharp-<version>-linux-<arch>.tar.gz 放在同一目录后运行脚本。
@@ -72,6 +105,13 @@ done
 
 REQUESTED_VERSION=${REQUESTED_VERSION#v}
 case "$PORT" in ""|*[!0-9]*) die "--port 必须是数字" ;; esac
+if [ "$REQUESTED_VERSION" != latest ]; then
+  printf "%s" "$REQUESTED_VERSION" | grep -Eq "$SEMVER_RE" || die "发布版本无效：$REQUESTED_VERSION"
+fi
+RELEASE_BASE=$(trim_slashes "$RELEASE_BASE")
+LATEST_URL=$(trim_slashes "$LATEST_URL")
+validate_url "$RELEASE_BASE" "TSUBASA_RELEASE_BASE_URL"
+validate_url "$LATEST_URL" "TSUBASA_LATEST_URL"
 
 if [ "$(uname -s)" != "Linux" ]; then
   die "此安装脚本仅适用于 Linux；Windows 请使用 install-server-zh-CN.ps1"
@@ -92,8 +132,8 @@ cleanup() { if [ -n "$WORK" ] && [ -d "$WORK" ]; then rm -rf -- "$WORK"; fi; }
 trap cleanup EXIT
 
 VERSION=""
-if [ -z "$ARCHIVE" ]; then
-  # Look for a matching archive next to this script (offline use).
+if [ -z "$ARCHIVE" ] && [ "$HAVE_SCRIPT_FILE" -eq 1 ]; then
+  # 只在本脚本以文件方式运行时查找同目录压缩包（离线使用）。
   if [ "$REQUESTED_VERSION" = latest ]; then
     shopt -s nullglob
     candidates=("$SCRIPT_DIR"/tsubasa-sharp-[0-9]*-linux-"$ARCH_SUFFIX".tar.gz)
@@ -127,17 +167,19 @@ if [ -n "$ARCHIVE" ]; then
 else
   command -v curl >/dev/null 2>&1 || die "下载发布需要 curl"
   if [ "$REQUESTED_VERSION" = latest ]; then
-    latest_url=$(curl -fsSIL -o /dev/null -w "%{url_effective}" "https://github.com/$REPO/releases/latest" || true)
-    VERSION=${latest_url##*/v}
-    case "$VERSION" in ""|*/*|*[!0-9A-Za-z.+-]*) die "无法解析最新发布版本（得到：$latest_url）；请传 --version" ;; esac
+    latest_url=$(curl -fsSIL -o /dev/null -w "%{url_effective}" "$LATEST_URL" || true)
+    case "$latest_url" in */v?*) ;; *) die "无法从 $LATEST_URL 解析最新发布版本（得到：$latest_url）；请传 --version" ;; esac
+    VERSION=${latest_url##*/}
+    VERSION=${VERSION#v}
+    printf "%s" "$VERSION" | grep -Eq "$SEMVER_RE" || die "最新发布重定向返回了无效版本：$latest_url；请传 --version"
   else
     VERSION=$REQUESTED_VERSION
   fi
   asset="tsubasa-sharp-$VERSION-$RID.tar.gz"
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/tsubasa-server-install.XXXXXX")
   say "正在从发布 v$VERSION 下载 $asset..."
-  curl -fsSL --retry 3 -o "$WORK/$asset" "https://github.com/$REPO/releases/download/v$VERSION/$asset" || die "下载失败：$asset"
-  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "https://github.com/$REPO/releases/download/v$VERSION/SHA256SUMS" || die "下载失败：SHA256SUMS"
+  curl -fsSL --retry 3 -o "$WORK/$asset" "$RELEASE_BASE/v$VERSION/$asset" || die "下载失败：$asset"
+  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$RELEASE_BASE/v$VERSION/SHA256SUMS" || die "下载失败：SHA256SUMS"
   ARCHIVE=$WORK/$asset
 fi
 
@@ -150,11 +192,17 @@ else
   [ -f "$sums" ] || sums="$SCRIPT_DIR/SHA256SUMS"
   expected=""
   if [ -f "$sums" ]; then
-    expected=$(awk -v n="$base" '$2 == n { print $1; exit }' "$sums")
+    expected=$(awk -v n="$base" '
+      NF >= 2 && $2 == n { count++; value = $1 }
+      END { if (count != 1) exit 1; print tolower(value) }
+    ' "$sums") || die "SHA256SUMS 中必须恰好有一条 $base 的记录"
   elif [ -f "$ARCHIVE.sha256" ]; then
     expected=$(awk 'NR == 1 { print $1 }' "$ARCHIVE.sha256")
+    [ -n "$expected" ] || die "在 SHA256SUMS 或 $base.sha256 中找不到 $base 的 SHA-256 记录；--skip-verify 仅用于本地开发构建"
+  else
+    die "在 SHA256SUMS 或 $base.sha256 中找不到 $base 的 SHA-256 记录；--skip-verify 仅用于本地开发构建"
   fi
-  [ -n "$expected" ] || die "在 SHA256SUMS 或 $base.sha256 中找不到 $base 的 SHA-256 记录；--skip-verify 仅用于本地开发构建"
+  printf "%s" "$expected" | grep -Eq '^[0-9a-f]{64}$' || die "SHA256SUMS 中 $base 的 SHA-256 无效"
   actual=$(sha256sum "$ARCHIVE" | awk '{ print $1 }')
   [ "$actual" = "$expected" ] || die "$base 的 SHA-256 不匹配"
   say "SHA-256 校验通过：$base"

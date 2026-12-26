@@ -11,10 +11,21 @@ set -euo pipefail
 umask 022
 
 SELF=${0##*/}
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+SCRIPT_PATH=${BASH_SOURCE[0]:-}
+if [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ]; then
+  SCRIPT_DIR=$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd -P)
+  HAVE_SCRIPT_FILE=1
+else
+  # Piped execution (curl ... | bash) has no script directory; never guess local archives from $PWD.
+  SCRIPT_DIR=$PWD
+  HAVE_SCRIPT_FILE=0
+fi
 REPO=Aloento/Tsubasa-Sharp
 ROLLOUT_STATE=${TSB_TEST_ROLLOUT_STATE:-/var/lib/tsubasa-sharp/rollout/state.json}
-REQUESTED_VERSION=latest
+SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+REQUESTED_VERSION=${TSUBASA_VERSION:-latest}
+RELEASE_BASE=${TSUBASA_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}
+LATEST_URL=${TSUBASA_LATEST_URL:-https://github.com/$REPO/releases/latest}
 RID=""
 ARCHIVE=""
 PORT=443
@@ -26,9 +37,25 @@ SKIP_VERIFY=0
 say() { printf "%s: %s\n" "$SELF" "$*"; }
 die() { printf "%s: error: %s\n" "$SELF" "$*" >&2; exit 1; }
 
+trim_slashes() {
+  local value=$1
+  while [ "${#value}" -gt 0 ] && [ "${value%/}" != "$value" ]; do value=${value%/}; done
+  printf "%s" "$value"
+}
+
+validate_url() {
+  local url=$1 label=$2
+  case "$url" in
+    https://?*) return 0 ;;
+    http://127.0.0.1|http://127.0.0.1[:/]*|http://localhost|http://localhost[:/]*|http://\[::1\]|http://\[::1\][:/]*) return 0 ;;
+  esac
+  die "$label must use https (plain http is allowed only for loopback test servers): $url"
+}
+
 usage() {
   cat <<EOF
 Usage: sudo bash install-server-en.sh [options]
+       curl -fsSL <release>/install-server-en.sh | sudo bash
 
 Downloads and installs the Tsubasa-Sharp Linux server for this machine, then
 starts it as the systemd unit tsubasa-sharp.service and enables it at boot.
@@ -43,6 +70,12 @@ Options:
   --no-service        Install files only; skip config creation, bootstrap and enable.
   --skip-verify       Skip SHA-256 verification (local development only).
   -h, --help          Show this help.
+
+Environment:
+  TSUBASA_VERSION            Default release version when --version is absent.
+  TSUBASA_RELEASE_BASE_URL   Release download base (default: GitHub releases).
+  TSUBASA_LATEST_URL         URL whose redirect resolves the latest version.
+Plain http is accepted only for loopback test servers; https is required otherwise.
 
 Offline use: put install-server-en.sh, SHA256SUMS and
 tsubasa-sharp-<version>-linux-<arch>.tar.gz in one directory and run the script.
@@ -73,6 +106,13 @@ done
 
 REQUESTED_VERSION=${REQUESTED_VERSION#v}
 case "$PORT" in ""|*[!0-9]*) die "--port must be a number" ;; esac
+if [ "$REQUESTED_VERSION" != latest ]; then
+  printf "%s" "$REQUESTED_VERSION" | grep -Eq "$SEMVER_RE" || die "invalid release version: $REQUESTED_VERSION"
+fi
+RELEASE_BASE=$(trim_slashes "$RELEASE_BASE")
+LATEST_URL=$(trim_slashes "$LATEST_URL")
+validate_url "$RELEASE_BASE" "TSUBASA_RELEASE_BASE_URL"
+validate_url "$LATEST_URL" "TSUBASA_LATEST_URL"
 
 if [ "$(uname -s)" != "Linux" ]; then
   die "this installer is for Linux; use install-server-en.ps1 on Windows"
@@ -93,8 +133,8 @@ cleanup() { if [ -n "$WORK" ] && [ -d "$WORK" ]; then rm -rf -- "$WORK"; fi; }
 trap cleanup EXIT
 
 VERSION=""
-if [ -z "$ARCHIVE" ]; then
-  # Look for a matching archive next to this script (offline use).
+if [ -z "$ARCHIVE" ] && [ "$HAVE_SCRIPT_FILE" -eq 1 ]; then
+  # Look for a matching archive next to this script (offline use only).
   if [ "$REQUESTED_VERSION" = latest ]; then
     shopt -s nullglob
     candidates=("$SCRIPT_DIR"/tsubasa-sharp-[0-9]*-linux-"$ARCH_SUFFIX".tar.gz)
@@ -128,17 +168,19 @@ if [ -n "$ARCHIVE" ]; then
 else
   command -v curl >/dev/null 2>&1 || die "curl is required to download the release"
   if [ "$REQUESTED_VERSION" = latest ]; then
-    latest_url=$(curl -fsSIL -o /dev/null -w "%{url_effective}" "https://github.com/$REPO/releases/latest" || true)
-    VERSION=${latest_url##*/v}
-    case "$VERSION" in ""|*/*|*[!0-9A-Za-z.+-]*) die "cannot resolve the latest release version (got: $latest_url); pass --version" ;; esac
+    latest_url=$(curl -fsSIL -o /dev/null -w "%{url_effective}" "$LATEST_URL" || true)
+    case "$latest_url" in */v?*) ;; *) die "cannot resolve the latest release version from $LATEST_URL (got: $latest_url); pass --version" ;; esac
+    VERSION=${latest_url##*/}
+    VERSION=${VERSION#v}
+    printf "%s" "$VERSION" | grep -Eq "$SEMVER_RE" || die "invalid release version from latest redirect: $latest_url; pass --version"
   else
     VERSION=$REQUESTED_VERSION
   fi
   asset="tsubasa-sharp-$VERSION-$RID.tar.gz"
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/tsubasa-server-install.XXXXXX")
   say "Downloading $asset from release v$VERSION..."
-  curl -fsSL --retry 3 -o "$WORK/$asset" "https://github.com/$REPO/releases/download/v$VERSION/$asset" || die "download failed: $asset"
-  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "https://github.com/$REPO/releases/download/v$VERSION/SHA256SUMS" || die "download failed: SHA256SUMS"
+  curl -fsSL --retry 3 -o "$WORK/$asset" "$RELEASE_BASE/v$VERSION/$asset" || die "download failed: $asset"
+  curl -fsSL --retry 3 -o "$WORK/SHA256SUMS" "$RELEASE_BASE/v$VERSION/SHA256SUMS" || die "download failed: SHA256SUMS"
   ARCHIVE=$WORK/$asset
 fi
 
@@ -151,11 +193,17 @@ else
   [ -f "$sums" ] || sums="$SCRIPT_DIR/SHA256SUMS"
   expected=""
   if [ -f "$sums" ]; then
-    expected=$(awk -v n="$base" '$2 == n { print $1; exit }' "$sums")
+    expected=$(awk -v n="$base" '
+      NF >= 2 && $2 == n { count++; value = $1 }
+      END { if (count != 1) exit 1; print tolower(value) }
+    ' "$sums") || die "SHA256SUMS must contain exactly one entry for $base"
   elif [ -f "$ARCHIVE.sha256" ]; then
     expected=$(awk 'NR == 1 { print $1 }' "$ARCHIVE.sha256")
+    [ -n "$expected" ] || die "no SHA-256 entry found for $base (looked for SHA256SUMS and $base.sha256); pass --skip-verify only for local development builds"
+  else
+    die "no SHA-256 entry found for $base (looked for SHA256SUMS and $base.sha256); pass --skip-verify only for local development builds"
   fi
-  [ -n "$expected" ] || die "no SHA-256 entry found for $base (looked for SHA256SUMS and $base.sha256); pass --skip-verify only for local development builds"
+  printf "%s" "$expected" | grep -Eq '^[0-9a-f]{64}$' || die "SHA256SUMS has an invalid SHA-256 for $base"
   actual=$(sha256sum "$ARCHIVE" | awk '{ print $1 }')
   [ "$actual" = "$expected" ] || die "SHA-256 mismatch for $base"
   say "SHA-256 verified: $base"

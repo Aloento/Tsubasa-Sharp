@@ -137,8 +137,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for f in packaging/linux/*.sh packaging/install-server/*.sh; do bash -n "$f"; done
-          for f in packaging/macos/*.zsh; do bash -n "$f"; done
+          for f in packaging/linux/*.sh packaging/install-server/*.sh packaging/bootstrap/*.sh; do bash -n "$f"; done
+          for f in packaging/macos/*.zsh packaging/bootstrap/*.zsh; do bash -n "$f"; done
           pwsh -NoProfile -Command - <<'PS'
           $ErrorActionPreference = "Stop"
           Get-ChildItem packaging -Recurse -Filter *.ps1 | ForEach-Object {

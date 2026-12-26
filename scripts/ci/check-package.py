@@ -846,6 +846,10 @@ RELEASE_FILES = (
     "packaging/install-server/install-server-zh-CN.sh",
     "packaging/install-server/install-server-en.ps1",
     "packaging/install-server/install-server-zh-CN.ps1",
+    "packaging/bootstrap/install.ps1",
+    "packaging/bootstrap/install.sh",
+    "packaging/bootstrap/install.zsh",
+    "packaging/bootstrap/install-server.zsh",
     "packaging/linux/CLIENT-README.txt",
     "packaging/linux/install-desktop.sh",
     "packaging/linux/uninstall-desktop.sh",
@@ -862,6 +866,7 @@ RELEASE_FILES = (
 RELEASE_SH_FILES = (
     "packaging/install-server/install-server-en.sh",
     "packaging/install-server/install-server-zh-CN.sh",
+    "packaging/bootstrap/install.sh",
     "packaging/linux/install-desktop.sh",
     "packaging/linux/uninstall-desktop.sh",
 )
@@ -908,10 +913,34 @@ def check_release_installers(repo_root: Path, chk: Findings) -> str | None:
 
     for rel in ("packaging/install-server/install-server-en.sh", "packaging/install-server/install-server-zh-CN.sh"):
         require(rel, "SHA256SUMS", "sha256sum", "releases", "install.sh", "server.json", "systemctl", "--archive", "--rid", "--version", "--no-service")
+        require(rel, "TSUBASA_VERSION", "TSUBASA_RELEASE_BASE_URL", "TSUBASA_LATEST_URL", "validate_url", "HAVE_SCRIPT_FILE")
     require("packaging/install-server/install-server-zh-CN.sh", "安装")
     for rel in ("packaging/install-server/install-server-en.ps1", "packaging/install-server/install-server-zh-CN.ps1"):
         require(rel, "SHA256SUMS", "Get-FileHash", "Expand-Archive", "install-server.ps1", "ArchivePath", "releases", "NoService", "Alias('NoTask')", "NoTask = $NoService")
+        require(rel, "TSUBASA_VERSION", "TSUBASA_RELEASE_BASE_URL", "TSUBASA_LATEST_URL", "Get-LatestVersion", "AllowAutoRedirect = $false", "Save-ReleaseFile", "HasScriptFile")
     require("packaging/install-server/install-server-zh-CN.ps1", "安装")
+    require(
+        "packaging/bootstrap/install.sh",
+        "tsubasa-sharp-client-", "SHA256SUMS", "sha256sum", "TSUBASA_VERSION", "TSUBASA_RELEASE_BASE_URL",
+        "TSUBASA_LATEST_URL", "validate_url", "--skip-verify", "install.sh", "mktemp -d",
+    )
+    require(
+        "packaging/bootstrap/install.ps1",
+        "tsubasa-sharp-client-", "SHA256SUMS", "Get-FileHash", "Expand-Archive", "Save-ReleaseFile",
+        "Get-LatestVersion", "AllowAutoRedirect = $false", "TSUBASA_VERSION", "TSUBASA_RELEASE_BASE_URL",
+        "TSUBASA_LATEST_URL", "SkipVerify", "NoShortcuts", "Force", "install.ps1", "Invoke-WebRequest -UseBasicParsing",
+    )
+    require(
+        "packaging/bootstrap/install.zsh",
+        "tsubasa-sharp-client-", "SHA256SUMS", "shasum", "TSUBASA_VERSION", "TSUBASA_RELEASE_BASE_URL",
+        "TSUBASA_LATEST_URL", "validate_url", "--skip-verify", "install.zsh", "--no-app",
+    )
+    require(
+        "packaging/bootstrap/install-server.zsh",
+        "tsubasa-sharp-$VERSION-$RID.tar.gz", "SHA256SUMS", "verify_payload", "shasum", "gvisor-helper",
+        "setup server", "tsubasa-sharp-server", "releases", "serve --config", "no launchd", "TSUBASA_VERSION",
+        "TSUBASA_RELEASE_BASE_URL", "TSUBASA_LATEST_URL", "--skip-verify",
+    )
     require(
         "packaging/windows/server/install-server.ps1",
         "TsubasaSharpServer", "New-Service", "StartupType Automatic", "--windows-service", "Export-ScheduledTask",

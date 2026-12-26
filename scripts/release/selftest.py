@@ -21,15 +21,20 @@ import copy
 import base64
 import datetime as dt
 import hashlib
+import http.server
+import io
 import json
 import os
+import platform
 import plistlib
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import zipfile
 from pathlib import Path
 
@@ -123,7 +128,7 @@ def _write_windivert_fixture(directory):
     (directory / "NOTICE.WinDivert").write_text("WinDivert fixture notice\n", encoding="utf-8")
 
 
-def _run_command(command, *, env=None, cwd=None):
+def _run_command(command, *, env=None, cwd=None, input_text=None):
     if os.name == "nt" and command and os.path.basename(str(command[0])).lower() == "powershell.exe":
         # When this harness is launched from PowerShell 7 its PSModulePath points at
         # pwsh modules. Windows PowerShell 5.1 inherits that variable and then cannot
@@ -134,7 +139,7 @@ def _run_command(command, *, env=None, cwd=None):
             del env[key]
     return subprocess.run(
         command, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8", errors="replace", timeout=240,
+        input=input_text, text=True, encoding="utf-8", errors="replace", timeout=240,
     )
 
 
@@ -151,6 +156,109 @@ def _powershell_prefix():
     if os.name == "nt":
         command += ["-ExecutionPolicy", "Bypass"]
     return command
+
+
+@contextlib.contextmanager
+def _local_release_server(routes):
+    """Serve release fixtures on loopback. routes maps path -> (status, headers, body bytes)."""
+    state = {"routes": dict(routes)}
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _send(self, include_body):
+            path = self.path.split("?", 1)[0]
+            entry = state["routes"].get(path)
+            if entry is None:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            status, headers, body = entry
+            self.send_response(status)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if include_body and body:
+                try:
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+        def do_GET(self):
+            self._send(True)
+        def do_HEAD(self):
+            self._send(False)
+        def log_message(self, format, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", state
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _release_fixture_routes(version, assets):
+    root = f"/releases/download/v{version}"
+    sums = "".join(f"{hashlib.sha256(body).hexdigest()}  {name}\n" for name, body in assets.items())
+    routes = {
+        "/releases/latest": (302, {"Location": f"/releases/tag/v{version}"}, b""),
+        f"/releases/tag/v{version}": (200, {}, b"release fixture\n"),
+        f"{root}/SHA256SUMS": (200, {}, sums.encode("utf-8")),
+    }
+    for name, body in assets.items():
+        routes[f"{root}/{name}"] = (200, {}, body)
+    return routes
+
+
+def _tar_gz_fixture(entries):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, body in entries.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(body)
+            info.mode = 0o755
+            info.mtime = 0
+            archive.addfile(info, io.BytesIO(body))
+    return buffer.getvalue()
+
+
+def _zip_fixture(entries):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, body in entries.items():
+            archive.writestr(name, body)
+    return buffer.getvalue()
+
+
+def _fake_posix_recorder():
+    return "\n".join([
+        "#!/bin/sh",
+        'if [ -n "${TSB_TEST_RECORD:-}" ]; then',
+        '  : > "$TSB_TEST_RECORD"',
+        '  for arg in "$@"; do printf "%s\\n" "$arg" >> "$TSB_TEST_RECORD"; done',
+        "fi",
+        "",
+    ]).encode("utf-8")
+
+
+def _fake_ps_desktop_recorder():
+    return "\n".join([
+        "param([string]$InstallDir = '', [switch]$NoPath, [switch]$NoShortcuts, [switch]$NoRegistry, [switch]$SkipVerify, [switch]$Force)",
+        "$value = [ordered]@{ InstallDir = $InstallDir; NoPath = [bool]$NoPath; NoShortcuts = [bool]$NoShortcuts; NoRegistry = [bool]$NoRegistry; SkipVerify = [bool]$SkipVerify; Force = [bool]$Force }",
+        "if ($env:TSB_TEST_RECORD) { $value | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:TSB_TEST_RECORD -Encoding UTF8 }",
+        "",
+    ])
+
+
+def _fake_ps_server_recorder():
+    return "\n".join([
+        "param([string]$InstallDir = '', [int]$Port = 443, [switch]$NoTask, [switch]$NoStart, [string]$Listen = '', [string]$HostName = '', [switch]$SkipVerify)",
+        "$value = [ordered]@{ SkipVerify = [bool]$SkipVerify; Port = $Port; NoService = [bool]$NoTask; NoStart = [bool]$NoStart }",
+        "if ($env:TSB_TEST_RECORD) { $value | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:TSB_TEST_RECORD -Encoding UTF8 }",
+        "",
+    ])
 
 
 def _desktop_string_unescape(value):
@@ -1230,7 +1338,7 @@ def build_release_ephemeral_bundle_and_installers():
             "apksigner-verify.txt", "android-signing.json", "signing-info.txt",
             "rollout-manifest-linux-x64.json", "update-feed.json", "release-manifest.json", "RELEASE-NOTES.md",
             "release-signing-public.pem", "release-signing-public.pem.sha256", "SIGNING.txt", "README.txt", "SHA256SUMS",
-            f"release-tools-{VERSION}.zip", *build_release.INSTALLER_FILES,
+            f"release-tools-{VERSION}.zip", *build_release.INSTALLER_FILES, *build_release.BOOTSTRAP_FILES,
         }
         missing = expected - names
         assert not missing, f"missing bundle files: {sorted(missing)}"
@@ -1301,10 +1409,14 @@ def build_release_ephemeral_bundle_and_installers():
             assert not any(name.startswith("Payload/TsubasaSharp.App.app/Payload/") for name in ipa_names)
         for installer in build_release.INSTALLER_FILES:
             assert (out / installer).stat().st_size > 100
+        for bootstrap in build_release.BOOTSTRAP_FILES:
+            assert (out / bootstrap).read_bytes() == (build_release.PACKAGING_DIR / "bootstrap" / bootstrap).read_bytes(), bootstrap
         notes = (out / "RELEASE-NOTES.md").read_text(encoding="utf-8")
         assert build_release.ios_ipa_name(VERSION) in notes and "install-server-zh-CN.sh" in notes
         readme = (out / "README.txt").read_text(encoding="utf-8")
         assert "install-server-en.ps1" in readme and build_release.ios_ipa_name(VERSION) in readme
+        assert all(name in notes for name in build_release.BOOTSTRAP_FILES) and "TSUBASA_VERSION" in notes and "8443" in notes
+        assert all(name in readme for name in build_release.BOOTSTRAP_FILES) and "TSUBASA_VERSION" in readme
         bad_windivert_cli_stage = root / "bad-windivert-cli-stage"
         archive_utils.extract_archive(inputs / "release-cli-win-x64" / build_release.cli_archive_name(VERSION, "win-x64"), bad_windivert_cli_stage)
         (bad_windivert_cli_stage / "WinDivert64.sys").unlink()
@@ -2291,6 +2403,250 @@ def macos_uninstaller_preflights_before_removing_anything():
         assert not share.exists()
         assert not os.path.lexists(link)
         assert not app_dest.exists()
+
+
+@test
+def bootstrap_windows_desktop_ps_latest_verify_and_piped_install():
+    powershell = _powershell_prefix()
+    if not powershell:
+        raise _SkipTest("PowerShell is unavailable")
+    packaging = package_desktop.PACKAGING_DIR
+    version = "9.9.9"
+    rid = "win-arm64" if platform.machine().lower() in ("arm64", "aarch64") else "win-x64"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        asset_name = f"tsubasa-sharp-client-{version}-{rid}.zip"
+        archive = _zip_fixture({"install.ps1": _fake_ps_desktop_recorder()})
+        routes = _release_fixture_routes(version, {asset_name: archive})
+        routes["/install.ps1"] = (200, {"Content-Type": "text/plain; charset=utf-8"}, (packaging / "bootstrap" / "install.ps1").read_bytes())
+        sums_path = f"/releases/download/v{version}/SHA256SUMS"
+        with _local_release_server(routes) as (base, state):
+            env = os.environ.copy()
+            env["TSUBASA_RELEASE_BASE_URL"] = f"{base}/releases/download"
+            env["TSUBASA_LATEST_URL"] = f"{base}/releases/latest"
+            env.pop("TSUBASA_VERSION", None)
+            record = root / "desktop-record.json"
+            env["TSB_TEST_RECORD"] = str(record)
+            script_url = f"{base}/install.ps1"
+            piped = _run_command(powershell + [
+                "-Command",
+                "$ErrorActionPreference = 'Stop'; Invoke-WebRequest -UseBasicParsing -Uri '" + script_url + "' | Select-Object -ExpandProperty Content | Invoke-Expression",
+            ], env=env, cwd=root)
+            assert piped.returncode == 0, f"{piped.stdout}\n{piped.stderr}"
+            assert record.is_file(), f"{piped.stdout}\n{piped.stderr}"
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen == {"InstallDir": "", "NoPath": False, "NoShortcuts": False, "NoRegistry": False, "SkipVerify": False, "Force": False}, seen
+            combined = piped.stdout + piped.stderr
+            assert f"desktop client {version} installation finished." in combined, combined
+            assert f"SHA-256 verified: {asset_name}" in combined, combined
+            assert f"release v{version}" in combined, combined
+            install_dir = root / "dir with spaces"
+            pinned = powershell + [
+                "-File", str(packaging / "bootstrap" / "install.ps1"),
+                "-Version", version, "-Rid", rid, "-InstallDir", str(install_dir), "-NoPath", "-NoShortcuts", "-NoRegistry", "-Force",
+            ]
+            record.unlink()
+            ok = _run_command(pinned, env=env, cwd=root)
+            assert ok.returncode == 0, f"{ok.stdout}\n{ok.stderr}"
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen == {"InstallDir": str(install_dir), "NoPath": True, "NoShortcuts": True, "NoRegistry": True, "SkipVerify": False, "Force": True}, seen
+            good_sums = state["routes"][sums_path]
+            state["routes"][sums_path] = (200, {}, ("0" * 64 + "  " + asset_name + "\n").encode("utf-8"))
+            record.unlink()
+            bad = _run_command(pinned, env=env, cwd=root)
+            assert bad.returncode != 0, "a checksum mismatch must fail the Windows desktop bootstrap"
+            assert not record.exists(), "the bundled installer ran after a checksum mismatch"
+            assert "SHA-256 mismatch" in bad.stdout + bad.stderr, bad.stdout + bad.stderr
+            skipped = _run_command(pinned + ["-SkipVerify"], env=env, cwd=root)
+            assert skipped.returncode == 0, f"{skipped.stdout}\n{skipped.stderr}"
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen["SkipVerify"] is True and seen["Force"] is True, seen
+            state["routes"][sums_path] = good_sums
+            record.unlink()
+            bad_url_env = dict(env)
+            bad_url_env["TSUBASA_RELEASE_BASE_URL"] = "http://example.com/releases/download"
+            bad_url = _run_command(pinned, env=bad_url_env, cwd=root)
+            assert bad_url.returncode != 0 and "must use https" in bad_url.stdout + bad_url.stderr, bad_url.stdout + bad_url.stderr
+            assert not record.exists()
+
+
+@test
+def bootstrap_windows_server_ps_wrappers_latest_verify_and_piped_install():
+    powershell = _powershell_prefix()
+    if not powershell:
+        raise _SkipTest("PowerShell is unavailable")
+    packaging = package_desktop.PACKAGING_DIR
+    version = "9.9.9"
+    rid = "win-arm64" if platform.machine().lower() in ("arm64", "aarch64") else "win-x64"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        asset_name = f"tsubasa-sharp-{version}-{rid}.zip"
+        archive = _zip_fixture({"install-server.ps1": _fake_ps_server_recorder()})
+        routes = _release_fixture_routes(version, {asset_name: archive})
+        scripts = {
+            name: (packaging / "install-server" / name).read_bytes()
+            for name in ("install-server-en.ps1", "install-server-zh-CN.ps1")
+        }
+        for name, body in scripts.items():
+            routes["/" + name] = (200, {"Content-Type": "text/plain; charset=utf-8"}, body)
+        sums_path = f"/releases/download/v{version}/SHA256SUMS"
+        with _local_release_server(routes) as (base, state):
+            env = os.environ.copy()
+            env["TSUBASA_RELEASE_BASE_URL"] = f"{base}/releases/download"
+            env["TSUBASA_LATEST_URL"] = f"{base}/releases/latest"
+            env.pop("TSUBASA_VERSION", None)
+            record = root / "server-en-piped.json"
+            env["TSB_TEST_RECORD"] = str(record)
+            result = _run_command(powershell + [
+                "-Command",
+                "$ErrorActionPreference = 'Stop'; Invoke-WebRequest -UseBasicParsing -Uri '" + f"{base}/install-server-en.ps1" + "' | Select-Object -ExpandProperty Content | Invoke-Expression",
+            ], env=env, cwd=root)
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            assert record.is_file(), (result.stdout, result.stderr)
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen == {"SkipVerify": False, "Port": 443, "NoService": False, "NoStart": False}, seen
+            combined = result.stdout + result.stderr
+            assert f"release v{version}" in combined and "SHA-256 verified" in combined, combined
+            record = root / "server-zh-file.json"
+            env["TSB_TEST_RECORD"] = str(record)
+            chinese = _run_command(powershell + [
+                "-File", str(packaging / "install-server" / "install-server-zh-CN.ps1"),
+                "-Version", version, "-Rid", rid, "-NoService",
+            ], env=env, cwd=root)
+            assert chinese.returncode == 0, (chinese.stdout, chinese.stderr)
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen == {"SkipVerify": False, "Port": 443, "NoService": True, "NoStart": False}, seen
+            assert "SHA-256" in chinese.stdout + chinese.stderr, chinese.stdout + chinese.stderr
+            # The localized script keeps its UTF-8 BOM for Windows PowerShell -File,
+            # so a piped command trims that marker before Invoke-Expression.
+            record = root / "server-zh-piped.json"
+            env["TSB_TEST_RECORD"] = str(record)
+            trimmed = _run_command(powershell + [
+                "-Command",
+                "$ErrorActionPreference = 'Stop'; (Invoke-RestMethod -Uri '" + f"{base}/install-server-zh-CN.ps1" + "').TrimStart([char]0xFEFF) | Invoke-Expression",
+            ], env=env, cwd=root)
+            assert trimmed.returncode == 0, (trimmed.stdout, trimmed.stderr)
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen == {"SkipVerify": False, "Port": 443, "NoService": False, "NoStart": False}, seen
+            record = root / "server-flags.json"
+            env["TSB_TEST_RECORD"] = str(record)
+            flags = _run_command(powershell + [
+                "-File", str(packaging / "install-server" / "install-server-en.ps1"),
+                "-Version", version, "-Rid", rid, "-InstallDir", str(root / "server-install"),
+                "-Port", "9443", "-NoService", "-NoStart",
+            ], env=env, cwd=root)
+            assert flags.returncode == 0, f"{flags.stdout}\n{flags.stderr}"
+            seen = json.loads(record.read_text(encoding="utf-8-sig"))
+            assert seen == {"SkipVerify": False, "Port": 9443, "NoService": True, "NoStart": True}, seen
+            good_sums = state["routes"][sums_path]
+            state["routes"][sums_path] = (200, {}, ("0" * 64 + "  " + asset_name + "\n").encode("utf-8"))
+            record.unlink()
+            bad = _run_command(powershell + [
+                "-File", str(packaging / "install-server" / "install-server-zh-CN.ps1"),
+                "-Version", version, "-Rid", rid, "-NoService",
+            ], env=env, cwd=root)
+            assert bad.returncode != 0, "a checksum mismatch must fail the Windows server wrapper"
+            assert not record.exists(), "the server installer ran after a checksum mismatch"
+            assert "SHA-256" in bad.stdout + bad.stderr, bad.stdout + bad.stderr
+            state["routes"][sums_path] = good_sums
+
+
+@test
+def bootstrap_posix_linux_desktop_and_server_wrappers_download_verify_and_pipe():
+    bash = shutil.which("bash")
+    if not bash:
+        raise _SkipTest("bash is unavailable")
+    packaging = package_desktop.PACKAGING_DIR
+    version = "9.9.9"
+    rid = "linux-x64"
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        fake_bin = root / "fakebin"
+        fake_bin.mkdir()
+        (fake_bin / "uname").write_text('#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo Linux ;; esac\n', encoding="utf-8")
+        (fake_bin / "id").write_text("#!/bin/sh\necho 0\n", encoding="utf-8")
+        for stub in ("uname", "id"):
+            (fake_bin / stub).chmod(0o755)
+        # Git Bash on Windows may prepend its own shims to PATH at startup; BASH_ENV
+        # re-prepends the fixture directory after that startup so the Linux host
+        # checks can run without touching the real machine.
+        prelude = root / "bash-env.sh"
+        prelude.write_text("PATH=" + shlex.quote(str(fake_bin).replace("\\", "/")) + ':"$PATH"\nexport PATH\nhash -r\n', encoding="utf-8")
+        desktop_asset = f"tsubasa-sharp-client-{version}-{rid}.tar.gz"
+        server_asset = f"tsubasa-sharp-{version}-{rid}.tar.gz"
+        routes = _release_fixture_routes(version, {
+            desktop_asset: _tar_gz_fixture({"install.sh": _fake_posix_recorder()}),
+            server_asset: _tar_gz_fixture({"install.sh": _fake_posix_recorder()}),
+        })
+        sums_path = f"/releases/download/v{version}/SHA256SUMS"
+        with _local_release_server(routes) as (base, state):
+            env = os.environ.copy()
+            env["BASH_ENV"] = str(prelude)
+            env["TSUBASA_RELEASE_BASE_URL"] = f"{base}/releases/download"
+            env["TSUBASA_LATEST_URL"] = f"{base}/releases/latest"
+            env.pop("TSUBASA_VERSION", None)
+            env["TSB_TEST_ROLLOUT_STATE"] = str(root / "missing-rollout-state.json")
+            desktop_script = packaging / "bootstrap" / "install.sh"
+            record = root / "desktop-latest.args"
+            env["TSB_TEST_RECORD"] = str(record)
+            piped = _run_command([bash, "-s"], env=env, cwd=root, input_text=desktop_script.read_text(encoding="utf-8"))
+            assert piped.returncode == 0, f"{piped.stdout}\n{piped.stderr}"
+            assert record.is_file(), f"{piped.stdout}\n{piped.stderr}"
+            assert record.read_text(encoding="utf-8") == "", "unexpected arguments forwarded by the latest desktop install"
+            assert f"SHA-256 verified: {desktop_asset}" in piped.stdout, piped.stdout
+            record = root / "desktop-pinned.args"
+            env["TSB_TEST_RECORD"] = str(record)
+            env["TSUBASA_VERSION"] = "v" + version
+            prefix = root / "prefix with spaces"
+            bin_dir = root / "bin with spaces"
+            pinned = _run_command([
+                bash, str(desktop_script), "--rid", rid, "--prefix", str(prefix), "--bin-dir", str(bin_dir), "--no-desktop-entry",
+            ], env=env, cwd=root)
+            env.pop("TSUBASA_VERSION", None)
+            assert pinned.returncode == 0, f"{pinned.stdout}\n{pinned.stderr}"
+            assert record.read_text(encoding="utf-8").splitlines() == ["--prefix", str(prefix), "--bin-dir", str(bin_dir), "--no-desktop-entry"], record.read_text(encoding="utf-8")
+            good_sums = state["routes"][sums_path]
+            state["routes"][sums_path] = (200, {}, ("0" * 64 + "  " + desktop_asset + "\n").encode("utf-8"))
+            record = root / "desktop-bad-sum.args"
+            env["TSB_TEST_RECORD"] = str(record)
+            bad = _run_command([bash, str(desktop_script), "--version", version, "--rid", rid], env=env, cwd=root)
+            assert bad.returncode != 0, "a checksum mismatch must fail the Linux desktop bootstrap"
+            assert not record.exists(), "the desktop installer ran after a checksum mismatch"
+            assert "SHA-256 mismatch" in bad.stdout + bad.stderr, bad.stdout + bad.stderr
+            skipped = _run_command([bash, str(desktop_script), "--version", version, "--rid", rid, "--skip-verify"], env=env, cwd=root)
+            assert skipped.returncode == 0, f"{skipped.stdout}\n{skipped.stderr}"
+            assert record.read_text(encoding="utf-8").splitlines() == ["--skip-verify"], record.read_text(encoding="utf-8")
+            bad_url_env = dict(env)
+            bad_url_env["TSUBASA_RELEASE_BASE_URL"] = "http://example.com/releases/download"
+            bad_url_env["TSB_TEST_RECORD"] = str(root / "desktop-bad-url.args")
+            bad_url = _run_command([bash, str(desktop_script), "--version", version, "--rid", rid], env=bad_url_env, cwd=root)
+            assert bad_url.returncode != 0 and "must use https" in bad_url.stdout + bad_url.stderr, bad_url.stdout + bad_url.stderr
+            assert not (root / "desktop-bad-url.args").exists()
+            state["routes"][sums_path] = good_sums
+            for name in ("install-server-en.sh", "install-server-zh-CN.sh"):
+                record = root / (name + ".args")
+                env["TSB_TEST_RECORD"] = str(record)
+                wrapper = packaging / "install-server" / name
+                # Set positional arguments inside the piped script instead of after a
+                # bash `--` separator, which some Windows bash shims do not consume.
+                server_input = "set -- --no-service\n" + wrapper.read_text(encoding="utf-8")
+                server = _run_command([bash, "-s"], env=env, cwd=root, input_text=server_input)
+                assert server.returncode == 0, f"{name}: {server.stdout}\n{server.stderr}"
+                assert record.is_file(), (name, server.stdout, server.stderr)
+                assert record.read_text(encoding="utf-8") == "", (name, record.read_text(encoding="utf-8"))
+                if name.endswith("-en.sh"):
+                    assert "Files installed only (--no-service)" in server.stdout, (name, server.stdout[-600:])
+                    assert f"SHA-256 verified: {server_asset}" in server.stdout, (name, server.stdout)
+                else:
+                    assert "只安装了文件（--no-service）" in server.stdout, (name, server.stdout[-600:])
+                    assert "SHA-256 校验通过" in server.stdout and server_asset in server.stdout, (name, server.stdout)
+            state["routes"][sums_path] = (200, {}, ("0" * 64 + "  " + server_asset + "\n").encode("utf-8"))
+            record = root / "server-bad-sum.args"
+            env["TSB_TEST_RECORD"] = str(record)
+            bad_server = _run_command([bash, "-s"], env=env, cwd=root, input_text="set -- --no-service\n" + (packaging / "install-server" / "install-server-en.sh").read_text(encoding="utf-8"))
+            assert bad_server.returncode != 0, "a checksum mismatch must fail the Linux server wrapper"
+            assert not record.exists(), "the server installer ran after a checksum mismatch"
+            assert "SHA-256 mismatch" in bad_server.stdout + bad_server.stderr, bad_server.stdout + bad_server.stderr
 
 
 def main(argv=None) -> int:

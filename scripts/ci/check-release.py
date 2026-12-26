@@ -29,6 +29,7 @@ INSTALLERS = (
     "install-server-en.ps1", "install-server-zh-CN.ps1",
     "install-server-en.sh", "install-server-zh-CN.sh",
 )
+BOOTSTRAPS = ("install.ps1", "install.sh", "install.zsh", "install-server.zsh")
 REQUIRED_FILES = (
     ".github/workflows/ci.yml",
     ".github/workflows/release.yml",
@@ -39,6 +40,10 @@ REQUIRED_FILES = (
     "packaging/install-server/install-server-zh-CN.sh",
     "packaging/install-server/install-server-en.ps1",
     "packaging/install-server/install-server-zh-CN.ps1",
+    "packaging/bootstrap/install.ps1",
+    "packaging/bootstrap/install.sh",
+    "packaging/bootstrap/install.zsh",
+    "packaging/bootstrap/install-server.zsh",
     "packaging/linux/CLIENT-README.txt",
     "packaging/linux/INSTALL.txt",
     "packaging/linux/build-release.sh",
@@ -890,6 +895,7 @@ def check_release_tooling(report: Report, root: Path) -> None:
             head_label + " project carries the target-RID Wintun payload into Windows builds",
         )
     report.check(tuple(build_release.INSTALLER_FILES) == INSTALLERS, "build_release.INSTALLER_FILES matches the four bilingual installer scripts", "got %r" % (build_release.INSTALLER_FILES,))
+    report.check(tuple(build_release.BOOTSTRAP_FILES) == BOOTSTRAPS, "build_release.BOOTSTRAP_FILES lists the four release-root one-click entry scripts", "got %r" % (build_release.BOOTSTRAP_FILES,))
     expected_cli = {
         "win-x64": "tsubasa-sharp-1.2.3-win-x64.zip",
         "win-arm64": "tsubasa-sharp-1.2.3-win-arm64.zip",
@@ -964,6 +970,14 @@ def check_release_tooling(report: Report, root: Path) -> None:
     report.check(
         "TsubasaSharpServer" in apple_readme and "per-user Scheduled Task that runs the server at logon" not in apple_readme and "not a Windows SCM service" not in apple_readme,
         "generated release README describes the Windows SCM service instead of the retired per-user task",
+    )
+    report.check(
+        all(name in apple_readme for name in BOOTSTRAPS) and "TSUBASA_VERSION" in apple_readme and "macOS server" in apple_readme,
+        "generated release README lists the one-click entry scripts and the macOS server alternative",
+    )
+    report.check(
+        all(name in apple_notes for name in BOOTSTRAPS) and "TSUBASA_VERSION" in apple_notes and "8443" in apple_notes,
+        "generated release notes list the one-click entry scripts and the macOS server alternative",
     )
     android_stub = {"mode": build_release.MODE_DEMO, "certSha256": "0" * 64, "certSha256Fingerprint": ":".join(["00"] * 32)}
     adhoc_signing = build_release._signing_text(
