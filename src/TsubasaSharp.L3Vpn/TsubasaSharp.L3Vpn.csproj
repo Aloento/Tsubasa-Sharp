@@ -10,4 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="TsubasaSharp.L3Vpn.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TsubasaSharp.Crypto/TsubasaSharp.Crypto.csproj" />
+  </ItemGroup>
 </Project>
